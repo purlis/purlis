@@ -6,6 +6,7 @@ import "../calm/calm.css";
 import "../whole/whole.css";
 import "../whole/two.css";
 import "./notices.css";
+import "./ask.css";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { drawIn, facesLoaded, fetchFacesWith } from "../../src/theme/theme";
@@ -20,7 +21,7 @@ import { choicesOf } from "../whole/versions";
 import { Shell, useWide } from "../whole/Shell";
 import { Tabs, Work } from "../whole/Work";
 import { Look, Slot, useAll } from "../whole/ui";
-import { AskBench, Buttons, cardNames, Columns, Hands, Settings, Tips } from "./Benches";
+import { AskBench, Buttons, cardNames, Columns, Hands, Kinds, Settings, Tips } from "./Benches";
 import { TheHand, openAsks, turnAsks } from "./Hand";
 import { Announcer, Asks } from "./Inbox";
 import { Pane } from "./Panes";
@@ -51,7 +52,7 @@ second(true);
 bridgeTips();
 document.documentElement.dataset.second = "true";
 document.documentElement.dataset.ground = "lifted";
-(globalThis as { purlisTipClose?: number }).purlisTipClose = 16;
+Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
 lay(lookOf(asked.get("theme")));
 
 /** Three panes for the line: 60 columns, 35 columns, and one 140 px high. */
@@ -70,7 +71,7 @@ function setStop(stop: Stop) {
     // Where cards or buttons are compared, the right side is not asked for a second time.
     const right = stop === "hand" || stop === "settings" ? "asks" : null;
     set((s) => ({ tabs: s.tabs.filter((one) => one.id !== "lined"), left: { top: "chats", low: null }, right: { top: right, low: null } }));
-    fill(stop === "asks" ? 0 : stop === "settings" ? 0 : Number(stop === "hand" || stop === "inbox" ? switches.waiting : 5));
+    fill(stop === "asks" || stop === "kinds" ? 0 : stop === "settings" ? 0 : Number(stop === "hand" || stop === "inbox" ? switches.waiting : 5));
   }
 }
 setStop(stopOf());
@@ -81,7 +82,7 @@ function Saved() {
   const stuck = all.asks.find((one) => one.kind === "save" && one.project === s.project);
   if (!stuck) return <span className="w-saved">Saved</span>;
   const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
-  return <Button variant="ghost" tooltip="The forge refused the push. Open its ask" onPress={go}><span className="w-unsaved" data-quiet={switches.save === "quiet" || undefined}>{switches.save === "red" && <Shape state="failed" alone />}Not saved</span></Button>;
+  return <Button variant="ghost" aria-label="Not saved. Open its ask" onPress={go}><span className="w-unsaved" data-quiet={switches.save === "quiet" || undefined}>{switches.save === "red" && <Shape state="failed" alone />}Not saved</span></Button>;
 }
 const PROGRAMS: Program[] = ["diff", "editor", "shell", "prompt"];
 const programOf = (id: string, stop: Stop): Program => (stop === "line" ? (switches.program as Program) : id === tabOf(get())?.focus && stop === "hand" ? "editor" : PROGRAMS[Number(id.split(":")[1]) % 4]);
@@ -110,7 +111,7 @@ function Lined() {
 }
 function Main({ stop }: { stop: Stop }) {
   const all = useQ();
-  const showing = stop === "asks" ? null : all.shows && all.asks.find((one) => one.id === all.shows!.ask);
+  const showing = stop === "asks" || stop === "kinds" ? null : all.shows && all.asks.find((one) => one.id === all.shows!.ask);
   // An answer given under the changes: the keyboard goes on in the list, or back.
   const shown = showing != null;
   const which = showing?.id;
@@ -130,6 +131,7 @@ function Main({ stop }: { stop: Stop }) {
   const bench = (on: ReactNode) => <main className="w-work" aria-label="Editor">{on}</main>;
   if (stop === "asks") return bench(<AskBench />);
   if (stop === "inbox") return bench(<Columns />);
+  if (stop === "kinds") return bench(<Kinds />);
   if (stop === "buttons") return bench(<Buttons />);
   if (stop === "tips") return bench(<Tips />);
   // The terminals stay where they are under the changes: what was typed in them is not drawn again.

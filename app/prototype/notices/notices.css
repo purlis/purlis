@@ -157,20 +157,20 @@ body textarea { overscroll-behavior-y: none; }
 .n-words > span { grid-area: 1 / 1; }
 .n-words > [data-kept] { visibility: hidden; block-size: 0; overflow: hidden; }
 .n-words > [data-kept]::before { content: attr(data-kept); }
-.n-words > [data-marked] { padding-inline-start: 12px; }
-.n-mark { display: inline-block; flex: none; background: currentColor; inline-size: 6px; block-size: 12px; margin-inline-end: 6px; vertical-align: -1.5px; }
-.n-mark[data-as="ring"] { inline-size: 10px; block-size: 10px; margin-inline-end: 4px; margin-inline-start: -8px; box-sizing: border-box; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; background: none; }
+.n-words > [data-marked] { padding-inline-start: 15px; }
+/* A thin ring that is open, until the sign for work is chosen. It replaces the block everywhere. */
+.n-mark { display: inline-block; flex: none; inline-size: 10px; block-size: 10px; margin-inline-end: 5px; vertical-align: -1px; box-sizing: border-box; border: 1.25px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; }
 [data-part="icon"] > .n-mark { margin: 0; justify-self: center; }
-[data-calm] .w-window [data-act][data-phase]:not([data-phase="rest"]) { background: var(--step-3) !important; }
-[data-calm] .w-window [data-act][data-variant="primary"]:not([data-phase="rest"]) { background: var(--main-pressed) !important; }
+[data-calm] .w-window [data-act][data-phase]:is([data-phase="held"], [data-phase="marked"]) { background: var(--step-3) !important; }
+[data-calm] .w-window [data-act][data-variant="primary"]:is([data-phase="held"], [data-phase="marked"]) { background: var(--main-pressed) !important; }
 [data-calm] .w-window [data-scope="button"][data-part="root"][aria-disabled="true"]:not([data-phase="held"], [data-phase="marked"]) { color: var(--text-quiet); background: var(--step-1); }
 html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%, transparent) !important; --main-pressed: color-mix(in srgb, var(--accent-fill) 62%, var(--surface-deep)) !important; }
 .w-window .w-answers > [data-scope="button"]:active, .w-window [data-act][data-pressed] { transition: none !important; }
 
-/* The same word at work: its mark stands in the button's own padding, so nothing is kept for it. */
+/* The same word at work, or work that is over: its mark stands in the button's own padding, so it
+   makes no button wider. */
 [data-act] { position: relative; }
-[data-same] .n-words .n-mark { position: absolute; inset: 0 auto 0 2px; inline-size: 4px; margin: auto 0; }
-[data-same] .n-words .n-mark[data-as="ring"] { inline-size: 8px; block-size: 8px; inset-inline-start: 0; }
+:is([data-same], [data-phase="tail"]) .n-words .n-mark { position: absolute; inset: 0 auto 0 1px; inline-size: 7px; block-size: 7px; margin: auto 0; }
 .n-folder { display: grid; }
 .n-folder > .n-file { padding-inline-start: 12px; }
 
@@ -268,3 +268,13 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 /* High contrast: whatever floats or stands as a card has a line round it. */
 html[data-contrast="more"] :is(.n-asks[data-from="asks"] > :is(.n-ask, .n-ghost), .n-measured .n-ask, .n-line, .n-over, .n-told) { box-shadow: inset 0 0 0 1px var(--text-muted); }
 @media (forced-colors: active) { .n-ask, .n-line, .n-over, .n-view { border: 1px solid CanvasText; } }
+
+/* ---- Tooltips: a piece of panel beside the pointer, never a contrast ----------------------------- */
+[data-calm] [data-scope="tooltip"][data-part="root"] { padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--border-subtle) 60%, transparent); border-radius: 6px; background: var(--surface-raised); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); color: var(--text-secondary); font-size: 12px; line-height: 16px; }
+[data-calm] [data-scope="tooltip"] :is([data-part="shortcut"], [data-part="detail"]) { color: var(--text-muted); font-size: 11px; }
+/* A card's ground, by its own name: tooltips are drawn outside the window, where `--card` is nothing. */
+[data-calm="light"] [data-scope="tooltip"][data-part="root"] { background: var(--window-background); }
+html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-color: var(--text-muted); }
+/* A chat at work: the same open ring, slow, in its mark's corner. */
+.calm-shape[data-state="working"] > svg { animation: n-turn 2.4s linear infinite; }
+@keyframes n-turn { to { rotate: 1turn; } }

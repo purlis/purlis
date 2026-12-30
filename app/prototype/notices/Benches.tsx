@@ -11,7 +11,8 @@ import { frontOf, get } from "../whole/store";
 import { ViewIn } from "../whole/views";
 import { Icon, useAll } from "../whole/ui";
 import { Act, OneAtATime, wait } from "./Act";
-import { AskCard, Changes, Trouble } from "./Card";
+import { AskCard } from "./Ask";
+import { Changes, Trouble } from "./Card";
 import { HandButton } from "./Hand";
 import { Asks, UpdatesWithSetup } from "./Inbox";
 import { add, CARDS, clear, fill, inScope, make, put, useQ, type Ask } from "./queue";
@@ -119,6 +120,24 @@ export function AskBench() {
         <Measured says="New:"><div style={{ inlineSize: w }}>{ask ? <AskCard key={ask.id} ask={ask} from="asks" /> : <article className="n-ask"><p>{over?.says ?? ""}</p><div className="w-answers"><Button onPress={again}>Ask it again</Button></div></article>}</div></Measured>
         <Says>{all.presses} {all.presses === 1 ? "press" : "presses"} so far</Says>
       </div>
+    </div>
+  );
+}
+
+// ---- 8 ------------------------------------------------------------------------------------------
+const EVERY = ["ci2", "small", "merge", "tag", "release", "permission", "risky", "reach", "run", "login", "question", "dispatch", "policy", "save", "stopped", "signin"];
+/** The push in its three versions beside the card before, and every kind in the shape of the bar. */
+export function Kinds() {
+  const all = useQ();
+  useEffect(() => { const chat = frontOf(get()) ?? null; clear(); put({ asks: ["ci6", ...EVERY].map((one, at) => make(one, chat, 0, Date.now() - (at * 3 + 2) * 60_000)) }); }, []);
+  const of = (card: string) => all.asks.find((one) => one.id.startsWith(`${card}-`));
+  const first = of("ci6");
+  const w = Number(switches.width);
+  if (all.shows) { const ask = all.asks.find((one) => one.id === all.shows!.ask); if (ask) return <div className="n-bench n-ask-bench"><Changes ask={ask} /></div>; }
+  return (
+    <div className="n-bench n-kinds">
+      {first && <div style={{ gridTemplateColumns: `repeat(auto-fill, ${w}px)` }}>{(["a", "b", "c", "last"] as const).map((look) => <Measured key={look} says={look === "last" ? "Before:" : `${look.toUpperCase()}${look === "a" ? ", recommended" : ""}:`}><AskCard ask={first} from="asks" look={look} /></Measured>)}</div>}
+      <div style={{ gridTemplateColumns: `repeat(auto-fill, ${w}px)` }}>{EVERY.map((one) => { const ask = of(one); return ask && <Measured key={one} says={`${CARDS[one].says}:`}><AskCard ask={ask} from="asks" /></Measured>; })}</div>
     </div>
   );
 }

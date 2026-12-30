@@ -33,6 +33,13 @@ const only_ = async (list, more = {}) => {
 };
 const ids = () => run(() => notices.q().asks.map((one) => one.id));
 const card = (id) => page.locator(`.n-asks [data-ask="${id}"]`);
+/** Opens its changes or its brief, from its first answer; once they were read, from its details. */
+const OPENS = /^(View changes|Read the brief)/;
+const view = async (id) => {
+  const one = card(id).getByRole("button", { name: OPENS });
+  if (!(await one.count())) { await card(id).getByRole("button", { name: "Details" }).click(); await wait(150); }
+  await one.first().click();
+};
 const middle = async (what) => { const box = await what.boundingBox({ timeout: 3000 }); return [box.x + box.width / 2, box.y + box.height / 2]; };
 const list = () => page.locator('[aria-label="Attention"] .n-asks').first();
 const inTerm = () => run(() => !!document.activeElement.closest(".n-term"));
@@ -49,7 +56,7 @@ const running = async (s, where) => {
   const [id] = await ids();
   await read(id);
   await wait(100);
-  if (where === "changes") { await card(id).getByRole("button", { name: "View changes" }).click(); await wait(1300); }
+  if (where === "changes") { await view(id); await wait(1300); }
   const box = where === "changes" ? page.locator(".n-view > footer") : card(id);
   await box.getByRole("button", { name: "Push", exact: true }).click();
   await wait(80);
@@ -305,17 +312,19 @@ const parts = {
     for (const kind of ["ci2", "ci6", "merge", "dispatch"]) {
       await only_([[kind, "hidden"], ["question", "hidden"], ["permission", "hidden"]]);
       const id = (await ids()).find((one) => one.startsWith(kind));
-      const go = async () => { await card(id).getByRole("button", { name: /View changes|Read the brief/ }).click(); await wait(1500); };
+      const go = async () => { await view(id); await wait(1500); };
+      // A merge has them in its details: opening those is a press of its own.
+      if (!(await card(id).getByRole("button", { name: OPENS }).count())) { await card(id).getByRole("button", { name: "Details" }).click(); await wait(200); }
       const seen = [await tops(id)];
       await go();
       seen.push(await tops(id));
-      const view = await page.locator(".n-view-scroll").boundingBox({ timeout: 800 }).catch(() => null);
-      if (view) {
+      const area = await page.locator(".n-view-scroll").boundingBox({ timeout: 800 }).catch(() => null);
+      if (area) {
         await page.keyboard.press("Escape");
         await wait(300);
         seen.push(await tops(id));
-        await go();
-        await page.mouse.move(view.x + 200, view.y + 200);
+        if (await card(id).getByRole("button", { name: OPENS }).count()) await go();
+        await page.mouse.move(area.x + 200, area.y + 200);
         for (let n = 0; n < 22; n++) { await page.mouse.wheel(0, 150); await wait(25); }
         await wait(150);
         await page.keyboard.press("Escape");
@@ -323,7 +332,7 @@ const parts = {
         seen.push(await tops(id));
         if (kind !== "merge") said(`9 and the ${kind} was read: its yes is on`, !(await off(card(id).getByRole("button", { name: /^(Push|Approve)$/ }))));
       }
-      said(`9 a ${kind} opened, closed, read and closed: no other ask moves`, view !== null && new Set(seen).size === 1, seen.join(" / "));
+      said(`9 a ${kind} opened, closed, read and closed: no other ask moves`, area !== null && new Set(seen).size === 1, seen.join(" / "));
     }
   },
   async small() {
@@ -334,6 +343,8 @@ const parts = {
     said("small: a warning has a mark of its own", (await bench.locator("[data-state=stuck]").count()) === 0);
     await bench.getByRole("button", { name: "Push", exact: true }).click();
     await wait(1500);
+    // It stands where Push was pressed, which takes no press until the pointer has left it.
+    await page.mouse.move(1, 1);
     await bench.getByRole("button", { name: "View changes" }).click();
     await wait(700);
     const push = page.locator(".n-view > footer").getByRole("button", { name: "Push", exact: true });
@@ -353,9 +364,9 @@ const parts = {
     await open("stop=hand&waiting=0");
     await only_([["permission", "hidden"], ["question", "hidden"]]);
     const [id] = await ids();
-    await card(id).getByRole("button", { name: "Other…" }).click();
+    await card(id).getByRole("button", { name: /^(Other|Always)…$/ }).click();
     await wait(200);
-    await page.getByRole("menuitem", { name: "Always allow in this project" }).click();
+    await page.getByRole("menuitem", { name: /^Always allow in this project/ }).click();
     await wait(500);
     const ghost = await run((which) => { const one = document.querySelector(`[data-ghost="${which}"]`); if (!one) return "no room"; const at = one.getBoundingClientRect(), word = one.querySelector("b").getBoundingClientRect(); return `${Math.round(word.top - at.top)} px from the top, line ${getComputedStyle(one).borderBlockStartWidth}`; }, id);
     said("small: the word of an answered ask is at the top of its room, under a hairline", /^([0-9]|1[0-2]) px/.test(ghost) && !/line 0px/.test(ghost), ghost);
@@ -365,8 +376,8 @@ const parts = {
     if (has) { await undo.click(); await wait(200); said("small: and it takes the rule back", /asks again/i.test(await page.locator(".w-window").innerText())); }
     await open("stop=hand&waiting=0", { width: 1024, height: 768 });
     await only_([["reach", "hidden"]]);
-    const broken = await run(() => { const code = document.querySelector(".n-asks h3 code"); const rows = []; const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT); let top = null; for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const y = Math.round(r.getBoundingClientRect().top); if (y !== top) { rows.push(""); top = y; } rows[rows.length - 1] += n.data[i]; } return rows; });
-    said("small: at 1024 px a host breaks at its dots only", broken.slice(0, -1).every((one) => one.endsWith(".")), broken.join(" / "));
+    const broken = await run(() => { const code = document.querySelector(".n-asks h3"); const rows = []; const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT); let top = null; for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const y = Math.round(r.getBoundingClientRect().top); if (y !== top) { rows.push(""); top = y; } rows[rows.length - 1] += n.data[i]; } return rows; });
+    said("small: at 1024 px a host breaks at its dots only", broken.slice(0, -1).every((one) => /[. ]$/.test(one)), broken.join(" / "));
   },
   /** What the mending itself could have broken. */
   async more() {
@@ -420,15 +431,17 @@ const parts = {
     // "Always allow" in the menu, clicked twice with another ask under it.
     for (const gap of [120, 600, 1300]) {
       await only_([["permission", "hidden"], ["permission", "hidden"], ["question", "hidden"]]);
-      await card((await ids())[0]).getByRole("button", { name: "Other…" }).click();
+      await card((await ids())[0]).getByRole("button", { name: /^(Other|Always)…$/ }).click();
       await wait(250);
-      const at = await middle(page.getByRole("menuitem", { name: "Always allow in this project" }));
+      const item = page.getByRole("menuitem", { name: /^Always allow in this project/ });
+      const says = await item.innerText();
+      const at = await middle(item);
       await page.mouse.move(...at, { steps: 3 });
       await page.mouse.click(...at);
       await wait(gap);
       await page.mouse.click(...at);
       await wait(400);
-      said(`more: a menu's answer clicked twice, ${gap} ms apart, answers one ask`, (await ids()).length === 2, `${(await ids()).length} left of 3`);
+      said(`more: a menu's answer clicked twice, ${gap} ms apart, answers what it named and no more`, /and 1 waiting now/.test(says) && (await ids()).length === 1 && (await ids())[0].startsWith("question"), `"${says}", left: ${await ids()}`);
     }
     // The question asked once more, its own yes pressed twice.
     await only_([["risky", "hidden"], ["risky", "hidden"]]);

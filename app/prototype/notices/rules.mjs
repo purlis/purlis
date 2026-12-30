@@ -242,12 +242,14 @@ const parts = {
   async 6() {
     await open("stop=hand&waiting=0");
     await only_([["ci6", "hidden"]]);
+    await page.locator("article.n-ask").first().getByRole("button", { name: "Details" }).click();
+    await wait(150);
     const card = await page.locator("article.n-ask").first().innerText();
     const names = await run(() => notices.q().asks[0].files.map((one) => one.path));
     const ends = names.map((one) => one.split("/").at(-1).slice(-9));
     said("6 the card has a row for each of the six CI files", ends.every((one) => card.includes(one)), `${ends.filter((one) => card.includes(one)).length} of ${ends.length}`);
     said("6 a changed trigger, permission and secret are said in words", /Publishes on every/.test(card) && /May only read/.test(card) && /NPM_TOKEN/.test(card));
-    await page.getByRole("button", { name: "View changes" }).click();
+    await page.getByRole("button", { name: "View changes" }).first().click();
     await wait(900);
     const foot = page.locator(".n-view > footer");
     const push = foot.getByRole("button", { name: "Push", exact: true });

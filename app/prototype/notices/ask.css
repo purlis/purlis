@@ -1,0 +1,43 @@
+/* PROTOTYPE (#10907), throwaway: never merged. The calm ask (`Ask.tsx`): one shape for every kind.
+   Rows of 18, one weight that stands out, one colour that warns. */
+.n-one { container-type: inline-size; gap: 2px; padding: 10px 12px; }
+.w-window .n-one .n-q > h3 { font-size: 13px; }
+.w-window .n-one .n-what { color: var(--text-muted); font-size: 12px; }
+.w-window .n-one[data-kind="question"] .n-what { color: var(--text-secondary); font-size: 13px; }
+.w-window .n-one .n-what[data-code] { color: var(--text-primary); font: 12px/18px var(--font-mono); white-space: pre-wrap; }
+.w-window .n-one .n-grave { display: flex; gap: 6px; color: var(--text-primary); font-size: 12px; }
+.n-one :is(.n-grave, .n-fold) > .n-warn { flex: none; inline-size: 12px !important; block-size: 12px !important; margin-block-start: 3px; }
+/* The one row everything else is behind. Its arrow follows its words, so it needs no column. */
+.w-window .n-fold { display: flex; align-items: flex-start; gap: 4px; min-block-size: 24px; margin-inline: -4px; padding: 3px 4px !important; border-radius: var(--radius-control); color: var(--text-muted) !important; font-size: 12px !important; line-height: 18px !important; text-align: start; }
+.w-window .n-fold:hover { background: var(--step-1); color: var(--text-primary) !important; }
+.w-window .n-fold:active { background: var(--step-3); }
+.n-fold > svg { flex: none; inline-size: 12px; block-size: 12px; margin-block-start: 3px; stroke-width: 1.5; transition: rotate 100ms ease-out; }
+.n-fold[aria-expanded="true"] > svg { rotate: 90deg; }
+.n-fold > small { margin-inline-start: auto; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.n-folded { display: grid; gap: 6px; padding-block: 2px 6px; font-size: 12px; }
+.n-folded > .n-command { display: block; padding: 7px 8px; border-radius: min(6px, var(--radius-md)); background: var(--surface-deep); color: var(--terminal-foreground); white-space: pre-wrap; user-select: text; }
+.w-window .n-asker { display: flex; align-items: center; gap: 6px; min-block-size: 20px; color: var(--text-muted); font-size: 12px; }
+[data-calm] .n-asker > .calm-mark { --mark-box: 16px; --mark: 16px; }
+[data-calm] .n-asker .calm-who { inset: 0; font-size: 9px; border-radius: 4px; }
+.w-window .n-asker-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: inherit; }
+.w-window .n-asker-name:hover { color: var(--text-primary); }
+.n-asker > :last-child { flex: none; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.n-one > .n-foot { margin-block-start: 6px; }
+.n-one[data-look="b"] > .n-asker { margin-block-end: 2px; }
+.n-kinds > div { display: grid; gap: 16px 24px; align-items: start; margin-block-end: 24px; }
+/* A: one column for the mark of every line, 16 wide, and the words beside it. */
+.n-one[data-four] .n-q { gap: 6px; }
+.n-kind { flex: none; box-sizing: border-box; inline-size: 16px; block-size: 18px; padding: 2px 1px; stroke-width: 1.5; color: var(--text-muted); }
+.n-one[data-four] h3 > code { font-weight: 600; }
+.n-one[data-four] .n-grave > .n-warn { inline-size: 16px !important; padding-inline: 2px; box-sizing: border-box; }
+.n-one[data-four] > :is(.n-what, .n-why) { padding-inline-start: 22px; }
+.w-window .n-one .n-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
+.n-one[data-four] > .n-foot { display: flex; align-items: flex-start; gap: 4px; }
+.n-one[data-four] .n-foot-in { flex: 1 1 0; }
+.w-window .n-fold-end { flex: none; margin: 2px -4px 0 0; }
+/* How far a slow one is, and Stop, need the whole line. */
+.n-foot:has([data-far]) > .n-fold-end { display: none; }
+.n-one[data-four] > .n-folded { margin-block-start: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--border-subtle); }
+.n-one[data-four] > .n-folded > .n-details { padding: 0; margin: 0 !important; border: 0; }
+/* A narrow column: Details has a row of its own under the answers. */
+@container (width < 220px) { .n-one[data-four] > .n-foot { display: grid; justify-items: start; } }

@@ -1,5 +1,5 @@
-// PROTOTYPE (#10907), throwaway: never merged. One ask, by the rule of #10969: the question, where
-// and who, what a yes does, what it changes, the chat's own words, the answers. Nothing scrolls in
+// PROTOTYPE (#10907), throwaway: never merged. The parts every ask is made of, its changes in the main
+// area, and the card before the calm one (`Ask.tsx`), by the rule of #10969: the question, where and who, what a yes does, what it changes, the chat's own words, the answers. Nothing scrolls in
 // it. What gives way first is who asked and the chat's words, never what a yes changes.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, X } from "lucide-react";
@@ -11,6 +11,7 @@ import { openChat } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
+import { isSmall } from "./face";
 import { byKey, goBack, hold, keyTo } from "./place";
 import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
@@ -23,8 +24,6 @@ export function Rich({ text }: { text: string }) {
 export const Breaks = ({ text }: { text: string }) => text.split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
-/** A change this short stands whole in its card. */
-export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && ask.files.reduce((sum, one) => sum + one.lines.length, 0) <= 6;
 
 /** The seconds left, drawn by itself so a card is not drawn again each second. Its room never
  *  changes, so nothing beside it moves. */
@@ -35,9 +34,9 @@ export function Left({ until }: { until: number }) {
   return <span className="n-left" data-soon={s < 300 || undefined}><span className="sr-only">Runs out in </span>{s >= 3600 ? `${Math.floor(s / 3600)} h` : s >= 300 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>;
 }
 /** Look at this: a mark of its own, so a warning never reads as the doubt of "Stuck?". */
-const Warn = () => <span className="calm-shape n-warn" data-alone="" aria-hidden="true"><svg viewBox="0 0 13 13"><path d="M6.5.9 12.6 11.9H.4z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" /><path className="cut" d="M6.5 4.6v3.2M6.5 9.9v.05" fill="none" strokeWidth="1.5" strokeLinecap="round" /></svg></span>;
+export const Warn = () => <span className="calm-shape n-warn" data-alone="" aria-hidden="true"><svg viewBox="0 0 13 13"><path d="M6.5.9 12.6 11.9H.4z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" /><path className="cut" d="M6.5 4.6v3.2M6.5 9.9v.05" fill="none" strokeWidth="1.5" strokeLinecap="round" /></svg></span>;
 /** What the branch has after a Stop. It comes where no answer was, so none of them moves. */
-function AfterStop({ ask }: { ask: Ask }) {
+export function AfterStop({ ask }: { ask: Ask }) {
   const one = useQ().stops[ask.id];
   if (!one) return null;
   return (
@@ -47,7 +46,7 @@ function AfterStop({ ask }: { ask: Ask }) {
   );
 }
 /** A refusal takes the keyboard off the button that would do the same again. */
-function useWhy(box: React.RefObject<HTMLElement | null>, why: string | undefined) {
+export function useWhy(box: React.RefObject<HTMLElement | null>, why: string | undefined) {
   useLayoutEffect(() => { if (why !== undefined && byKey && (box.current?.contains(document.activeElement) || document.activeElement === document.body)) keyTo(() => box.current?.querySelector<HTMLElement>(".n-trouble")); }, [box, why]);
 }
 export function Trouble({ says }: { says: string }) {
@@ -56,7 +55,7 @@ export function Trouble({ says }: { says: string }) {
 
 /** The answers of one row. While a slow yes works, how far it is and Stop take the others' place, so
  *  the card keeps its height and nothing below it moves. */
-function Answers({ ask, children, ...rest }: { ask: Ask; children: React.ReactNode; "data-choices"?: string }) {
+export function Answers({ ask, children, ...rest }: { ask: Ask; children: React.ReactNode; "data-choices"?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const far = useFar(ask);
   const on = far !== undefined && far.says !== "";
@@ -84,7 +83,7 @@ function Answers({ ask, children, ...rest }: { ask: Ask; children: React.ReactNo
   );
 }
 /** Asked once more, in the same place, with the keyboard on Cancel. */
-function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
+export function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.querySelector<HTMLElement>("[data-cancel]")?.focus(); }, []);
   const yes = ask.yes!;
@@ -99,7 +98,7 @@ function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
   );
 }
 /** The keyboard is never on nothing: what had it went, so the card takes it. */
-function useKept(box: React.RefObject<HTMLElement | null>) {
+export function useKept(box: React.RefObject<HTMLElement | null>, /** On the ask itself, never on an answer that took the place of what was pressed. */ itself = false) {
   const had = useRef(false);
   useLayoutEffect(() => {
     const el = box.current!;
@@ -114,7 +113,7 @@ function useKept(box: React.RefObject<HTMLElement | null>) {
     if (!had.current || document.activeElement !== document.body || document.querySelector("[role='menu']")) return;
     const el = box.current!;
     // After a Stop it is on what the branch has, never on the act again.
-    (el.querySelector<HTMLElement>("[data-stopped]") ?? el.querySelector<HTMLElement>("[data-cancel], [data-yes]") ?? (el.matches("[data-ask]") ? el : el.querySelector<HTMLElement>(".n-view-scroll")))?.focus({ preventScroll: true });
+    (el.querySelector<HTMLElement>("[data-stopped]") ?? el.querySelector<HTMLElement>(itself ? "[data-cancel]" : "[data-cancel], [data-yes]") ?? (el.matches("[data-ask]") ? el : el.querySelector<HTMLElement>(".n-view-scroll")))?.focus({ preventScroll: true });
   });
 }
 
@@ -125,7 +124,7 @@ export type CardProps = {
   close?: () => void;
   /** Its × closes the whole card. */ last?: boolean;
 };
-export function AskCard({ ask, from, close, last }: CardProps) {
+export function LastCard({ ask, from, close, last }: CardProps) {
   const s = useAll();
   const all = useQ();
   const [sure, setSure] = useState(false);
@@ -244,7 +243,7 @@ export function AskCard({ ask, from, close, last }: CardProps) {
   );
 }
 /** Allow and Deny weigh the same: neither is the answer purlis would like. */
-const weight = <T extends string>(variant: T) => (variant === "grants" && switches.weight === "same" ? "secondary" : variant);
+export const weight = <T extends string>(variant: T) => (variant === "grants" && switches.weight === "same" ? "secondary" : variant);
 const Counts = ({ file }: { file: FileChange }) => <span className="n-counts"><span>+{file.plus}</span> <span>−{file.minus}</span></span>;
 /** What it changes in when it runs, what it may do and which secrets it gets, under its name. */
 const Said = ({ file }: { file: FileChange }) => file.says.map((one) => <p key={one} className="n-said" data-warn=""><Warn /><span><Rich text={one} /></span></p>);
@@ -253,7 +252,7 @@ const FileLine = ({ file, says, press }: { file: FileChange; says?: string; pres
 const graveFirst = (files: readonly FileChange[]) => [...files].sort((a, b) => Number(b.says.length > 0) - Number(a.says.length > 0));
 /** Every file by name, those that change a trigger, a permission or a secret first. Files of one
  *  folder say it once, so each name is a row of its own. */
-function Files({ files, press }: { files: readonly FileChange[]; press: (path: string) => void }) {
+export function Files({ files, press }: { files: readonly FileChange[]; press: (path: string) => void }) {
   const by = new Map<string, FileChange[]>();
   for (const one of files) { const folder = one.path.match(/^(?:[^/]+\/){1,2}/)?.[0] ?? ""; by.set(folder, [...(by.get(folder) ?? []), one]); }
   return [...by].map(([folder, some]) => {

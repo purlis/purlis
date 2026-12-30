@@ -9,8 +9,6 @@ import { here, hold } from "./place";
 import { switches } from "./switches";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
-/** The least a busy sign stays, once it has been shown. */
-export const LEAST = 1000;
 export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 let made = 0;
 export function make(card: string, chat: string | null, project = 0, since = Date.now()): Ask {
@@ -37,6 +35,8 @@ export type Q = {
   /** Lines that are new since the person read them, and whether they still have to be in view. */
   fresh: Record<string, { path: string; lines: string[]; waits: boolean }>;
   ended: Ended[];
+  /** The busy mark of a press that is over: it stays a second once it was shown. */
+  signs: Record<string, { act: string; until: number }>;
   /** What is half written, by ask, and whose field is open. Closing the field keeps the words. */
   drafts: Record<string, string>; writing: Record<string, boolean>;
   /** When each push or brief was opened, and at which lines; and which files have been in view. */
@@ -50,7 +50,7 @@ export type Q = {
   inSight: string[];
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
-const NONE = { works: {}, troubles: {}, stops: {}, fresh: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
+const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
 let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
@@ -164,9 +164,9 @@ export async function act(ask: Ask, name: string, working: string, done: string 
   put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ends: done !== null, ...more } }, troubles: without(was.troubles, ask.id), stops: without(was.stops, ask.id) }));
   let why: string | void;
   try { why = await job(); } catch (error) { why = String(error); }
-  // A sign that was shown stays at least a second (decided), whatever the answer.
-  const shown = performance.now() - since - Number(switches.after);
-  if (shown > 0 && shown < LEAST) await wait(LEAST - shown);
+  // A mark that came ends its second by itself; what came back is said now.
+  const from = since + Number(switches.after);
+  if (performance.now() > from && performance.now() < from + 1000) put((was) => ({ signs: { ...was.signs, [ask.id]: { act: name, until: from + 1000 } } }));
   // Under a press that was refused or stopped stands the same act again: it takes no second press.
   if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has first"); return put((was) => ({ works: without(was.works, ask.id) })); }
   if (why) {
@@ -312,7 +312,9 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
 }
 export const drop = (id: string) => finish(id, "Answered");
 /** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
-export const lasting = (ask: Ask, says: string) => act(ask, "more", says, says, () => wait(90)).then(() => {
+export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => act(ask, "more", says, others.length ? `${says}, and ${others.length} waiting` : says, () => wait(90)).then(() => {
+  // Its words named them: the same request, which the rule answers too.
+  for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true } : one)) }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));

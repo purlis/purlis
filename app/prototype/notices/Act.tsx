@@ -3,10 +3,13 @@
 // one cell, and the mark stands in the room before them.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "../../src/ui/button/Button";
-import { act, LEAST, put, useQ, wait, type Ask } from "./queue";
+import { act, put, useQ, wait, type Ask } from "./queue";
 export { wait };
+import { Working } from "../calm/Working";
 import { switches } from "./switches";
 
+/** A mark that came stays at least this long. What came back, and the next press, never wait for it. */
+export const LEAST = 1000;
 /** One card, dialog or foot: while one of its buttons works, the others are off. */
 const Together = createContext<{ busy: boolean; set: (on: boolean) => void }>({ busy: false, set: () => undefined });
 export function OneAtATime({ children }: { children: ReactNode }) {
@@ -15,21 +18,11 @@ export function OneAtATime({ children }: { children: ReactNode }) {
 }
 
 export const reduced = () => document.documentElement.dataset.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** At work. Moved by script, since the window's one switch for reduced motion stops every
- *  animation of a stylesheet: reduced, this mark alone breathes, in opacity. */
-export function Busy() {
-  const mark = useRef<HTMLElement>(null);
-  const as = switches.mark;
-  useEffect(() => {
-    const move = reduced() ? mark.current!.animate([{ opacity: 1 }, { opacity: 0.35 }], { duration: 800, iterations: Infinity, direction: "alternate", easing: "ease-in-out" })
-      : as === "ring" ? mark.current!.animate([{ transform: "rotate(0)" }, { transform: "rotate(1turn)" }], { duration: 900, iterations: Infinity })
-      : mark.current!.animate([{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0.2, offset: 0.65 }, { opacity: 0.2 }], { duration: 1000, iterations: Infinity });
-    return () => move.cancel();
-  }, [as]);
-  return <i ref={mark} className="n-mark" data-as={as} aria-hidden="true" />;
-}
+/** At work: the window's one sign, as in a chat's mark. */
+export const Busy = () => <Working alone />;
 
-type Phase = "rest" | "held" | "marked";
+/** `tail`: its work is over and said, and the button can be pressed; only the mark ends its second. */
+type Phase = "rest" | "held" | "marked" | "tail";
 export type ActProps = Omit<ButtonProps, "onPress" | "pending" | "pendingSays" | "children"> & {
   says: string;
   /** The same act, under way. */
@@ -47,11 +40,12 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
   const out = useRef(false);
   const alive = useRef(true);
   const marker = useRef(0);
+  const tail = useRef(0);
   const markedAt = useRef(0);
   const together = useContext(Together);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; clearTimeout(marker.current); };
+    return () => { alive.current = false; clearTimeout(marker.current); clearTimeout(tail.current); };
   }, []);
   const to = (next: Phase) => {
     if (!alive.current) return;
@@ -67,6 +61,8 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
     const made = work();
     if (!(made instanceof Promise)) return;
     out.current = true;
+    clearTimeout(tail.current);
+    markedAt.current = 0;
     to("held");
     together.set(true);
     marker.current = window.setTimeout(() => to("marked"), after ?? Number(switches.after));
@@ -78,8 +74,9 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
     together.set(false);
     if (why) onRefused?.(why);
     const left = markedAt.current === 0 ? 0 : LEAST - (performance.now() - markedAt.current);
-    if (left > 0) await wait(left);
-    if (!out.current) to("rest");
+    if (left <= 0) return to("rest");
+    to("tail");
+    tail.current = window.setTimeout(() => to("rest"), left);
   };
   return <Drawn {...rest} phase={phase} says={says} working={working} icon={icon} unavailable={unavailable || (together.busy && phase === "rest")} onPress={() => void press()} />;
 }
@@ -88,11 +85,11 @@ function Drawn({ phase, says, working, icon, ...rest }: ButtonProps & { phase: P
   return (
     <Button
       {...rest}
-      icon={icon && (phase === "marked" ? <Busy /> : icon)}
-      data-act="" data-same={working === says || undefined} data-phase={phase} aria-busy={phase !== "rest" || undefined}
+      icon={icon && (phase === "marked" || phase === "tail" ? <Busy /> : icon)}
+      data-act="" data-same={working === says || undefined} data-phase={phase} aria-busy={phase === "held" || phase === "marked" || undefined}
     >
       <span className="n-words">
-        <span>{phase === "marked" && !icon && <Busy />}{said}</span>
+        <span>{(phase === "marked" || phase === "tail") && !icon && <Busy />}{said}</span>
         <span aria-hidden="true" data-kept={says} />
         <span aria-hidden="true" data-kept={working} data-marked={(!icon && working !== says) || undefined} />
       </span>
@@ -113,6 +110,18 @@ export function usePhase(since: number | undefined): Phase {
   });
   return since === undefined ? "rest" : left > 0 ? "held" : "marked";
 }
+/** The mark of a work of this ask that is over, until its second is full; and which press it was. */
+export function useSign(id: string) {
+  const sign = useQ().signs[id];
+  const [, again] = useState(0);
+  const left = sign === undefined ? 0 : sign.until - performance.now();
+  useEffect(() => {
+    if (left <= 0) return undefined;
+    const timer = setTimeout(() => again((n) => n + 1), left);
+    return () => clearTimeout(timer);
+  });
+  return left > 0 ? sign!.act : undefined;
+}
 /** One answer of one ask. Its work is the ask's, so every place that shows the ask shows it. */
 export function AskAct({ ask, name, says, working = says, done, job, press, unavailable, ...rest }: Omit<ButtonProps, "onPress" | "pending" | "pendingSays" | "children"> & {
   ask: Ask; name: string; says: string; working?: string; done?: string; job?: () => Promise<string | void>;
@@ -120,7 +129,9 @@ export function AskAct({ ask, name, says, working = says, done, job, press, unav
   press?: () => unknown;
 }) {
   const work = useQ().works[ask.id];
-  const phase = usePhase(work?.act === name ? work.since : undefined);
+  const now = usePhase(work?.act === name ? work.since : undefined);
+  const sign = useSign(ask.id);
+  const phase = now === "rest" && work === undefined && sign === name ? "tail" : now;
   return (
     <Drawn
       {...rest} data-work={work?.act === name || undefined} phase={phase} says={says} working={working}

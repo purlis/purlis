@@ -28,10 +28,10 @@ const readOn = async () => {
 const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom"];
 const axe = async (theme) => {
   const source = readFileSync(new URL("../../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
-  for (const [query, size] of [["stop=hand&waiting=30"], ["stop=asks&card=ci6"], ["stop=line&program=shell"], ["stop=hand&waiting=5", { width: 1024, height: 768 }], ["stop=buttons"], ["stop=settings"]]) {
+  for (const [query, size] of [["stop=hand&waiting=30"], ["stop=asks&card=ci6"], ["stop=line&program=shell"], ["stop=hand&waiting=5", { width: 1024, height: 768 }], ["stop=buttons"], ["stop=settings"], ["stop=kinds"]]) {
     await open(`${query}&theme=${theme}`, size);
     if (query.startsWith("stop=line")) { await run(() => { for (const card of ["question", "reach", "ci2"]) notices.add(notices.make(card, notices.LINED[0])); }); await page.waitForTimeout(300); await page.locator(".n-line button").first().click(); await page.waitForTimeout(300); }
-    if (query.includes("ci6")) { await page.getByRole("button", { name: "View changes" }).click(); await page.waitForTimeout(700); }
+    if (query.includes("ci6")) { await page.getByRole("button", { name: "Details" }).click(); await page.waitForTimeout(300); }
     await run(source);
     const found = await run(() => axe.run(document.querySelector(".w-window"), { runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] }).then((all) => all.violations.map((one) => `${one.id} ×${one.nodes.length} ${one.nodes[0].target} ${one.nodes[0].any[0]?.message ?? ""}`)));
     said(`WCAG, ${theme}, ${query}${size ? ", 1024 px" : ""}`, found.length === 0, found.join(" ; ").slice(0, 700));
@@ -40,7 +40,7 @@ const axe = async (theme) => {
 const parts = {
   /** The maintainer's own list, a to h, and what Stop says. */
   async mine() {
-    await open("stop=asks&card=ci6");
+    await open("stop=asks&card=ci6&look=last");
     const card = page.locator(".n-bench article.n-ask");
     said("a the chat's words are its first line and Show, not a number of letters", /The chat says/.test(await card.innerText()) && !/letters/.test(await card.innerText()));
     await card.getByRole("button", { name: "Show", exact: true }).click();
@@ -279,8 +279,10 @@ const parts = {
     await to(0);
     await page.waitForTimeout(250);
     said("nothing after 250 ms", (await there()) === "");
-    await page.waitForTimeout(500);
-    said("there after 750 ms", (await there()) === "Search", await there());
+    await page.waitForTimeout(400);
+    said("nor after 650 ms", (await there()) === "", await there());
+    await page.waitForTimeout(400);
+    said("there after a little over 0.8 s", (await there()) === "Search", await there());
     await to(1);
     await page.waitForTimeout(80);
     said("the next one at once, alone", (await there()) === "New file", await there());
@@ -299,6 +301,53 @@ const parts = {
     await icons.nth(2).focus();
     await page.waitForTimeout(700);
     said("the keyboard gets it too", (await there()).includes("New folder"), await there());
+  },
+  /** The calm card, the second a sign stays, and the quiet tooltip. */
+  async calm() {
+    await open("stop=kinds");
+    await page.waitForTimeout(300);
+    const high = await run(() => Object.fromEntries([...document.querySelectorAll("[data-measured]")].map((one) => [one.dataset.measured, Math.round(one.getBoundingClientRect().height)])));
+    const of = (name) => high[`${name}:`];
+    said("a push is at most 170 px high at 280 px, a command at most 110", of("A, recommended") <= 170 && of("CI push, 2 files") <= 170 && of("A command") <= 110, JSON.stringify(high));
+    const rows = await run(() => [...document.querySelectorAll('[data-look="a"]')].map((one) => ({ kind: one.dataset.kind, title: Math.round(one.querySelector("h3").getBoundingClientRect().height / 18), grave: one.querySelectorAll(".n-grave").length, tops: new Set([...one.querySelectorAll(".w-answers > button")].map((two) => Math.round(two.getBoundingClientRect().top))).size, code: [...one.querySelectorAll("code")].map((two) => two.textContent).join() })));
+    said("every kind: a title of two rows at most, one grave line at most, the answers on one line", rows.every((one) => one.title <= 2 && one.grave <= 1 && one.tops === 1), rows.filter((one) => one.title > 2 || one.grave > 1 || one.tops > 1).map((one) => JSON.stringify(one)).join(" "));
+    said("code letters only for a command", rows.every((one) => one.code === "" || one.kind === "permission"));
+    await open("stop=hand&waiting=0");
+    const start = async (card, ms) => { await page.mouse.move(1, 1); await page.waitForTimeout(300); await run(([one, by]) => { const ask = notices.make(one, notices.HIDDEN); const next = notices.make("question", notices.HIDDEN); notices.put({ asks: [{ ...ask, since: Date.now() - 60_000, yes: { ...ask.yes, ms: by, again: undefined, opens: undefined } }, next], ended: [], signs: {}, scope: "project", turned: { [ask.id]: true, [next.id]: true }, opened: { [ask.id]: { at: "14:02", lines: 1 } }, seen: { [ask.id]: (ask.files ?? []).map((two) => two.path) } }); }, [card, ms]); const at = await page.locator('.n-asks [data-kind="question"]').boundingBox(); await page.mouse.move(at.x + 20, at.y + 6, { steps: 3 }); await page.waitForTimeout(300); };
+    /** When a mark was in the list, from the press on, and when the result was. */
+    const watch = () => run(() => new Promise((done) => { const from = performance.now(), marks = []; let said_ = 0; const look = () => { const now = performance.now() - from; if (document.querySelector(".n-asks .n-mark")) marks.push(now); if (!said_ && document.querySelector(".n-asks .n-ghost, .n-asks .n-trouble")) said_ = now; if (now < 2600) requestAnimationFrame(look); else done({ first: Math.round(marks[0] ?? -1), last: Math.round(marks.at(-1) ?? -1), result: Math.round(said_) }); }; document.querySelector('.n-asks [data-ask] [data-yes]').click(); look(); }));
+    await start("save", 200);
+    const quick = await watch();
+    said("work of 200 ms shows no sign", quick.first === -1 && quick.result > 0, JSON.stringify(quick));
+    await start("save", 500);
+    const some = await watch();
+    said("work of 500 ms: the sign from 300 ms, its result at once, and the sign ends its second", some.first >= 280 && some.first < 480 && some.result < 700 && some.last - some.first > 900 && some.last - some.first < 1200, JSON.stringify(some));
+    await start("refused", 500);
+    const no = await watch();
+    said("refused after 500 ms: why is said at once, and the sign ends its second", no.result < 700 && no.last - no.first > 900 && no.last - no.first < 1200, JSON.stringify(no));
+    await start("refused", 500);
+    await run(() => document.querySelector('.n-asks [data-ask] [data-yes]').click());
+    await page.waitForTimeout(700);
+    await run(() => document.querySelector('.n-asks [data-ask] [data-yes]').click());
+    await page.waitForTimeout(700);
+    said("and the button takes its next press while the sign still turns", (await run(() => notices.q().ended.length)) === 1);
+    for (const theme of LOOKS) {
+      await open(`stop=tips&theme=${theme}`);
+      const buttons = page.locator(".n-strip").first().locator("button");
+      const first = await buttons.nth(0).boundingBox(), second = await buttons.nth(1).boundingBox();
+      const tips = () => page.locator('[data-scope="tooltip"][data-part="root"]').count();
+      await page.mouse.move(first.x + 8, first.y + 8, { steps: 2 });
+      await page.waitForTimeout(600);
+      const early = await tips();
+      await page.waitForTimeout(500);
+      const late = await tips();
+      const looks = await run(() => { const at = getComputedStyle(document.querySelector('[data-scope="tooltip"][data-part="root"]')); const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); const rgb = (one) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = one; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const light = (one) => { const [r, g, b] = rgb(one).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }; const to = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05); const muted = getComputedStyle(document.documentElement).getPropertyValue("--text-muted"); return { words: to(at.color, at.backgroundColor), key: to(muted, at.backgroundColor), size: at.fontSize }; });
+      await page.mouse.move(second.x + 8, second.y + 8, { steps: 2 });
+      await page.waitForTimeout(60);
+      const along = await tips();
+      await page.mouse.move(700, 700);
+      said(`tooltip, ${theme}: after 0.8 s, at once along the row, words and key at 4.5 to 1`, early === 0 && late === 1 && along === 1 && looks.words >= 4.5 && looks.key >= 4.5, JSON.stringify({ early, late, along, ...looks }));
+    }
   },
   /** The WCAG check on what the second score added: after a Stop, a room that is over, a brief, a word. */
   async mended() {

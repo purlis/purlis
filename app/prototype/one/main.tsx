@@ -11,6 +11,7 @@ import "../whole/tips.css";
 import "../calm/working.css";
 import "../calm/letters.css";
 import "../notices/notices.css";
+import "../notices/ask.css";
 import "../settings/settings.css";
 import "../settings/places.css";
 import "../settings/two/two.css";

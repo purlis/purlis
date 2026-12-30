@@ -13,7 +13,7 @@ import { Held, HeldLines, NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
-import { Busy, usePhase } from "./Act";
+import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
 import { goBack, hold, keyTo } from "./place";
@@ -189,9 +189,10 @@ export function Pane({ id, program }: { id: string; program: Program }) {
 /** What it asks, whole. At work, or refused, it says that. */
 function LineSays({ ask, work, trouble }: { ask: Ask; work?: Work; trouble?: string }) {
   const phase = usePhase(work?.since);
+  const sign = useSign(ask.id);
   return (
     <span className="n-line-what">
-      {phase === "marked" ? <Busy /> : <Shape state={trouble ? "failed" : "needs"} alone />}
+      {phase === "marked" || sign ? <Busy /> : <Shape state={trouble ? "failed" : "needs"} alone />}
       <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <Breaks text={ask.short} />}</span>
     </span>
   );

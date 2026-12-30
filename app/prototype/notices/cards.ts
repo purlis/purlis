@@ -126,7 +126,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
   permission: { says: "A command", ask: { kind: "permission", short: "Run npm test -- --coverage", q: "Run this command?", command: "npm test -- --coverage", inTerminal: true, yes: allow(), no: { says: "Deny", done: "Denied" }, more: ["Allow for this chat", "Always allow in this project"] } },
   same: { says: "A command, from 3 chats", ask: { kind: "permission", short: "Run npm test", q: "Run this command?", command: "npm test", same: 3, inTerminal: true, yes: allow({ says: "Allow for all 3", done: "Allowed once, for 3 chats" }), no: { says: "Deny", done: "Denied for 3 chats" } } },
   risky: { says: "A command, high risk", ask: { kind: "permission", short: "Push to main", q: "Push to `main`, a protected branch?", command: "git push origin main", risk: true, heavy: "No undo", inTerminal: true, yes: allow({ again: "Push to `main`? There is no undo." }), no: { says: "Deny", done: "Denied" } } },
-  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow", done: "Allowed for this chat", ms: 120 }), no: { says: "Keep blocked", done: "Kept blocked" }, more: ["Allow for you, on this machine", "Allow for everyone in this project"] } },
+  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow", done: "Allowed for this chat", ms: 120 }), no: { says: "Deny", done: "Kept blocked" }, more: ["Allow for you, on this machine", "Allow for everyone in this project"] } },
   run: {
     says: "A run with a secret, long",
     ask: {
@@ -150,6 +150,8 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
       details: [["Head", "4be1c07d92aa"], ["Lock", "The repo's rule, as when you were asked"], ["Opened by", "sam"]],
     },
   },
+  tag: { says: "A tag", ask: { kind: "tag", short: "Tag v2.4.0", q: "Tag `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", yes: { says: "Tag", working: "Tagging", done: "Tagged v2.4.0", variant: "primary", again: "Tag v2.4.0? release.yml publishes then.", ms: 900 }, no: { says: "Don't tag", done: "Not tagged" }, details: [["Commit", "4be1c07d92aa"], ["Its words", "Login keeps its session"]] } },
+  release: { says: "A release", ask: { kind: "release", short: "Publish release v2.4.0", q: "Publish release `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", quote: "Login keeps its session. A missing session is no session.", yes: { says: "Publish", working: "Publishing", done: "Published v2.4.0", variant: "primary", again: "Publish v2.4.0? A mail that went out does not come back.", ms: 900 }, no: { says: "Don't publish", done: "Not published" }, details: [["Tag", "v2.4.0"]] } },
   policy: {
     says: "A policy, 9 looser rules",
     ask: {

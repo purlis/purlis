@@ -6,7 +6,8 @@ import { SCENES } from "../scenes";
 import type { Size } from "../world";
 import { frontOf, get, panesOf, set, tabOf, wsOf } from "../whole/store";
 import { CHOICES, type Choices } from "../whole/versions";
-import { add, make } from "../notices/queue";
+import { add, make, put as putAsks } from "../notices/queue";
+import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { DECIDED } from "./decided";
 
@@ -20,6 +21,7 @@ const QUESTIONS: { key: string; asks: string }[] = [
   { key: "shape", asks: "Which shape has the ask card?" },
 ];
 const answersTo = (key: string): [string, string][] => {
+  if (key === "shape") return [["a", "A four lines, always the same"], ["b", "B the place on a row of its own"], ["c", "C who asks comes first"]];
   const known = (CHOICES as Record<string, { options: Record<string, string> }>)[key];
   return known ? Object.entries(known.options).filter(([, says]) => /^[ABC] /.test(says)) : [];
 };
@@ -68,6 +70,7 @@ export function Bar(props: Props) {
 }
 function Questions({ choices, onChoice }: Props) {
   const [at, setAt] = useState(0);
+  const [, again] = useState(0);
   const open = QUESTIONS.filter((one) => answersTo(one.key).length > 0);
   if (open.length === 0) return <span>No question is open.</span>;
   const { key, asks } = open[at % open.length];
@@ -77,7 +80,7 @@ function Questions({ choices, onChoice }: Props) {
       {open.length > 1 ? <button type="button" title="The next question" onClick={() => setAt((at + 1) % open.length)}>Question {(at % open.length) + 1} of {open.length} ›</button> : <span>To decide:</span>}
       <span><b>{asks}</b></span>
       {answers.map(([value, says]) => (
-        <button key={value} type="button" aria-pressed={choices[key as keyof Choices] === value} onClick={() => onChoice(key as keyof Choices, value)}>{says}</button>
+        <button key={value} type="button" aria-pressed={(key === "shape" ? switches.look : choices[key as keyof Choices]) === value} onClick={() => { if (key !== "shape") return onChoice(key as keyof Choices, value); switches.look = value; putAsks({}); again((n) => n + 1); }}>{says}</button>
       ))}
     </>
   );

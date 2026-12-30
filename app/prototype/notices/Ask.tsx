@@ -1,0 +1,184 @@
+// PROTOTYPE (#10907), throwaway: never merged. One ask as one calm shape, the same for every kind:
+// what happens, to what, the gravest thing, one folded row, who asks, and the answers on one line:
+// yes, no, then what else. What has to be read first is the first answer until it was read, so every
+// grave yes is two presses. It needs `queue`, `place` and `ask.css`, and nothing of a page.
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, GitMerge, Globe, KeyRound, LogIn, MessageCircle, Package, Pause, Save, Send, Server, Shield, Tag, Terminal, Upload, X, type LucideIcon } from "lucide-react";
+import { Button } from "../../src/ui/button/Button";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
+import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
+import { Mark } from "../calm/parts";
+import { openChat } from "../whole/store";
+import { Icon, useAll, useLook } from "../whole/ui";
+import { AskAct } from "./Act";
+import { AfterStop, Answers, Breaks, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps } from "./Card";
+import { faceOf, isSmall } from "./face";
+import { byKey, hold, keyTo } from "./place";
+import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, unread, unsure, useQ, wait, yes as answerYes, type Ask } from "./queue";
+import { switches } from "./switches";
+
+/** All that tells one kind from another beside its words. */
+const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, dispatch: Send, policy: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
+/** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
+export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
+  return look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />;
+}
+
+/** Who asks, and since when or until when. Its name has a tooltip only when it is cut. */
+function Asker({ ask }: { ask: Ask }) {
+  const s = useAll();
+  const { theme } = useLook();
+  const name = useRef<HTMLButtonElement>(null);
+  const [cut, setCut] = useState(false);
+  const chat = ask.chat === null ? undefined : s.chats[ask.chat];
+  useLayoutEffect(() => {
+    const el = name.current;
+    if (!el) return undefined;
+    const seen = new ResizeObserver(() => setCut(el.scrollWidth > el.clientWidth + 1));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [chat?.name]);
+  const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)}>{chat.name}</button>;
+  return (
+    <p className="n-asker">
+      {ask.same ? <span>{ask.same} chats ask the same</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
+      {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{[holds(ask) > 0 && holdsSays(holds(ask)), waited(ask.since)].filter(Boolean).join(", ")}</span>}
+    </p>
+  );
+}
+/** What is behind the one row: everything the closed card leaves out. */
+function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => void; small: boolean; /** Opens all of it in the main area. */ all?: () => void }) {
+  const { files = [], others = [] } = ask;
+  const grave = files.filter((one) => one.says.length > 0).length;
+  return (
+    <div className="n-folded" data-rest="" data-folded="" tabIndex={-1} role="group" aria-label={`More about: ${ask.short}`}>
+      {grave > 1 && <p>{grave - 1} more {grave === 2 ? "change" : "changes"} to look at</p>}
+      {ask.command && <code className="n-command">{ask.command.split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
+      {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
+      {small ? files.map((one) => <Lines key={one.path} lines={one.lines} />) : files.length > 0 && <Files files={files} press={view} />}
+      {others.length > 0 && <p>{files.length > 0 ? `And ${others.length} others that differ from main` : `${others.length} files`}</p>}
+      {ask.kind !== "merge" && ask.quote && <p>“{ask.quote}”</p>}
+      {all && <p><button type="button" className="n-link" onClick={all}>{ask.brief ? "Read the brief again" : "View changes"}</button></p>}
+      {(ask.where || ask.details) && <dl className="n-details">{ask.where && ask.kind !== "dispatch" && <div><dt>Repo</dt><dd>{ask.where}</dd></div>}{ask.details?.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
+    </div>
+  );
+}
+function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press, so it has the keyboard from the first letter. */ take: React.RefObject<boolean>; back: () => void }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { if (!take.current) return; take.current = false; field.current!.focus(); field.current!.setSelectionRange(99_999, 99_999); }, [take]);
+  const draft = useQ().drafts[ask.id] ?? "";
+  const send = () => void (draft.trim() && act(ask, "send", "Sending", "Answered", () => wait(90)));
+  return (
+    <form className="n-reply" onSubmit={(event) => { event.preventDefault(); send(); }}>
+      <textarea ref={field} aria-label="Your answer" rows={3} value={draft}
+        onChange={(event) => { const text = event.target.value; put((was) => ({ drafts: { ...was.drafts, [ask.id]: text } })); }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
+          if (event.key === "Escape") { event.stopPropagation(); back(); }
+        }} />
+      <Answers ask={ask}>
+        <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
+        <Button onPress={back}>Back to the choices</Button>
+      </Answers>
+    </form>
+  );
+}
+
+function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
+  const all = useQ();
+  const box = useRef<HTMLElement>(null);
+  const [sure, setSure] = useState(false);
+  const [open, setOpen] = useState(false);
+  useKept(box, true);
+  const face = faceOf(ask);
+  const small = isSmall(ask);
+  const { yes, no } = ask;
+  const files = ask.files ?? [];
+  const opened = all.opened[ask.id];
+  const missed = small ? 0 : files.filter((one) => !(all.seen[ask.id] ?? []).includes(one.path)).length;
+  const fresh = all.fresh[ask.id];
+  const main = yes?.opens !== undefined;
+  /** Not read yet: then reading it is the first answer, where its yes will be. */
+  const waits = face.first !== undefined ? opened === undefined : main && (opened === undefined || missed > 0 || unread(ask) || fresh?.waits === true);
+  const working = all.works[ask.id];
+  const why = all.troubles[ask.id];
+  const halted = all.stops[ask.id] !== undefined;
+  // What was read first is not asked a second time: two presses, for every kind that is grave.
+  const again = working?.act !== "yes" && yes?.again !== undefined && face.first === undefined;
+  useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
+  useWhy(box, why);
+  const reading = all.shows?.ask === ask.id;
+  const views = (ask.files !== undefined || ask.others !== undefined || ask.brief !== undefined) && !small;
+  const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
+  /** Read in its place. The keyboard goes to what came, so a second Enter answers nothing. */
+  const unfold = () => {
+    hold(undefined, "Not counted. Read it first");
+    put((was) => ({ presses: was.presses + 1, seen: small ? { ...was.seen, [ask.id]: files.map((one) => one.path) } : was.seen }));
+    wasOpened(ask.id);
+    setOpen(true);
+    if (byKey) keyTo(() => box.current?.querySelector<HTMLElement>("[data-folded]"));
+  };
+  const take = useRef(false);
+  const write = (on: boolean) => { take.current = on; put((was) => ({ writing: { ...was.writing, [ask.id]: on } })); if (!on) keyTo(() => box.current?.querySelector<HTMLElement>("[data-write]")); };
+  const cancel = () => { setSure(false); hold(); keyTo(() => box.current?.querySelector<HTMLElement>("[data-yes]")); };
+  /** Said in the one row, so opening, reading and leaving never change a height. */
+  const state = !main || small || !opened ? "" : fresh?.waits ? "new lines" : ask.brief ? (unread(ask) ? "not to its end" : `read ${opened.at}`) : missed > 0 ? `${missed} not seen` : `seen ${opened.at}`;
+  const who = from === "asks" && <Asker ask={ask} />;
+  /** A: four lines, always in this order, and one Details under which all the rest is. */
+  const four = look === "a";
+  const Kind = ICON[ask.kind] ?? MessageCircle;
+  const more = face.fold !== undefined || ask.details !== undefined;
+  const toggle = () => (open || face.first === undefined || opened ? setOpen(!open) : unfold());
+  const folded = open && <Folded ask={ask} view={view} small={small} all={four && views && (!waits || ask.signIn) ? () => view() : undefined} />;
+  /** The others that a rule for this one would answer too. */
+  const same = all.asks.filter((one) => one.id !== ask.id && one.project === ask.project && one.kind === ask.kind && one.command === ask.command && one.q === ask.q && !all.works[one.id]);
+  const alsoOf = (rule: string) => (/this chat/.test(rule) ? same.filter((one) => one.chat === ask.chat) : same);
+  return (
+    <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1} aria-label={ask.short}>
+      {look === "c" && who}
+      <div className="n-q">
+        {four && <Kind className="n-kind" aria-hidden="true" />}
+        <h3>{four ? <Rich text={face.line} /> : <Breaks text={face.title} />}</h3>
+        {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
+        {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
+      </div>
+      {face.what && (!four || ["question", "save", "stopped", "runner", "settings"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
+      {face.grave && <p className="n-grave"><Warn /><span>{face.grave}</span></p>}
+      {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
+      {!four && folded}
+      {look !== "c" && who}
+      {four && ask.quote && <p className="n-why">“{ask.quote}”</p>}
+      <div className="n-foot" data-reading={reading || undefined}>
+        {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
+        <div className="n-foot-in" inert={reading}>
+          {sure ? <OnceMore ask={ask} cancel={cancel} /> : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
+            <Answers ask={ask} data-choices={ask.choices && ""}>
+              {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
+              {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
+              {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
+                : waits && face.first !== undefined ? <Button variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
+                : waits ? <AskAct ask={ask} name="view" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
+                : yes && (again
+                  ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question first"); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                  : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id)} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
+              {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
+              {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
+              {ask.go && <Button variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
+              {ask.more && (
+                <MenuTrigger>
+                  <Button variant="ghost">Always…</Button>
+                  <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; return <MenuItem key={one} id={one}>{n > 0 ? `${one}, and ${n} waiting now` : one}</MenuItem>; })}</Menu>
+                </MenuTrigger>
+              )}
+            </Answers>
+          )}
+          {why && <Trouble says={why} />}
+          <AfterStop ask={ask} />
+        </div>
+        {/* On the answers' own line, and what it opens is under them: no answer moves. */}
+        {four && more && !sure && !all.writing[ask.id] && <button type="button" className="n-fold n-fold-end" aria-expanded={open} onClick={toggle}><span>Details</span><ChevronRight aria-hidden="true" /></button>}
+      </div>
+      {four && folded}
+    </article>
+  );
+}
