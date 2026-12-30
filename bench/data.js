@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798643463057,
+  "lastUpdate": 1798652344219,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93786,6 +93786,48 @@ window.BENCHMARK_DATA = {
             "value": 101.978207,
             "unit": "ms",
             "extra": "median of 5 runs: 101.634, 101.767, 101.978, 102.383, 103.098 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e684f80ace6880363dd5bfe2ff81d63a552d953a",
+          "message": "A held merge's check sentences agree with how many and name the way out, and the base's rule matcher is tested (#11058) (#11100)\n\n* A held merge's check sentences agree with how many and name the way out, and the base's rule matcher is tested against what GitHub lists (#11058)\n\nThe matcher that decides which rulesets apply to a base is tested over excluding patterns, rulesets that are not active, and a ruleset that could not be read. The expected answers are Ruby's fnmatch and GitHub's documentation; a recording of GitHub's own is #11079. Reading the required checks ahead of a slow lock is #11078.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3619YW6ABQDWVZXB01EQCC\nPurlis-Persona: steward\n\n* The press test names its failed check as the refusal does (#11058)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3619YW6ABQDWVZXB01EQCC\nPurlis-Persona: steward\n\n* The two merge stories' pictures show the new words, in both engines (#11058)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3619YW6ABQDWVZXB01EQCC\nPurlis-Persona: steward\n\n* Guard oracle: whole-list marker run\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3Q32JBMTQRQEE8AD2Z0BAT\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3Q32JBMTQRQEE8AD2Z0BAT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T16:47:03Z",
+          "tree_id": "98b252b72d203cabe000e9916f388ea5e0b36399",
+          "url": "https://github.com/purlis/purlis/commit/e684f80ace6880363dd5bfe2ff81d63a552d953a"
+        },
+        "date": 1798652319165,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5653355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.559, 0.565, 0.569, 0.574 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.297068000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.210, 16.280, 16.297, 16.308, 16.392 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.554513,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.598, 100.954, 101.555, 101.572, 101.603 ms"
           }
         ]
       }
