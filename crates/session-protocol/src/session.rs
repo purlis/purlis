@@ -4464,6 +4464,7 @@ pub struct Holder {
 #[serde(rename_all = "snake_case")]
 pub enum HolderKind {
     /// The branch folders of its projects, with the build outputs in them.
+    #[serde(rename = "folders")]
     BranchFolders,
     /// The package and compile caches of its projects.
     Caches,
