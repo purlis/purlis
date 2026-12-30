@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798613489180,
+  "lastUpdate": 1798621065426,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -64340,6 +64340,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 128, 124, 111, 130, 148, 140, 138, 148, 117, 114 ms; worst 148 ms; commit a74b2be6472dd93cad1704621c1e5b85df362fbd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e6a81688fd7c75fb2f7636cb0d2311657527233d",
+          "message": "Side views, dialogs, Settings and projects each hold their own drawing errors (#11011) (#11007)\n\n* An error in one pane stays in that pane, and the window keeps the rest (#10944)\n\nA pane, a tab's layout, a side view, a dialog, a Settings page, Settings and a project are each\nheld at an edge that says what happened and offers Try again. Above them all, a last page reloads\nthe window. Each error an edge holds is still handed to the core once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* Side views, dialogs, Settings and projects each hold their own drawing errors (#10944)\n\nBuilt on the boundary #10986 added for panes, splits and the window; this branch's own one is gone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* A project, a dialog, Settings and a Settings page are each seen holding their own error (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* The stand-in for a broken dialog is drawn in the chrome test, as every dialog is (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* The pictures of a side view and a dialog that hit an error, from the stories run (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* Each project waiting to be approved has a boundary of its own, and a question that broke while it saved leaves nothing (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T05:40:08Z",
+          "tree_id": "22a883cc1e2a19548301c630b3ff45bda901182b",
+          "url": "https://github.com/purlis/purlis/commit/e6a81688fd7c75fb2f7636cb0d2311657527233d"
+        },
+        "date": 1798621042976,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 42, 40, 45, 38, 41, 42, 42, 41 ms; worst 48 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 60, 44, 46, 43, 43, 44, 43, 45, 45 ms; worst 60 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 52, 49, 51, 60, 57, 50, 51, 50, 54 ms; worst 60 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 46, 53, 65, 56, 54, 50, 48, 52 ms; worst 65 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 46, 38, 42, 37, 52, 43, 46, 40 ms; worst 52 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 94,
+            "unit": "ms",
+            "extra": "median of 10 switches: 102, 90, 92, 92, 89, 96, 97, 89, 96, 97 ms; worst 102 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 49, 42, 42, 55, 43, 46, 54, 47 ms; worst 55 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 121, 129, 130, 130, 142, 137, 131, 124, 118 ms; worst 142 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 41, 54, 42, 41, 43, 41, 40, 44 ms; worst 54 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 44, 40, 38, 40, 38, 40, 42, 36, 42 ms; worst 44 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 49, 43, 43, 45, 42, 41, 44, 42, 44 ms; worst 51 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 47, 39, 44, 43, 44, 42, 39, 45 ms; worst 48 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 52, 53, 45, 48, 53, 44, 53, 43 ms; worst 53 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82,
+            "unit": "ms",
+            "extra": "median of 10 switches: 93, 80, 82, 83, 79, 82, 83, 82, 86, 80 ms; worst 93 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 45, 41, 45, 42, 48, 46, 41, 50 ms; worst 50 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 129, 126, 128, 112, 121, 151, 146, 121, 124 ms; worst 151 ms; commit e6a81688fd7c75fb2f7636cb0d2311657527233d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
