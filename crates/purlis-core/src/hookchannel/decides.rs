@@ -53,8 +53,9 @@ pub(super) fn asked_of(decider: TheDecider, board: KeptBoard) -> Decides {
 }
 
 /// Tells `decider` of chat `chat`'s line `heard`: a report, or a command it ran, moves what it
-/// holds. Where no window is there to say so (`alone`), a report is the chat's last move too.
-pub(super) fn heard(decider: &dyn purlis_host::Decider, chat: u32, heard: &Heard, alone: bool) {
+/// holds. The board has not moved by it yet: that is told once it has
+/// ([`KeptBoard::moved_tells`], or the window's word that it made the move).
+pub(super) fn heard(decider: &dyn purlis_host::Decider, chat: u32, heard: &Heard) {
     let report = matches!(heard, Heard::Report(_));
     let ran = matches!(heard, Heard::Output(out) if matches!(out.turn_output, Output::Ran { .. }));
     if !report && !ran {
@@ -62,8 +63,5 @@ pub(super) fn heard(decider: &dyn purlis_host::Decider, chat: u32, heard: &Heard
     }
     if let Ok(line) = serde_json::to_value(heard) {
         decider.heard(chat, &line);
-    }
-    if alone && report {
-        decider.moved(chat);
     }
 }

@@ -522,7 +522,13 @@ pub struct KeptBoard {
     /// Each wait on a chat's own work this host ends on time, as the chat and its limit: one
     /// timer for each, however many lines are heard while it waits (#3878).
     timed: Arc<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
+    /// Told of each chat this host moved here itself, once it has moved (#2226).
+    moved_tells: Arc<std::sync::OnceLock<MovedTells>>,
 }
+
+/// What is told that a chat moved on the board kept here, by no window. Called with nothing of the
+/// board held.
+type MovedTells = Box<dyn Fn(u32) + Send + Sync>;
 
 /// **Whether a window holds the project now**: it took this board whole, or took the last line
 /// handed on, and has not gone since.
@@ -550,6 +556,7 @@ struct Downgraded {
     holding: std::sync::Weak<Mutex<Holding>>,
     handed: std::sync::Weak<Mutex<handed::Handed>>,
     timed: std::sync::Weak<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
+    moved_tells: Arc<std::sync::OnceLock<MovedTells>>,
 }
 
 impl Downgraded {
@@ -561,6 +568,7 @@ impl Downgraded {
             holding: self.holding.upgrade()?,
             handed: self.handed.upgrade()?,
             timed: self.timed.upgrade()?,
+            moved_tells: Arc::clone(&self.moved_tells),
         })
     }
 }
@@ -651,6 +659,18 @@ impl KeptBoard {
         if let Some(until) = own_work {
             self.end_on_time(report.chat, until);
         }
+        self.says_it_moved(report.chat);
+    }
+
+    /// Has `tells` told of each chat this host moves here itself, once it has moved.
+    fn moved_tells(&self, tells: MovedTells) {
+        let _ = self.moved_tells.set(tells);
+    }
+
+    fn says_it_moved(&self, chat: u32) {
+        if let Some(tells) = self.moved_tells.get() {
+            tells(chat);
+        }
     }
 
     /// Whether a window holds the project now.
@@ -713,13 +733,16 @@ impl KeptBoard {
             record,
             runs_here: &runs_here,
         });
-        let mut board = self.board();
-        for chat in due {
-            let waits = by.as_ref().map_or_else(crate::state::Waits::default, |by| {
-                board.waits_by_the_record(by, chat)
-            });
-            board.own_work_lapsed(chat, now, waits);
+        {
+            let mut board = self.board();
+            for chat in &due {
+                let waits = by.as_ref().map_or_else(crate::state::Waits::default, |by| {
+                    board.waits_by_the_record(by, *chat)
+                });
+                board.own_work_lapsed(*chat, now, waits);
+            }
         }
+        due.into_iter().for_each(|chat| self.says_it_moved(chat));
     }
 
     /// **Ends chat `chat`'s wait on its own work at `until`**, seconds since 1970, where no window
@@ -772,6 +795,7 @@ impl KeptBoard {
             holding: Arc::downgrade(&self.holding),
             handed: Arc::downgrade(&self.handed),
             timed: Arc::downgrade(&self.timed),
+            moved_tells: Arc::clone(&self.moved_tells),
         }
     }
 
@@ -1147,6 +1171,17 @@ impl HookChannels {
             })
         });
         let decider = TheDecider::default();
+        // Weakly: the decider reads this board.
+        board.moved_tells({
+            let decider = Arc::downgrade(&decider);
+            Box::new(move |chat| {
+                if let Some(decider) = decider.upgrade()
+                    && let Some(decider) = decider.get()
+                {
+                    decider.moved(chat);
+                }
+            })
+        });
         let relaying = Relaying::keeping(
             board.handing_on(hand_on),
             Keeping {
@@ -1159,7 +1194,7 @@ impl HookChannels {
                     let (decider, board) = (Arc::clone(&decider), board.clone());
                     Box::new(move |chat, heard| {
                         if let Some(decider) = decider.get() {
-                            decides::heard(&**decider, chat, heard, !board.window_holds());
+                            decides::heard(&**decider, chat, heard);
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
@@ -1541,6 +1576,9 @@ impl purlis_host::Channel for HookChannel {
         let board_says = prompts::chat_is(&self.board.board(), number);
         self.prompts
             .typed(number, whose, bytes, std::time::Instant::now(), board_says);
+        if let Some(decider) = self.decider.get() {
+            decider.typed(number, whose);
+        }
     }
 
     fn not_typed(&self, number: u32) {
@@ -1630,6 +1668,16 @@ impl purlis_host::Channel for HookChannel {
         }
     }
 
+    fn stop_to_keep(&self, number: u32) -> Option<serde_json::Value> {
+        self.decider.get()?.stop_to_keep(number)
+    }
+
+    fn takes_a_stop_over(&self, number: u32, kept: &serde_json::Value) {
+        if let Some(decider) = self.decider.get() {
+            decider.takes_a_stop_over(number, kept);
+        }
+    }
+
     fn turns_begun(&self, number: u32) -> Option<u64> {
         self.begun.of(number)
     }
@@ -1665,6 +1713,15 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn decides_with(&self, decider: Arc<dyn purlis_host::Decider>) {
+        let board = self.board.clone();
+        decider.given_board(Arc::new(move || {
+            serde_json::to_value(board.board().kept()).unwrap_or_default()
+        }));
+        // Weakly: what holds the asks reads the decider.
+        let holds = Arc::downgrade(&self.holds);
+        decider.given_asks(Arc::new(move |chat| {
+            holds.upgrade().is_some_and(|holds| holds.waits(chat))
+        }));
         let _ = self.decider.set(decider);
     }
 
@@ -1793,5 +1850,7 @@ fn route_in(
     }
 }
 
+#[cfg(all(test, unix))]
+mod stops_tests;
 #[cfg(test)]
 mod tests;

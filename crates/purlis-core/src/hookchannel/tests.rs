@@ -959,7 +959,7 @@ fn a_plane_and_no_plane_do_not_share_one_socket() {
 const DEVICE: &str = "01J9ZZDEVICE0000000000000";
 
 /// An event log in `dir`, as a host opens it the first time it is needed.
-fn a_log_in(dir: &Path) -> EventLog {
+pub(super) fn a_log_in(dir: &Path) -> EventLog {
     use crate::eventlog::{ArgsKey, Log};
     let dir = dir.to_path_buf();
     EventLog::opening(move || {

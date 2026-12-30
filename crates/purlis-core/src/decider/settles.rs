@@ -39,28 +39,83 @@ impl Home {
         ) {
             return None;
         }
+        // A stop's report waits for the window that is there to say whose task it is.
+        #[cfg(unix)]
+        self.told_of_a_stopped(ask.chat());
         let settling = lock(&self.settling);
-        let me = self.alone_with(ask.chat())?;
+        let under_a_stop = self.under_a_stop(ask.chat());
+        let stopped_here = under_a_stop.is_some();
+        let me = under_a_stop.or_else(|| self.alone_with(ask.chat()))?;
         let answer = match ask {
             // Only a report is settled here, so only a task's ticket is worth one.
-            Ask::Ticket { chat } if me.from.is_some() && me.settles_here => self
+            Ask::Ticket { chat } if me.from.is_some() && (me.settles_here || stopped_here) => self
                 .tickets
                 .mint(*chat, connection, Instant::now())
                 .map(|ticket| Answer::Ticket { ticket }),
-            Ask::Report(back) if me.settles_here => self
+            Ask::Report(back) if me.settles_here || stopped_here => self
                 .tickets
                 .spend(back.chat, connection, &back.ticket, Instant::now())
                 .and_then(|()| self.reported(&me, back, board)),
             // Begun under the hold and written without it: git is asked of the chat's folder, and
             // a window that takes the project does not wait for that.
-            Ask::SessionRecord(ask) if me.records_here => {
+            Ask::SessionRecord(ask) if me.records_here && self.alone_with(ask.chat).is_some() => {
                 let _writing = Writing::begun(self);
                 drop(settling);
                 self.recorded(&me, ask)
             }
             _ => return None,
         };
+        if stopped_here && answer.is_ok() {
+            // A stop's report is what it waited for.
+            self.goes_on_with_the_stop_of(ask.chat());
+        }
         Some(answer.unwrap_or_else(|why| Answer::No { why }))
+    }
+
+    /// Chat `chat`, where the home is stopping it: its report is the home's to take, with a window
+    /// there or none.
+    #[cfg(unix)]
+    fn under_a_stop(&self, chat: u32) -> Option<ChatFacts> {
+        self.stops
+            .holds(chat)
+            .then(|| lock(&self.holds).in_use(chat).cloned())
+            .flatten()
+    }
+
+    #[cfg(not(unix))]
+    fn under_a_stop(&self, _chat: u32) -> Option<ChatFacts> {
+        None
+    }
+
+    #[cfg(unix)]
+    fn goes_on_with_the_stop_of(&self, chat: u32) {
+        self.a_stop_may_go_on(chat);
+    }
+
+    #[cfg(not(unix))]
+    fn goes_on_with_the_stop_of(&self, _chat: u32) {}
+
+    /// How a report of chat `chat` stands with a stop of the home's, the limit it is stopped at and
+    /// the tasks stopped below it.
+    fn its_stop(&self, chat: u32) -> (Stop, Option<crate::dispatchlimits::Reached>, Vec<String>) {
+        #[cfg(unix)]
+        if self.stops.holds(chat) {
+            let (limit, below) = self.stops.known_of(chat);
+            return (self.stops.takes_its_report(chat), limit, below);
+        }
+        let _ = chat;
+        (Stop::default(), None, Vec::new())
+    }
+
+    /// What is known of chat `me`, whose dispatch is `record`, beside its report.
+    pub(super) fn known_of(&self, me: &ChatFacts, record: &Dispatched) -> Known {
+        Known {
+            cancelled: false,
+            record: dispatchrecord::worker_last_record(&self.root, record)
+                .and_then(|path| handback::record_path(&path)),
+            stepped_in: me.stepped_in,
+            branch: branch_of(record),
+        }
     }
 
     /// Chat `chat`, where no window holds the project and one told the home of it.
@@ -72,11 +127,31 @@ impl Home {
         holds.in_use(chat).cloned()
     }
 
+    /// Takes the report `back` of chat `me`: its stop's one report, where the home is stopping it,
+    /// which it may send again where it was not taken.
     fn reported(
         &self,
         me: &ChatFacts,
         back: &ReportBack,
         board: &dyn Fn() -> Board,
+    ) -> Result<Answer, String> {
+        let (stop, limit, below) = self.its_stop(me.chat);
+        let taken = self.reported_under(me, back, board, stop, limit, below);
+        #[cfg(unix)]
+        if taken.is_err() && stop.asked_for_it {
+            self.stops.sends_it_again(me.chat);
+        }
+        taken
+    }
+
+    fn reported_under(
+        &self,
+        me: &ChatFacts,
+        back: &ReportBack,
+        board: &dyn Fn() -> Board,
+        stop: Stop,
+        limit: Option<crate::dispatchlimits::Reached>,
+        below: Vec<String>,
     ) -> Result<Answer, String> {
         let from = me.from.as_ref().ok_or("this chat was dispatched by none")?;
         let record = dispatchrecord::latest_for(&self.root, &me.as_recorded()).ok_or(
@@ -86,21 +161,14 @@ impl Home {
         let word = Word::Report {
             summary: &back.summary,
             said: back.task.as_ref(),
-            below: Vec::new(),
+            below,
         };
         let standing = Standing {
             from,
             asker_reads: asker.is_some(),
-            // Neither stopped nor cancelled, or its window would not have it settled here.
-            stop: Stop::default(),
-            limit: None,
-            known: Known {
-                cancelled: false,
-                record: dispatchrecord::worker_last_record(&self.root, &record)
-                    .and_then(|path| handback::record_path(&path)),
-                stepped_in: me.stepped_in,
-                branch: branch_of(&record),
-            },
+            stop,
+            limit,
+            known: self.known_of(me, &record),
         };
         let comes = comes_to(standing, word)?.ok_or("there is nothing to report")?;
         // One the record says ended otherwise is not ended twice.
@@ -120,7 +188,7 @@ impl Home {
     }
 
     /// Leaves what `comes` says for the chat that asked, and then ends the record with it.
-    fn carried_out(
+    pub(super) fn carried_out(
         &self,
         me: &ChatFacts,
         from: &HandedFrom,
@@ -128,32 +196,39 @@ impl Home {
         comes: &Comes,
         to: &str,
     ) -> Result<(), String> {
-        let (Some(says), Some(lands)) = (&comes.says, &comes.record) else {
+        let Some(lands) = &comes.record else {
             return Err("there is nothing to report".to_owned());
         };
+        let says = comes.says.as_ref();
         let sender = taskreport::Sender {
             name: &me.name,
             pool: None,
             workspace: me.workspace.clone().map(Place::Workspace),
         };
-        let report = taskreport::written(
-            from,
-            sender,
-            to,
-            says.summary.clone(),
-            says.task.clone(),
-            says.stopped.clone(),
-        );
-        let whose = match says.goes {
-            Goes::ToTheAsker => Some(For::Chat(from.chat)),
-            Goes::ToItsWorkspace => Some(For::Place(&from.workspace)),
-            Goes::ToThePerson => None,
-        };
-        let left = whose
-            .map(|whose| {
+        // Nothing is said where the person ended it and asked for no word of it.
+        let left = says
+            .and_then(|says| {
+                let whose = match says.goes {
+                    Goes::ToTheAsker => For::Chat(from.chat),
+                    Goes::ToItsWorkspace => For::Place(&from.workspace),
+                    Goes::ToThePerson => return None,
+                };
+                let report = taskreport::written(
+                    from,
+                    sender,
+                    to,
+                    says.summary.clone(),
+                    says.task.clone(),
+                    says.stopped.clone(),
+                );
                 let settlement = dispatchrecord::settlement_of(record);
-                let by = me.id.as_deref();
-                handback::leave_settling(&self.root, whose, &report, by, &settlement)
+                Some(handback::leave_settling(
+                    &self.root,
+                    whose,
+                    &report,
+                    me.id.as_deref(),
+                    &settlement,
+                ))
             })
             .transpose()
             .map_err(|why| format!("the report could not be kept ({why})"))?;
@@ -167,10 +242,12 @@ impl Home {
                 .as_deref()
                 .and_then(|id| crate::usage::spent(&self.root, id)),
         );
-        let undelivered = (says.goes == Goes::ToItsWorkspace).then(|| {
-            left.as_deref()
-                .and_then(|file| handback::kept_name(&self.root, file))
-        });
+        let undelivered = says
+            .is_some_and(|says| says.goes == Goes::ToItsWorkspace)
+            .then(|| {
+                left.as_deref()
+                    .and_then(|file| handback::kept_name(&self.root, file))
+            });
         let settled = dispatchrecord::settled_at_home(
             &self.root,
             &record.id,
@@ -179,7 +256,9 @@ impl Home {
                 ending,
                 owes,
                 undelivered,
-                unread: says.goes != Goes::ToTheAsker,
+                unread: says.is_some_and(|says| says.goes != Goes::ToTheAsker),
+                by: lands.by,
+                way: lands.way,
             },
             jiff::Timestamp::now(),
         );
@@ -190,10 +269,22 @@ impl Home {
             }
             return Err("the report could not be put on this dispatch's record".to_owned());
         }
-        if let Some(one) = lock(&self.holds).chats.get_mut(&me.chat)
-            && let Some(from) = &mut one.from
-        {
-            from.report = owes;
+        let with_a_window = {
+            let mut holds = lock(&self.holds);
+            if let Some(one) = holds.chats.get_mut(&me.chat)
+                && let Some(from) = &mut one.from
+            {
+                from.report = owes;
+            }
+            !holds.links.is_empty()
+        };
+        if with_a_window {
+            let mut told = lock(&self.told_settled);
+            let settled = WithAWindow {
+                record: record.id.clone(),
+                id: me.id.clone(),
+            };
+            told.with_a_window.insert(me.chat, settled);
         }
         Ok(())
     }
@@ -222,7 +313,11 @@ impl Home {
 
     /// **The chat that asked, where it reads what is left for it**: it is open under the number
     /// and the lasting id it asked by, and its program still runs.
-    fn asker_that_reads(&self, from: &HandedFrom, board: &dyn Fn() -> Board) -> Option<ChatFacts> {
+    pub(super) fn asker_that_reads(
+        &self,
+        from: &HandedFrom,
+        board: &dyn Fn() -> Board,
+    ) -> Option<ChatFacts> {
         let asker = lock(&self.holds).in_use(from.chat).cloned()?;
         let same = from.id.is_some() && asker.id == from.id;
         let ended = matches!(
@@ -279,17 +374,36 @@ impl Home {
     ) -> Vec<Settled> {
         let mut told = lock(&self.told_settled);
         for known in knows {
-            if let Some(record) = told.records.remove(known)
-                && let Err(why) = dispatchrecord::settlement_known(&self.root, &record, known)
-            {
-                tracing::warn!("purlis: a report settled at home still says so ({why})");
+            if let Some(record) = told.records.remove(known) {
+                told.with_a_window.retain(|_, one| one.record != record);
+                if let Err(why) = dispatchrecord::settlement_known(&self.root, &record, known) {
+                    tracing::warn!("purlis: a report settled at home still says so ({why})");
+                }
             }
         }
         if whole {
             told.looked.clear();
         }
         let mut settled_here = Vec::new();
-        for one in chats.iter().filter(|one| one.settles_here) {
+        // Those settled while a window was there, until one says it knows: it was not telling of
+        // the chat then, so nothing else has it look.
+        for (chat, WithAWindow { record, id }) in told.with_a_window.clone() {
+            let settled =
+                dispatchrecord::read(&self.root, &record).and_then(|one| one.settled_at_home);
+            let Some(settled) = settled else {
+                continue;
+            };
+            told.looked.insert(chat);
+            told.records.insert(settled.id.clone(), record);
+            settled_here.push(Settled {
+                chat,
+                id,
+                settlement: settled.id,
+                owes: settled.owes,
+            });
+        }
+        // Whether or not the home may settle its next: a chat stopped here was settled all the same.
+        for one in chats.iter().filter(|one| one.from.is_some()) {
             if !told.looked.insert(one.chat) {
                 continue;
             }
@@ -317,6 +431,19 @@ pub(super) struct ToldSettled {
     looked: BTreeSet<u32>,
     /// The dispatch record of each settlement told and not yet known, by the settlement.
     records: BTreeMap<String, String>,
+    /// The dispatch record of each chat settled while a window was there, by the chat, until a
+    /// window says it knows.
+    with_a_window: BTreeMap<u32, WithAWindow>,
+}
+
+/// What was settled of a chat while a window was there.
+#[derive(Clone)]
+struct WithAWindow {
+    /// Its dispatch record.
+    record: String,
+    /// The chat's lasting id as it was settled: the window that asks may be another, which has not
+    /// told the home of the chat yet.
+    id: Option<String>,
 }
 
 /// A session record being written here, counted while it is.
