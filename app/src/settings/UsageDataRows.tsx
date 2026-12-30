@@ -103,10 +103,10 @@ export function UsageDataAnswer({ ids }: { ids: RowIds }) {
 /** What a request to delete needs, each with its Copy. */
 function WhatToWrite({ ids }: { ids: readonly string[] }) {
   return (
-    <>
+    <div className="usage-data-write">
       <CodeBlock label={ids.length > 1 ? "Your IDs" : "Your ID"} text={ids.join("\n")} />
       <CodeBlock label="Write to" text={DELETION_ADDRESS} />
-    </>
+    </div>
   );
 }
 

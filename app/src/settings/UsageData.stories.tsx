@@ -10,7 +10,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { expectFocusInSight, tabInto, untilFocused } from "../stories.testkit";
+import {
+  expectFocusInSight,
+  inAWindow,
+  pictureNow,
+  tabInto,
+  untilFocused,
+} from "../stories.testkit";
 import { SENT, standIn, standing, WAITING, type Core } from "../usageData.testkit";
 import { SettingGroup } from "./components";
 import { LiveRow, ShownWhile } from "./SettingsTab";
@@ -67,6 +73,9 @@ async function tabsTo(name: string, inside: ReturnType<typeof within>) {
   expectFocusInSight();
 }
 
+/** A window that holds the whole page, whose foot would else be cut from the picture. */
+const tallEnough = () => inAWindow(1200, 1100);
+
 async function closedByEsc(press: (keys: string) => Promise<void>) {
   await press("{Escape}");
   await waitFor(() => expect(dialogs().queryByRole("dialog")).toBeNull());
@@ -80,6 +89,7 @@ export const Unanswered: Story = {
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("radio", { name: "Send" }), "Tab reaches Send");
     expectFocusInSight();
+    await pictureNow();
     await userEvent.keyboard(" ");
     await waitFor(() => expect(core.answers).toEqual([true]));
     await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
@@ -171,8 +181,10 @@ export const HeldByDoNotTrack: Story = {
     core: { usage: standing("do_not_track", true, { waiting: WAITING, sent: SENT }) },
   },
   play: async ({ canvas, userEvent }) => {
+    await tallEnough();
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
+    await pictureNow();
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(core.answers).toEqual([false]));
     await closedByEsc(userEvent.keyboard);
@@ -183,6 +195,7 @@ export const HeldByDoNotTrack: Story = {
 export const DoNotTrackUnanswered: Story = {
   parameters: { core: { usage: standing("not_answered", true) } },
   play: async ({ canvas }) => {
+    await tallEnough();
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
     await tabsTo("Don't send", canvas);
@@ -203,6 +216,7 @@ export const CannotSend: Story = {
 export const OtherTerms: Story = {
   parameters: { core: { usage: standing("other_terms", false, { sent: SENT }) } },
   play: async ({ canvas }) => {
+    await tallEnough();
     await expect(await canvas.findByText(/has changed since you said yes/)).toBeVisible();
     for (const radio of canvas.getAllByRole("radio")) await expect(radio).not.toBeChecked();
     await tabsTo("Send", canvas);
@@ -255,6 +269,7 @@ export const SentListLeft: Story = {
 export const NoSample: Story = {
   parameters: { core: { usage: standing("not_answered", false, { question: null }) } },
   play: async ({ canvas }) => {
+    await tallEnough();
     await expect(await canvas.findByText("Usage data cannot be turned on now")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
     await tabsTo("Don't send", canvas);
