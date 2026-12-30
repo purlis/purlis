@@ -14,6 +14,11 @@
 //!   own projects, and errs towards "it had": a milestone wrongly passed is not sent. It is read
 //!   again as [`follow`] starts, for what happened under `DO_NOT_TRACK`.
 //! - **A chat that is really answered** is [`answered`]'s to tell, from its own harness's hook.
+//! - **A setup step that was blocked** (#10710) is told by the function that refused it
+//!   ([`step_was_blocked`]), with a reason of the fixed list and never the refusal's words. Only
+//!   the window's process hears of one ([`telling_of_blocked_steps`]).
+//! - **What is used** (#10711) is told by the app where it happens, by [`used`] and [`agent`], and
+//!   counted by [`purlis_usage_data`] on the day it happened.
 //!
 //! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
 //! then no yes can be given, no thread starts and nothing is sent.
@@ -22,21 +27,24 @@
 //! own hook listener. The `purlis` binary, which is also a chat's tools, names it nowhere
 //! (`tests/it/usage_data_is_answered_in_the_window_alone.rs`).
 
+use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 #[cfg(feature = "test-support")]
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
-    About, Agreed, Answer, Build, Carried, Carrier, Channel, Deleted, Device, Event, Fact,
-    LOOK_EVERY, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends, Sent,
-    Standing, Terms, UsageData,
+    About, Agent, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
+    CreateProjectReason, Deleted, Device, Event, Fact, Feature, GetProjectReason, GitReason,
+    Happened, LOOK_EVERY, LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request,
+    SENT_FILE, Sends, Sent, SignInReason, Standing, StartChatReason, Terms, Thing, UsageData, Used,
 };
 
+use crate::harness::Harness;
 use crate::hookwire::Report;
 use crate::machine::Dropped;
 use crate::netlog;
@@ -138,26 +146,46 @@ pub fn answer(
     yes: bool,
     now: Timestamp,
 ) -> Result<Deleted, NotKept> {
-    if yes {
+    let deleted = if yes {
         data.say_yes(&passed(config_root, now), now)?;
-        Ok(Deleted::default())
+        Deleted::default()
     } else {
-        Ok(data.say_no(now)?)
-    }
+        data.say_no(now)?
+    };
+    *lock_answers().entry(config_root.to_path_buf()).or_default() += 1;
+    Ok(deleted)
+}
+
+/// How many answers this process has kept, by the folder they are kept under. A fact told before
+/// the last of them is not kept under it: it may have happened while the answer was no.
+static ANSWERS: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+fn lock_answers() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
+    ANSWERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn answers_under(config_root: &Path) -> u64 {
+    lock_answers().get(config_root).copied().unwrap_or_default()
 }
 
 /// **The milestones that have already happened here**, as far as the projects this machine
 /// remembers can say.
 ///
 /// A chat counts as answered once any was ever started, and a store or a project that cannot be
-/// read counts as one with chats. So does a device more than a day old, whose chats may have been
-/// in a project it no longer remembers. Someone who has used purlis for months never looks new, and
+/// read counts as one with chats. So does a project the person took off the list, and a device more
+/// than a day old. Someone who has used purlis for months never looks new, and
 /// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
 /// between starting a chat and its answer, or who said yes on the first day and reached their first
 /// answer only after opening purlis again on a later one ([`follow`]).
+///
+/// The other milestones are taken the same way (#10710): a project this machine remembers was
+/// opened, a chat that may have been answered was started, and a task's record says it was
+/// dispatched. **A phone needs no such guess**: the file its record is in is made with the first
+/// pairing and never taken away.
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
-    let had_a_chat = machine.unreadable.is_some()
+    let cannot_tell = machine.unreadable.is_some()
+        || machine.store.forgot_a_project
         // What it read and could not take: the whole store, or a project no one can then ask.
         || machine
             .dropped
@@ -171,17 +199,33 @@ pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
         || machine.store.device.as_ref().is_some_and(|device| {
             let age = i128::from(now.as_second()) - i128::from(device.created);
             age > i128::from(NEW_FOR.as_secs())
-        })
-        || machine
-            .store
-            .recents
-            .iter()
-            .any(|recent| may_have_had_a_chat(&recent.plane));
-    if had_a_chat {
-        vec![Milestone::FirstChatAnswered]
-    } else {
-        Vec::new()
-    }
+        });
+    let in_any = |may_have: fn(&Path) -> bool| {
+        cannot_tell
+            || machine
+                .store
+                .recents
+                .iter()
+                .any(|recent| may_have(&recent.plane))
+    };
+    let had_a_chat = in_any(may_have_had_a_chat);
+    let had_a_phone = crate::machine::dir(config_root)
+        .join(crate::machine::PHONES_FILE)
+        .symlink_metadata()
+        .is_ok();
+    [
+        (Milestone::FirstProjectOpened, in_any(|_| true)),
+        (Milestone::FirstChatStarted, had_a_chat),
+        (Milestone::FirstChatAnswered, had_a_chat),
+        (
+            Milestone::FirstTaskDispatched,
+            in_any(may_have_dispatched_a_task),
+        ),
+        (Milestone::PhonePaired, had_a_phone),
+    ]
+    .into_iter()
+    .filter_map(|(milestone, had)| had.then_some(milestone))
+    .collect()
 }
 
 /// Whether the project at `plane` ever dealt a chat its number, or cannot be asked.
@@ -193,6 +237,11 @@ fn may_have_had_a_chat(plane: &Path) -> bool {
     }
 }
 
+/// Whether a chat of the project at `plane` ever gave another a task, or it cannot be asked.
+fn may_have_dispatched_a_task(plane: &Path) -> bool {
+    !plane.is_dir() || crate::dispatchrecord::may_hold_a_task(plane)
+}
+
 /// **What `report` says happened, if a chat was answered**: its own harness ended a turn, under
 /// the conversation the app holds for the chat now (`conversation`).
 ///
@@ -201,6 +250,25 @@ fn may_have_had_a_chat(plane: &Path) -> bool {
 pub fn answered(report: &Report, conversation: Option<&str>) -> Option<Fact> {
     (report.event == state::Event::Stop && report.is_the_chats_own(conversation))
         .then_some(Fact::milestone(Milestone::FirstChatAnswered))
+}
+
+/// **A main feature was used on what `id` names** (#10711). Only a digest of the id is kept, on this
+/// device and until its day is over: it tells one thing from another and says nothing of either.
+pub fn used(feature: Feature, id: &str) -> Fact {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(id.as_bytes());
+    let first = digest.first_chunk().expect("a digest has 32 bytes");
+    Fact::Used(Used::Feature(feature, Thing(u64::from_be_bytes(*first))))
+}
+
+/// The agent `harness` is, as far as it is told: none is one purlis does not ship.
+pub fn agent(harness: Option<Harness>) -> Agent {
+    match harness {
+        Some(Harness::ClaudeCode) => Agent::ClaudeCode,
+        Some(Harness::Codex) => Agent::Codex,
+        Some(Harness::Opencode) => Agent::Opencode,
+        None => Agent::Other,
+    }
 }
 
 /// **Sends what is due**, if anything is, and lists it in the network log. What could not be
@@ -256,6 +324,66 @@ pub fn to_no_one() -> Teller {
     Arc::new(|_| {})
 }
 
+/// Who hears of each setup step that was blocked.
+static TOLD_OF_BLOCKED: OnceLock<Teller> = OnceLock::new();
+
+/// **Tells `told` each setup step that is blocked in this process** (#10710). The window's to
+/// call, once: the `purlis` binary, a session host and a runner never do, so what is refused there
+/// is told to no one.
+pub fn telling_of_blocked_steps(told: Teller) {
+    let _ = TOLD_OF_BLOCKED.set(told);
+}
+
+/// **A step of setting up was blocked**, told by what refused it. Whether it is kept, once and
+/// only while the person sets up, is [`purlis_usage_data`]'s to say.
+pub(crate) fn step_was_blocked(blocked: Blocked) {
+    #[cfg(any(test, feature = "test-support"))]
+    BLOCKED_HERE.with(|here| here.borrow_mut().push(blocked));
+    if let Some(told) = TOLD_OF_BLOCKED.get() {
+        told(Fact::SetupBlocked(blocked));
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static BLOCKED_HERE: std::cell::RefCell<Vec<Blocked>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The steps blocked on this thread since this was last asked, for a test.
+#[cfg(any(test, feature = "test-support"))]
+pub fn blocked_on_this_thread() -> Vec<Blocked> {
+    BLOCKED_HERE.with(std::cell::RefCell::take)
+}
+
+/// A refusal on its way to the person: what it says, and the reason Usage data may give for it.
+/// One made of its words alone is a reason purlis does not recognise.
+#[derive(Debug)]
+pub(crate) struct Refusal<R> {
+    pub(crate) reason: R,
+    pub(crate) said: String,
+}
+
+impl From<String> for Refusal<Option<StartChatReason>> {
+    fn from(said: String) -> Self {
+        let reason = Some(StartChatReason::Other);
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<Option<SignInReason>> {
+    fn from(said: String) -> Self {
+        let reason = Some(SignInReason::Other);
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<CreateProjectReason> {
+    fn from(said: String) -> Self {
+        let reason = CreateProjectReason::Other;
+        Self { reason, said }
+    }
+}
+
 /// **Keeps and sends on a thread of its own**, looking for a due send every `every`, for as long
 /// as a teller is held. Quitting waits for none of it: what was not kept is lost, and what was not
 /// sent waits for the next launch. A failure is a line in the diagnostic log and nothing more.
@@ -266,14 +394,19 @@ pub fn to_no_one() -> Teller {
 ///
 /// **A fact is only kept: a send leaves at a look**, and those keep their own times. Else a send that
 /// is due would leave as a chat is answered, and say when that was.
+///
+/// **A fact waits here while a send is on its way**, and one told before the person's last answer is
+/// dropped: a no and a new yes meanwhile do not make it theirs. It keeps the time it was told at, so
+/// one that waited over midnight is not counted on the day after.
 pub fn follow(
     data: UsageData,
     config_root: &Path,
     carrier: Box<dyn Carrier + Send>,
     every: Duration,
 ) -> Teller {
-    let (tell, hear) = mpsc::channel::<Fact>();
+    let (tell, hear) = mpsc::channel::<(Fact, u64, Timestamp)>();
     let config_root = config_root.to_path_buf();
+    let told_under = config_root.clone();
     let started = std::thread::Builder::new()
         .name("usage-data".into())
         .spawn(move || {
@@ -290,7 +423,9 @@ pub fn follow(
                     look_at = Instant::now() + every;
                 }
                 match hear.recv_timeout(look_at.saturating_duration_since(Instant::now())) {
-                    Ok(fact) if noted => said(data.record(fact, Timestamp::now())),
+                    Ok((fact, answers, at)) if noted && answers == answers_under(&config_root) => {
+                        said(data.record(fact, at));
+                    }
                     Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -302,7 +437,7 @@ pub fn follow(
         return to_no_one();
     }
     Arc::new(move |fact| {
-        let _ = tell.send(fact);
+        let _ = tell.send((fact, answers_under(&told_under), Timestamp::now()));
     })
 }
 

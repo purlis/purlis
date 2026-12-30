@@ -68,7 +68,12 @@ fn hook_with(
         .expect("charter runs");
     stand_in::feed(&mut child, payload.as_bytes());
     let out = child.wait_with_output().expect("charter finishes");
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).expect("UTF-8")
 }
 
@@ -228,6 +233,32 @@ fn a_chat_compacting_in_that_workspace_does_not_take_its_reports() {
         1,
         "still waiting for a chat that starts"
     );
+}
+
+/// The app notes whose words a chat of its own is handed before it is.
+#[test]
+fn a_report_kept_for_a_workspace_waits_where_the_chats_app_does_not_answer() {
+    let plane = a_plane();
+    let ops = purlis_core::active::Place::Workspace("ops".to_owned());
+    handback::leave(plane.path(), For::Place(&ops), &a_report("done")).unwrap();
+    let gone = plane.path().join("no-app").join("hooks.sock");
+    let env = [
+        ("CHARTER_WORKSPACE", "ops"),
+        (
+            purlis_core::hookwire::SOCKET_ENV,
+            gone.to_str().expect("UTF-8"),
+        ),
+    ];
+
+    let out = hook_as(plane.path(), "sessionstart", "9", &env);
+
+    assert!(!out.contains("> done"), "{out}");
+    assert_eq!(handback::waiting(plane.path(), For::Place(&ops)).len(), 1);
+
+    // One left for the chat itself is handed to it.
+    handback::leave(plane.path(), For::Chat(9), &a_report("its own")).unwrap();
+    let out = hook_as(plane.path(), "userpromptsubmit", "9", &env);
+    assert!(out.contains("> its own"), "{out}");
 }
 
 #[test]

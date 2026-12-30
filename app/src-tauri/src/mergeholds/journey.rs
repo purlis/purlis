@@ -21,6 +21,7 @@
 //! | The project: [`Journey`], whose forge is the fake | the app's `Held`, its rate and its Chat log | `super::tests` |
 //! | The window's press: [`super::reread`] then [`super::press`], as `pressed_in` runs them | the press's digest and the window's proof | `super::tests::a_press_that_hands_back_a_stale_digest_merges_nothing_though_the_core_holds_the_same_facts` |
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -83,6 +84,37 @@ impl Transport for OverTheFake {
     }
 }
 
+/// The fake, with every read of a base's rules counted by its path in the repo (#10800).
+struct Counted {
+    over: Arc<OverTheFake>,
+    rules: Mutex<BTreeMap<String, u32>>,
+}
+
+impl Transport for Counted {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let (_, url, _) = http::request_for(&ApiRoot::of(forge.kind, &forge.host), call)
+            .map_err(NoAnswer::Missing)?;
+        let path = url.split('?').next().unwrap_or_default();
+        if let Some((_, path)) = path.split_once("repos/acme/app/")
+            && ["rules", "branches/main"]
+                .iter()
+                .any(|of| path.starts_with(of))
+        {
+            *self
+                .rules
+                .lock()
+                .unwrap()
+                .entry(path.to_owned())
+                .or_default() += 1;
+        }
+        self.over.send(forge, call)
+    }
+
+    fn check_auth(&self, forge: &Forge) -> Result<(), ForgeError> {
+        self.over.check_auth(forge)
+    }
+}
+
 pub(crate) fn git(dir: &Path, args: &[&str]) {
     let mut git = std::process::Command::new("git");
     git.current_dir(dir)
@@ -99,6 +131,7 @@ struct Journey {
     _dir: tempfile::TempDir,
     fake: Arc<FakeForge>,
     over: Arc<OverTheFake>,
+    counted: Arc<Counted>,
     root: PathBuf,
     clone: PathBuf,
     holds: MergeHolds,
@@ -147,6 +180,10 @@ impl Journey {
         Journey {
             _dir: dir,
             fake,
+            counted: Arc::new(Counted {
+                over: over.clone(),
+                rules: Mutex::default(),
+            }),
             over,
             holds: MergeHolds::kept(Some(kept.clone()), &root),
             kept,
@@ -194,7 +231,7 @@ impl Journey {
     }
 
     fn backend(&self, on: &OnForge) -> Box<dyn ForgeBackend> {
-        on.forge.backend_over(self.over.clone())
+        on.forge.backend_over(self.counted.clone())
     }
 
     /// A pull request into main from a branch that writes `parser.rs`, and its head. The fake
@@ -551,6 +588,9 @@ impl Project for Journey {
     }
     fn merge_commit(&self, on: &OnForge, key: &MergeKey) -> Option<String> {
         super::merge_commit_of(self.backend(on).as_ref(), &on.path, key.number)
+    }
+    fn tell_merged_after(&self, session: u32, key: &MergeKey, on: &OnForge) {
+        super::tell_merged(self, session, key, on);
     }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         mergehold::LandedRead::start(Arc::from(self.backend(on)), &on.path, key)
@@ -1116,7 +1156,8 @@ fn enqueue_waits_for_a_required_check_and_then_takes_two_presses() {
         .pressed_as_the_window(number, &head)
         .expect_err("the required check still runs");
     assert!(
-        said.to_lowercase().contains("waiting for required checks"),
+        said.to_lowercase()
+            .contains("waiting for a required check (gate)"),
         "{said}"
     );
 
@@ -1126,6 +1167,99 @@ fn enqueue_waits_for_a_required_check_and_then_takes_two_presses() {
     assert_eq!(journey.offers(), ["merge", "dont-merge"]);
     let (presses, refusals) = journey.presses_until_queued(number, &head, |_| {});
     assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10798: a required check that failed takes Enqueue away, the row and a press that comes all the
+/// same name it and say what brings the press back, and nothing is queued. A re-run that passes at
+/// the same head offers Enqueue again, and two presses queue the request.
+#[test]
+fn a_required_check_that_failed_offers_no_enqueue_until_a_re_run_passes() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let takes = std::time::Duration::from_secs;
+    journey.fake.rules().protect("main");
+    journey.fake.rules().require_check("main", "gate");
+    journey.fake.ci().on_push(
+        "parser",
+        fake_forge::Plan::new("CI").queued_for(takes(0)).job(
+            fake_forge::Job::new("gate", fake_forge::Conclusion::Failure)
+                .then(fake_forge::Conclusion::Success)
+                .takes(takes(30)),
+        ),
+    );
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    assert_eq!(journey.offers(), ["dont-merge"], "Enqueue is not offered");
+    assert_eq!(journey.row()["answer"]["facts"]["failed"], json!(["gate"]));
+    let said = journey
+        .pressed_as_the_window(number, &head)
+        .expect_err("the required check failed");
+    assert!(said.contains("a required check failed (gate)"), "{said}");
+    assert!(said.contains("Re-run it"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+
+    let runs = "https://api.github.com/repos/acme/app/actions/runs";
+    let (_, listed) = journey.over.ask("GET", runs, None);
+    let run = serde_json::from_str::<Value>(&listed).unwrap()["workflow_runs"][0]["id"].clone();
+    let (status, out) = journey
+        .over
+        .ask("POST", &format!("{runs}/{run}/rerun-failed-jobs"), None);
+    assert_eq!(status, 201, "{out}");
+    super::watched_once(&journey);
+    assert_eq!(journey.offers(), ["dont-merge"], "it runs again");
+    journey.wait(60);
+    super::watched_once(&journey);
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |_| {});
+    assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10800: one press reads each of the base's rules once, and both the lock and the required
+/// checks come of that one read, so the two never disagree. Red where the required checks were
+/// read again beside the lock (`rules/branches/main` and `branches/main`).
+#[test]
+fn one_press_reads_the_bases_rules_once() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    assert_eq!(shown.facts.ruleset, mergehold::Ruleset::Protects);
+    assert_eq!(
+        shown.facts.judged().ci,
+        purlis_core::forge::checks::Ci::Passed
+    );
+    assert!(shown.facts.judged().by_required, "gate is required");
+    journey.counted.rules.lock().unwrap().clear();
+
+    assert_eq!(journey.says_yes_to(&shown), Ok(()));
+
+    let read: Vec<(String, u32)> = journey
+        .counted
+        .rules
+        .lock()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .collect();
+    let once = |path: &str| (path.to_owned(), 1);
+    assert_eq!(
+        read,
+        [
+            once("branches/main/protection"),
+            once("rulesets"),
+            once("rulesets/41"),
+            once("rulesets/42"),
+        ]
+    );
 }
 
 /// #10785: the ruleset really stops protecting main between Enqueue and its yes. The yes queues

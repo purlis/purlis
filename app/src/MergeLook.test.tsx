@@ -41,6 +41,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -51,6 +52,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   unaccepted: false,
   reason: null,
   owner: null,
+  pushes_unread: null,
   vouch: null,
   look: "not-viewed",
   approved_by: null,
@@ -346,6 +348,14 @@ describe("what purlis's records say of a held merge", () => {
     expect(said).not.toContain("This chat didn't push this head");
     cleanup();
     expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.");
+  });
+
+  it("says it can't read who pushed the head, never that this chat didn't", () => {
+    const said = drawn({ pushed_here: false, pushes_unread: "/cfg/branches.jsonl" }).textContent;
+    expect(said).toContain(
+      "purlis can't read `/cfg/branches.jsonl`, so it doesn't know which chat pushed this head.",
+    );
+    expect(said).not.toContain("This chat didn't push this head");
   });
 
   it.each([

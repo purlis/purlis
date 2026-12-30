@@ -20,7 +20,10 @@ use super::*;
 mod browsers_back;
 #[cfg(unix)]
 mod draining;
+#[cfg(unix)]
+mod lost_starts;
 mod movingcode;
+mod prompts;
 mod upgrading;
 
 /// The window's connection to the host `hosting` serves as, over in-memory links, run on
@@ -233,7 +236,7 @@ fn a_chat_on_a_link_nothing_else_holds_is_told_as_its_pool_is_removed() {
 fn a_pool_removed_is_no_longer_held_untrusted_by_its_name() {
     let window = Arc::new(Connection::default());
     let pool = window.to_a_pool("builds");
-    let _ = pool.ran_unsandboxed();
+    let _ = pool.ran_unsandboxed(&not_said());
     assert!(window.untrusts("builds"));
     window.pool_removed("builds", false);
     assert!(!window.untrusts("builds"));
@@ -701,6 +704,18 @@ fn a_chat_keeps_the_number_it_already_answers_to_and_numbers_are_dealt_past_it()
     assert_eq!(hosted.sessions.running(), [7, 8]);
     assert_eq!(hosted.sessions.dealt(), 8);
     assert_eq!(hosted.sessions.process_id(7), Some(4242));
+}
+
+/// #10618: the host a window asks may not be the project's home, so what that home dealt since the
+/// window opened is read before each deal.
+#[test]
+fn a_window_deals_past_what_the_projects_home_dealt_since_it_opened() {
+    let hosted = hosted();
+    assert_eq!(hosted.sessions.deal(), 1);
+
+    purlis_core::homenumbers::keep(&hosted.root, 9, None).unwrap();
+
+    assert_eq!(hosted.sessions.deal(), 10);
 }
 
 #[test]
@@ -2582,6 +2597,44 @@ fn what_no_put_back_reattached_is_closed_and_what_it_did_runs_on() {
     assert_eq!(back.sessions.running(), [1]);
 }
 
+/// #10618: a chat the project's home started is never ended for having no tab here, and where which
+/// those are cannot be read, none is.
+#[test]
+fn what_the_projects_home_started_is_never_ended_for_having_no_tab() {
+    use purlis_core::homechats;
+    for unreadable in [false, true] {
+        let host = Comeback::new();
+        let first = host.window();
+        for number in [1, 2] {
+            first
+                .sessions
+                .open(Some(number), &a_shell("true"), &|_| {})
+                .unwrap();
+        }
+        let (homes, left) = (host.runs.ran()[0].1.clone(), host.runs.ran()[1].1.clone());
+        let id = lock(&first.sessions.running)[&1].id.clone();
+        first.crashes();
+        let entry = serde_json::json!({
+            "v": if unreadable { 99 } else { 1 },
+            "chats": [{"id": id, "number": 1, "began": true, "sandbox": "on"}],
+        });
+        let file = homechats::path(&host.root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, entry.to_string()).unwrap();
+
+        let back = host.window();
+        assert!(back.sessions.left_running(1), "the premise");
+        back.sessions.close_what_was_not_reattached();
+
+        if !unreadable {
+            until("the one nobody knows is ended", || left.seen().stopped);
+        }
+        assert!(!homes.seen().stopped);
+        assert_eq!(back.sessions.left_running(2), unreadable);
+        assert!(back.sessions.left_running(1), "to be taken back later");
+    }
+}
+
 #[test]
 fn a_chats_confinement_is_reattached_and_its_proxy_heard_by_the_window_that_came_back() {
     use purlis_core::sandbox::egress::{PLAIN_PORTS, Refusals, TUNNEL_PORTS};
@@ -4431,11 +4484,14 @@ fn a_pool_a_chat_ran_on_without_the_sandbox_is_untrusted_though_its_record_canno
         Arc::new(move |pool: &str| ended.lock().unwrap().push(pool.to_owned()))
     });
 
-    assert!(window.ran_unsandboxed().is_ok(), "no pool");
+    assert!(window.ran_unsandboxed(&not_said()).is_ok(), "no pool");
     assert!(ended.lock().unwrap().is_empty());
 
     let pool = window.to_a_pool("builds");
-    assert!(pool.ran_unsandboxed().is_err(), "its record cannot be read");
+    assert!(
+        pool.ran_unsandboxed(&not_said()).is_err(),
+        "its record cannot be read"
+    );
     assert!(window.untrusts("builds") && pool.untrusts("builds"));
     assert!(!window.untrusts("other"));
     assert_eq!(*ended.lock().unwrap(), ["builds"]);
@@ -6035,6 +6091,63 @@ fn what_this_window_masks_is_for_this_machines_own_host_alone() {
     for version in [older, knows] {
         assert!(!may_be_given_masks(version, true), "a runner's");
     }
+}
+
+/// #2226: by the id of the run, so one started since goes on.
+#[test]
+fn a_run_ended_by_its_id_ends_at_the_host_and_no_other_does() {
+    let hosted = hosted();
+    let open = || {
+        let id = hosted.sessions.open(None, &a_shell("true"), &|_| {});
+        (id.expect("a chat starts"), hosted.runs.last())
+    };
+    let (first, ends) = open();
+    let (second, goes_on) = open();
+    let run = hosted.sessions.program_of(first).expect("its run");
+    assert_ne!(hosted.sessions.program_of(second), Some(run.clone()));
+
+    hosted.sessions.ends_program(&run);
+
+    until("the host ends that run", || ends.seen().stopped);
+    // And again, once it has ended: nothing else is ended for it.
+    hosted.sessions.ends_program(&run);
+    let (_third, started_since) = open();
+    assert!(!goes_on.seen().stopped);
+    assert!(!started_since.seen().stopped);
+}
+
+/// #2226: the host says that what a project's home holds moved, and the window asks it what.
+#[test]
+fn a_home_that_moved_is_asked_what_it_holds_and_another_project_s_is_not() {
+    let runtime = a_runtime();
+    let hosting = Hosting::hearing_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+        HooksHeard::default(),
+    );
+    let between = Between::new(hosting, false);
+    let (_dir, root) = a_project();
+    let (_link, hooks, sessions, _moved) = a_window_of(&between, &root, &runtime);
+    sessions
+        .open(None, &a_shell("true"), &|_| {})
+        .expect("a chat starts in the held project");
+    let relayed = hooks.relayed_from_the_host().expect("relayed");
+    let woken = relayed.home().wakes_for_tests();
+    let moves = |project: String| {
+        let moved = session::Pushed::HomeMoved { project };
+        between.pushes.send(moved).expect("the window listens");
+    };
+
+    moves("01J9PRJCTANOTHER0000000000".to_owned());
+    assert!(woken.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(!relayed.home().is_to_ask_what_moved());
+
+    moves(purlis_core::scaffold::planefile::id_to_hold_by(&root).unwrap());
+    woken
+        .recv_timeout(PATIENCE)
+        .expect("the home is asked what it holds");
+    // Asked though this window has nothing new to tell it.
+    assert!(relayed.home().is_to_ask_what_moved());
 }
 
 /// A host that answers each telling as one that takes masks does, and keeps whether it was given any.

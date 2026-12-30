@@ -775,7 +775,7 @@ impl Lists for OfTheForge {
 
 /// **Clone `at`'s repo, by its origin**, read as the first account signed in on its forge's
 /// host, as a window call that names none is. None where it has no forge or no sign-in there.
-fn resolved_by_origin(at: &CloneAt) -> Option<WatchKey> {
+pub(crate) fn resolved_by_origin(at: &CloneAt) -> Option<WatchKey> {
     let repo = purlis_core::finished::repo_of(&at.plane, &at.ws, &at.repo)
         .inspect_err(|why| {
             tracing::info!(

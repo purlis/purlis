@@ -577,6 +577,10 @@ pub struct Repo {
     /// The branch its remote has already that the worktree is to stand on, where the dispatch
     /// named one (#10313): nothing is cut from anywhere then.
     pub on: Option<String>,
+    /// **The branch `piece`'s worktree was on when its task began to wait for disk** (#8208),
+    /// by [`stands_on`]: the task is cut from it though that worktree has gone since. `None` for a
+    /// task cut at once, which reads the worktree itself.
+    pub branch: Option<String>,
 }
 
 /// The repo a chat standing at `cwd` works in: the clone it stands in or below, or the clone
@@ -612,6 +616,7 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
                 piece: Some(found.piece),
                 from_default: false,
                 on: None,
+                branch: None,
             },
         );
     }
@@ -632,6 +637,7 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
             piece: None,
             from_default: false,
             on: None,
+            branch: None,
         },
     )
 }
@@ -690,6 +696,7 @@ fn clone_of_workspace(root: &Path, ws: &str, named: Option<&str>) -> Result<Repo
             piece: None,
             from_default: true,
             on: None,
+            branch: None,
         },
     )
 }
@@ -1140,17 +1147,45 @@ fn has_origin(clone: &Path) -> Result<bool, String> {
 /// folder the chat writes. A worktree on no branch, one whose folder is gone, or none at all:
 /// `None`, and the task is cut from the clone's HEAD as before. A repo the asking chat does
 /// not stand in is cut as `purlis worktree add` cuts instead ([`cut`], #3903).
+///
+/// **A task that waited for disk is cut from the branch it was to be cut from** ([`Repo::branch`],
+/// #8208), where its asking chat's worktree has gone meanwhile: never quietly from HEAD, which
+/// lacks that chat's commits. A branch that has gone too fails the cut, which says so.
 fn start_of(root: &Path, repo: &Repo) -> Option<worktree::Start> {
     let piece = repo.piece.as_deref()?;
-    let listed = worktree::list(root, &repo.workspace, &repo.repo).ok()?;
-    let found = listed
-        .into_iter()
-        .find(|listed| listed.piece == piece && listed.prunable.is_none())?;
-    Some(worktree::Start {
-        branch: found.branch?,
-        tree: Some(found.path),
-        at: None,
+    let stands = worktree::list(root, &repo.workspace, &repo.repo)
+        .ok()
+        .and_then(|listed| {
+            listed
+                .into_iter()
+                .find(|listed| listed.piece == piece && listed.prunable.is_none())
+        })
+        .and_then(|found| {
+            Some(worktree::Start {
+                branch: found.branch?,
+                tree: Some(found.path),
+                at: None,
+            })
+        });
+    stands.or_else(|| {
+        Some(worktree::Start {
+            branch: repo.branch.clone()?,
+            tree: None,
+            at: None,
+        })
     })
+}
+
+/// **The branch a task of `repo` would be cut from now**, where its asking chat stands in a
+/// worktree of it: what [`Repo::branch`] keeps while the task waits for disk (#8208).
+/// Read as the cut reads it, in a clone checked first; `None` where it could not be.
+pub fn stands_on(root: &Path, repo: &Repo, isolation: &git::Isolated) -> Option<String> {
+    repo.piece.as_ref()?;
+    crate::gitbroker::in_a_checked_clone(root, &repo.workspace, &repo.repo, isolation, || {
+        start_of(root, repo).map(|start| start.branch)
+    })
+    .ok()
+    .flatten()
 }
 
 /// Takes back a worktree whose chat did not start, by the route it was cut
@@ -1491,33 +1526,72 @@ pub enum InFolder {
 /// is, which git then removes. A folder of another case only on a file system that does not
 /// fold it is held too: a guard that fails closed holds a little more, never less.
 pub fn held_in_folder(root: &Path, workspace: &str, repo: &str, piece: &str) -> Option<InFolder> {
-    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
-    if let Some(record) = dispatchrecord::list(root).into_iter().find(|record| {
-        record
-            .place
-            .workspace
-            .as_deref()
-            .is_some_and(|ws| same(ws, workspace))
-            && record
-                .place
-                .worktree
-                .as_ref()
-                .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
-    }) {
+    if let Some(record) = dispatchrecord::list(root)
+        .into_iter()
+        .find(|record| holds_folder(record, workspace, repo, piece))
+    {
         return Some(InFolder::Task(Box::new(record)));
     }
-    let names = |text: &str| {
-        let text = text.to_ascii_lowercase();
-        let named = |name: &str| {
-            serde_json::to_string(&name.to_ascii_lowercase())
-                .is_ok_and(|quoted| text.contains(quoted.as_str()))
-        };
-        named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
-    };
     dispatchrecord::unread(root)
         .into_iter()
-        .find(|(_, text)| names(text))
+        .find(|(_, text)| text_names_folder(text, workspace, repo, piece))
         .map(|(id, _)| InFolder::Unread(id))
+}
+
+/// [`names_folder`], without regard to ASCII case ([`held_in_folder`]).
+fn holds_folder(record: &Record, workspace: &str, repo: &str, piece: &str) -> bool {
+    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
+    record
+        .place
+        .workspace
+        .as_deref()
+        .is_some_and(|ws| same(ws, workspace))
+        && record
+            .place
+            .worktree
+            .as_ref()
+            .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
+}
+
+/// Whether `text`, a file that does not read as a record, may be of a task in the folder
+/// ([`held_in_folder`]).
+fn text_names_folder(text: &str, workspace: &str, repo: &str, piece: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let named = |name: &str| {
+        serde_json::to_string(&name.to_ascii_lowercase())
+            .is_ok_and(|quoted| text.contains(quoted.as_str()))
+    };
+    named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
+}
+
+/// **The tasks of a project that have not ended**, from one read of its dispatch store: what
+/// keeps a folder's build outputs ([`crate::sweep::ended`]). [`held_in_folder`] answers for one
+/// folder, and with the newest task there alone; an older one may still run.
+#[derive(Debug, Default)]
+pub struct TasksAtWork {
+    running: Vec<Record>,
+    /// What does not read as a record: it may be a running task's.
+    unread: Vec<String>,
+}
+
+impl TasksAtWork {
+    /// Those of the project at `root`; `None` where its store could not be read whole.
+    pub fn read(root: &Path) -> Option<Self> {
+        let (mut running, unread) = dispatchrecord::all_or_none(root)?;
+        running.retain(Record::running);
+        Some(Self { running, unread })
+    }
+
+    /// Whether one of them is in the branch folder, or may be.
+    pub fn may_be_in(&self, workspace: &str, repo: &str, piece: &str) -> bool {
+        self.running
+            .iter()
+            .any(|record| holds_folder(record, workspace, repo, piece))
+            || self
+                .unread
+                .iter()
+                .any(|text| text_names_folder(text, workspace, repo, piece))
+    }
 }
 
 /// Whether `text`, a record file that does not read, **was cut off before it names its
@@ -3324,9 +3398,13 @@ pub struct AtOpen {
 /// **Read once, where the open reads it** ([`dispatchrecord::settle_on_open`]), and handed to
 /// the look, which runs later on a thread of its own: by then the open has begun rewriting the
 /// record, and a look that read it afresh could find a chat gone that was only being started.
+///
+/// **The chats the project's home started are among them** (#10618): they may run on, and the
+/// record names none of them. Where they cannot be read, nothing is looked at either.
 pub fn at_open(root: &Path) -> Option<AtOpen> {
     let reopen = crate::reopen::read_strictly(root).ok()?;
-    Some(AtOpen {
+    let homes = crate::homechats::every(root).ok()?;
+    let mut at_open = AtOpen {
         live: reopen
             .as_ref()
             .map(dispatchrecord::Live::of)
@@ -3335,7 +3413,15 @@ pub fn at_open(root: &Path) -> Option<AtOpen> {
             .iter()
             .flat_map(|record| record.chats.iter().filter_map(|chat| chat.cwd.clone()))
             .collect(),
-    })
+    };
+    for chat in homes {
+        at_open.live.push(dispatchrecord::Live {
+            id: Some(chat.id),
+            number: Some(chat.number),
+        });
+        at_open.stand_at.extend(chat.cwd);
+    }
+    Some(at_open)
 }
 
 /// [`tidy_all`] as the app runs it once a project is opened, against the chats `at_open`

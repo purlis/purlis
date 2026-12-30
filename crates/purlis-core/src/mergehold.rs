@@ -64,7 +64,7 @@ pub mod recorded;
 mod shown;
 pub use looked::{Ahead, HeadMoved, Look, OnHost, PRESSES, Pushes, Viewed, Watched, approves};
 pub use recorded::{Recorded, Vouch};
-pub use shown::{Asking, Unread};
+pub use shown::{Asking, NamedChecks, Unread};
 
 /// The source a merge ask is listed under, and the one a rule made from an answer may never
 /// name ([`crate::askrules::Store::make`]).
@@ -95,6 +95,14 @@ pub const THE_FORGE_IS_READ_WITHIN: std::time::Duration = std::time::Duration::f
 /// nobody is asked, as before: the hold only gets time to read, and holds what it held.
 pub const THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN: std::time::Duration =
     std::time::Duration::from_secs(10);
+
+/// **How long the forge is given when a press asks it once more** (#10801), because its first
+/// read, given [`THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], came late in whole or in part: twice as
+/// long, as a program that did not answer in time is given on a busy machine
+/// ([`crate::sandbox`]). A press asks twice at most, so the two waits are the upper limit of what
+/// it waits for its reads: 30 seconds. What was not read by then is not read, never taken as read.
+pub const THE_FORGE_IS_READ_ONCE_MORE_WITHIN: std::time::Duration =
+    THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN.saturating_mul(2);
 
 /// The most merge asks one chat has waiting at once: one more is not asked.
 pub const AT_MOST_PER_CHAT: usize = 3;
@@ -1098,8 +1106,11 @@ pub fn read_with(
             )
         })
     };
-    // Which checks the base requires is read where its lock is: the same rules say both.
-    let required = (lock == TheLock::Read).then(|| {
+    // Which checks the base requires is read where its lock is: the same rules say both, so one
+    // read gives both (#10800). Within a hook's wait each is asked for on its own: the lock takes
+    // more calls than that wait may hold, and the required checks do not wait for it.
+    let apart = within <= THE_FORGE_IS_READ_WITHIN;
+    let required = (lock == TheLock::Read && apart).then(|| {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
             forge.required_checks(&crate::forge::backend::Caller::window(), &path, &base)
@@ -1118,24 +1129,33 @@ pub fn read_with(
     let ruleset = (lock == TheLock::Read).then(|| {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
-            let facts = forge.lock_facts(
-                &crate::forge::backend::Caller::window(),
-                &path,
-                std::slice::from_ref(&base),
-            );
+            let window = crate::forge::backend::Caller::window();
+            let (facts, required) = if apart {
+                let base = std::slice::from_ref(&base);
+                (forge.lock_facts(&window, &path, base), None)
+            } else {
+                let rules = forge.base_rules(&window, &path, &base);
+                (rules.lock, Some(rules.required))
+            };
             let covered = match crate::forge::lock::covers_branch(&facts, &base) {
                 Ok(true) => Ruleset::Protects,
                 Ok(false) => Ruleset::None,
                 Err(why) if facts.passing => Ruleset::NotYet(why),
                 Err(why) => Ruleset::Unknown(why),
             };
-            (covered, gaps_digest(&facts), facts.skips_checks(&base))
+            let read = (covered, gaps_digest(&facts), facts.skips_checks(&base));
+            (read, required)
         })
     });
     let checks = checks
         .recv_timeout(left())
         .unwrap_or_else(|_| crate::forge::checks::Checks::unknown(late));
-    let (ruleset, gaps, skips_checks) = match ruleset.map(|read| read.recv_timeout(left())) {
+    let (ruleset, with_the_lock) = match ruleset.map(|read| read.recv_timeout(left())) {
+        None => (None, None),
+        Some(Ok((read, required))) => (Some(Ok(read)), required),
+        Some(Err(late)) => (Some(Err(late)), None),
+    };
+    let (ruleset, gaps, skips_checks) = match ruleset {
         None => (
             Ruleset::Unknown(LOCK_NOT_READ.to_owned()),
             String::new(),
@@ -1145,10 +1165,12 @@ pub fn read_with(
         Some(Ok((unread, _, skips))) => (unread, String::new(), skips),
         Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new(), None),
     };
-    let required = match required.map(|read| read.recv_timeout(left())) {
-        Some(Ok(read)) => crate::forge::checks::Required::of(read, path, &at.base),
-        Some(Err(_)) | None => crate::forge::checks::Required::Unread,
-    };
+    let required = required
+        .and_then(|read| read.recv_timeout(left()).ok())
+        .or(with_the_lock)
+        .map_or(crate::forge::checks::Required::Unread, |read| {
+            crate::forge::checks::Required::of(read, path, &at.base)
+        });
     let reviews = reviews.recv_timeout(left());
     let reviews_read = matches!(reviews, Ok(Ok(_)));
     let approved_by = match (reviews, HeadSha::try_from(at.sha.as_str())) {
@@ -1622,6 +1644,7 @@ impl Facts {
             [
                 &judged.waiting,
                 &judged.failed,
+                &judged.unknown,
                 &judged.unconfirmed,
                 &self.status_alone(),
                 &judged.other_red
@@ -1761,16 +1784,11 @@ impl Waits {
         self.facts.required.stands()
     }
 
-    /// **The checks its base requires that it waits for** (#10785): while there is one, no press
-    /// is offered and none is performed.
-    pub fn waits_for(&self) -> Vec<String> {
-        self.facts.judged().waiting
-    }
-
     /// **The refusal of every press while none is offered**: its required checks can't be read
-    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), it waits for
-    /// them ([`NotMerged::WaitsForChecks`]), or a status alone passed one and the forge would not
-    /// check whose it is ([`Facts::status_alone`]).
+    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), one failed
+    /// ([`NotMerged::ChecksFailed`]), it waits for them ([`NotMerged::WaitsForChecks`]), the state
+    /// of one is not known ([`NotMerged::ChecksUnknown`]), or a status alone passed one and the
+    /// forge would not check whose it is ([`Facts::status_alone`]).
     pub fn held_back(&self) -> Option<NotMerged> {
         if let Some(why) = self.required_refused() {
             return Some(NotMerged::RequiredRefused { why });
@@ -1778,12 +1796,19 @@ impl Waits {
         if self.required_unread() {
             return Some(NotMerged::RequiredUnread { act: self.act });
         }
-        let waited = self.waits_for();
-        if !waited.is_empty() {
-            return Some(NotMerged::WaitsForChecks {
-                checks: shown::named_all(&waited),
-                act: self.act,
-            });
+        let (judged, act) = (self.facts.judged(), self.act);
+        // One that failed is said first: no wait brings the press back, only a re-run or a fix.
+        if !judged.failed.is_empty() {
+            let checks = NamedChecks::of(&judged.failed);
+            return Some(NotMerged::ChecksFailed { checks, act });
+        }
+        if !judged.waiting.is_empty() {
+            let checks = NamedChecks::of(&judged.waiting);
+            return Some(NotMerged::WaitsForChecks { checks, act });
+        }
+        if !judged.unknown.is_empty() {
+            let checks = NamedChecks::of(&judged.unknown);
+            return Some(NotMerged::ChecksUnknown { checks, act });
         }
         let alone = self.facts.status_alone();
         (!alone.is_empty()).then(|| NotMerged::StatusAlone {
@@ -1916,11 +1941,34 @@ pub enum NotMerged {
     /// Its base requires checks that have not passed yet (#10785): the forge would refuse it. The
     /// ask waits, and the press is offered again once they pass.
     #[error(
-        "waiting for required checks ({checks}), so nothing was done. {} is offered once they \
-         pass",
-        .act.button()
+        "waiting for {} ({checks}), so nothing was done. {} is offered once {}",
+        .checks.required(),
+        .act.button(),
+        .checks.they_pass()
     )]
-    WaitsForChecks { checks: String, act: LandAs },
+    WaitsForChecks { checks: NamedChecks, act: LandAs },
+    /// Checks its base requires failed (#10798): the forge would refuse it. The ask waits, and the
+    /// press is offered again once they pass at the same head.
+    #[error(
+        "{} failed ({checks}), so nothing was done. Re-run {} on the forge, or have the chat push \
+         a fix. {} is offered once {}",
+        .checks.required(),
+        .checks.them(),
+        .act.button(),
+        .checks.they_pass()
+    )]
+    ChecksFailed { checks: NamedChecks, act: LandAs },
+    /// **The state of checks its base requires is not known** (#10798): never taken for passed. The
+    /// watch reads the checks each round. Where the forge gave a state purlis does not know,
+    /// asking again gives the same, so the forge itself is the way out it names (#11058).
+    #[error(
+        "purlis can't tell whether {} passed ({checks}), so nothing was done. It asks the forge \
+         again by itself, and offers {} once {}. You can also merge the request on the forge",
+        .checks.these(),
+        .act.button(),
+        .checks.they_pass()
+    )]
+    ChecksUnknown { checks: NamedChecks, act: LandAs },
     /// **Which checks its base requires could not be read** (#10785): no press is offered until
     /// they are, and the watch asks the forge for them each round.
     #[error(

@@ -110,16 +110,16 @@ fn with_its_asking_chat_ended_a_task_waits_on_and_the_nearest_chat_above_is_told
         )]
     );
     assert!(words_for(&held, top).is_empty(), "the nearest alone");
-    // Beside the line that its own task was ended.
-    let line = typed_as(&purlis_core::dispatched::nudge(&[
-        purlis_core::dispatched::Landed::Wait(task),
-    ]));
+    // That its own task was ended, and what became of the one below: each once, whether its line
+    // for the first was typed before the second was left for it, or one line says both (#11028).
     let typed = typed_lines(&host, middle);
-    assert_eq!(
-        typed.iter().filter(|one| **one == line).count(),
-        1,
-        "{typed:?}"
-    );
+    for said in [
+        format!("the person ended a task this chat dispatched (chat {asker})"),
+        format!("that waited on its request (chat {task})"),
+    ] {
+        let times: usize = typed.iter().map(|line| line.matches(&said).count()).sum();
+        assert_eq!(times, 1, "{said}: {typed:?}");
+    }
 
     // An unrelated chat's end tells nobody again.
     let other = a_chat(&held, dir.path());
@@ -944,4 +944,257 @@ fn a_waiting_task_with_no_dispatch_record_waits_on_past_its_asking_chat_and_the_
     assert!(logged.contains(&says), "{logged}");
     assert!(!looks().contains(&says), "once for each task");
     assert!(is_open(&held, task));
+}
+
+/// Each close a look makes takes the lock of its own (#10653): a stop pressed once all is decided
+/// is not waited out by the closes, and what ends with one chat is still said in one Update.
+#[test]
+fn a_stop_that_begins_as_a_look_closes_its_tasks_leaves_one_update_naming_every_request() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let [task, beside] =
+        [12, 15].map(|request| a_task_waiting_on(&host, &held, dir.path(), asker, request, |_| {}));
+    let gate = crate::planes::tests_pause::hold_a_look_before_it_closes(held.root());
+
+    let closing = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || closes(&held, asker))
+    };
+    gate.reached();
+    let acts = a_stop_begins(&held, task);
+    gate.open();
+    closing.join().expect("the close ends");
+    crate::dispatched::woke_later::settled();
+    assert!(is_open(&held, task), "its stop ends it, or leaves it");
+
+    crate::stopping::carry_out_in_a_test(&held, acts);
+    crate::dispatched::woke_later::settled();
+    for one in [task, beside] {
+        assert!(!is_open(&held, one), "no chat is left to wake it");
+    }
+    let kept = kept(&updates);
+    let last = kept.last().expect("an Update");
+    assert!(kept.iter().all(|one| one.key == last.key), "one: {kept:?}");
+    assert!(
+        last.says.contains("requests 12 and 15 of `app`"),
+        "{kept:?}"
+    );
+}
+
+/// A task waiting on request 12 that a stop cannot leave waiting: its host does not hibernate it.
+fn a_waiting_task_that_cannot_sleep(host: &Pretend, held: &Held, dir: &Path, asker: u32) -> u32 {
+    let waiting = purlis_core::reopen::Owed::Waiting { request: 12 };
+    let task = a_task_heard_at_rest(held, dir, asker, waiting);
+    dispatched_by(held, asker, task, |_| {});
+    host.hibernates_not(task, Some("the host said no"));
+    let me = crate::dispatches::chat_ref(held, task).expect("its chat");
+    let record = its_record(held, &me).id;
+    assert!(dispatchrecord::starts_waiting(held.root(), &record, 12).expect("written"));
+    task
+}
+
+const AT_ITS_LIMIT: purlis_core::dispatchlimits::Reached =
+    purlis_core::dispatchlimits::Reached::Time {
+        limit: 30,
+        worked: 30,
+    };
+
+/// A record that ended with its wait not marked as told is said by the next launch to have ended
+/// then (#10653), so each end this app makes marks it, whoever was told or was not.
+#[test]
+fn every_deliberate_end_of_a_wait_is_marked_as_told_so_no_launch_says_it_again() {
+    type Ends = fn(&Arc<Held>, u32, u32);
+    let ends: [(&str, Ends); 9] = [
+        ("the tab's close", |held, _, task| {
+            WAYS_TO_CLOSE[0](held, task);
+        }),
+        ("stop them, and close", |held, _, task| {
+            WAYS_TO_CLOSE[1](held, task);
+        }),
+        ("close now", |held, _, task| WAYS_TO_CLOSE[2](held, task)),
+        ("a close with nobody named", |held, _, task| {
+            held.close_chat(task).expect("it closes");
+        }),
+        ("its asking chat's close", |held, asker, task| {
+            asks_after(held, asker, What::Close { of: task });
+        }),
+        ("its asking chats' ends", |held, asker, _| {
+            let top = held.chats().handed_from(asker).expect("its asker").chat;
+            WAYS_TO_CLOSE[0](held, top);
+            WAYS_TO_CLOSE[0](held, asker);
+        }),
+        ("a stop with its asking chat", |held, asker, _| {
+            let way = crate::stopping::Way::Now;
+            crate::stopping::end_task_in_a_test(held, asker, way, true).expect("stopped");
+        }),
+        ("a limit", |held, _, task| {
+            let stopped = crate::stopping::stop_at_a_limit(held, task, AT_ITS_LIMIT);
+            assert_eq!(stopped, 1);
+        }),
+        ("its request's end", |held, _, task| {
+            its_request_merged(held, task);
+        }),
+    ];
+    for (how, end) in ends {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, held, _updates) = a_project(&host, dir.path());
+        let top = a_chat(&held, dir.path());
+        let asker = a_working_task(&held, dir.path(), top);
+        let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+        let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+
+        end(&held, asker, task);
+        crate::dispatched::woke_later::settled();
+
+        let record = its_record(&held, &me);
+        assert!(!record.running(), "{how}: it ended");
+        assert!(record.waits.expect("it waited").end_told, "{how}");
+    }
+}
+
+#[test]
+fn a_waiting_task_stopped_with_its_asking_chat_is_told_of_to_the_nearest_chat_left_above() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let top = a_chat(&held, dir.path());
+    let asker = a_working_task(&held, dir.path(), top);
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+
+    let way = crate::stopping::Way::Now;
+    crate::stopping::end_task_in_a_test(&held, asker, way, true).expect("stopped");
+    crate::dispatched::woke_later::settled();
+
+    assert!(!is_open(&held, task) && !is_open(&held, asker));
+    let told = told_once(&held, top);
+    assert!(told.contains("the person closed"), "{told}");
+    assert!(told.contains("only the person can merge it now"), "{told}");
+}
+
+#[test]
+fn a_waiting_task_stopped_at_a_limit_that_cannot_sleep_is_told_of_as_stopped_there() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+
+    let stopped = crate::stopping::stop_at_a_limit(&held, task, AT_ITS_LIMIT);
+    assert_eq!(stopped, 1);
+    crate::dispatched::woke_later::settled();
+
+    assert!(!is_open(&held, task));
+    let told = told_once(&held, asker);
+    assert!(told.contains("at its time limit"), "{told}");
+    assert!(told.contains("Request 12 is still open"), "{told}");
+    assert!(!told.contains("the person closed"), "{told}");
+}
+
+/// Two dispatches of chat `asker`, of two launches: each was chat 9 of its own, both called
+/// `build the form`, each waited on request 12 of its own repo, and nothing was said of its end.
+fn two_ended_tasks_under_one_number(held: &Held, asker: u32) -> Vec<dispatchrecord::Record> {
+    let ids = ["01K6TASKFR0MLAUNCH0000000A", "01K6TASKFR0MLAUNCH0000000B"];
+    for (id, repo) in ids.into_iter().zip(["app", "docs"]) {
+        let me = dispatchrecord::ChatRef {
+            chat: 9,
+            id: Some(id.to_owned()),
+            name: "build the form".to_owned(),
+            persona: None,
+        };
+        dispatched_by(held, asker, asker, |opening| {
+            opening.worker.chat = me.clone();
+            opening.place.worktree = Some(Worktree {
+                repo: repo.to_owned(),
+                piece: "work-12".to_owned(),
+                branch: Some("task/work-12".to_owned()),
+                there_before: false,
+                removed: None,
+                kept: Vec::new(),
+                rest: Default::default(),
+            });
+        });
+        let (root, record) = (held.root(), its_record(held, &me).id);
+        let now = jiff::Timestamp::now();
+        assert!(dispatchrecord::starts_waiting(root, &record, 12).expect("written"));
+        assert!(dispatchrecord::wait_over(root, &record, "Built.", None, now).expect("ended"));
+    }
+    let mut records = dispatchrecord::list(held.root());
+    records.retain(|record| record.waits.is_some());
+    assert_eq!(records.len(), 2, "precondition");
+    records
+}
+
+/// A number is dealt again in another launch, so it names no task across them (#10653).
+#[test]
+fn two_tasks_of_different_launches_under_one_number_and_name_are_each_told_of() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let records = two_ended_tasks_under_one_number(&held, asker);
+    let nothing_was_open = purlis_core::reopen::Record::default();
+    let launch = purlis_core::dispatchrestart::at_launch(held.root(), &nothing_was_open, &[]);
+
+    let unsaid = crate::waitback::ended_unsaid(&launch, &records);
+    crate::waitback::tell_what_ended(&held, unsaid);
+    crate::dispatched::woke_later::settled();
+
+    let told = words_for(&held, asker);
+    assert_eq!(told.len(), 2, "{told:?}");
+    for repo in ["`app`", "`docs`"] {
+        assert!(told.iter().any(|one| one.contains(repo)), "{told:?}");
+    }
+}
+
+#[test]
+fn a_resumed_chat_is_told_of_each_request_left_open_though_its_tasks_shared_a_number() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    two_ended_tasks_under_one_number(&held, asker);
+    let resumed = a_chat(&held, dir.path());
+
+    crate::waitback::resumed(&held, resumed, &the_id_of(&held, asker));
+
+    let told = words_for(&held, resumed);
+    assert_eq!(told.len(), 2, "{told:?}");
+}
+
+/// The person ends a task a launch could not start: it had reported, so it did not fail, and the
+/// chat that asked is told once, by purlis's note alone.
+#[test]
+fn a_waiting_task_a_launch_could_not_start_ends_with_its_report_as_the_person_lets_it_go() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+    let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+    crate::dispatches::reported_while_waiting(&held, task, Outcome::Done, "Built.", None);
+    let chat = held.chats().recorded_chat(task).expect("it is open");
+    held.chats().keep_waiting(crate::chats::WaitingChat {
+        chat,
+        why: "it is the person's to start".to_owned(),
+        approval: None,
+        told: None,
+    });
+    let id = the_id_of(&held, task);
+
+    crate::restored::forgetting(&held, &id, || held.chats().forget(&id)).expect("it is waiting");
+    crate::dispatched::woke_later::settled();
+
+    let record = its_record(&held, &me);
+    let report = record.report.expect("its last report");
+    assert_eq!(report.outcome, Outcome::Done);
+    assert_eq!(report.text, "Built.");
+    assert!(record.waits.expect("it waited").end_told);
+    let told = told_once(&held, asker);
+    assert!(told.contains("the person closed"), "{told}");
+    let to_it = purlis_core::handback::For::Chat(asker);
+    let reports = purlis_core::handback::take(held.root(), to_it);
+    assert!(reports.is_empty(), "told of no failure: {reports:?}");
 }

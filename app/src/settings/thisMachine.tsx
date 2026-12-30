@@ -341,7 +341,16 @@ function list(
           if (instead !== undefined || read.state !== "read") return instead;
           const { empty, entries } = draw(read.machine);
           return (
-            <div role="group" aria-labelledby={ids.labelledBy} aria-describedby={ids.describedBy}>
+            <div
+              id={ids.id}
+              role="group"
+              // Focusable by script alone: Undo goes once pressed, and the keyboard stays here, on
+              // the list and none of its buttons (#10942).
+              tabIndex={-1}
+              className="ui-setting-entries"
+              aria-labelledby={ids.labelledBy}
+              aria-describedby={ids.describedBy}
+            >
               {entries.length === 0 ? (
                 <p className="ui-setting-help ui-text-secondary">{empty}</p>
               ) : (

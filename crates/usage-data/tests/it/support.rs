@@ -94,8 +94,8 @@ impl Rig {
         self.recording.received().len() - before
     }
 
-    /// Forgets what was told once, so the one fact there is can happen again: it stands for a
-    /// second fact, of which this build has none.
+    /// Forgets what was told once, so the same fact can happen again: it stands for any second
+    /// fact.
     pub fn forget_what_was_told(&self) {
         self.edit(FILE, |kept| kept["once"] = Value::Array(Vec::new()));
     }

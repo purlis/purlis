@@ -674,6 +674,13 @@ export const ArrivedNewAndNoted: Story = {
     // A focused row opens its tip after a delay, so a picture taken now catches it open or not.
     // The picture is the four rows: let the keyboard go before it is taken.
     (document.activeElement as HTMLElement | null)?.blur();
+    // The keyboard rested on a row, so its card may be up on a slow runner (#6073).
+    await waitFor(() =>
+      expect(
+        canvasElement.ownerDocument.querySelector('[data-testid^="chat-card-"]'),
+        "no card is up once the keyboard has left",
+      ).toBeNull(),
+    );
   },
 };
 
@@ -880,6 +887,13 @@ export const ATaskWaitingOnItsRequest: Story = {
       "Waiting on request 4123 of `app`.",
     );
     (document.activeElement as HTMLElement | null)?.blur();
+    // The keyboard rested on a row, so its card may be up on a slow runner (#6073).
+    await waitFor(() =>
+      expect(
+        canvasElement.ownerDocument.querySelector('[data-testid^="chat-card-"]'),
+        "no card is up once the keyboard has left",
+      ).toBeNull(),
+    );
   },
 };
 

@@ -208,6 +208,19 @@ pub fn by_hand(facts: &Facts) -> Result<(), NotRested> {
     })
 }
 
+/// **Why a chat can never be hibernated**, for a reason that does not pass (#10659): the kind of
+/// chat it is, or a harness that cannot pick its conversation up again or does not say what work it
+/// left running. `None` where any reason there is now may pass.
+pub fn never(facts: &Facts) -> Option<NotRested> {
+    if let Err(why) = stands_apart(facts) {
+        return Some(why);
+    }
+    if !facts.resumes_by_id {
+        return Some(NotRested::CannotResume);
+    }
+    (!facts.reports_its_own_work).then_some(NotRested::CannotSeeItsOwnWork)
+}
+
 /// The kinds of chat never hibernated: observed, a runner's, a child run.
 fn stands_apart(facts: &Facts) -> Result<(), NotRested> {
     if facts.observed {

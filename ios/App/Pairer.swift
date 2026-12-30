@@ -74,9 +74,15 @@ final class Pairer {
     }
 
     /// The page's word for a pairing that ended as Face ID or Touch ID, which stands so, could not
-    /// be used: locked only where iOS says that it is.
+    /// be used: each reason that iOS gives has its own.
     nonisolated static func unusable(_ stands: BiometryStands) -> String {
-        stands == .locked ? "unlock_locked" : "unlock_unavailable"
+        switch stands {
+        case .locked: return "unlock_locked"
+        case .notSetUp: return "unlock_not_set_up"
+        case .offForPurlis: return "unlock_off"
+        case .noneHere: return "unlock_none_here"
+        case .ready, .unavailable: return "unlock_unavailable"
+        }
     }
 
     static let shared = Pairer(begins: { Linker.shared.pairingBegins() })

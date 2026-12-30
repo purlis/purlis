@@ -100,6 +100,10 @@ pub enum Answered {
     /// yet, and it starts by itself once memory frees. The chat is told again, in one of the
     /// words above, when it starts or gives up.
     WaitingOnMemory,
+    /// It was let through after its command had returned, and the disk its folder would be cut on
+    /// is below its floor (#8208): nothing has started yet, and it starts by itself once that disk
+    /// has room. [`Handback::summary`] is the number to wait on it by.
+    WaitingForDisk,
     /// The person allowed it, or it needed no answer, and its start is under way (#9928):
     /// [`Handback::summary`] is where it has got to. A later word on the same dispatch takes
     /// the place of one its chat has not read ([`leave_at`]), so stages never pile up.
@@ -458,8 +462,27 @@ pub fn leave(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<
 /// [`leave`], answering the file the report waits in: what a command that hands the report
 /// over itself removes, so the next turn is not handed it a second time (#1441).
 pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<PathBuf> {
+    leave_of(root, whose, report, None)
+}
+
+/// [`leave_at`], of the chat with the lasting id `by`, which the file keeps ([`whose_words`]).
+pub fn leave_of(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    by: Option<&str>,
+) -> std::io::Result<PathBuf> {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    leave_named(root, whose, report, &id)
+    leave_named(root, whose, report, Of::Said(by), &id)
+}
+
+/// The chat a report is of, as the one that leaves it says.
+#[derive(Clone, Copy)]
+enum Of<'a> {
+    /// The app does: the chat with this lasting id, or one that has none.
+    Said(Option<&'a str>),
+    /// Nobody does, so the file has no seal ([`Whose::NotKnown`]).
+    NotKnown,
 }
 
 /// [`leave_at`], in a file named by when it arrived and by `id`.
@@ -467,6 +490,7 @@ fn leave_named(
     root: &Path,
     whose: For<'_>,
     report: &Handback,
+    of: Of<'_>,
     id: &str,
 ) -> std::io::Result<PathBuf> {
     let Some(name) = folder_for(whose) else {
@@ -479,14 +503,17 @@ fn leave_named(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let file = format!("{nanos:024}-{id}.json");
-    let text = sealed_text(root, &name, &file, report)?;
+    let text = match of {
+        Of::Said(by) => sealed_text(root, &name, &file, report, by)?,
+        Of::NotKnown => serde_json::to_string(report).map_err(std::io::Error::other)?,
+    };
     // Beside its final name, then renamed: a reader never sees half of one. The dot keeps a
     // reader from taking it before the rename.
     folder.write_new(&format!(".{file}"), &file, &text)?;
     Ok(dir(root).join(name).join(file))
 }
 
-/// **[`leave_at`], for the report that settlement `settlement` of a dispatch leaves**
+/// **[`leave_of`], for the report that settlement `settlement` of a dispatch leaves**
 /// ([`crate::dispatchrecord::settlement_of`], #2226): the same report left before it and still
 /// unread goes. Whoever left that one stopped before its record said so, and the chat sent it
 /// again. Only the very same words go, so no report is lost to another.
@@ -494,9 +521,10 @@ pub fn leave_settling(
     root: &Path,
     whose: For<'_>,
     report: &Handback,
+    by: Option<&str>,
     settlement: &str,
 ) -> std::io::Result<PathBuf> {
-    let left = leave_named(root, whose, report, settlement)?;
+    let left = leave_named(root, whose, report, Of::Said(by), settlement)?;
     let same = |one: &Waiting| {
         serde_json::from_str::<Handback>(&one.text).is_ok_and(|waits| waits == *report)
     };
@@ -533,15 +561,29 @@ fn folder_out_starting(folder: &held::Folder, task: &str) {
 /// The key a report's file carries its seal under ([`seal_of`]).
 const SEAL: &str = "seal";
 
+/// The key a report's file carries the lasting id of the chat it is of under ([`whose_words`]).
+const BY: &str = "by";
+
 /// The purpose a report's seal is made for.
 const SEALED_FOR: &str = "purlis handback v1";
 
-/// **The seal of the report whose text is `text`, waiting in `folder` as `file`**: what only the
-/// app can compute, with the plane's key ([`crate::secrets::fingerprint::seal`]). Bound to the
-/// folder and the file, so a report the app wrote for one chat is never one it wrote for another.
-fn seal_of(root: &Path, folder: &str, file: &str, text: &str) -> Option<String> {
+/// **The seal of the report whose text is `text`, of the chat `by`, waiting in `folder` as `file`**:
+/// what only the app can compute, with the plane's key ([`crate::secrets::fingerprint::seal`]).
+/// Bound to the folder and the file, so a report the app wrote for one chat is never one it wrote
+/// for another.
+fn seal_of(root: &Path, folder: &str, file: &str, text: &str, by: Option<&str>) -> Option<String> {
     let ctx = crate::secrets::Ctx::new(root, crate::secrets::Env::from_process());
-    crate::secrets::fingerprint::seal(&ctx, SEALED_FOR, &[folder, file, text])
+    crate::secrets::fingerprint::seal(&ctx, SEALED_FOR, &sealed_parts(folder, file, text, by))
+}
+
+/// What a report's seal is made of. One that names no chat is sealed as before there was a name.
+fn sealed_parts<'a>(
+    folder: &'a str,
+    file: &'a str,
+    text: &'a str,
+    by: Option<&'a str>,
+) -> Vec<&'a str> {
+    [folder, file, text].into_iter().chain(by).collect()
 }
 
 /// `report` as the app writes it in `folder` as `file`: its JSON, with its seal where the plane
@@ -551,14 +593,18 @@ fn sealed_text(
     folder: &str,
     file: &str,
     report: &Handback,
+    by: Option<&str>,
 ) -> std::io::Result<String> {
     let text = serde_json::to_string(report).map_err(std::io::Error::other)?;
-    let Some(seal) = seal_of(root, folder, file, &text) else {
+    let Some(seal) = seal_of(root, folder, file, &text, by) else {
         return Ok(text);
     };
     let mut value = serde_json::to_value(report).map_err(std::io::Error::other)?;
     if let Some(object) = value.as_object_mut() {
         object.insert(SEAL.to_owned(), serde_json::Value::String(seal));
+        if let Some(by) = by {
+            object.insert(BY.to_owned(), serde_json::Value::String(by.to_owned()));
+        }
     }
     serde_json::to_string(&value).map_err(std::io::Error::other)
 }
@@ -567,16 +613,14 @@ fn sealed_text(
 /// makes for what it says, in that folder, under that name. A file with no seal, a wrong one, or
 /// one moved from where it was written is not.
 pub fn sealed(root: &Path, waiting: &Waiting) -> bool {
-    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&waiting.text) else {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&waiting.text) else {
         return false;
     };
-    let Some(seal) = value
-        .as_object_mut()
-        .and_then(|object| object.remove(SEAL))
-        .and_then(|seal| seal.as_str().map(str::to_owned))
-    else {
+    let Some(seal) = value.get(SEAL).and_then(serde_json::Value::as_str) else {
         return false;
     };
+    let seal = seal.to_owned();
+    let by = named_by(&value);
     let Ok(report) = serde_json::from_value::<Handback>(value) else {
         return false;
     };
@@ -587,12 +631,62 @@ pub fn sealed(root: &Path, waiting: &Waiting) -> bool {
     crate::secrets::fingerprint::seal_with_the_key_there(
         &ctx,
         SEALED_FOR,
-        &[&waiting.folder, &waiting.name, &text],
+        &sealed_parts(&waiting.folder, &waiting.name, &text, by.as_deref()),
     )
     .is_some_and(|ours| {
         use subtle_eq::Same as _;
         ours.same(&seal)
     })
+}
+
+/// The chat a report's file, read as `value`, says it is of.
+fn named_by(value: &serde_json::Value) -> Option<String> {
+    value.get(BY)?.as_str().map(str::to_owned)
+}
+
+/// **Whose words `waiting` hands a turn** (ADR 0138): none where it says nothing but what purlis
+/// says itself, as that a dispatch started or that a task ended without a report.
+fn whose_words_in(root: &Path, waiting: &Waiting) -> Option<Whose> {
+    let report = sound(&waiting.text)?;
+    let whose = of_whom(root, waiting);
+    let is_purlis_s = report.summary.is_empty()
+        || report.answered.is_some()
+        || report.task.as_ref().is_some_and(|task| task.unreported);
+    (whose == Whose::NotKnown || !is_purlis_s).then_some(whose)
+}
+
+/// The chat `waiting` is of, as its file says: also of what purlis says itself of that chat.
+fn of_whom(root: &Path, waiting: &Waiting) -> Whose {
+    if !sealed(root, waiting) {
+        // Written by another program, so what it says of itself is not known.
+        return Whose::NotKnown;
+    }
+    serde_json::from_str(&waiting.text)
+        .ok()
+        .and_then(|value| named_by(&value))
+        .map_or(Whose::NotNamed, Whose::Chat)
+}
+
+/// Whose words a report holds ([`whose_words`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whose {
+    /// The chat's with this lasting id.
+    Chat(String),
+    /// A chat's of which the file, which the app wrote, does not say which: one from before it did, or
+    /// of a chat that has no id.
+    NotNamed,
+    /// It is not known whose: the app did not write the file where it waits.
+    NotKnown,
+}
+
+/// **Whose words the reports named `names` in `folder` hold**, each of those that still waits there
+/// and holds a chat's: what the app asks before it says that they may be handed to a turn.
+pub fn whose_words(root: &Path, folder: &str, names: &[String]) -> Vec<Whose> {
+    waiting_in(root, folder)
+        .iter()
+        .filter(|one| names.contains(&one.name))
+        .filter_map(|one| whose_words_in(root, one))
+        .collect()
 }
 
 /// A comparison of two seals that takes as long whichever character differs.
@@ -625,10 +719,15 @@ pub struct Waiting {
 /// **Every report waiting for `whose`, oldest first, read and left where it is**: what a hook
 /// reads, and the app then takes ([`took_waiting`]). Only a file that reads as a report.
 pub fn waiting(root: &Path, whose: For<'_>) -> Vec<Waiting> {
-    let Some(folder_name) = folder_for(whose) else {
+    folder_for(whose).map_or_else(Vec::new, |folder| waiting_in(root, &folder))
+}
+
+/// [`waiting`], in the folder `folder_name`.
+fn waiting_in(root: &Path, folder_name: &str) -> Vec<Waiting> {
+    if !a_folder(folder_name) {
         return Vec::new();
-    };
-    let Some(folder) = held::Folder::open(root, &folder_name) else {
+    }
+    let Some(folder) = held::Folder::open(root, folder_name) else {
         return Vec::new();
     };
     let mut names: Vec<String> = folder
@@ -643,12 +742,22 @@ pub fn waiting(root: &Path, whose: For<'_>) -> Vec<Waiting> {
             let text = folder.read(&name)?;
             serde_json::from_str::<Handback>(&text).ok()?;
             Some(Waiting {
-                folder: folder_name.clone(),
+                folder: folder_name.to_owned(),
                 name,
                 text,
             })
         })
         .collect()
+}
+
+/// Whether the report waiting in a file named `name` was left by `when`, as its name says.
+pub fn left_by(name: &str, when: std::time::SystemTime) -> bool {
+    let when = when
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    name.split_once('-')
+        .and_then(|(nanos, _)| nanos.parse::<u128>().ok())
+        .is_some_and(|nanos| nanos <= when)
 }
 
 /// **The folder of the reports waiting for `whose`**, as [`Waiting::folder`] names it.
@@ -692,15 +801,19 @@ pub fn own_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
     judged(root, folder, names, false)
 }
 
-fn judged(root: &Path, folder: &str, names: &[String], take: bool) -> Taken {
-    let a_folder = folder
+/// Whether `folder` is the name of one reports wait in.
+fn a_folder(folder: &str) -> bool {
+    folder
         .strip_prefix("chat-")
         .is_some_and(|n| n.parse::<u32>().is_ok())
         || folder == PLANE_ROOT_DIR
         || folder
             .strip_prefix("workspace-")
-            .is_some_and(crate::contain::workspace_name_ok);
-    if !a_folder {
+            .is_some_and(crate::contain::workspace_name_ok)
+}
+
+fn judged(root: &Path, folder: &str, names: &[String], take: bool) -> Taken {
+    if !a_folder(folder) {
         return Taken::default();
     }
     let Some(held) = held::Folder::open(root, folder) else {
@@ -858,12 +971,45 @@ pub fn withdraw(root: &Path, name: &str) -> bool {
 /// reports has none to give. A report the app did not write where it waits is handed as a chat's
 /// words alone ([`handed`]).
 pub fn take(root: &Path, whose: For<'_>) -> Vec<Handback> {
+    take_of(root, whose)
+        .into_iter()
+        .map(|(report, _)| report)
+        .collect()
+}
+
+/// [`take`], with the chat each report is of.
+fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Whose)> {
     let waiting = waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Vec::new();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    took_waiting(root, &folder, &names).handed(&waiting)
+    let taken = took_waiting(root, &folder, &names);
+    waiting
+        .iter()
+        .flat_map(|one| {
+            let of = of_whom(root, one);
+            let handed = taken.handed(std::slice::from_ref(one));
+            handed.into_iter().map(move |report| (report, of.clone()))
+        })
+        .collect()
+}
+
+/// Leaves `report`, which [`take_of`] took and said is `of` that chat, for `whose`. One of which that is
+/// not known is so there too.
+fn leave_again(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    of: &Whose,
+) -> std::io::Result<PathBuf> {
+    let of = match of {
+        Whose::Chat(id) => Of::Said(Some(id.as_str())),
+        Whose::NotNamed => Of::Said(None),
+        Whose::NotKnown => Of::NotKnown,
+    };
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    leave_named(root, whose, report, of, &id)
 }
 
 /// Moves every report waiting for `chat` to the workspace each was meant for, because `chat`
@@ -887,16 +1033,17 @@ pub fn orphan(root: &Path, chat: u32) -> Vec<Handback> {
 /// next chat in that workspace of a dispatch that will never start and a later word that will
 /// never come.
 pub fn orphan_kept(root: &Path, chat: u32) -> Vec<(Handback, Option<PathBuf>)> {
-    take(root, For::Chat(chat))
+    take_of(root, For::Chat(chat))
         .into_iter()
-        .filter(|report| {
+        .filter(|(report, _)| {
             !matches!(
                 report.answered,
                 Some(Answered::WaitingOnMemory | Answered::Starting)
             )
         })
-        .map(|report| {
-            let kept = leave_at(root, For::Place(&report.to_workspace), &report).ok();
+        .map(|(report, of)| {
+            let place = For::Place(&report.to_workspace);
+            let kept = leave_again(root, place, &report, &of).ok();
             (report, kept)
         })
         .collect()
@@ -908,8 +1055,8 @@ pub fn moved(root: &Path, old: u32, new: u32) {
     if old == new {
         return;
     }
-    for report in take(root, For::Chat(old)) {
-        let _ = leave(root, For::Chat(new), &report);
+    for (report, of) in take_of(root, For::Chat(old)) {
+        let _ = leave_again(root, For::Chat(new), &report, &of);
     }
 }
 
@@ -1536,6 +1683,10 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
              memory to spare.** This chat is told on a later turn when it starts or gives up; \
              there is nothing to dispatch again."
         ),
+        Answered::WaitingForDisk => format!(
+            "⬢ **Your dispatch `{task}` is waiting for disk.** It starts by itself once its disk \
+             has room. Its number is quoted below; there is nothing to dispatch again."
+        ),
         Answered::Starting => format!(
             "⬢ **Your dispatch `{task}` is starting.** Where its start has got to is quoted \
              below. This chat is told again when it starts or stops; there is nothing to \
@@ -1560,6 +1711,20 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
 /// they did, so the result is not from the brief alone, and nothing of what they typed.
 pub const STEPPED_IN: &str = "\nThe person stepped in: they typed in that chat while it worked, \
     so this is not the result of your brief alone. What they typed is not part of this report.";
+
+/// What the app refuses a chat with that asks for reports kept for a place it is not at, or for another
+/// chat: the one refusal that says so ([`not_handed`]).
+pub const NOT_ITS_PLACE: &str = "those reports are not this chat's to take";
+
+/// What a chat is told as it starts where reports are kept for `place`, which its hook takes it to be at,
+/// and the app that started it has it at no such place, so that it is handed none of them.
+pub fn not_handed(place: &Place) -> String {
+    format!(
+        "⬢ Reports are kept for {}, and purlis's app did not start this chat there, so it is handed \
+         none of them. They wait for the next chat started there.",
+        place.said()
+    )
+}
 
 /// The one line a hook prints to hand `text` to the harness as context on `event`.
 pub fn emitted(event: &str, text: &str) -> String {
@@ -2062,6 +2227,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_dispatch_let_through_late_that_waits_for_disk_is_told_its_number() {
+        let waiting =
+            context(&[answered(Answered::WaitingForDisk, "it is chat 7")], false).expect("context");
+        assert_eq!(
+            waiting,
+            "⬢ **Your dispatch `check the queue` is waiting for disk.** It starts by itself once \
+             its disk has room. Its number is quoted below; there is nothing to dispatch again.\n\
+             > it is chat 7"
+        );
+    }
+
     // ----- a start under way, and one lost (#9928) -----------------------------------------
 
     #[test]
@@ -2151,6 +2328,7 @@ mod tests {
             (Answered::KeptBlocked, "\"kept_blocked\""),
             (Answered::NotStarted, "\"not_started\""),
             (Answered::WaitingOnMemory, "\"waiting_on_memory\""),
+            (Answered::WaitingForDisk, "\"waiting_for_disk\""),
             (Answered::Starting, "\"starting\""),
             (Answered::Lost, "\"lost\""),
             (Answered::PushedFromHere, "\"pushed_from_here\""),
@@ -2207,6 +2385,7 @@ mod tests {
                 Answered::KeptBlocked,
                 Answered::NotStarted,
                 Answered::WaitingOnMemory,
+                Answered::WaitingForDisk,
                 Answered::Starting,
                 Answered::Lost,
             ] {
@@ -3427,6 +3606,112 @@ mod tests {
             to_workspace: Place::PlaneRoot,
             ..a_report(summary)
         }
+    }
+
+    /// Whose words wait in `whose` folder.
+    fn whose_wait(root: &Path, whose: For<'_>) -> Vec<Whose> {
+        let names: Vec<String> = waiting(root, whose)
+            .into_iter()
+            .map(|one| one.name)
+            .collect();
+        whose_words(root, &folder_of(whose).expect("a folder"), &names)
+    }
+
+    #[test]
+    fn a_report_says_whose_words_it_holds_wherever_it_is_kept() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let its = [Whose::Chat("01K5XWB3QZ0000000000000000".to_owned())];
+        let by = Some("01K5XWB3QZ0000000000000000");
+        leave_of(root, For::Chat(3), &a_report("done"), by).unwrap();
+        assert_eq!(whose_wait(root, For::Chat(3)), its);
+
+        moved(root, 3, 4);
+        assert_eq!(whose_wait(root, For::Chat(4)), its);
+
+        orphan(root, 4);
+        assert_eq!(whose_wait(root, For::Place(&ops())), its);
+        // It is the app's report still, and says what it said.
+        assert_eq!(take(root, For::Place(&ops())), vec![a_report("done")]);
+    }
+
+    #[test]
+    fn what_purlis_says_of_a_chat_is_still_of_that_chat_wherever_it_is_kept() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let its = "01K5XWB3QZ0000000000000000";
+        let of_it = |whose: For<'_>| -> Vec<Option<String>> {
+            let waiting = waiting(root, whose);
+            assert!(waiting.iter().all(|one| sealed(root, one)));
+            let read = |one: &Waiting| named_by(&serde_json::from_str(&one.text).unwrap());
+            waiting.iter().map(read).collect()
+        };
+        leave_of(root, For::Chat(3), &stopped(true), Some(its)).unwrap();
+
+        moved(root, 3, 4);
+        assert_eq!(of_it(For::Chat(4)), [Some(its.to_owned())]);
+        orphan(root, 4);
+        assert_eq!(of_it(For::Place(&ops())), [Some(its.to_owned())]);
+        // They are none of that chat's words, so no reader is judged by it.
+        assert!(whose_wait(root, For::Place(&ops())).is_empty());
+    }
+
+    #[test]
+    fn a_report_that_says_another_chat_than_the_app_wrote_is_of_one_not_known() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        // One the app wrote that names none says that, and no more.
+        leave(root, For::Chat(3), &a_report("done")).unwrap();
+        assert_eq!(whose_wait(root, For::Chat(3)), [Whose::NotNamed]);
+        moved(root, 3, 5);
+        assert_eq!(whose_wait(root, For::Chat(5)), [Whose::NotNamed]);
+
+        let of = Some("01K5XWB3QZ0000000000000000");
+        let file = leave_of(root, For::Chat(4), &a_report("done"), of).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        for changed in [
+            text.replace("01K5XWB3QZ", "01K5XWB3QA"),
+            text.replace("\"by\":", "\"of\":"),
+        ] {
+            assert_ne!(changed, text);
+            std::fs::write(&file, changed).unwrap();
+            assert_eq!(whose_wait(root, For::Chat(4)), [Whose::NotKnown]);
+        }
+
+        // Nor is it known once the app has kept it elsewhere.
+        moved(root, 4, 6);
+        assert_eq!(whose_wait(root, For::Chat(6)), [Whose::NotKnown]);
+        orphan(root, 6);
+        assert_eq!(whose_wait(root, For::Place(&ops())), [Whose::NotKnown]);
+        assert_eq!(take(root, For::Place(&ops())), vec![a_report("done")]);
+    }
+
+    #[test]
+    fn a_reports_name_says_whether_it_was_left_by_a_time() {
+        let plane = tempfile::tempdir().unwrap();
+        let before = std::time::SystemTime::now();
+        let file = leave_at(plane.path(), For::Chat(3), &a_report("done")).unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap();
+
+        assert!(left_by(name, std::time::SystemTime::now()));
+        assert!(!left_by(name, before - std::time::Duration::from_secs(1)));
+        assert!(!left_by("by-hand.json", std::time::SystemTime::now()));
+    }
+
+    #[test]
+    fn what_purlis_says_itself_is_no_chats_words() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let unreported = Handback {
+            task: Some(Task::unreported(None, false)),
+            ..a_report(UNREPORTED)
+        };
+        let started = answered(Answered::Started, "claude 4");
+        for report in [stopped(false), unreported, started] {
+            leave(root, For::Chat(3), &report).unwrap();
+        }
+        assert_eq!(waiting(root, For::Chat(3)).len(), 3);
+        assert_eq!(whose_wait(root, For::Chat(3)), []);
     }
 
     #[test]

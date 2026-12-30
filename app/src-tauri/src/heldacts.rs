@@ -457,7 +457,11 @@ pub async fn held_acts_waiting(
     plane: PlaneId,
 ) -> Result<Vec<HeldActShown>, String> {
     let held = planes.held(&plane)?;
-    Ok(held.held_acts().waiting())
+    // Listing them drops the ones no longer allowed and keeps the rest's record: file work.
+    crate::answer("held_acts_waiting", "reading the held acts", move || {
+        Ok(held.held_acts().waiting())
+    })
+    .await
 }
 
 /// **The person's press** of a held act, as the window: the first press asks once more, the second
@@ -477,11 +481,10 @@ pub async fn press_held_act(
 ) -> Result<HeldPress, String> {
     let held = planes.held(&plane)?;
     let moved = held.clone();
-    let pressed = tauri::async_runtime::spawn_blocking(move || {
+    let pressed = crate::answer("press_held_act", "the held act", move || {
         held.held_acts().press(ask, &digest, nonce.as_deref())
     })
-    .await
-    .map_err(|why| why.to_string())?;
+    .await;
     // The ask moved either way: done, refused, or read again.
     moved.chats().asks_may_have_moved();
     pressed
@@ -496,8 +499,12 @@ pub async fn dont_held_act(
     ask: u32,
 ) -> Result<bool, String> {
     let held = planes.held(&plane)?;
-    let was = held.held_acts().dont(ask)?;
-    held.chats().asks_may_have_moved();
+    let moved = held.clone();
+    let was = crate::answer("dont_held_act", "putting the held act away", move || {
+        held.held_acts().dont(ask)
+    })
+    .await?;
+    moved.chats().asks_may_have_moved();
     Ok(was)
 }
 

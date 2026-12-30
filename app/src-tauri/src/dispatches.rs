@@ -113,6 +113,10 @@ pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
         .recorded_chat(started)
         .is_some_and(|chat| chat.from_a_phone);
     let id = id.unwrap_or_else(dispatchrecord::mint);
+    // A task was given, for Usage data (#10710): a handoff moves work, and gives none.
+    if opening.mode == dispatchrecord::Mode::Task {
+        held.a_task_was_given(&id);
+    }
     let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the
@@ -154,12 +158,16 @@ pub(crate) fn moved(held: &Held, session: u32) {
 /// the chat starts ([`opened`]), or a record of a start that did not happen where it is
 /// refused. A record that could not be written is said in the app's log, as [`opened`] says
 /// one, and the cut goes on as it did before.
-pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) {
-    if let Err(why) =
-        dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
-    {
-        tracing::warn!("purlis: a worktree task's record was not opened before its cut ({why})");
-    }
+///
+/// Whether it was written.
+pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) -> bool {
+    dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: a worktree task's record was not opened before its cut ({why})"
+            );
+        })
+        .is_ok()
 }
 
 /// **Takes back dispatch `id`'s record opened before its cut** ([`before_the_cut`]) where the
@@ -555,15 +563,17 @@ pub(crate) fn wait_over(held: &Held, session: u32, otherwise: &str) {
     let Some(record) = running_for(held, session) else {
         return;
     };
-    end_its_wait(held, session, &record, otherwise);
+    end_its_wait(held, session, &record, otherwise, true);
     held.rows_changed();
 }
 
-/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says.
-fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str) {
+/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says: `request_ended` where that
+/// is why, and otherwise with its request open.
+fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str, request_ended: bool) {
     let (usage, now) = (spent(held, session), jiff::Timestamp::now());
     match dispatchrecord::wait_over(held.root(), &record.id, otherwise, usage, now) {
         Ok(true) => {
+            crate::waitback::wait_ended(held, record, request_ended);
             crate::activity::ended(held, &record.id);
             forget_where_its_asker_is_gone(held, record);
         }
@@ -624,6 +634,7 @@ fn close_with_report(
     };
     let ending = ending_of(held, session, &record, outcome, text, changed);
     close(held, &record, ending, by, way);
+    crate::waitback::wait_ended(held, &record, false);
     ended_in(held, session, &record);
 }
 
@@ -704,7 +715,7 @@ pub(crate) fn ended(held: &Held, session: u32) {
         let otherwise =
             kept.unwrap_or_else(|| purlis_core::waitingwords::reported_and_waited_on(request));
         answer_never_handed(held, &record);
-        end_its_wait(held, session, &record, &otherwise);
+        end_its_wait(held, session, &record, &otherwise, false);
         return;
     }
     let ending = dispatchrecord::ended_unreported(&record, spent(held, session));

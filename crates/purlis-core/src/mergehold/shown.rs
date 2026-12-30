@@ -88,6 +88,54 @@ pub(super) fn named_all(names: &[String]) -> String {
     names.join(", ")
 }
 
+/// **The checks a refusal is about, by name**, with the words that agree with how many they are
+/// (#11058).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedChecks {
+    names: String,
+    one: bool,
+}
+
+impl NamedChecks {
+    /// The checks named `names`, of which there is at least one.
+    pub fn of(names: &[String]) -> Self {
+        Self {
+            names: named_all(names),
+            one: names.len() == 1,
+        }
+    }
+
+    pub(super) fn required(&self) -> &'static str {
+        if self.one {
+            "a required check"
+        } else {
+            "required checks"
+        }
+    }
+
+    pub(super) fn these(&self) -> &'static str {
+        if self.one {
+            "this required check"
+        } else {
+            "these required checks"
+        }
+    }
+
+    pub(super) fn them(&self) -> &'static str {
+        if self.one { "it" } else { "them" }
+    }
+
+    pub(super) fn they_pass(&self) -> &'static str {
+        if self.one { "it passes" } else { "they pass" }
+    }
+}
+
+impl std::fmt::Display for NamedChecks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.names)
+    }
+}
+
 impl Facts {
     /// **The checks as the row shows them**: judged by the checks the base requires, where the
     /// forge names any ([`crate::forge::checks::Checks::judged`]).

@@ -1189,7 +1189,12 @@ export function Ask({
               their read, the ruleset state with the gap beside it, and the title last, as text
               the chat may have written. */}
         {ask.answer.via === "merge-hold" && (
-          <MergeRowFacts plane={plane} ask={ask} facts={ask.answer.facts} />
+          <MergeRowFacts
+            plane={plane}
+            ask={ask}
+            facts={ask.answer.facts}
+            queues={ask.answer.queues}
+          />
         )}
         {/* Said on the row itself, not only behind its Answer (#9156). */}
         {running !== undefined && <p className="inbox-merge ui-text-secondary">{running}</p>}
@@ -1348,7 +1353,14 @@ export function Ask({
       {(shape.decision ? ask.source === "dispatch" : open) && body !== null && (
         <MessageForm id={`${id}-form`}>{body}</MessageForm>
       )}
-      {busy && starting === undefined && <WorkingFor line />}
+      {busy && starting === undefined && (
+        <WorkingFor
+          line
+          reads={
+            ask.answer.via === "merge-hold" && pressed?.id === "merge" && running === undefined
+          }
+        />
+      )}
       {said !== undefined && (
         <p className="inbox-refused" role="status">
           {said}
@@ -1735,12 +1747,22 @@ export function landOnGroupIn(plane: PlaneId, session: number, source?: Shown["s
 /** **A merge row's facts, and its View changes** (T1-40, T1-41; R-302): what the forge said of
  *  the request, what the person has seen of its head, and the press that shows its changes and
  *  marks the head viewed. Where it showed nothing, its words say why. */
-function MergeRowFacts({ plane, ask, facts }: { plane: string; ask: Shown; facts: MergeShown }) {
+function MergeRowFacts({
+  plane,
+  ask,
+  facts,
+  queues,
+}: {
+  plane: string;
+  ask: Shown;
+  facts: MergeShown;
+  queues: boolean;
+}) {
   const changes = useViewChanges(plane, ask);
   return (
     <>
       <p className="inbox-merge ui-text-secondary">
-        <MergeFacts facts={facts} />{" "}
+        <MergeFacts facts={facts} queues={queues} />{" "}
         <Button variant="link" size="sm" pending={changes.busy} onPress={changes.view}>
           {VIEW_CHANGES}
         </Button>

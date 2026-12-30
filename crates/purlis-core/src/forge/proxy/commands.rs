@@ -16,13 +16,17 @@
 //! comment is read; a label (`automerge`) is a bot's trigger. A command is found by a line that
 //! **starts** with it, which is how each reads it, so a sentence about merging is not one.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value as Json;
 
 use super::Kind;
 use super::policy::Refusal;
 use crate::forge::requestvouch::comment::{
-    Comment, Fault, MOST_SUMMARY, NotPostable, may_hold_an_absolute_path, names_a_private_path,
+    Comment, Fault, MOST_SUMMARY, MOST_TURNS, NotPostable, OwnFolders, Undecodable,
+    may_hold_an_absolute_path, names_a_private_path, undisguised,
 };
 
 /// The largest body read. A write over it is refused, never scanned in part.
@@ -50,6 +54,29 @@ const COMMANDS: &[&str] = &[
     "@kodiak merge",
     "@kodiakhq",
 ];
+
+/// The names of the bots in [`COMMANDS`] and [`MERGE_LABELS`], with or without their `@`, whatever
+/// is written straight before them. Read of folded text without its [`ENDS_AS_A_BOT`] words.
+static BOT_NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"bors|mergify|dependabot|kodiak").expect("a pattern this module wrote")
+});
+
+/// The ordinary words that end as a bot's name does. Read of folded text.
+static ENDS_AS_A_BOT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:neigh|ar|la)bors").expect("a pattern this module wrote"));
+
+/// A bot's name with a command that may merge after it, which no longer word excuses. Read of
+/// folded text.
+static BOT_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"bors[\s:,]+(?:[rd][+=]|p=|(?:merge|delegate)\b)")
+        .expect("a pattern this module wrote")
+});
+
+/// Whether `text` names a bot that merges, anywhere in it.
+fn names_a_bot(text: &str) -> bool {
+    let read = crate::casefold::folded(text);
+    BOT_COMMAND.is_match(&read) || BOT_NAMES.is_match(&ENDS_AS_A_BOT.replace_all(&read, " "))
+}
 
 /// Labels a bot merges on, compared with `_` and spaces taken as `-`, in lower case.
 const MERGE_LABELS: &[&str] = &[
@@ -315,30 +342,41 @@ pub(super) fn refused_on(kind: Kind, texts: &[&str]) -> Option<Refusal> {
 ///
 /// The summary and the titles are screened alone, as a bot that reads one word would, and then the
 /// whole comment. The summary is screened as it was given and as it is posted. A title that can't
-/// be posted is left out for its chat's lasting id: no chat can mend a title, its own included.
+/// be posted, alone or in the whole, is left out for its chat's lasting id: no chat can mend a
+/// title, its own included. So a fault of the whole that is refused is there with no title at all,
+/// and other words in the summary mend it.
 pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
     if let Some(field) = comment.misshapen() {
         return Err(NotPostable::Unusable(field));
     }
-    let of = |text: &str| fault_of(text, comment.project);
+    let own = OwnFolders::of(comment.project);
+    let of = |text: &str| fault_of(text, &own);
     if let Some(fault) = of(comment.summary).or_else(|| of(comment.posted_summary())) {
         return Err(NotPostable::Summary(fault));
     }
     let postable = |title: &&str| of(title).is_none();
-    let whole = Comment {
-        title: comment.title.filter(postable),
-        owner: comment.owner.filter(postable),
-        ..*comment
-    }
-    .drafted();
-    match unpostable(&whole, comment.project) {
-        Some(fault) => Err(NotPostable::Whole(fault)),
-        None => Ok(whole),
-    }
+    let title = comment.title.filter(postable);
+    let owner = comment.owner.filter(postable);
+    let drafted = |title, owner| {
+        let whole = Comment {
+            title,
+            owner,
+            ..*comment
+        }
+        .drafted();
+        match unpostable(&whole, &own) {
+            Some(fault) => Err(NotPostable::Whole(fault)),
+            None => Ok(whole),
+        }
+    };
+    drafted(title, owner)
+        .or_else(|_| drafted(None, owner))
+        .or_else(|_| drafted(title, None))
+        .or_else(|_| drafted(None, None))
 }
 
 /// What keeps `text`, a part of a comment a chat wrote, out of it.
-fn fault_of(text: &str, project: &std::path::Path) -> Option<Fault> {
+fn fault_of(text: &str, own: &OwnFolders) -> Option<Fault> {
     // Before the length, so a text of many lines is told what it is.
     if text.contains(LINE_BREAKS) {
         return Some(Fault::LineBreak);
@@ -359,7 +397,7 @@ fn fault_of(text: &str, project: &std::path::Path) -> Option<Fault> {
     if opens_with_a_slash_word(text) || is_a_bots_words(text) {
         return Some(Fault::Command);
     }
-    unpostable(text, project)
+    unpostable(text, own)
 }
 
 /// Whether `text` opens, past any list or quote markers, with a `/` and a word that is no path:
@@ -377,16 +415,46 @@ fn is_a_bots_words(text: &str) -> bool {
     has_merge_command(text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
 
-/// What keeps `text` out of a comment on either forge, whoever wrote it.
-fn unpostable(text: &str, project: &std::path::Path) -> Option<Fault> {
+/// What keeps `text` out of a comment on either forge, whoever wrote it: as it is written, then as
+/// a reader or a web address's opener may take it ([`undisguised`]), who may read an escape of no
+/// character either way. One that still changes after [`MOST_TURNS`] is refused, since what it
+/// hides can't be read.
+fn unpostable(text: &str, own: &OwnFolders) -> Option<Fault> {
+    let mut read = text.to_owned();
+    let mut kept = text.to_owned();
+    for _ in 0..MOST_TURNS {
+        if let Some(fault) = fault_as_read(&read, own) {
+            return Some(fault);
+        }
+        if kept != read
+            && let Some(fault) = fault_as_read(&kept, own)
+        {
+            return Some(fault);
+        }
+        let next = undisguised(&read, Undecodable::Replaced);
+        let next_kept = undisguised(&kept, Undecodable::Kept);
+        if next == read && next_kept == kept {
+            return None;
+        }
+        (read, kept) = (next, next_kept);
+    }
+    Some(Fault::AbsolutePath)
+}
+
+/// What keeps `text`, exactly as it is, out of a comment on either forge.
+fn fault_as_read(text: &str, own: &OwnFolders) -> Option<Fault> {
     if [Kind::GitHub, Kind::GitLab]
         .into_iter()
         .any(|kind| refused_on(kind, &[text]).is_some())
     {
         Some(Fault::Command)
+    } else if names_a_bot(text) {
+        // Only here, never on the chat's own route: that one carries whole descriptions, where a
+        // bot's name is a word like any other.
+        Some(Fault::BotName)
     } else if crate::dispatchrecord::holds_a_secret(text) {
         Some(Fault::Secret)
-    } else if names_a_private_path(text, project) {
+    } else if names_a_private_path(text, own) {
         Some(Fault::PrivatePath)
     } else if may_hold_an_absolute_path(text) {
         Some(Fault::AbsolutePath)

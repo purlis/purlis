@@ -420,6 +420,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
         "IN_MEMORY",
         &[
             "about_charter",
+            // That the person looks at changes (#10711): a project held in memory, a digest of a
+            // name, and two facts put on a channel nothing waits on.
+            "changes_looked_at",
             // An artifact's link followed as a press would, and what the run opened in place
             // of the browser (ADR 0122, the `e2e` build only): the served page's snapshot and
             // the opened list, in memory; a link to a place is read off this thread.
@@ -1086,12 +1089,12 @@ fn the_doors_are_the_two_in_lib_and_no_counted_command_reaches_a_raw_hand_off() 
 /// one hand-off the doors make (`handed_off` in lib.rs), in the files the app ships. FS-M1b
 /// (#7897) moves each to a door: an answer to `crate::answer`, other work to
 /// `crate::off_the_window_background`. Only ever lowered.
-const RAW_HAND_OFF_CEILING: usize = 223;
+const RAW_HAND_OFF_CEILING: usize = 215;
 
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 317;
+const UNCOUNTED_CEILING: usize = 306;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.

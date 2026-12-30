@@ -54,6 +54,7 @@ const FACTS: MergeShown = {
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -64,6 +65,7 @@ const FACTS: MergeShown = {
   unaccepted: false,
   reason: null,
   owner: null,
+  pushes_unread: null,
   vouch: null,
   look: "not-viewed",
   approved_by: null,
@@ -434,6 +436,58 @@ describe("a held merge on its chat's pane", () => {
       "Since you were asked, its checks went from PASSED to RUNNING.",
     );
   });
+
+  it("names a required check that failed, and says a re-run brings the press back (#10798)", () => {
+    core();
+    const failed: Shown = {
+      ...showing({ checks: "FAILED", by_required: true, failed: ["gate", "web"] }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[failed]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      `Required checks FAILED as of ${clock(READ_AT)}. Failed: gate, web. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.`,
+    );
+  });
+
+  it.each([
+    [["gate"], false, "Failed: gate. Re-run it on the forge", "You can merge once it passes."],
+    [["gate"], true, "Failed: gate. Re-run it on the forge", "You can enqueue once it passes."],
+    [
+      ["gate", "web"],
+      true,
+      "Failed: gate, web. Re-run them on the forge",
+      "You can enqueue once they pass.",
+    ],
+  ])("says of %j, queued %s, what brings its press back (#11058)", (failed, queues, does, then) => {
+    core();
+    const { answer } = showing({ checks: "FAILED", by_required: true, failed });
+    const asked = { ...hold, answer: { ...answer, queues } as Shown["answer"] };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
+
+    expect(notice().textContent).toContain(`${does}, or have the chat push a fix. ${then}`);
+  });
+
+  it.each([
+    [["gate"], "this required check passed: gate."],
+    [["gate", "web"], "these required checks passed: gate, web."],
+  ])(
+    "says it can't tell the state of %j, that it asks again, and the way out (#10798, #11058)",
+    (unknown, whether) => {
+      core();
+      const asked: Shown = {
+        ...showing({ checks: "UNKNOWN", unknown }),
+        options: hold.options.filter((one) => one.id === "dont-merge"),
+      };
+      render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
+
+      expect(buttons()).toEqual(["Don't merge", "View changes"]);
+      expect(notice().textContent).toContain(
+        `purlis can't tell whether ${whether} It asks the forge again by itself. You can also merge the request on the forge.`,
+      );
+    },
+  );
 
   it("says GitHub confirms the app of a required check a status passed, and offers Merge (#10785)", () => {
     core();

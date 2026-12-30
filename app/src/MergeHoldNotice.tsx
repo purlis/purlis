@@ -193,11 +193,13 @@ function OneHold({
         {busy && (
           <>
             {" "}
-            <WorkingFor />
+            <WorkingFor reads={pressed === "merge" && running === undefined} />
           </>
         )}
         {trouble !== undefined && ` ${trouble}`}
-        {hold.answer.via === "merge-hold" && <MergeFacts facts={hold.answer.facts} />}
+        {hold.answer.via === "merge-hold" && (
+          <MergeFacts facts={hold.answer.facts} queues={hold.answer.queues} />
+        )}
       </Notice>
       {changes.dialog}
     </>

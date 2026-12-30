@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { endedSaid } from "./web/pairingWords.ts";
 
 const app = new URL("App/", import.meta.url);
 const swift = readdirSync(app)
@@ -29,4 +30,20 @@ test("what the prompt gave asks for nothing more when a key signs with it", () =
 test("every key that approves is made for Face ID or Touch ID", () => {
   assert.doesNotMatch(swift, /\.userPresence|\.devicePasscode|\.biometryAny/);
   assert.match(swift, /\[\.privateKeyUsage, \.biometryCurrentSet\]/);
+});
+
+test("a pairing that Face ID or Touch ID ended says why in a line of its own", () => {
+  const whys = [
+    "unlock_cancelled",
+    "unlock_locked",
+    "unlock_not_set_up",
+    "unlock_off",
+    "unlock_none_here",
+    "unlock_unavailable",
+  ];
+  const lines = whys.map((why) => endedSaid(why, undefined, false));
+  for (const [at, line] of lines.entries()) assert.ok(line, `${whys[at]} has no words`);
+  assert.equal(new Set(lines).size, whys.length);
+  const vague = whys.filter((_, at) => lines[at].includes("can't be used right now"));
+  assert.deepEqual(vague, ["unlock_unavailable"]);
 });

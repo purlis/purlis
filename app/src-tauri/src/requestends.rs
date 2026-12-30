@@ -13,6 +13,10 @@
 //!   says the request is open leave the task waiting, and the confirmation is made again at the
 //!   repo's next read. A request that left its merge queue is on no closed list, and one put in
 //!   it is not either.
+//! - **One a list named once is asked of until no task waits on it** (#10653): a confirmation may be
+//!   older than the list, and a later list, of a page alone, may name the request no more. **At a
+//!   launch each request a task already waited on is asked of once**, whatever the list says: it may
+//!   have ended while the app was off. One that is open then is asked of again once a list names it.
 //! - **The list is kept by number between reads**, so a task that starts to wait just after the
 //!   read that named its request, whose next is `304`, is not left waiting.
 //! - **The end** ([`ended`]): the task's record ends with its last report, its program is not
@@ -52,6 +56,12 @@ pub(crate) trait Waiting: Send + Sync {
 
     /// The request of the repo at `path` that `one` waited on ended as `how`.
     fn ended(&self, one: &Waits, path: &str, how: How);
+
+    /// Whether `one` waited before the app started, so its request may have ended meanwhile and
+    /// be named by no list any more (#10653).
+    fn waited_before(&self, _one: &Waits) -> bool {
+        false
+    }
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -80,6 +90,14 @@ struct Listed {
     /// The ones a list named that are not settled: read again though a later list, of a page
     /// alone, names them no more.
     unsettled: BTreeSet<u64>,
+    /// The ones a list named, or a confirmation said ended, while a task waited on them: asked of
+    /// again until none does, since a confirmation may be older than the list and a later list may
+    /// name them no more (#10653). Never one asked of only because it waited before the app
+    /// started, which no list named: open, it waits for a list (Q-M14). Not counted as left: the
+    /// repo's next read is soon enough.
+    named: BTreeSet<u64>,
+    /// The ones that waited before the app started and have been asked of.
+    asked_since: BTreeSet<u64>,
 }
 
 impl Reader {
@@ -93,22 +111,31 @@ impl Reader {
         waiting: Vec<(Arc<dyn Waiting>, Waits)>,
         confirm: &dyn Fn(u64) -> Result<State, ForgeError>,
     ) -> u32 {
-        let named: BTreeSet<u64> = {
+        let asked: BTreeSet<u64> = {
             let mut repos = lock(&self.repos);
             let listed = repos.entry(key.clone()).or_default();
             if let Polled::Changed(list) = polled {
                 listed.closed = list.iter().map(|one| one.number).collect();
             }
-            waiting
+            listed.named = waiting
                 .iter()
                 .map(|(_, one)| one.request)
-                .filter(|number| {
-                    listed.closed.contains(number) || listed.unsettled.contains(number)
+                .filter(|number| listed.closed.contains(number) || listed.named.contains(number))
+                .collect();
+            waiting
+                .iter()
+                .filter(|(project, one)| {
+                    let number = &one.request;
+                    listed.named.contains(number)
+                        || listed.unsettled.contains(number)
+                        || (!listed.asked_since.contains(number) && project.waited_before(one))
                 })
+                .map(|(_, one)| one.request)
                 .collect()
         };
         let mut unsettled = BTreeSet::new();
-        for number in named {
+        let mut said_ended = BTreeSet::new();
+        for &number in &asked {
             // Asked outside the lock: it reaches the forge.
             let how = match confirm(number) {
                 Ok(state) => How::of(&state),
@@ -124,16 +151,21 @@ impl Reader {
                 }
             };
             let Some(how) = how else {
-                // Opened again since the list was read, or an answer older than the list.
+                // Opened again since a list named it, an answer older than that list, or one no
+                // list has named.
                 continue;
             };
             for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
                 project.ended(one, &key.path, how);
             }
+            // One in a stop does not end now: kept until no task waits on it.
+            said_ended.insert(number);
         }
         let left = u32::try_from(unsettled.len()).unwrap_or(u32::MAX);
         if let Some(listed) = lock(&self.repos).get_mut(key) {
+            listed.asked_since.extend(asked.difference(&unsettled));
             listed.unsettled = unsettled;
+            listed.named.extend(said_ended);
         }
         left
     }
@@ -161,6 +193,14 @@ impl Waiting for OfAProject {
         if let Some(held) = self.0.upgrade() {
             ended(&held, one, path, how);
         }
+    }
+
+    fn waited_before(&self, one: &Waits) -> bool {
+        self.0.upgrade().is_some_and(|held| {
+            held.chats()
+                .id_of(one.task)
+                .is_some_and(|id| held.tasks().has_waited_before(&id))
+        })
     }
 }
 
@@ -240,8 +280,9 @@ pub(crate) fn told_now(held: &Held) {
 /// **The request of the repo at `path` that `one` waited on ended as `how`**: its task ends. Its
 /// dispatch record ends with the last report it kept. Asleep or at rest, its program is ended,
 /// or its place given up, with no wake; in a turn, it ends as that turn does, and may still send
-/// that turn's report. The chat that asked is told, where it is open. Not one the person is
-/// stopping, one being cancelled, nor as purlis quits: those end or keep it themselves.
+/// that turn's report. The chat that asked is told, where it is open, or once a launch starts it.
+/// Not as purlis quits, which keeps it, nor one being stopped or cancelled: what ends that one says
+/// how its request ended, and one its stop leaves waiting is asked of again at the next read.
 fn ended(held: &Held, one: &Waits, path: &str, how: How) {
     let (from, in_a_turn) = {
         // Under the lock a report is taken under: one it sends meanwhile lands first, or after.
@@ -250,41 +291,55 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         else {
             return;
         };
-        if request != one.request
-            || held.chats().ending()
-            || held.stopping().is_stopping(one.task)
-            || held.stopping().is_cancelling(one.task)
-        {
+        if request != one.request || held.chats().ending() {
             return;
         }
+        let id = held.chats().id_of(one.task);
+        if held.stopping().is_stopping(one.task) || held.stopping().is_cancelling(one.task) {
+            // What ends it says that its request ended, and not that it is open (#10659).
+            if let Some(id) = id {
+                held.tasks().request_ended_in_a_stop(id, path, how);
+            }
+            return;
+        }
+        let record = crate::dispatches::running_for(held, one.task);
         let in_a_turn = crate::dispatched::wait_over(held, one.task);
         let otherwise = requestended::in_place_of_a_report(request, path, how);
         crate::dispatches::wait_over(held, one.task, &otherwise);
+        let word = requestended::Word {
+            chat: one.task,
+            id: id.clone(),
+            task: held
+                .chats()
+                .shown_name(one.task)
+                .unwrap_or_else(|| format!("chat {}", one.task)),
+            request,
+            repo: path.to_owned(),
+            how,
+        };
+        match (record, id) {
+            // It is told once it starts (#10659).
+            (Some(record), Some(id)) if crate::waitback::not_back_yet(held, &from) => {
+                crate::waitback::request_ended_unsaid(held, &record, &id, path, how);
+            }
+            _ => crate::dispatched::request_ended_word(held, &from, word),
+        }
+        crate::dispatched::told_no_more(held, one.task);
         let owed = if in_a_turn { Owed::Again } else { Owed::Sent };
         held.chats().owes(one.task, owed);
         (from, in_a_turn)
     };
+    crate::waitback::write_told(held);
     tracing::info!(
         "purlis: request {} of {} ended, and with it the wait of task {}",
         one.request,
         purlis_core::shown::one_line(path, 120),
         one.task
     );
-    crate::dispatched::request_ended(
-        held,
-        &from,
-        requestended::Word {
-            chat: one.task,
-            task: held
-                .chats()
-                .shown_name(one.task)
-                .unwrap_or_else(|| format!("chat {}", one.task)),
-            request: one.request,
-            repo: path.to_owned(),
-            how,
-        },
-        in_a_turn,
-    );
+    held.tasks().open_no_more(&one.repo, one.request);
+    // Its record has its report from here, and so may be given the files it changed.
+    crate::dispatches::files_changed(held, one.task);
+    crate::dispatched::request_ended(held, &from, one.task, in_a_turn);
     told_later(held);
 }
 

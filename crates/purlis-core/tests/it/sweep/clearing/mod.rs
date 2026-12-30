@@ -44,12 +44,14 @@ mod a_clearing_writes_one_removed_line_per_folder_with_no_restore;
 mod a_failed_clearing_rename_is_refused_with_its_fail_why_and_the_rest_go;
 mod a_folder_a_chat_uses_keeps_its_build_outputs;
 mod a_link_planted_as_target_is_refused_and_the_claim_is_unchanged;
+mod a_run_clears_what_it_read;
 mod a_running_build_keeps_target_past_the_hour;
+mod an_ended_chats_build_outputs_go_by_themselves;
+mod build_outputs_are_cleared_with_no_first_yes;
 mod build_outputs_stay_inside_the_folder;
 mod build_outputs_used_in_the_last_hour_are_kept;
 mod clear_returns_what_it_cleared_and_what_it_refused;
 mod enospc_on_a_clearing_line_follows_the_reserve_rule;
-mod no_build_output_is_cleared_before_the_first_yes_above_the_floor;
 mod pressure_on_an_unfinished_folder_clears_only_target;
 mod uncommitted_work_is_never_cleared;
 mod unused_since_is_read_from_eventlog_finishes;
@@ -431,6 +433,7 @@ impl Bench {
                 folder: &folder,
                 because: ask.because,
                 reached_base: ask.reached_base,
+                low: ask.because == ClearedBecause::Pressure,
                 branch: piece,
                 base: "main",
                 title: None,

@@ -8,11 +8,11 @@ use crate::dispatchrecord::{Asker as AskedBy, Opening, Worker};
 use crate::handback::{self, For, Outcome};
 use crate::hookwire::{RecordAsk, ReportBack, TaskReport};
 
-const ASKER: u32 = 3;
-const TASK: u32 = 7;
+pub(super) const ASKER: u32 = 3;
+pub(super) const TASK: u32 = 7;
 
 /// Task 7, dispatched by chat 3, which owes `report` and may be settled at home.
-fn a_task(report: Owed) -> ChatFacts {
+pub(super) fn a_task(report: Owed) -> ChatFacts {
     ChatFacts {
         from: Some(HandedFrom {
             chat: ASKER,
@@ -35,7 +35,7 @@ fn a_task(report: Owed) -> ChatFacts {
 }
 
 /// The running record of that task, by its id.
-fn its_record(root: &Path) -> String {
+pub(super) fn its_record(root: &Path) -> String {
     let opening = Opening {
         mode: dispatchrecord::Mode::Task,
         asker: AskedBy {
@@ -59,7 +59,7 @@ fn its_record(root: &Path) -> String {
 }
 
 /// `ask` on hook connection `connection`; none where the home leaves it to the window.
-fn on(home: &dyn purlis_host::Decider, connection: u64, ask: &Ask) -> Option<Answer> {
+pub(super) fn on(home: &dyn purlis_host::Decider, connection: u64, ask: &Ask) -> Option<Answer> {
     let asks = Asks {
         connection,
         ..Asks::default()
@@ -78,7 +78,7 @@ fn ticket(home: &dyn purlis_host::Decider, connection: u64) -> Option<String> {
     }
 }
 
-fn reporting(ticket: &str, outcome: Outcome) -> Ask {
+pub(super) fn reporting(ticket: &str, outcome: Outcome) -> Ask {
     Ask::Report(Box::new(ReportBack {
         chat: TASK,
         summary: "The rollout is healthy.".to_owned(),
@@ -188,7 +188,15 @@ fn a_report_whose_asker_is_not_there_is_kept_for_its_workspace_and_owed() {
     );
     assert!(handback::take(root, For::Chat(ASKER)).is_empty());
     let record = dispatchrecord::read(root, &id).expect("its record");
-    assert!(record.undelivered.expect("owed").kept.is_some());
+    let kept = record.undelivered.expect("owed").kept.expect("kept");
+    let (folder, file) = kept.split_once('/').expect("a folder and a file");
+    // It says whose it is, for the window that hands it on.
+    assert_eq!(
+        handback::whose_words(root, folder, &[file.to_owned()]),
+        [handback::Whose::Chat(
+            a_task(Owed::Due).id.expect("it has an id")
+        )]
+    );
     // So the window that comes back tells the person.
     assert!(record.settled_at_home.expect("settled at home").unread);
 }
@@ -280,6 +288,23 @@ fn a_window_that_comes_back_is_told_what_was_settled_until_it_knows() {
     assert_eq!(tell(&*home, after).settled, []);
     let again = tell(&*home, whole(vec![a_chat(ASKER), a_task(Owed::Again)]));
     assert_eq!(again.settled, []);
+}
+
+#[test]
+fn a_window_is_told_what_was_settled_of_a_chat_the_home_may_settle_no_more() {
+    let plane = plane(OPEN);
+    its_record(plane.path());
+    let home = a_home(plane.path(), vec![a_chat(ASKER), a_task(Owed::Due)]);
+    reports(&*home, Outcome::Done);
+
+    // As a window says of one it finds the home stopping.
+    let not_here = ChatFacts {
+        settles_here: false,
+        ..a_task(Owed::Due)
+    };
+    let holds = tell(&*home, whole(vec![a_chat(ASKER), not_here]));
+
+    assert_eq!(holds.settled.len(), 1);
 }
 
 /// The window says that it knows what was settled as `settlement`.
@@ -581,7 +606,7 @@ fn a_report_left_before_its_home_stopped_and_sent_again_is_read_once() {
         its, again,
         "another dispatch's report is another settlement"
     );
-    handback::leave_settling(root, For::Chat(ASKER), &left, &again).expect("left");
+    handback::leave_settling(root, For::Chat(ASKER), &left, None, &again).expect("left");
 
     let home = a_home(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
     assert!(!refused(reports(&*home, Outcome::Done)));
@@ -631,4 +656,29 @@ fn a_window_that_comes_back_is_told_of_a_record_written_at_home_until_it_knows()
 
     knows(&*home, &wrote[0].settlement);
     assert_eq!(tell(&*home, every).wrote, []);
+}
+
+#[test]
+fn who_ended_a_task_and_how_is_kept_with_what_its_home_settles() {
+    use dispatchrecord::{EndedBy, EndedWay};
+    let project = tempfile::tempdir().expect("a folder");
+    let root = project.path();
+    let id = its_record(root);
+    let task = a_chat(TASK).as_recorded();
+    let record = dispatchrecord::latest_for(root, &task).expect("its record");
+    let stopped = dispatchrecord::Outcome::Stopped;
+    let settling = dispatchrecord::AtHome {
+        lands: crate::taskreport::Lands::AsItsEnd,
+        ending: dispatchrecord::ended_reporting(&record, stopped, "Closed.", None, None),
+        owes: Owed::Failed,
+        undelivered: None,
+        unread: false,
+        by: Some(EndedBy::Person),
+        way: Some(EndedWay::Closed),
+    };
+    let settled = dispatchrecord::settled_at_home(root, &id, settling, jiff::Timestamp::UNIX_EPOCH);
+    assert!(matches!(settled, Ok(true)), "{settled:?}");
+    let ended = dispatchrecord::latest_for(root, &task).expect("its record");
+    assert_eq!(ended.ended_by, Some(EndedBy::Person));
+    assert_eq!(ended.ended_way, Some(EndedWay::Closed));
 }

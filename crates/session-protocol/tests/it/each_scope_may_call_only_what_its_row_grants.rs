@@ -297,6 +297,18 @@ fn every_command() -> Vec<Command> {
         Command::Board {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // Whether a chat's prompt is empty, and a line typed only there: the window's alone
+        // (1.138).
+        Command::PromptOf {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+        },
+        Command::TypeIfEmpty {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+            bytes: b"y\r".to_vec(),
+            known_empty: true,
+        },
         // What a held project's chats are answered from in the home: the window's alone (1.130).
         Command::TellHome {
             project: "01J9PRJCT00000000000000000".into(),
@@ -325,6 +337,12 @@ fn every_command() -> Vec<Command> {
         // host: the window's alone (1.13).
         Command::ProgramsOf {
             project: "01J9PRJCT00000000000000000".into(),
+        },
+        // And what a start it had no answer to came to (1.135, #10845).
+        Command::WhichHost,
+        Command::StartCameTo {
+            project: "01J9PRJCT00000000000000000".into(),
+            run: "01J9ZQ3V7K8M2N4P6R8T0V2X5A".into(),
         },
         Command::Quit,
         // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
@@ -732,12 +750,16 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "record",
             "board_moved",
             "board",
+            "prompt_of",
+            "type_if_empty",
             "tell_home",
             "open_at_home",
             "leave_home",
             "home_projects",
             "browse",
             "programs_of",
+            "which_host",
+            "start_came_to",
             "quit",
             "stand_down",
             "note_program",
@@ -851,6 +873,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "browse",
             // Which of its window's chats run, as the window comes back (#4271).
             "programs_of",
+            "which_host",
+            "start_came_to",
             // The desktop removing the runner (1.25, #2525).
             "unpair",
             "keep_profile",

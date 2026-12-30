@@ -488,6 +488,11 @@ impl Closing {
         }
     }
 
+    /// Chat `session`'s harness never says that it sits idle ([`line::Followed::never_says_idle`]).
+    pub fn never_says_idle(&self, session: u32) {
+        self.change(session, line::Followed::never_says_idle);
+    }
+
     /// Chat `session`'s harness said at `at` that it sits idle ([`line::Followed::sits_idle`]).
     pub fn sits_idle(&self, session: u32, at: Instant) {
         let within = self.lines_lapse_after();
@@ -533,12 +538,20 @@ impl Closing {
         answer
     }
 
-    /// purlis types a line of its own into chat `session` at `at`, which begins a turn.
-    pub fn purlis_sent(&self, session: u32, at: Instant) {
+    /// purlis types a line of its own into chat `session` at `at`, which begins a turn. Answers what
+    /// [`Self::purlis_did_not_send`] is told.
+    pub fn purlis_sent(&self, session: u32, at: Instant) -> bool {
         self.change(session, |line| {
-            line.purlis_sent();
+            let made_it_unknown = line.purlis_sends();
             line.moved(at);
-        });
+            made_it_unknown
+        })
+    }
+
+    /// The line [`Self::purlis_sent`] told of was not typed into chat `session` after all, for
+    /// certain ([`line::Followed::purlis_did_not_send`]).
+    pub fn purlis_did_not_send(&self, session: u32, made_it_unknown: bool) {
+        self.change(session, |line| line.purlis_did_not_send(made_it_unknown));
     }
 
     /// purlis stops chat `session`'s turn with a key ([`line::Followed::interrupted`]).
@@ -612,6 +625,19 @@ impl Closing {
             (InPrompt::Nothing, _) => Ok(()),
             (left, cause) => Err(NotEmpty::Holds(left, cause)),
         }
+    }
+
+    /// **Whether the session host is asked what chat `session`'s prompt holds**, which this window
+    /// does not know (#10601): only where it did not follow the chat's keys from its start, and none
+    /// of the person's is on its way there. Words it knows of are there, whatever the host says.
+    pub fn the_host_may_know(&self, session: u32) -> bool {
+        if self.under_way().contains_key(&session) {
+            return false;
+        }
+        self.lines().get(&session).is_none_or(|line| {
+            !line.followed_from_its_start()
+                && matches!(line.left(), InPrompt::NotSeen | InPrompt::NotKnown)
+        })
     }
 
     fn unbacked(&self) -> MutexGuard<'_, Unbacked> {
@@ -1070,7 +1096,8 @@ pub fn saved(held: &Held, saved: &SessionSaved) {
 
 /// Closes chat `session`, whose pass has been let go of, on its record, and tells the window.
 fn close_on_its_record(held: &Held, session: u32, record: Option<SavedRecord>) {
-    if let Err(why) = held.close_chat(session) {
+    // The person's close, so the chat above a task that waits on its request is told of it.
+    if let Err(why) = held.close_chat_by_the_person(session) {
         tracing::warn!(
             "purlis: chat {session} wrote its session record and did not close cleanly ({why})"
         );

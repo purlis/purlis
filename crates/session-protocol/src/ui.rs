@@ -222,6 +222,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Each chat's Chat state as the window's page worked it out, for a paired phone (#10130):
     // what this window's own page tells of a project it holds, which no link tells for it.
     "phone_chat_states",
+    // The open chats a phone is shown the conversation of only, and the person's press that lets phones
+    // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
+    "chats_from_before",
+    "show_chat_on_phones",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -620,6 +624,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "folder_reveal",
     // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
     "folders_apply",
+    // Start anyway on a task that waits for disk (D5, R-264, R-315): the person's alone.
+    "task_start_anyway",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",
@@ -800,6 +806,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
     "usage_data",
     "answer_usage_data",
+    // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
+    // chat may say for them.
+    "changes_looked_at",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",

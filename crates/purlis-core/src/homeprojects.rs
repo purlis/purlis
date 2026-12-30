@@ -251,39 +251,15 @@ impl Homes {
     /// Whether a program the host of another version started still runs in one of the projects at
     /// `roots`, by the host record each version keeps. One that cannot be read is an error.
     pub(crate) fn runs_elsewhere_in(config: &Path, roots: &[PathBuf]) -> Result<bool, String> {
-        use crate::runnerinstall::{SERVER_DIR, prune};
+        use crate::runnerinstall::prune;
         if roots.is_empty() {
             return Ok(false);
         }
-        let shared = crate::machine::charterd(config);
         let own = crate::machine::host_folder(config);
-        let unread = |at: &Path, why: &str| {
-            format!(
-                "whether chats of another version of purlis still run on this machine could not \
-                 be told ({}: {why})",
-                at.display()
-            )
-        };
-        let versions = shared.join(SERVER_DIR);
-        let mut hosts = vec![shared];
-        match std::fs::read_dir(&versions) {
-            Ok(entries) => {
-                for entry in entries {
-                    let host = entry
-                        .map_err(|why| unread(&versions, &why.to_string()))?
-                        .path();
-                    if host.is_dir() {
-                        hosts.push(host);
-                    }
-                }
-            }
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-            Err(why) => return Err(unread(&versions, &why.to_string())),
-        }
-        for host in hosts.iter().filter(|host| **host != own) {
+        for host in host_folders(config)?.iter().filter(|host| **host != own) {
             let record = host.join(prune::HOST_RECORD);
             let running = prune::still_running(&record)
-                .ok_or_else(|| unread(&record, "it is not a record a host wrote"))?;
+                .ok_or_else(|| untold(&record, "it is not a record a host wrote"))?;
             if running
                 .iter()
                 .any(|started| roots.contains(&started.project_path))
@@ -307,6 +283,36 @@ impl Homes {
             Err(ANOTHER_IS_THE_HOME.to_owned())
         }
     }
+}
+
+fn untold(at: &Path, why: &str) -> String {
+    format!(
+        "whether chats of another version of purlis still run on this machine could not be told \
+         ({}: {why})",
+        at.display()
+    )
+}
+
+/// **The folder of each version's session host on this machine**, the one they once shared first.
+pub(crate) fn host_folders(config: &Path) -> Result<Vec<PathBuf>, String> {
+    let shared = crate::machine::charterd(config);
+    let versions = shared.join(crate::runnerinstall::SERVER_DIR);
+    let mut hosts = vec![shared];
+    match std::fs::read_dir(&versions) {
+        Ok(entries) => {
+            for entry in entries {
+                let host = entry
+                    .map_err(|why| untold(&versions, &why.to_string()))?
+                    .path();
+                if host.is_dir() {
+                    hosts.push(host);
+                }
+            }
+        }
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+        Err(why) => return Err(untold(&versions, &why.to_string())),
+    }
+    Ok(hosts)
 }
 
 impl purlis_host::Homes for Homes {
@@ -378,6 +384,26 @@ impl purlis_host::Homes for Homes {
         }
         keep(&self.config, &one)?;
         Ok(said(&one, HomeStands::Open))
+    }
+
+    fn dealt(&self, path: &Path) -> Result<u32, String> {
+        crate::homenumbers::dealt_at_home(path)
+    }
+
+    fn deals(&self, path: &Path, number: u32, chat: Option<&str>) -> Result<(), String> {
+        crate::homenumbers::keep(path, number, chat)
+    }
+
+    fn starts(&self, path: &Path, chat: &purlis_host::ChatAtHome) -> Result<(), String> {
+        crate::homechats::starting(path, crate::homechats::HomeChat::of(chat))
+    }
+
+    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+        crate::homechats::began(path, id, run)
+    }
+
+    fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+        crate::homechats::forget(path, id, run)
     }
 
     fn leave(&self, path: &Path) -> Left {

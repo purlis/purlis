@@ -1697,6 +1697,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 app_unchecked: false,
                 waiting: Vec::new(),
                 failed: Vec::new(),
+                unknown: Vec::new(),
                 other_red: Vec::new(),
                 changed: None,
                 question: 0,
@@ -1714,6 +1715,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 unaccepted: false,
                 reason: None,
                 owner: None,
+                pushes_unread: None,
                 vouch: None,
             }),
             queues: false,
@@ -1757,9 +1759,10 @@ fn held_merges_stay_ungrouped_and_never_become_a_rule_whatever_is_said_of_them()
             let mut merge = a_held_merge(3);
             merge.key.number = number;
             merge.recorded = purlis_core::mergehold::Recorded {
-                reason: Some("Held whatever `guards.merge` says: a rule.".to_owned()),
+                reason: Some(purlis_core::forge::proxy::MergeHeldBy::MovedSince),
                 owner: Some("chat-one".to_owned()),
                 vouch: Some(purlis_core::mergehold::Vouch::Ready("chat-two".to_owned())),
+                ..Default::default()
             };
             merge
         })

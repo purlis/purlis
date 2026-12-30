@@ -353,6 +353,27 @@ wide one. Everything the window draws is ordered inside `#root`, which is one st
 context, so no `z-index` in the window is over a dialog or a menu: those are portaled to the
 body and need no number.
 
+## An error in one part stays in that part (#10944)
+
+A part of the window that cannot be drawn says so in its own place, and what is beside it stays:
+`DrawingBoundary` and `DrawingBroke` (`app/src/DrawingBoundary.tsx`), an `EmptyState` with Show it
+again.
+
+- **A new kind of pane or side view has a boundary already**: `LayoutPanes` and `RegionFrame` draw
+  them all. `app/src/edges.guard.test.tsx` fails on one drawn anywhere else.
+- **A dialog goes in `DialogsInFront` (a project's) or `DialogEdges` (the window's)**. One whose way
+  out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
+  waits on is still given. Its Close mounts the part anew, so one that is always there and opens
+  itself (the palette) goes on listening.
+- **A dialog a window's notice opens goes in `DialogEdges` by itself**, so the notice stays, and
+  that stays drawn while no dialog is up: one may fail as it closes. `app/src/edges.guard.test.tsx`
+  reads what `NoticeList` holds, down to each dialog, and fails on one without. Eight places have
+  none yet, and an error there still takes the window (#11035): `MidTurn` from `SessionBusNotice`,
+  `RemovePool` from `PoolPinChangedNotice`, `ForgeGitLabSignIn` and `ForgeDeviceSignIn` from
+  `ForgeSignInEnded`, and on the welcome page `ForgeTokenSignIn` from `YourRepos` and from
+  `ForgeSignIn`, and `ForgeDeviceSignIn` and `ForgeGitLabSignIn` from `ForgeBrowserSignIn`.
+- **Add none for a smaller part.** A part gets one only where the rest can be used without it.
+
 ## Tables, list rows and tree rows share one style each (DS-3)
 
 Before #1835 the window drew **4 tables and 8 kinds of list row**, each with its own padding,

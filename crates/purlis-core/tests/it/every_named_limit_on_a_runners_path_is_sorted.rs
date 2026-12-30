@@ -44,7 +44,9 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
     "crates/purlis-core/src/profilestore/sign_in",
+    "crates/purlis-core/src/runnertaint.rs",
     "app/src-tauri/src/hostedsessions.rs",
+    "app/src-tauri/src/hostedsessions/pooltrust.rs",
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
@@ -269,6 +271,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
     ),
     (
+        "crates/purlis-core/src/runnertaint.rs",
+        "WITHDRAWN_WITHIN",
+        Security,
+        "how long after a lost start its runner's mark may still be withdrawn; past it the mark stays (#10845)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions/pooltrust.rs",
+        "ASKED_AGAIN_AFTER",
+        Internal,
+        "how purlis waits or looks: the gaps between two asks of what a lost start did (#10845)",
+    ),
+    (
         "app/src-tauri/src/hostedsessions.rs",
         "LINK_WITHIN",
         Internal,
@@ -347,6 +361,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "A_REPLY_IS_AT_MOST",
         Internal,
         "purlis's own tuning",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "A_PROMPT_IS_SAID_WITHIN",
+        Internal,
+        "purlis's own tuning: it keeps the questions of a prompt within the time a phone is \
+         answered in, and no runner is asked them (#10601)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -656,6 +677,42 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "PULL_WITHIN",
         Candidate,
         "depends on the setup: the person's link and the image's size (#8489)",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "CLEARED_WITHIN",
+        Internal,
+        "a clearing cut short is settled by the next",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "ENDS_WITHIN",
+        Internal,
+        "what a desktop waits for a clearing that ends itself",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "STOPS_WITHIN",
+        Internal,
+        "a start tries to stop a clearing, then says it could not",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "TRIES_EVERY",
+        Internal,
+        "between two tries of a start",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "LOOKS_EVERY",
+        Internal,
+        "how soon a runner started past purlis ends its clearing",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "LEFT_BEHIND_AFTER",
+        Internal,
+        "a start takes the name whatever this says",
     ),
     (
         "crates/purlis-core/src/dockerpool/contract.rs",

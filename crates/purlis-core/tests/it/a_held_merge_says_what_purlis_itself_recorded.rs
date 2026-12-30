@@ -11,6 +11,7 @@ use std::time::Duration;
 use purlis_core::forge::checks::{Checks, Ci, Required};
 use purlis_core::forge::createdbranches::{self, CreatedBranch, HeadToMerge, Via};
 use purlis_core::forge::pr::{HeadAt, HeadBranch};
+use purlis_core::forge::proxy::MergeHeldBy;
 use purlis_core::forge::requestvouch::{self, Verdict};
 use purlis_core::mergehold::{
     Facts, Holds, LandAs, MergeKey, Recorded, Refreshed, Reread, Ruleset, Vouch, recorded,
@@ -276,7 +277,7 @@ fn a_press_is_bound_to_all_the_row_says_of_the_merge() {
     assert_eq!(bare, facts().digest(LandAs::Merge));
     let said = [
         Recorded {
-            reason: Some("Held.".to_owned()),
+            reason: Some(MergeHeldBy::MovedSince),
             ..Recorded::default()
         },
         Recorded {
@@ -356,6 +357,44 @@ fn a_change_for_the_better_or_a_late_read_keeps_the_question_and_the_row_drawn_b
     assert_eq!(holds.every().remove(0).recorded, after.recorded);
 }
 
+/// R-165: a head none above its chat can vouch for is told the person in words of its own, naming
+/// the chat that pushed it, and every other rule as its chat was told it.
+#[test]
+fn a_head_no_chat_above_can_vouch_for_is_the_persons_to_press_and_the_row_says_so() {
+    purlis_core::unsteered!();
+    let row = |reason: Option<MergeHeldBy>, owner: Option<&str>, name: Option<&str>| {
+        let said = Recorded {
+            reason,
+            owner: owner.map(str::to_owned),
+            ..vouched(Vouch::Nobody)
+        };
+        let mut one = asked_with(said, false).every().remove(0);
+        one.names = name
+            .map(|name| ("chat-one".to_owned(), name.to_owned()))
+            .into_iter()
+            .collect();
+        one.reason()
+    };
+    let none_above = || Some(MergeHeldBy::NoneAbove { request: 12 });
+    for (owner, name, who) in [
+        (Some("chat-one"), Some("Fix the parser"), "`Fix the parser`"),
+        (Some("chat-one"), None, "a chat that has closed"),
+        (None, None, "this chat"),
+    ] {
+        assert_eq!(
+            row(none_above(), owner, name),
+            Some(format!(
+                "No chat above {who} can vouch for it, so the merge is yours to press."
+            ))
+        );
+    }
+    assert_eq!(
+        row(Some(MergeHeldBy::MovedSince), Some("chat-one"), None),
+        Some(MergeHeldBy::MovedSince.said())
+    );
+    assert_eq!(row(None, Some("chat-one"), None), None);
+}
+
 /// A fresh ask is never said to have changed, whatever its first records say.
 #[test]
 fn the_first_records_of_an_ask_are_no_change_of_it() {
@@ -370,7 +409,7 @@ fn an_ask_raised_again_at_a_moved_head_says_nothing_of_the_old_one() {
     purlis_core::unsteered!();
     let holds = asked_with(
         Recorded {
-            reason: Some("Held.".to_owned()),
+            reason: Some(MergeHeldBy::MovedSince),
             ..vouched(Vouch::Ready("chat-one".to_owned()))
         },
         true,

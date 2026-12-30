@@ -5,12 +5,14 @@
 //! files): what the newer one writes and the older one does not know is never read as "not
 //! answered", never sent by a build that cannot say it whole, and kept when the file is rewritten.
 
-use purlis_usage_data::{FILE, SENT_FILE, Sends, UsageData};
+use purlis_usage_data::{Blocked, FILE, Fact, GitReason, SENT_FILE, Sends, UsageData};
 use serde_json::{Value, json};
 
 use crate::support::{ANSWERED, Rig, at, days, hours};
 
 const DAY_ONE: &str = "2026-12-27T09:00:00Z";
+
+const NO_GIT: Fact = Fact::SetupBlocked(Blocked::Git(GitReason::NotInstalled));
 
 /// A device with a yes and a fact waiting, and beside it what only a newer build knows: an event
 /// of another kind, a known event with one more field, and a field of each object.
@@ -22,7 +24,7 @@ fn after_a_newer_build() -> (Rig, Vec<Value>) {
     rig.edit(FILE, |kept| {
         let ours = kept["waiting"][0].clone();
         let mut kind = ours.clone();
-        kind["event"] = json!("daily_summary");
+        kind["event"] = json!("weekly_summary");
         kind["chats"] = json!("2-5");
         kind["event_id"] = json!("newer-kind");
         let mut field = ours;
@@ -58,7 +60,7 @@ fn what_it_does_not_know_is_not_sent_and_is_kept_when_it_writes() {
     assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 1);
     let sent = &rig.recording.received()[0].body;
     assert_eq!(*sent, shown);
-    for unknown in ["daily_summary", "internal", "newer-kind"] {
+    for unknown in ["weekly_summary", "internal", "newer-kind"] {
         assert!(!sent.contains(unknown), "{sent}");
     }
     let kept = rig.json(FILE);
@@ -85,7 +87,7 @@ fn a_no_deletes_what_it_does_not_know_too() {
     let (rig, _) = after_a_newer_build();
     rig.device().say_no(at(DAY_ONE)).unwrap();
     let kept = rig.on_disk();
-    for unknown in ["daily_summary", "internal", "of_the_file", "of_the_id"] {
+    for unknown in ["weekly_summary", "internal", "of_the_file", "of_the_id"] {
         assert!(!kept.contains(unknown), "{unknown}: {kept}");
     }
 }
@@ -182,4 +184,64 @@ fn a_time_that_came_due_in_sleep_with_nothing_to_send_is_not_the_waking_facts() 
     let device = UsageData::at(rig.dir(), host);
     assert!(device.record(ANSWERED, at("2026-12-28T09:00:00Z")).unwrap());
     assert_eq!(rig.json(FILE)["send_at"], "2026-12-28T14:30:00Z");
+}
+
+/// What a build that knows more milestones, steps or reasons than this one has waiting.
+#[test]
+fn a_milestone_a_step_or_a_reason_it_does_not_know_waits_for_the_newer_build() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(NO_GIT, at(DAY_ONE)).unwrap();
+    let mut newer = Vec::new();
+    rig.edit(FILE, |kept| {
+        let mut plain = kept["waiting"][0].clone();
+        for field in ["event", "step", "reason"] {
+            plain.as_object_mut().unwrap().remove(field);
+        }
+        for own in [
+            json!({"event": "milestone", "milestone": "first_skill_run"}),
+            json!({"event": "setup_blocked", "step": "runner", "reason": "not_installed"}),
+            json!({"event": "setup_blocked", "step": "agent", "reason": "too_old"}),
+            // Another step's reason, here.
+            json!({"event": "setup_blocked", "step": "git", "reason": "unreachable"}),
+        ] {
+            let mut event = plain.clone();
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(own.as_object().unwrap().clone());
+            newer.push(event);
+        }
+        kept["waiting"]
+            .as_array_mut()
+            .unwrap()
+            .extend(newer.clone());
+    });
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 1);
+    let sent = &rig.recording.received()[0].body;
+    assert_eq!(sent.matches("event_id").count(), 1, "{sent}");
+    assert_eq!(rig.json(FILE)["waiting"], json!(newer));
+}
+
+/// A stable and a dev build in turn: what the other one told is not told again by this one, and
+/// a word this one does not know stays.
+#[test]
+fn a_step_another_build_told_is_not_told_again() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    rig.edit(FILE, |kept| {
+        kept["once"] = json!(["setup_blocked_git", "setup_blocked_runner"]);
+    });
+    assert!(!device.record(NO_GIT, at(DAY_ONE)).unwrap());
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(
+        rig.json(FILE)["once"],
+        json!([
+            "first_chat_answered",
+            "setup_blocked_git",
+            "setup_blocked_runner"
+        ])
+    );
 }

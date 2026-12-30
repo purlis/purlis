@@ -658,7 +658,7 @@ pub async fn worktree_add(
 }
 
 /// The cut itself, against a root the registry has already vouched for.
-fn cut_branch(
+pub(crate) fn cut_branch(
     plane: &Path,
     config: Option<&Path>,
     workspace: &str,

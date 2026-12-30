@@ -673,6 +673,40 @@ fn a_reopen_record_that_cannot_be_read_settles_nothing() {
     assert!(read(&root, &opened.id).unwrap().running());
 }
 
+/// #10618: the project's home started the dispatch's chat, and no reopen record names it.
+#[test]
+fn a_dispatch_of_a_chat_the_projects_home_started_is_not_settled_as_the_project_opens() {
+    let its = |chat: &ChatRef| {
+        let id = chat.id.as_deref().expect("it has an id");
+        let number = chat.chat;
+        format!(r#"{{"v":1,"chats":[{{"id":"{id}","number":{number}}}]}}"#)
+    };
+    let another = r#"{"v":1,"chats":[{"id":"01K6AN0THER000000000000000","number":70}]}"#;
+    for (home, settled) in [
+        (its(&devops()), 0),
+        (another.to_owned(), 1),
+        ("not json".to_owned(), 0),
+    ] {
+        let (_d, root) = project();
+        let opened = open(&root, a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
+        let file = crate::homechats::path(&root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &home).unwrap();
+
+        assert_eq!(
+            settle_on_open(&root, at("2026-10-08T09:00:00Z")),
+            settled,
+            "{home}"
+        );
+
+        assert_eq!(
+            read(&root, &opened.id).unwrap().running(),
+            settled == 0,
+            "{home}"
+        );
+    }
+}
+
 #[test]
 fn a_session_record_lists_the_dispatches_its_chat_asked_for() {
     let (_d, root) = project();
@@ -3274,6 +3308,7 @@ fn a_task_that_reported_and_waits(root: &Path) -> Record {
         }),
         usage: None,
     };
+    assert!(starts_waiting(root, &task.id, 12).unwrap());
     assert!(reported_while_waiting(root, &task.id, ending, at("2026-10-07T13:00:00Z")).unwrap());
     task
 }
@@ -3311,6 +3346,26 @@ fn a_waiting_task_whose_chat_is_gone_ends_with_the_report_it_sent_and_is_owed_to
     );
     assert_eq!((ended.ended_by, ended.undelivered), (None, None));
     assert!(ended.earlier.is_empty(), "moved, not copied");
+}
+
+/// What it waits on could not be written on its record, or an older build wrote it: the report it
+/// sent as it began to wait says that it does.
+#[test]
+fn a_task_whose_record_keeps_only_the_report_it_waits_with_is_a_waiting_one() {
+    let (_d, root) = project();
+    let task = a_task_that_reported_and_waits(&root);
+    change(&root, &task.id, |record| record.waits.take().is_some()).unwrap();
+    let (id, chat) = (devops().id.unwrap(), devops().chat);
+    let now = at("2026-10-08T09:00:00Z");
+
+    assert_eq!(ended_unwatched(&root, &id, chat, now), 0);
+    assert!(read(&root, &task.id).unwrap().running());
+
+    assert_eq!(settle(&root, |_| false, now), 1);
+    let ended = read(&root, &task.id).unwrap();
+    let said = ended.report.map(|report| report.text);
+    assert_eq!(said.as_deref(), Some("Built it."));
+    assert_eq!((ended.ended_by, ended.undelivered), (None, None));
 }
 
 #[test]
@@ -4456,4 +4511,63 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
     );
     assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
     assert_eq!(ending.usage, Some(cost));
+}
+
+/// #10983's review: a report settled in the project's home answers the fix, so a launch does not
+/// tell the task to carry on with it.
+#[test]
+fn a_fix_reported_with_no_window_there_is_owed_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = waiting_fixture::waiting_task_fixture(root).record.id;
+    let follow_up = crate::dispatchtalk::Kind::FollowUp;
+    let sent = at("2026-12-27T12:00:00Z");
+    said_by(root, &id, follow_up, None, "The build is red.", sent).unwrap();
+    let owes_the_fix = || read(root, &id).unwrap().waits.unwrap().fix_owed;
+    assert!(owes_the_fix(), "precondition");
+
+    let settling = AtHome {
+        lands: crate::taskreport::Lands::WhileItWaits,
+        ending: Ending {
+            report: Some(done("Fixed.")),
+            usage: None,
+        },
+        owes: waiting_fixture::WAITING,
+        undelivered: None,
+        unread: false,
+        by: None,
+        way: None,
+    };
+    assert!(settled_at_home(root, &id, settling, at("2026-12-27T12:30:00Z")).unwrap());
+
+    assert!(!owes_the_fix());
+    assert!(read(root, &id).unwrap().running());
+}
+
+#[test]
+fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
+    // #8208: cancelled while it waited for disk, so its asking chat never waits on it.
+    let (_d, root) = project();
+    let id = mint();
+
+    cancelled_before_its_start(
+        &root,
+        id.clone(),
+        opened_before_the_cut(),
+        "The chat that dispatched it cancelled it.",
+        jiff::Timestamp::now(),
+    )
+    .expect("written");
+
+    let record = read(&root, &id).expect("its record");
+    assert!(!record.running() && record.did_not_start);
+    assert_eq!(Finished::of(&record), Some(Finished::Cancelled));
+    assert_eq!(
+        record.report.map(|report| (report.outcome, report.text)),
+        Some((
+            Outcome::Cancelled,
+            "The chat that dispatched it cancelled it.".to_owned()
+        ))
+    );
+    assert!(running(&root).is_empty(), "nothing is left to settle");
 }

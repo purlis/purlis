@@ -1165,6 +1165,17 @@ fn every_harness_denies_a_chat_the_records_of_closed_chats() {
     );
 }
 
+/// #10618: the chats a project's home started (`homechats`) are denied the same way: a chat that
+/// wrote there would choose what a window takes back, and what it leaves running.
+#[test]
+fn every_harness_denies_a_chat_the_record_of_the_homes_chats() {
+    every_harness_denies_a_chat_the_store(
+        crate::chatrecords::DIR_NAME,
+        crate::homechats::FILE_NAME,
+        crate::chatrecords::dir,
+    );
+}
+
 /// #6309: the names of what each chat was handed (`secrets::handedto`) are denied the same way:
 /// a chat that rewrote its own would choose what its kept screen is masked with after a crash.
 #[test]
@@ -2174,6 +2185,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-clearings.json"),
             // When each of them ran (#3492).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-hours.jsonl"),
             // Each cluster pool's own copy of its kubeconfig's context (#3292).
@@ -2204,6 +2216,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-clearings.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),

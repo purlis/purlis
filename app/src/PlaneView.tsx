@@ -41,13 +41,8 @@ import { MAIN, thisWindow } from "./windows";
 import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
 import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
-import {
-  AsLastShown,
-  InTheWindow,
-  OnlyInFront,
-  ProjectShownProvider,
-  useProjectHost,
-} from "./projectShown";
+import { AsLastShown, InTheWindow, ProjectShownProvider, useProjectHost } from "./projectShown";
+import { DialogEdge, DialogsInFront } from "./DialogEdges";
 import {
   commands,
   PROJECT_READY,
@@ -56,6 +51,7 @@ import {
   type AwayRefusal,
   type ByHand,
   type ChatSkills,
+  type ChatStop,
   type HarnessKind,
   type ChatWorktree,
   type HarnessGlance,
@@ -626,7 +622,13 @@ import {
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
 import { readStudioAhead } from "./studioReadAhead";
 import { forgetSkillEdit } from "./skillEdit";
-import { discardGone, discardRemoved, unsavedClosedBy, unsavedIn } from "./unsavedWork";
+import {
+  discardGone,
+  discardRemoved,
+  keepEditing,
+  unsavedClosedBy,
+  unsavedIn,
+} from "./unsavedWork";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { SkillRunsHere, aPersonasOwn, useSkillRuns, type RunsOf } from "./skillRuns";
 import { CHAT_SKILLS_ASKED, askChatSkills, type ChatSkillsAsk } from "./chatSkillsAsk";
@@ -656,12 +658,14 @@ import {
   type ListedChat,
 } from "./chatsTree";
 import {
+  notAnswered,
   stopAllAnswer,
   stopAllSays,
   stopAllTitle,
   stopAnswer,
   stopSays,
   stopTitle,
+  stopUnanswered,
   useStopping,
   type StopAllAsked,
   type StopAsked,
@@ -2930,7 +2934,9 @@ export const PlaneView = memo(function PlaneView({
   const [savedNotice, setSavedNotice] = useState<{ record: SavedRecord | null }>();
   /** The chats that finished a Smart close with no pass, by session: their record is saved and
    *  their tab stayed open, so each has a Notice with Close tab (#1361, D-1361-7). */
-  const [keptOpen, setKeptOpen] = useState<readonly { session: number; name: string }[]>([]);
+  const [keptOpen, setKeptOpen] = useState<
+    readonly { session: number; name: string; refused?: string }[]
+  >([]);
   const settle = useCallback((session: number) => {
     setLeaving((was) => {
       if (!was.has(session)) return was;
@@ -3080,11 +3086,22 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, isPinned, stoppedFor],
   );
-  /** The chats being stopped, as the core tells it. */
-  const stopping = useStopping(plane, chatStopped);
   /** Every chat the Chats section lists, as of the last render: what a stop is asked about. A
    *  ref, so a read of the list does not make a new catalogue of the rows holding the ask. */
   const chatsListed = useRef<readonly ListedChat[]>([]);
+  /** The chats whose stop the session host did not answer for: a stop of one ends it now. */
+  const [stopsNotAnswered, setStopsNotAnswered] = useState<ReadonlySet<number>>(() => new Set());
+  /** **The session host has not answered for a stop** (#2226): said, as the next press ends it. */
+  const stopMoved = useCallback((step: ChatStop) => {
+    setStopsNotAnswered((was) => notAnswered(was, step));
+    if (step.phase !== "unanswered") return;
+    const { session } = step;
+    const name = chatsListed.current.find((one) => one.session === session)?.name;
+    const words = stopUnanswered(name ?? `chat ${session}`);
+    setReport({ from: `stop-unanswered:${session}`, refused: true, words });
+  }, []);
+  /** The chats being stopped, as the core tells it. */
+  const stopping = useStopping(plane, chatStopped, stopMoved);
   /** Each chat's finished rows as last read, for a press that asks for one (#1491). */
   const finishedNow = useRef<ReadonlyMap<number, readonly FinishedTask[]>>(new Map());
   /**
@@ -3103,12 +3120,13 @@ export const PlaneView = memo(function PlaneView({
         below: below && under.length > 0,
         under: under.length,
         dispatched: chat.parent !== null,
-        already: stopping.has(session),
+        already: stopping.has(session) || stopsNotAnswered.has(session),
+        unanswered: stopsNotAnswered.has(session),
         waitingOn: under.filter((one) => stopping.has(one)).length,
         busy: false,
       });
     },
-    [stopping],
+    [stopping, stopsNotAnswered],
   );
   /** The person answered: the core stops the chat, or says why not, in the question. */
   const stopAsked = useCallback(async () => {
@@ -3215,8 +3233,9 @@ export const PlaneView = memo(function PlaneView({
       const ending = read.data;
       // No answer is no leave to end anything: nothing is guessed about a task.
       if (ending === null || typeof ending !== "object") return;
-      // Being stopped already: it has its one short turn, and is not asked a second time.
-      if (ending.stopping && way === "report") return;
+      // Being stopped already: it has its one short turn, and is not asked a second time. But one
+      // whose stop nobody answered for is asked about, as stopping it again ends it now (#2226).
+      if (ending.stopping && !ending.unanswered && way === "report") return;
       // On screen: a pane of the tab in front draws a breadcrumb that ends in it, which is
       // where the second step is drawn. A tab behind draws none, and neither does a task's own
       // tab with no path to say (its asker is not listed), nor a task's pane switched to a
@@ -3295,16 +3314,40 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => setKeptOpen((was) => was.filter((one) => one.session !== session)),
     [],
   );
-  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
-   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). */
-  const closeKeptOpen = useCallback(
-    (session: number) => {
-      forgetKeptOpen(session);
+  /**
+   * **The core ends chat `session`, or says why not** (#10931). Its pane is marked before the
+   * core is asked, since the end can reach the window before the answer does, and the mark is
+   * taken back where the core refuses: nothing here says a chat ended that did not.
+   */
+  const endNow = useCallback(
+    async (session: number): Promise<string | undefined> => {
+      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
       leavesItsBand(session);
+      const ended = await commands
+        .closeSession(plane, session)
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      if (ended.status === "error") {
+        forgetEndedHere(session);
+        return ended.error;
+      }
       change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+      return undefined;
     },
-    [keepsItsPane, change, filedIn, forgetKeptOpen, isPinned, leavesItsBand, plane],
+    [keepsItsPane, change, filedIn, forgetEndedHere, isPinned, leavesItsBand, plane],
+  );
+  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
+   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). A
+   *  refusal is said in the Notice, which stays (#10931). */
+  const closeKeptOpen = useCallback(
+    async (session: number) => {
+      const refused = await endNow(session);
+      if (refused === undefined) forgetKeptOpen(session);
+      else
+        setKeptOpen((was) =>
+          was.map((one) => (one.session === session ? { ...one, refused } : one)),
+        );
+    },
+    [endNow, forgetKeptOpen],
   );
   /**
    * **End…, a chat's own row, once it is answered** (#4753): the core ends its program, and the
@@ -3312,13 +3355,11 @@ export const PlaneView = memo(function PlaneView({
    * tasks stay wherever they are shown (#4757). Asked first (`EndingChat`), as every row that ends a chat is.
    */
   const endChat = useCallback(
-    (session: number) => {
-      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
-      leavesItsBand(session);
-      change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+    async (session: number): Promise<Ran> => {
+      const refused = await endNow(session);
+      return refused === undefined ? { ok: true } : { ok: false, refused };
     },
-    [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
+    [endNow],
   );
   /** …and the ones just pressed: their tabs, their explorer rows and their menus say so. */
   const wrapping = useMemo<ReadonlySet<number>>(
@@ -4087,10 +4128,11 @@ export const PlaneView = memo(function PlaneView({
       named = false,
       oneJob = false,
       ownTab = false,
-    ) => {
+    ): Promise<void> => {
       const name =
         oneJob && typed?.line !== undefined ? loginName(typed.line) : `shell ${takeChatNumber()}`;
-      void start(name)
+      // Handed back, so the button that asked holds until it has started (#10930).
+      return start(name)
         .then((opened) => {
           if (opened.status === "error") {
             refusedBy("shell", opened.error);
@@ -7602,13 +7644,15 @@ export const PlaneView = memo(function PlaneView({
   useEffect(() => {
     branchActs.current = taskBranchActs;
   });
-  /** Clear finished: the rows go, and nothing else does. */
+  /** Clear finished: the rows go, and nothing else does. Answers why not, where the core
+   *  refused, for the row it was pressed on to say (#10931). */
   const clearFinished = useCallback(
-    (ids: string[]) => {
-      void commands
+    async (ids: string[]): Promise<string | undefined> => {
+      const cleared = await commands
         .clearFinishedTasks(plane, ids)
-        .catch(() => undefined)
-        .then(rereadFinished);
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      rereadFinished();
+      return cleared.status === "error" ? cleared.error : undefined;
     },
     [plane, rereadFinished],
   );
@@ -10800,7 +10844,7 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (stopped.status === "error") {
         setReport({ from: `close-stopping:${session}`, refused: true, words: stopped.error });
-        return false;
+        return stopped.error;
       }
       const gone = Array.isArray(stopped.data) ? stopped.data : [];
       // The chat End… was answered for keeps its pane, as ended (#5019). What the core stopped
@@ -10812,7 +10856,7 @@ export const PlaneView = memo(function PlaneView({
         );
         // Whatever below them the core did not end (it ends what is at work) has no tab left.
       }
-      return true;
+      return undefined;
     },
     [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
   );
@@ -11673,6 +11717,7 @@ export const PlaneView = memo(function PlaneView({
           }),
         ),
         asks: waiting ?? [],
+        unanswered: stopsNotAnswered,
       });
       const fleetSaid = JSON.stringify(fleet);
       // **What a paired phone's Chats tab is told of each chat** (#10130): the state this
@@ -11749,6 +11794,7 @@ export const PlaneView = memo(function PlaneView({
     chats,
     chatClock,
     chatRows,
+    stopsNotAnswered,
     filedChats,
     quitting,
     mine,
@@ -11794,8 +11840,8 @@ export const PlaneView = memo(function PlaneView({
         });
       },
       // "Start a chat here" from a file's preview, with its lines (#1151): the row's own act.
-      start: (r) => {
-        void startChatHere(
+      start: (r) =>
+        startChatHere(
           { workspace: r.workspace, repo: r.repo, piece: r.piece, path: r.path },
           r.lines,
         ).then((ran) => {
@@ -11803,8 +11849,7 @@ export const PlaneView = memo(function PlaneView({
           // Approve and start… (#3968).
           if (ran.ok && ran.said === undefined) return;
           setReport(saidOf("file.chat", ran));
-        });
-      },
+        }),
     };
   }, [chatsByNumber, nameOf, nameOfListed, plane, showChat, sidebar, startChatHere, tabs]);
 
@@ -13345,7 +13390,7 @@ export const PlaneView = memo(function PlaneView({
           drawn over the whole window, wherever the project that opened it is. One left open in
           a project that is no longer in front is put away with it and is there again when the
           project is. */}
-              <OnlyInFront>
+              <DialogsInFront>
                 {makingWorkspace && (
                   <NewWorkspace
                     plane={plane}
@@ -13645,10 +13690,17 @@ export const PlaneView = memo(function PlaneView({
 
                 {/* The one question a close asks about a view's unsaved work (#3929). */}
                 {unsavedAsk && (
-                  <UnsavedWorkQuestion
-                    asked={unsavedAsk}
-                    onAnswered={() => askUnsaved(undefined)}
-                  />
+                  <DialogEdge
+                    onClose={() => {
+                      askUnsaved(undefined);
+                      keepEditing(unsavedAsk.work, unsavedAsk.kept);
+                    }}
+                  >
+                    <UnsavedWorkQuestion
+                      asked={unsavedAsk}
+                      onAnswered={() => askUnsaved(undefined)}
+                    />
+                  </DialogEdge>
                 )}
 
                 {removing && (
@@ -13830,17 +13882,31 @@ export const PlaneView = memo(function PlaneView({
                     drafts={endingChat.drafts}
                     fromALink={endingChat.fromALink}
                     shell={endingChat.shell}
-                    onEnd={(stop, keepDrafts) => {
+                    // The dialog stays until the core has answered, so a refusal is said
+                    // where the end was pressed (#10931).
+                    onEnd={async (stop, keepDrafts) => {
                       const { offer: ending, session, drafts } = endingChat;
-                      setEndingChat(undefined);
-                      void (async () => {
-                        // The drafts first: they are the chat's, and go with it.
-                        if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        // Stop them: the core closes the chat too, in the one step. Keep them: the
-                        // ordinary close.
-                        if (stop && session !== undefined) void closeStopping(session, "close");
-                        else void carryOut(ending);
-                      })();
+                      // The drafts first: they are the chat's, and go with it.
+                      if (!(await settleDrafts(drafts, keepDrafts))) {
+                        setEndingChat(undefined);
+                        return undefined;
+                      }
+                      // Stop them: the core closes the chat too, in the one step. Keep them: the
+                      // ordinary close.
+                      let refused: string | undefined;
+                      if (stop && session !== undefined)
+                        refused = await closeStopping(session, "close");
+                      else {
+                        const ran = await carryOut(ending);
+                        if (!ran.ok) refused = ran.refused;
+                      }
+                      // Refused, its drafts are settled all the same, and are not asked about again.
+                      setEndingChat((was) =>
+                        refused === undefined || was === undefined
+                          ? undefined
+                          : { ...was, drafts: [] },
+                      );
+                      return refused;
                     }}
                     onSmartClose={(stop, keepDrafts) => {
                       const { session, drafts } = endingChat;
@@ -13848,7 +13914,8 @@ export const PlaneView = memo(function PlaneView({
                       if (session === undefined) return;
                       void (async () => {
                         if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        if (stop && !(await closeStopping(session, "smart_close"))) return;
+                        if (stop && (await closeStopping(session, "smart_close")) !== undefined)
+                          return;
                         await beginSmartClose(session);
                       })();
                     }}
@@ -13856,15 +13923,20 @@ export const PlaneView = memo(function PlaneView({
                   />
                 )}
 
-                {keptOnClose.length > 0 && (
-                  <KeepAsk
+                {/* Once the end's own dialog has gone: no dialog opens another. */}
+                {endingChat === undefined && keptOnClose.length > 0 && (
+                  <DialogEdge
                     key={`${keptOnClose[0].folder} ${keptOnClose.length}`}
-                    plane={plane}
-                    folder={keptOnClose[0].folder}
-                    workspace={keptOnClose[0].workspace}
-                    keptTo={keptOnClose[0].keptTo}
-                    onDone={() => setKeptOnClose((was) => was.slice(1))}
-                  />
+                    onClose={() => setKeptOnClose((was) => was.slice(1))}
+                  >
+                    <KeepAsk
+                      plane={plane}
+                      folder={keptOnClose[0].folder}
+                      workspace={keptOnClose[0].workspace}
+                      keptTo={keptOnClose[0].keptTo}
+                      onDone={() => setKeptOnClose((was) => was.slice(1))}
+                    />
+                  </DialogEdge>
                 )}
 
                 {picking && (
@@ -13998,7 +14070,7 @@ export const PlaneView = memo(function PlaneView({
                     }}
                   />
                 )}
-              </OnlyInFront>
+              </DialogsInFront>
               {/* While a pane is dragged or placed (#4763, #4764): where it would land and what
                 it would do, drawn over everything at fixed places, placement mode's targets,
                 and what a reader is told. At the window's root, never inside a section that

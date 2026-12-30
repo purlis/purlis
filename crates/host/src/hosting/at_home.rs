@@ -10,12 +10,16 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal};
+use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal, StartProgram};
 
-use super::{Held, HeldAt, Hosting, Saving, State};
+use super::{
+    Held, HeldAt, Hosting, Peer, Saving, State, held_at, link_of, no_such_project, not_started,
+};
 
 impl Held {
     /// Whether anything holds it: a link, or this host as its home. One held by neither is kept
@@ -208,10 +212,9 @@ impl Hosting {
                 .filter(|held| held.path == at.path && held.project != at.project)
                 .cloned()
                 .collect();
-            let used = others.iter().any(|other| {
-                !state.projects[other].links.is_empty()
-                    || state.programs.values().any(|hosted| hosted.at == *other)
-            });
+            let used = others
+                .iter()
+                .any(|other| !state.projects[other].links.is_empty() || is_in_use(&state, other));
             if used {
                 return Err(
                     "another project was opened in its folder, and a chat or a window still has \
@@ -237,7 +240,7 @@ impl Hosting {
         let mut gone: Vec<Held> = Vec::new();
         let mut saving: Vec<Box<dyn Saving>> = Vec::new();
         for at in ends {
-            let in_it = state.programs.values().any(|hosted| hosted.at == *at);
+            let in_it = is_in_use(state, at);
             let Some(held) = state.projects.get_mut(at) else {
                 continue;
             };
@@ -344,6 +347,157 @@ impl Hosting {
         ended
     }
 
+    /// **What was dealt before in `project`, where this host is its home** (#10618): asked of the
+    /// project's own files before each number is dealt in it, as a window may have dealt some
+    /// since, and counted from here on. Answers the place, or `None` where only a window holds
+    /// it, which knows its numbers itself. Where they cannot be told, none is dealt.
+    pub(super) async fn knows_its_numbers(
+        &self,
+        project: &str,
+        asked: Option<&Peer>,
+    ) -> Result<Option<HeldAt>, Refusal> {
+        let at = {
+            let state = self.state();
+            let at = place_for(&state, project, asked)?;
+            if !is_home_at(&state, &at) {
+                return Ok(None);
+            }
+            at
+        };
+        let path = at.path.clone();
+        let dealt = self.of_its_numbers(move |homes| homes.dealt(&path)).await?;
+        let mut state = self.state();
+        let known = state.dealt.entry(at.clone()).or_default();
+        // What a link said was dealt counts only as far as a project's numbers can have gone since
+        // its files were written: past that it would leave this home no number to deal.
+        *known = if *known > dealt.saturating_add(MOST_AHEAD) {
+            dealt
+        } else {
+            (*known).max(dealt)
+        };
+        drop(state);
+        Ok(Some(at))
+    }
+
+    /// Keeps `number` as dealt at `home`, a place this host is the home of, for the chat `chat`
+    /// where one is named, or refuses what it was dealt for.
+    pub(super) async fn keeps_its_number(
+        &self,
+        home: &HeldAt,
+        number: u32,
+        chat: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let (path, chat) = (home.path.clone(), chat.map(str::to_owned));
+        self.of_its_numbers(move |homes| homes.deals(&path, number, chat.as_deref()))
+            .await
+    }
+
+    /// Off the runtime, `ends` what is left of run `run` of the closed chat `chat`, chat `number` at
+    /// `at`, and then, where this host is the home there and no chat has that number again, what
+    /// the binary kept of that run goes. While one is being started under it, that waits: it goes
+    /// if that start fails, and stays with the chat if it does not ([`StartingAs`]).
+    pub(super) fn its_chat_is_over(
+        &self,
+        at: HeldAt,
+        number: u32,
+        chat: &str,
+        run: Option<String>,
+        ends: impl FnOnce() + Send + 'static,
+    ) {
+        let (hosting, chat) = (self.clone(), chat.to_owned());
+        tokio::task::spawn_blocking(move || {
+            ends();
+            let over = {
+                let mut state = hosting.state();
+                let its = (at.clone(), number);
+                if let Some(ended) = state.numbers_starting.get_mut(&its) {
+                    ended.push(EndedMeanwhile { chat, run });
+                    return;
+                }
+                is_home_at(&state, &at) && !is_taken(&state, &at, number)
+            };
+            if over {
+                let compose = &hosting.inner.compose;
+                compose.is_over(&at.path, number, &chat, run.as_deref());
+            }
+        });
+    }
+
+    /// Whether this host is the home of the project at `at` and no desktop's runner, asked now:
+    /// where that cannot be told, it is not. It blocks.
+    pub(super) fn is_surely_the_home_of(&self, at: &HeldAt) -> bool {
+        let held = is_home_at(&self.state(), at);
+        held && self
+            .inner
+            .homes
+            .get()
+            .is_some_and(|homes| homes.is_a_runners() == Ok(false))
+    }
+
+    /// Keeps `chat` as this home's, about to start at `home`, or refuses the start. The number is
+    /// `starting_as`'s until it is written, also where the ask is dropped meanwhile: what a dropped
+    /// start leaves is taken off after that.
+    pub(super) async fn keeps_its_chat(
+        &self,
+        home: &HeldAt,
+        chat: crate::ChatAtHome,
+        starting_as: Option<StartingAs>,
+    ) -> Result<(), Refusal> {
+        let path = home.path.clone();
+        self.of_its_numbers(move |homes| {
+            let _starting_as = starting_as;
+            homes.starts(&path, &chat)
+        })
+        .await
+    }
+
+    /// The chat `id` kept at `home` runs now, in its run `run`. Where that cannot be written it runs all the same:
+    /// it is on the record, and whoever reads that asks this host what runs.
+    pub(super) async fn its_chat_began(&self, home: &HeldAt, id: &str, run: Option<&str>) {
+        let (path, chat) = (home.path.clone(), id.to_owned());
+        let run = run.map(str::to_owned);
+        if let Err(why) = self
+            .of_its_numbers(move |homes| homes.began(&path, &chat, run.as_deref()))
+            .await
+        {
+            crate::say(&format!(
+                "chat {id} runs, and that is not kept: {}",
+                why.why
+            ));
+        }
+    }
+
+    /// **What a close found is over**: its project's home keeps that run no more.
+    pub(super) async fn keeps_it_no_more(&self, closed: ClosedRun) {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return;
+        };
+        if !is_home_at(&self.state(), &closed.at) {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let ClosedRun { at, chat, run } = closed;
+            if let Err(why) = homes.is_over(&at.path, &chat, run.as_deref()) {
+                crate::say(&format!("chat {chat} is over, and is still kept: {why}"));
+            }
+        })
+        .await;
+    }
+
+    async fn of_its_numbers<T: Send + 'static>(
+        &self,
+        asks: impl FnOnce(&dyn crate::Homes) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return Err(not_started(
+                "this session host is the home of no project".into(),
+            ));
+        };
+        off_the_runtime(move || asks(homes.as_ref()))
+            .await
+            .map_err(|refused| not_started(refused.why))
+    }
+
     /// The projects this host is the home of, each as it stands: open where it is held here now.
     pub(super) async fn home_projects(&self) -> Result<Answer, Refusal> {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
@@ -396,6 +550,251 @@ impl Hosting {
     }
 }
 
+/// Whether a program is in the project at `at`, or a chat is being started in it.
+fn is_in_use(state: &State, at: &HeldAt) -> bool {
+    state.programs.values().any(|hosted| hosted.at == *at)
+        || state.numbers_starting.keys().any(|(its, _)| its == at)
+}
+
+/// Whether a chat has `number` at `at`, or is being started under it.
+pub(super) fn is_taken(state: &State, at: &HeldAt, number: u32) -> bool {
+    let listed = |hosted: &super::Hosted| hosted.at == *at && hosted.number == number;
+    state.programs.values().any(listed)
+        || state.numbers_starting.contains_key(&(at.clone(), number))
+}
+
+/// The run a close found and ended.
+pub(super) struct ClosedRun {
+    pub(super) at: HeldAt,
+    pub(super) chat: String,
+    pub(super) run: Option<String>,
+}
+
+/// A closed run that ended while a chat was being started under its number.
+pub(super) struct EndedMeanwhile {
+    chat: String,
+    run: Option<String>,
+}
+
+/// **A number, held by the one start it was given to** (#10618), from the hold it was given in
+/// until its chat is listed or the start has failed. Whatever works on the start holds a copy: where
+/// the serving of its link is stopped, the ask is dropped and the start may still be composed, so
+/// the number is free once the last copy is gone.
+#[derive(Clone)]
+pub(super) struct StartingAs(Arc<Reserved>);
+
+struct Reserved {
+    hosting: Hosting,
+    at: HeldAt,
+    number: u32,
+    /// What it was composed from at its home, until its chat is listed or the binary was told that
+    /// it did not start.
+    composed: Mutex<Option<StartProgram>>,
+    /// Whether it goes on with an earlier run's conversation.
+    resumes: bool,
+    listed: AtomicBool,
+    runtime: tokio::runtime::Handle,
+}
+
+impl StartingAs {
+    /// `resumes` says whether the start goes on with an earlier run's conversation.
+    pub(super) fn taken(
+        hosting: &Hosting,
+        state: &mut State,
+        at: &HeldAt,
+        number: u32,
+        resumes: bool,
+    ) -> Self {
+        state
+            .numbers_starting
+            .insert((at.clone(), number), Vec::new());
+        Self(Arc::new(Reserved {
+            hosting: hosting.clone(),
+            at: at.clone(),
+            number,
+            composed: Mutex::default(),
+            resumes,
+            listed: AtomicBool::new(false),
+            runtime: tokio::runtime::Handle::current(),
+        }))
+    }
+
+    /// `start` is about to be composed under it, at its home: the binary is told if it fails.
+    pub(super) fn is_composed(&self, start: &StartProgram) {
+        *self.0.composed() = Some(start.clone());
+    }
+
+    /// The start failed: answers once what the binary kept of it, as it was composed, is gone.
+    pub(super) async fn did_not_start(&self) {
+        let failed = self.clone();
+        let _ = tokio::task::spawn_blocking(move || failed.0.did_not_start()).await;
+    }
+
+    /// Its chat is on `state`'s list from now on, under the same hold. What ended meanwhile was an
+    /// earlier run's, which goes with this one.
+    pub(super) fn is_listed(&self, state: &mut State) {
+        self.0.listed.store(true, Ordering::SeqCst);
+        state
+            .numbers_starting
+            .remove(&(self.0.at.clone(), self.0.number));
+    }
+}
+
+/// [`StartingAs::did_not_start`], of a start that was given a number.
+pub(super) async fn did_not_start(starting_as: Option<&StartingAs>) {
+    if let Some(starting_as) = starting_as {
+        starting_as.did_not_start().await;
+    }
+}
+
+impl Reserved {
+    fn composed(&self) -> MutexGuard<'_, Option<StartProgram>> {
+        self.composed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// It blocks.
+    fn did_not_start(&self) {
+        let composed = self.composed().take();
+        if let Some(start) = composed {
+            nothing_is_kept_of(&self.hosting, &self.at, self.number, &start);
+        }
+    }
+}
+
+/// What was kept of `start`, which its home at `at` composed as chat `number` and which did not
+/// start, goes. It blocks.
+fn nothing_is_kept_of(hosting: &Hosting, at: &HeldAt, number: u32, start: &StartProgram) {
+    let compose = &hosting.inner.compose;
+    compose.did_not_start(&at.path, number, start);
+    if let (Some(homes), Some(chat)) = (hosting.inner.homes.get(), &start.program)
+        && start.launch.is_none()
+        && let Err(why) = homes.is_over(&at.path, chat, start.run.as_deref())
+    {
+        crate::say(&format!(
+            "chat {chat} did not start, and is still kept: {why}"
+        ));
+    }
+}
+
+/// The start that had `number` at `at` failed: the number is free, and what ended meanwhile is
+/// over, unless the start `resumes`: the next try goes on with the same conversation, so what was
+/// kept of the earlier runs goes with the run that comes of it. A project that start alone kept is let go of: nobody holds it, and there is nothing in it
+/// to come back for.
+fn is_free(hosting: &Hosting, at: HeldAt, number: u32, resumes: bool) {
+    let (ended, gone) = {
+        let mut state = hosting.state();
+        let ended = state.numbers_starting.remove(&(at.clone(), number));
+        let unheld = state.projects.get(&at).is_some_and(|held| !held.is_held());
+        let gone = if unheld && !is_in_use(&state, &at) && !state.saving.contains_key(&at) {
+            state.unheld_since.remove(&at);
+            hosting.home_asks_let_go(&mut state, [&at]);
+            state.projects.remove(&at)
+        } else {
+            None
+        };
+        (ended, gone)
+    };
+    // Its hook channel stops outside the hold, as a let go's does.
+    drop(gone);
+    for one in ended.filter(|_| !resumes).unwrap_or_default() {
+        hosting.its_chat_is_over(at.clone(), number, &one.chat, one.run, || {});
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        if self.listed.load(Ordering::SeqCst) {
+            return;
+        }
+        let (hosting, at, number) = (self.hosting.clone(), self.at.clone(), self.number);
+        let resumes = self.resumes;
+        let untold = self.composed().take();
+        let Some(start) = untold else {
+            let _runtime = self.runtime.enter();
+            return is_free(&hosting, at, number, resumes);
+        };
+        // Its ask was dropped as it was composed: what was kept goes before the number is free.
+        self.runtime.spawn_blocking(move || {
+            nothing_is_kept_of(&hosting, &at, number, &start);
+            is_free(&hosting, at, number, resumes);
+        });
+    }
+}
+
+pub(super) fn is_home_at(state: &State, at: &HeldAt) -> bool {
+    state.projects.get(at).is_some_and(|held| held.home)
+}
+
+/// Where `project` is for a start `asked` for over a link, or, with none, for this host as its
+/// home: only where it is that.
+pub(super) fn place_for(
+    state: &State,
+    project: &str,
+    asked: Option<&Peer>,
+) -> Result<HeldAt, Refusal> {
+    if let Some(peer) = asked {
+        return held_at(state, project, link_of(peer));
+    }
+    let mut homes = state
+        .projects
+        .iter()
+        .filter(|(at, held)| at.project == project && held.home);
+    match (homes.next(), homes.next()) {
+        (Some((at, _)), None) => Ok(at.clone()),
+        // At two folders it is not guessed at, as for a link that holds neither.
+        _ => Err(no_such_project(project)),
+    }
+}
+
+/// How far past the highest number a project's files know a start may name one, or a link may say
+/// one was dealt: a window deals a few of its own while a start of it waits on this host.
+pub(super) const MOST_AHEAD: u32 = 1000;
+
+/// Whether a start over a link of `scope` may be given the number it names, where `dealt` is the
+/// highest dealt here: a window's or its relay's, which deal the numbers of what they start, and
+/// one near those dealt.
+pub(super) fn may_name(
+    number: Option<u32>,
+    dealt: u32,
+    scope: Option<Scope>,
+) -> Result<(), Refusal> {
+    let Some(number) = number else {
+        return Ok(());
+    };
+    if !matches!(scope, Some(Scope::LocalUi | Scope::RemoteLink)) {
+        return Err(not_started(
+            "only purlis's window names a chat's number: start it with none, and its project's \
+             home deals it one"
+                .into(),
+        ));
+    }
+    if number > dealt.saturating_add(MOST_AHEAD) {
+        return Err(not_started(format!(
+            "chat {number} is far past this project's last one, chat {dealt}, so nothing was \
+             started: start it with no number, and its project's home deals it one"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether the numbers at `at` may be dealt from: this host is not its home, or read what was
+/// dealt there before, as `known` says. It may have become its home since it looked.
+pub(super) fn still_knows_its_numbers(
+    state: &State,
+    at: &HeldAt,
+    known: Option<&HeldAt>,
+) -> Result<(), Refusal> {
+    if !is_home_at(state, at) || known == Some(at) {
+        return Ok(());
+    }
+    Err(not_started(format!(
+        "this session host became the home of project {} as this was asked: ask again",
+        at.project
+    )))
+}
+
 fn refused(why: String) -> Refusal {
     Refusal {
         code: session::NOT_ALLOWED.into(),
@@ -411,4 +810,21 @@ async fn off_the_runtime<T: Send + 'static>(
         .await
         .unwrap_or_else(|why| Err(format!("this session host could not do it: {why}")))
         .map_err(refused)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chats_number_is_named_by_a_window_or_its_relay_alone_and_near_the_last() {
+        for scope in [Scope::LocalUi, Scope::RemoteLink] {
+            may_name(Some(1007), 7, Some(scope)).unwrap();
+            may_name(Some(1008), 7, Some(scope)).unwrap_err();
+        }
+        for scope in [Some(Scope::Terminal), Some(Scope::FleetMcp), None] {
+            may_name(Some(8), 7, scope).unwrap_err();
+            may_name(None, 7, scope).unwrap();
+        }
+    }
 }

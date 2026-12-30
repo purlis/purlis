@@ -57,6 +57,47 @@ fn a_telling_that_failed_is_made_again_a_few_times_and_then_only_on_a_change() {
 }
 
 #[test]
+fn a_stop_that_cannot_be_told_is_tried_again_after_a_growing_time_a_minute_at_most() {
+    let seconds = |wait: Option<Duration>| wait.map(|wait| wait.as_secs());
+    let asks = Some(Duration::from_secs(2));
+    let waits: Vec<Option<u64>> = (0..=9)
+        .map(|failed| seconds(told_next_in(failed, None, asks)))
+        .collect();
+    assert_eq!(
+        waits,
+        [2, 1, 2, 4, 8, 16, 32, 60, 60, 60].map(Some).to_vec()
+    );
+    // With no stop to ask of, as before.
+    assert_eq!(told_next_in(0, None, None), None);
+    assert_eq!(seconds(told_next_in(5, None, None)), Some(16));
+    assert_eq!(told_next_in(6, None, None), None);
+    let again = Some(SAID_AGAIN_EVERY);
+    assert_eq!(told_next_in(0, again, None), again);
+    assert_eq!(told_next_in(6, again, None), again);
+}
+
+#[test]
+fn a_new_press_or_a_new_home_is_tried_again_soon_however_long_the_last_tellings_failed() {
+    let told = HomeTold::default();
+    let failed = || {
+        (0..8).for_each(|_| told.went(false));
+        assert_eq!(told.state().failed, 8);
+    };
+    failed();
+    told.pressed();
+    assert_eq!(told.state().failed, 0);
+    failed();
+    told.tell_through(Arc::new(|_, _| Err("it is starting".to_owned())));
+    assert_eq!(told.state().failed, 0);
+    // A change of the chats alone is told as before, and what fails after is still counted.
+    failed();
+    told.changed();
+    assert_eq!(told.state().failed, 8);
+    told.went(true);
+    assert_eq!(told.state().failed, 0);
+}
+
+#[test]
 fn a_press_of_accept_is_told_even_where_no_chat_changed() {
     let mut said = Said::default();
     let project = ProjectFacts::default();
@@ -236,6 +277,22 @@ fn a_chat_from_before_its_home_began_or_that_the_home_names_is_never_said_to_be_
         )
     };
     assert!(!sent.lock().unwrap().iter().any(known));
+    held.chats().end_all();
+}
+
+/// #10585: the person's word lets phones be shown a chat, and says nothing of what the masks know.
+#[cfg(unix)]
+#[test]
+fn a_chat_the_person_lets_phones_be_shown_is_not_said_to_be_known_for_that() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let began = purlis_core::eventlog::written_at_ms(&id).expect("its id says when it began");
+    assert_eq!(last_told_of(&held, began, Vec::new()), Some(false));
+
+    assert!(held.chats().show_on_phones_whole(session, &id));
+
+    assert_eq!(held.chats().shown_whole_by(session), Some(id));
+    assert_eq!(last_told_of(&held, began, Vec::new()), Some(false));
     held.chats().end_all();
 }
 
@@ -435,12 +492,97 @@ async fn the_desktops_own_host_is_given_the_decider() {
     let holds: HomeHolds = serde_json::from_value(holds).expect("this host decides");
     // It is purlis's app, so it takes what this window masks (#10619).
     assert!(holds.since.is_some());
+    // It can carry a stop out (#2226), and has none under way.
+    let stops = holds.stops.as_ref().expect("it carries stops out");
+    assert!(!stops.home.is_empty());
+    let stops = purlis_core::decider::StopsHere {
+        home: stops.home.clone(),
+        ..Default::default()
+    };
     let expected = HomeHolds {
         lines_ended: Some(0),
         since: holds.since,
+        stops: Some(stops),
         ..HomeHolds::default()
     };
     assert_eq!(holds, expected);
+}
+
+/// A report that was kept is judged by what the home says of its chat, so not before the home it is
+/// held at now has answered; and at once where there is no home to answer.
+#[cfg(unix)]
+#[test]
+fn a_kept_report_is_one_of_a_chat_not_known_until_the_home_it_is_held_at_has_answered() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let whose = purlis_core::handback::Whose::Chat(id);
+    let reader = std::cell::Cell::new(900);
+    // Whether a new chat that is handed that one's report counts as one that may repeat a value.
+    let is_marked = || {
+        reader.set(reader.get() + 1);
+        held.chats()
+            .is_handed_a_kept_report(&whose, reader.get(), None)
+    };
+    let home = Arc::new(HomeTold::default());
+    home.state().held = Arc::downgrade(&held);
+    assert!(!is_marked(), "no home was asked for");
+
+    home.is_awaited();
+    assert!(is_marked());
+    // The one it was held at before answers late: not the one waited for.
+    let answers = || -> Teller { Arc::new(|_, _| Ok(HomeHolds::default())) };
+    let (mut said, mut unknown) = (Said::default(), Unknown::new());
+    home.tell_through(answers());
+    home.is_awaited();
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    assert!(is_marked(), "another is waited for");
+    home.tell_through(answers());
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    // Judged by what is known of its chat again: an ordinary one, though others are marked.
+    assert!(!is_marked());
+
+    home.is_awaited();
+    assert!(is_marked());
+    home.is_none();
+    assert!(!is_marked());
+    held.chats().end_all();
+}
+
+/// Those that had a report from the home are judged while it is still waited for, so what they left for
+/// others is one of a chat not known until each of them is marked. A home from before judges none.
+#[cfg(unix)]
+#[test]
+fn the_wait_for_a_home_ends_only_once_the_chats_that_had_its_reports_are_judged() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let whose = purlis_core::handback::Whose::Chat(held.chats().id_of(session).expect("an id"));
+    let reader = std::cell::Cell::new(900);
+    let is_marked = || {
+        reader.set(reader.get() + 1);
+        held.chats()
+            .is_handed_a_kept_report(&whose, reader.get(), None)
+    };
+    let home = HomeTold::default();
+    home.state().held = Arc::downgrade(&held);
+    home.is_awaited();
+
+    home.ends_the_wait(&held, 0, |_| panic!("not the one waited for"));
+    assert!(is_marked());
+
+    let was_judged = std::cell::Cell::new(false);
+    home.ends_the_wait(&held, 1, |_| {
+        assert!(is_marked(), "waited for still");
+        was_judged.set(true);
+    });
+    assert!(was_judged.get());
+    assert!(!is_marked());
+
+    // Another is waited for as they are judged: the wait for that one goes on.
+    home.ends_the_wait(&held, 1, |_| {
+        home.state().next = 1;
+        home.is_awaited();
+    });
+    assert!(is_marked());
+    held.chats().end_all();
 }
 
 /// What the home settled is the window's once it was taken over here, and the home is told so by

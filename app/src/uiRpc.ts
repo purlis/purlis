@@ -227,6 +227,7 @@ export const commands = {
 	 */
 	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
 	foldersApply: __WINDOW_ONLY_RESULT,
+	taskStartAnyway: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -424,6 +425,7 @@ export const commands = {
 	reportsSent: __WINDOW_ONLY_RESULT,
 	usageData: __WINDOW_ONLY_RESULT,
 	answerUsageData: __WINDOW_ONLY_RESULT,
+	changesLookedAt: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,
@@ -739,6 +741,8 @@ export const commands = {
 	confirmPhone: __WINDOW_ONLY_RESULT,
 	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	phoneChatStates: __WINDOW_ONLY_RESULT,
+	chatsFromBefore: __WINDOW_ONLY_RESULT,
+	showChatOnPhones: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -2785,7 +2789,6 @@ export const commands = {
 	 *  On a blocking thread: it asks git in every member's clone.
 	 */
 	changePushQuestion: (plane: PlaneId, workspace: string, change: string) => typedError<PushQuestion, string>(__TAURI_INVOKE("change_push_question", { plane, workspace, change })),
-	changePush: __WINDOW_ONLY_RESULT,
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -2793,7 +2796,6 @@ export const commands = {
 	 *  On a blocking thread: it asks the forge.
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
-	changeLand: __WINDOW_ONLY_RESULT,
 	repoFolderPush: __WINDOW_ONLY_RESULT,
 	repoClonePull: __WINDOW_ONLY_RESULT,
 	repoFolderWireAgain: __WINDOW_ONLY_RESULT,
@@ -4939,7 +4941,9 @@ export type CarriedEnding =
 /**  The forge refused it, for this reason: its own words, as data. */
 { is: "refused"; reason: string } | 
 /**  The forge did not answer. It may have merged. */
-{ is: "no-answer" };
+{ is: "no-answer" } | 
+/**  The forge queued it, and its merge queue let it go without merging it. */
+{ is: "left-queue" };
 
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
@@ -5347,6 +5351,21 @@ export type ChatEvent =
 export type ChatEvents = {
 	plane: PlaneId,
 	events: ChatEvent[],
+};
+
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
 };
 
 /**  **What the window shows for a chat link opened.** */
@@ -6463,10 +6482,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
@@ -10500,8 +10516,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
@@ -10583,6 +10607,11 @@ export type MergeShown = {
 	 *  sentence names it.
 	 */
 	owner: string | null,
+	/**
+	 *  The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+	 *  pushed the head is not known then.
+	 */
+	pushes_unread: string | null,
 	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
 	vouch: VouchShown | null,
 };
@@ -11446,6 +11475,11 @@ export type OpenChat = {
 	beside?: number | null,
 	/**  The conversation it was resumed by, where it was. The UI says which happened. */
 	resumed: string | null,
+	/**
+	 *  The requests its tasks opened that are still open as far as purlis knows, where it was
+	 *  resumed or came back at a launch (#10653). `null` where there is none.
+	 */
+	requests_open?: RequestOpen[] | null,
 	/**  Why it is a new chat rather than the one it was, where it is. */
 	fresh: string | null,
 	/**
@@ -14270,6 +14304,12 @@ export type PresetsChanged = {
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
 
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
+
 /**  What a press answered. */
 export type Pressed = 
 /**  The answer stands: the sentence it leaves. */
@@ -15752,6 +15792,16 @@ export type ReposModelChanged = {
 	 *  event carries them, and every other window's is empty.
 	 */
 	acts: ActResult[],
+};
+
+/**
+ *  A request a task of a chat opened, still open as far as purlis knows: what the window says of
+ *  a chat that came back.
+ */
+export type RequestOpen = {
+	/**  The repo it is of, by its folder in the workspace, where the dispatch says one. */
+	repo: string | null,
+	request: number,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -19828,7 +19878,12 @@ export type StopPhase =
 /**  It has ended, and its tab goes. */
 "stopped" | 
 /**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
-"still_waiting";
+"still_waiting" | 
+/**
+ *  The session host has not answered for its stop for some time, so it may be running still: it
+ *  is drawn as stopping no more, until the host says so. Stopped again, it ends now.
+ */
+"unanswered";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -20431,6 +20486,11 @@ export type TaskEnding = {
 	below: string[],
 	/**  It is being stopped already. */
 	stopping: boolean,
+	/**
+	 *  The session host has not answered for that stop, as the person was told: ending it ends it now
+	 *  (#2226). Absent where it has, or where it is not being stopped.
+	 */
+	unanswered?: boolean | null,
 	/**
 	 *  Its report is settled: it reported, or purlis said in its place that it went without
 	 *  one. Ending it then tells the chat that asked nothing more.
@@ -21119,6 +21179,22 @@ export type UsageDataOutcome = "taken" |
 /**  No answer came: it may have arrived, and what it held is sent again on another day. */
 "no_answer";
 
+/**  What this build asks the person about Usage data, and what it would send. */
+export type UsageDataQuestion = {
+	/**
+	 *  Whether the person is to be asked now: not answered, or a yes to other terms. Never while
+	 *  `DO_NOT_TRACK` is set, which wins over any answer.
+	 */
+	asks: boolean,
+	/**  What a yes is a yes to. */
+	terms: UsageDataTerms,
+	/**
+	 *  What a send holds, byte for byte, with made-up values: made by the code that makes a real
+	 *  one, for every kind of fact there is.
+	 */
+	sample: string,
+};
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -21153,6 +21229,11 @@ export type UsageDataStanding = {
 	waiting: string | null,
 	/**  Every send, newest first. */
 	sent: UsageDataSent[],
+	/**
+	 *  What there is to ask, or none in a build with nobody to send to, or where no sample could
+	 *  be made to show with it.
+	 */
+	question: UsageDataQuestion | null,
 };
 
 export type UsageDataTerms = {

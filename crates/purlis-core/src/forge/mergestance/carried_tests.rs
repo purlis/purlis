@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::refusal_tests::sent_by_its_owner;
+use super::refusal_tests::{sent_by_its_owner, telling};
 use super::tests::{app_plane, press};
 use super::*;
 use crate::forge::proxy::{ChatId, HeldSink, Outcome};
@@ -27,7 +27,7 @@ fn merged(root: &Path) -> (Outcome, usize) {
     let asked = Arc::new(Mutex::new(0));
     let pinned = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
     let out = sent_by_its_owner(
-        PolicyMergeStance::of(root, None),
+        PolicyMergeStance::for_chat(root, telling(ChatFloors::fixed(None))),
         Some(Box::new(Asks(asked.clone()))),
         ("PUT", "/repos/acme/app/pulls/7/merge", &pinned),
     );
@@ -81,9 +81,9 @@ fn a_carried_merge_has_its_line_in_the_chats_log_before_it_is_sent_under_log_and
         let expected = serde_json::json!({
             "at": line["at"], "rule": RULE_MERGE_HOLD, "family": "guards.merge",
             "chat": "chat-1", "host": "github.com/acme/app",
-            "request": 7, "head": "1".repeat(40),
+            "request": 7, "head": "1".repeat(40), "voucher": "01JB0000000000000000000009",
         });
-        // Nobody vouched and nothing has come of it yet, so neither is said.
+        // Nothing has come of it yet, so no ending is said.
         assert_eq!(lines[0], expected, "{mode}");
         // It is counted under Would have blocked, once.
         assert_eq!(enforcement::read_log(root.path(), "chat-1").len(), 1);
@@ -164,6 +164,39 @@ fn no_other_line_takes_the_room_of_an_ending_that_has_not_come() {
     assert!(held(again.path()).contains("enforcement log is full"));
 }
 
+/// #10664: a queued merge's line ends twice, and its room is kept until the last.
+#[test]
+fn a_queued_merges_line_ends_again_when_it_leaves_the_queue() {
+    use crate::enforcement::{MOST_LINES, NotLogged, read_log, write_carried, write_ending};
+    let head = "1".repeat(40);
+    let merge = CarriedMerge {
+        repo: "github.com/acme/app",
+        request: 7,
+        head: &head,
+        ..CarriedMerge::default()
+    };
+    for last in ["merged", "left the queue"] {
+        let root = tempfile::tempdir().expect("a project");
+        let root = root.path();
+        a_log_of(root, MOST_LINES - 3);
+        write_carried(root, "chat-1", &merge).expect("its line");
+        write_ending(root, "chat-1", &merge, "queued").expect("its place in the queue");
+        enforcement::write_line(root, "chat-1", Family::Asks, "host-ask", None);
+        assert_eq!(on_disk(root).lines().count(), MOST_LINES - 1, "its room");
+        write_ending(root, "chat-1", &merge, last).expect("its last ending");
+        let endings: Vec<_> = read_log(root, "chat-1")
+            .into_iter()
+            .filter_map(|line| line.ending)
+            .collect();
+        assert_eq!(endings, [last]);
+        assert_eq!(
+            write_ending(root, "chat-1", &merge, last),
+            Err(NotLogged::Full),
+            "it ends once"
+        );
+    }
+}
+
 /// A teller that can tell of a merge or not, and keeps what it told or not.
 struct Tells {
     can: bool,
@@ -176,16 +209,10 @@ impl MergeTeller for Tells {
         self.can
     }
 
-    fn tell(
-        &self,
-        chat: &str,
-        _: &CarriedMerge<'_>,
-        pushed_by: Option<&str>,
-        ending: &MergeEnding,
-    ) -> bool {
+    fn tell(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding) -> bool {
         self.told.lock().unwrap().push((
             chat.to_owned(),
-            pushed_by.map(str::to_owned),
+            merge.pushed_by.map(str::to_owned),
             ending.clone(),
         ));
         self.keeps
@@ -200,8 +227,9 @@ fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_
     let merging = Merging::Carried {
         request: 7,
         head: "1".repeat(40),
-        voucher: None,
+        voucher: "01JB0000000000000000000009".to_owned(),
         pushed_by: Some("task".to_owned()),
+        base: "main".to_owned(),
     };
     for (can, keeps, lines) in [(false, true, 0), (true, false, 1), (true, true, 2)] {
         let root = tempfile::tempdir().expect("a project");
@@ -212,7 +240,7 @@ fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_
         });
         let floors = ChatFloors {
             chat: Some("lasting".to_owned()),
-            teller: Some(teller.clone()),
+            teller: teller.clone(),
             ..ChatFloors::fixed(None)
         };
         let stance = PolicyMergeStance::reading_into(root.path(), &floors, || Mode::Off);
@@ -249,7 +277,7 @@ fn a_dequeue_is_sent_whatever_becomes_of_its_line() {
         let (root, _home) = accepted(mode);
         a_log_of(root.path(), before);
         let out = sent_by_its_owner(
-            PolicyMergeStance::of(root.path(), None),
+            PolicyMergeStance::for_chat(root.path(), telling(ChatFloors::fixed(None))),
             None,
             ("POST", "/graphql", &dequeue),
         );
@@ -276,9 +304,13 @@ fn an_older_build_still_reads_a_carried_merges_line() {
     assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
     let text = on_disk(root.path());
     assert!(text.contains("\"request\":7"), "{text}");
+    assert!(
+        text.contains("\"voucher\":\"01JB0000000000000000000009\""),
+        "{text}"
+    );
     let text = text.trim_end();
     // With every field a later line may hold.
-    let whole = text.replace('}', ",\"voucher\":\"chat-2\",\"ending\":\"merged\"}");
+    let whole = text.replace('}', ",\"ending\":\"merged\"}");
     for line in [text, &whole] {
         let read: LoggedBefore = serde_json::from_str(line).expect("an older build reads it");
         assert!(!read.at.is_empty());

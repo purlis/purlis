@@ -451,8 +451,8 @@ const BY_THE_PERSON: ReadonlyMap<string, Said> = new Map([
  * or cancelled however its turn then ends: that end is what made a finished task look like a
  * chat waiting on the person. One that is running again, on the person's word, is working.
  *
- * **The order, whole** (#1491, #5340, #6012): needs you; waiting on its request; stuck?; a failed
- * task not yet seen; a sent report (working while a turn runs, else how it ended); a report
+ * **The order, whole** (#1491, #5340, #6012): needs you; waiting on its request (or asking its
+ * asker, where it does); stuck?; a failed task not yet seen; a sent report (working while a turn runs, else how it ended); a report
  * written in its place; a program that ended; asking its asker; waiting on its tasks; waiting on
  * its own work; a task's turn ended owing its report; idle; working; not known. **A record of how
  * it ended is a program that has ended** (a task ends at its report), so nothing live is true of
@@ -476,6 +476,16 @@ function tasksFailed(tasks: number): Said {
   };
 }
 
+/** `asking steward 4`: a task's question is with the chat that dispatched it. */
+function askingOf(asker: string): Said {
+  return {
+    kind: "asking",
+    word: `asking ${asker}`,
+    shape: "question",
+    token: "state.waiting",
+  };
+}
+
 /** The words and shape of a chat's state, in the order {@link shownState} says. */
 function saidOf({
   board,
@@ -491,9 +501,10 @@ function saidOf({
 }: Facts): Said {
   if (needsYou) return NEEDS_YOU;
   // **Before hibernated** (#10654): it is put to sleep while it waits, and what it waits on is
-  // what the person reads. One a fix woke is working.
+  // what the person reads. One a fix woke is working, and one that asks its asker something says
+  // that: the answer is what it needs next (#10659).
   if (task !== null && task.request !== null && board !== "running")
-    return waitingOnRequest(task.request);
+    return task.asking === null ? waitingOnRequest(task.request) : askingOf(task.asking);
   // **Hibernated reads over how its turn ended** (#7630): its program has gone, so nothing
   // else the board last said of it is so now. Only the person's next move is above it.
   if (hibernated) return HIBERNATED;
@@ -514,14 +525,7 @@ function saidOf({
   if (task !== null && (board === "done" || board === "failed")) return UNREPORTED;
   if (board === "done") return DONE;
   if (board === "failed") return FAILED;
-  if (task !== null && task.asking !== null) {
-    return {
-      kind: "asking",
-      word: `asking ${task.asking}`,
-      shape: "question",
-      token: "state.waiting",
-    };
-  }
+  if (task !== null && task.asking !== null) return askingOf(task.asking);
   // **Below needs you and above idle** (#1491): its turn has ended and tasks below it have
   // not, so it is waiting on them. A task that is asking its own asker says that first: the
   // answer is what it is paused on.

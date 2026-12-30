@@ -131,3 +131,75 @@ fn clearing_stops_one_step_past_the_threshold_on_a_small_disk_and_a_large_one() 
     assert!(short(54, 0, 500));
     assert!(!short(55, 0, 500));
 }
+
+/// #8207 took it from a person's computer with room on the disk, once they had said yes.
+#[test]
+fn merged_work_no_chat_ended_in_stays_while_the_disk_has_room() {
+    let merged = [reached("merged", 9000, 40)];
+    assert!(names(&merged, &Pressure::Off).is_empty());
+    assert_eq!(names(&merged, &LOW), ["merged"]);
+    // One a chat ended in goes for that, merged or not.
+    let ended = [Candidate {
+        ended: true,
+        ..reached("merged", 60, 40)
+    }];
+    let due = order(&ended, &Pressure::Off, &Limits::default(), now());
+    assert_eq!(due[0].because, ClearedBecause::ChatEnded);
+}
+
+#[test]
+fn once_the_disk_has_room_again_only_an_ended_chats_unused_outputs_still_go() {
+    let each = [
+        reached("merged", 90, 1),
+        ended("ended", 80, 1),
+        ended("lately", 1, 1),
+        one("open", 70, 1),
+    ];
+    let reasons = |short: bool| -> Vec<_> {
+        order(&each, &Pressure::Floor, &Limits::default(), now())
+            .iter()
+            .map(|due| (due.folder.piece.clone(), due.reason(|| short)))
+            .collect()
+    };
+    let (low, its) = (ClearedBecause::Pressure, ClearedBecause::ChatEnded);
+    let of = |each: [(&str, Option<ClearedBecause>); 4]| {
+        each.map(|(piece, why)| (piece.to_owned(), why)).to_vec()
+    };
+    assert_eq!(
+        reasons(true),
+        of([
+            ("merged", Some(low)),
+            ("ended", Some(its)),
+            ("lately", Some(its)),
+            ("open", Some(low)),
+        ])
+    );
+    assert_eq!(
+        reasons(false),
+        of([
+            ("merged", None),
+            ("ended", Some(its)),
+            ("lately", None),
+            ("open", None),
+        ])
+    );
+}
+
+/// Until #10749 a computer whose person had not said yes stopped where a waiting task resumes.
+#[test]
+fn every_disk_stops_one_step_past_its_threshold_and_none_needs_a_yes() {
+    let limits = Limits::default();
+    // 20 GB: low 5, step 1. 1 TB: 100 and 5.
+    for (size, stop) in [(20, 6), (1_000, 105)] {
+        let short = |free: u64| {
+            Room {
+                free: free * GB,
+                coming: 0,
+                size: size * GB,
+            }
+            .is_short(&limits)
+        };
+        assert!(short(stop - 1), "{size} GB");
+        assert!(!short(stop), "{size} GB");
+    }
+}

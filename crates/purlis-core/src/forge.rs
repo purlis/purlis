@@ -67,6 +67,7 @@ pub mod lock;
 pub mod loopback;
 pub mod mergeending;
 pub mod mergestance;
+pub mod mergestands;
 #[cfg(unix)]
 pub mod mintport;
 pub mod oauth;

@@ -16,6 +16,9 @@ use crate::runners::Set;
 use crate::runners::tests::pool;
 use purlis_session_protocol::hostlink::LinkKey;
 
+#[cfg(unix)]
+mod clearing;
+
 const OURS: &str = "01JA0DESKT0P00000000000000";
 
 fn desktop() -> Pinned {
@@ -3543,7 +3546,12 @@ mod cluster {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
         runners::set_cluster_owned(config.path(), "team", true).unwrap();
-        crate::runnertaint::mark_pool(config.path(), "team").unwrap();
+        crate::runnertaint::mark_pool(
+            config.path(),
+            "team",
+            &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+        )
+        .unwrap();
         let refused = gate(config.path()).unwrap_err();
         assert!(refused.contains("without the sandbox"), "{refused}");
     }
@@ -3627,7 +3635,12 @@ mod cluster {
             config.path(),
             "team"
         ));
-        crate::runnertaint::mark_pool(config.path(), "team").unwrap();
+        crate::runnertaint::mark_pool(
+            config.path(),
+            "team",
+            &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+        )
+        .unwrap();
         assert!(crate::runnertaint::pool_ran_unsandboxed(
             config.path(),
             "team"
@@ -4116,7 +4129,12 @@ fn a_runner_a_chat_ran_on_without_the_sandbox_is_made_again_with_nothing_carried
     let ours = desktop();
     let fake = a_docker(&runner_answers());
     removed_outside_purlis(config.path(), &fake, &ours, Some("2026-01-01T00:00:00Z"));
-    crate::runnertaint::mark_pool(config.path(), "first").unwrap();
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "first",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
     std::fs::write(fake.file_path("log"), "").unwrap();
 
     let again = make_again_here(config.path(), &fake, &ours).unwrap();

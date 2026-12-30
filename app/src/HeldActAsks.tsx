@@ -14,6 +14,8 @@ import { Notice } from "./Notice";
 import { ForgeCiPermission } from "./ForgeCiPermission";
 import { CHECKING } from "./mergeHold";
 import { WorkingFor } from "./WorkingFor";
+import { MOVED_JUST_NOW } from "./InboxAsks";
+import { NothingDone, useSettledPlace } from "./inboxRowParts";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): a tag, a release, a push that changes
@@ -28,6 +30,9 @@ import { WorkingFor } from "./WorkingFor";
  * - **Two presses.** The first reads the forge again and asks once more, in a sentence of
  *   what will be made; the second, naming the nonce the first returned, makes it.
  * - **Don't** puts the ask away and makes nothing, at either step.
+ * - **No press counts on a row that was drawn or moved just now** (#11015, ADR 0097), Don't as
+ *   much as the act: the question takes the first button's place, and the next card the place of
+ *   one just answered, so a quick second click would answer what nobody read. The row says so.
  * - **Never a rule.** Nothing here is remembered: the next ask is asked afresh.
  * - **A CI-file push that waits on the second sign-in** (`ci_sign_in`, #8265) says why, and
  *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
@@ -82,6 +87,7 @@ export function HeldActRow({
   first,
   pressed,
   refused,
+  above = "",
   onPress,
   onCancel,
   onDont,
@@ -92,6 +98,8 @@ export function HeldActRow({
   /** Its press that is out: that button alone says it works, and the others are off. */
   pressed?: RowPress;
   refused?: string;
+  /** What is drawn above it: one changing moves it (`useSettledPlace`). */
+  above?: string;
   onPress: () => void;
   onCancel: () => void;
   onDont: () => void;
@@ -103,8 +111,23 @@ export function HeldActRow({
   const needs = act.ci_sign_in;
   const busy = pressed !== undefined;
   const [allowing, setAllowing] = useState(false);
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLElement>(
+    [above, act.digest, asking ? "asking" : "", signInSaid(act) ?? "", refused ?? ""].join("\n"),
+  );
+  /** What the last press said, where it did nothing. */
+  const [early, setEarly] = useState<string>();
+  /** `press`, once the row has settled: every button here waits, as each may stand where another
+   *  did. They are marked `allows`, by which the guard finds and measures them. */
+  const settled = (press: () => void) => () => {
+    if (tooSoon()) {
+      setEarly(MOVED_JUST_NOW);
+      return;
+    }
+    setEarly(undefined);
+    press();
+  };
   return (
-    <Card as="li" variant="ask" aria-label={askedSaid(act)} data-ask={act.ask}>
+    <Card as="li" variant="ask" ref={drawnAt} aria-label={askedSaid(act)} data-ask={act.ask}>
       <CardTitle>{askedSaid(act)}</CardTitle>
       <Facts aria-label={`What the ${act.kind} is`}>
         {act.rows.map((row) => (
@@ -120,35 +143,44 @@ export function HeldActRow({
       {busy && <WorkingFor line />}
       <ButtonRow size="sm">
         {needs !== null && (
-          <Button variant="primary" unavailable={busy} onPress={() => setAllowing(true)}>
+          <Button
+            variant="primary"
+            className="allows"
+            unavailable={busy}
+            onPress={settled(() => setAllowing(true))}
+          >
             Allow CI files
           </Button>
         )}
         <Button
           variant={needs === null ? "primary" : "secondary"}
+          className="allows"
           isDisabled={needs !== null}
           pending={pressed === "act"}
           // The first press only reads the forge again; the second makes it.
           pendingSays={asking ? verb.working : CHECKING}
           unavailable={pressed === "dont"}
-          onPress={onPress}
+          onPress={settled(onPress)}
         >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
         {asking && (
-          <Button unavailable={busy} onPress={onCancel}>
+          <Button className="allows" unavailable={busy} onPress={settled(onCancel)}>
             Cancel
           </Button>
         )}
         <Button
           variant="danger"
+          className="allows"
           pending={pressed === "dont"}
           unavailable={pressed === "act"}
-          onPress={onDont}
+          onPress={settled(onDont)}
         >
           Don&apos;t
         </Button>
       </ButtonRow>
+      {/* Under the buttons, so saying it moves none of them. */}
+      <NothingDone said={early} />
       {allowing && needs !== null && (
         <ForgeCiPermission
           accountId={needs.account_id}
@@ -310,13 +342,18 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
         </Notice>
       ))}
       <ul aria-label="Held forge acts" className="held-acts">
-        {drawn.map((act) => (
+        {drawn.map((act, at) => (
           <HeldActRow
             key={act.ask}
             act={act}
             first={firsts[act.ask]?.digest === act.digest ? firsts[act.ask] : undefined}
             pressed={busy?.ask === act.ask ? busy.press : undefined}
             refused={refusals[act.ask]}
+            above={[
+              made ?? "",
+              ...endedSaid.map(([ask]) => ask),
+              ...drawn.slice(0, at).map((one) => one.ask),
+            ].join(" ")}
             onPress={() => press(act)}
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}

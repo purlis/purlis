@@ -56,6 +56,25 @@ pub enum Became {
     EndedWith { ended: String },
     /// The person closed the task.
     ClosedByThePerson { merges: StillMerges },
+    /// purlis stopped the task at a limit the person set, `limit` as
+    /// [`crate::dispatchlimits::Reached::named`] names it, and it could not be left waiting.
+    StoppedAtALimit { limit: String, merges: StillMerges },
+    /// The task ended as purlis restarted: it could not be brought back.
+    EndedAtARestart,
+    /// The task's wait had ended before the launch that tells of it, and nobody was told.
+    EndedUntold,
+    /// The chat that is told was resumed, and the task was asked for before that: it still
+    /// `waits`, or it ended with its request open.
+    LeftOpen { waits: bool },
+    /// The task ended at its report: `most` tasks of its lineage already wait (#10659).
+    AtTheCap { most: usize },
+    /// The task ended at its report, since it can't be put to sleep to wait (#10659): `why`, and
+    /// the `branch` a fix round goes on.
+    CannotWait {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
 }
 
 /// purlis's note to a chat of what became of a waiting task below it: the app's number for the
@@ -63,11 +82,31 @@ pub enum Became {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WaitWord {
     pub chat: u32,
+    /// The id of the task's chat, which is what finds the task: its number is dealt again in
+    /// another launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub task: String,
     pub request: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     pub became: Became,
+}
+
+impl WaitWord {
+    /// Whether this word is said in place of `was`: the same task's, by its id, or by its number
+    /// and its request where neither names one. What a resumed chat is told of each task left open
+    /// ([`Became::LeftOpen`]) neither replaces a word nor is replaced by one.
+    pub fn replaces(&self, was: &Self) -> bool {
+        let left_open = |word: &Self| matches!(word.became, Became::LeftOpen { .. });
+        if left_open(self) || left_open(was) {
+            return false;
+        }
+        match (&self.id, &was.id) {
+            (None, None) => (self.chat, self.request) == (was.chat, was.request),
+            (mine, its) => mine == its,
+        }
+    }
 }
 
 /// [`WaitWord`], as the chat is told it.
@@ -90,6 +129,32 @@ pub fn wait_said(word: &WaitWord) -> String {
             "the person closed {task} (chat {chat}), which had reported. {}",
             still_open(word.request, repo, merges)
         ),
+        Became::StoppedAtALimit { limit, merges } => format!(
+            "{task} (chat {chat}), which had reported, was stopped {limit}. {}",
+            still_open(word.request, repo, merges)
+        ),
+        Became::EndedAtARestart => format!(
+            "{task} (chat {chat}) waited on {}, and ended as purlis restarted. Read the request \
+             to see whether it is still open; the person can merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::EndedUntold => format!(
+            "{task} (chat {chat}) waited on {}, and has ended. Read the request to see whether it \
+             is still open; the person can merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::LeftOpen { waits: true } => format!(
+            "{task}, asked for before this chat was resumed, still waits on {}. The person can \
+             merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::LeftOpen { waits: false } => format!(
+            "{task}, asked for before this chat was resumed, ended while {} was still open. The \
+             person can merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::AtTheCap { most } => at_the_cap(&word.task, *most),
+        Became::CannotWait { why, branch } => cannot_wait(&word.task, word.request, why, branch),
     };
     format!("⬢ purlis: {said} This line is purlis's own.")
 }
@@ -163,6 +228,39 @@ pub fn at_the_cap(task: &str, most: usize) -> String {
     )
 }
 
+/// **Why task `task` ends at its report and does not wait on request `request`** (R-203): `why` says
+/// what keeps it from being put to sleep. The way on is a new task on its `branch`.
+fn cannot_wait(task: &str, request: u64, why: &str, branch: &Option<String>) -> String {
+    let on = branch
+        .as_deref()
+        .map(|branch| format!(" on {}", code(branch)))
+        .unwrap_or_default();
+    format!(
+        "{} can't wait on request {request}: {why}. For a fix round, dispatch a new task{on}, or \
+         tell the person.",
+        code(task)
+    )
+}
+
+/// Why a chat that can never be put to sleep can't, as [`Became::CannotWait`] says it.
+pub fn never_sleeps(why: crate::rested::NotRested) -> &'static str {
+    use crate::rested::NotRested;
+    match why {
+        NotRested::OnARunner => "it runs on a runner",
+        NotRested::CannotResume => "its harness can't pick its conversation up again",
+        NotRested::CannotSeeItsOwnWork => "its harness doesn't say what work it leaves running",
+        _ => "purlis can't put it to sleep",
+    }
+}
+
+/// Why a task at rest was not put to sleep, where its session host gave `why`.
+pub fn not_put_to_sleep(why: &str) -> String {
+    format!(
+        "purlis could not put it to sleep ({})",
+        code(&crate::shown::one_line(why, 200))
+    )
+}
+
 /// What a waiting task that is closed reported, where no report of its is kept any more.
 pub fn reported_and_waited_on(request: u64) -> String {
     format!("The task reported done, and ended while it waited on request {request}.")
@@ -175,6 +273,7 @@ mod tests {
     fn word(repo: Option<&str>, became: Became) -> WaitWord {
         WaitWord {
             chat: 7,
+            id: None,
             task: "build the form".to_owned(),
             request: 12,
             repo: repo.map(str::to_owned),
@@ -187,6 +286,31 @@ mod tests {
             .iter()
             .map(|request| (Some(repo.to_owned()), *request))
             .collect()
+    }
+
+    #[test]
+    fn a_task_that_does_not_wait_says_why_and_how_to_send_a_fix() {
+        let cannot = |why: String, branch: Option<&str>| {
+            let branch = branch.map(str::to_owned);
+            wait_said(&word(Some("app"), Became::CannotWait { why, branch }))
+        };
+        let on_a_runner = never_sleeps(crate::rested::NotRested::OnARunner).to_owned();
+        assert_eq!(
+            cannot(on_a_runner, Some("task/work-1")),
+            "⬢ purlis: `build the form` can't wait on request 12: it runs on a runner. For a fix \
+             round, dispatch a new task on `task/work-1`, or tell the person. This line is \
+             purlis's own."
+        );
+        assert_eq!(
+            cannot(not_put_to_sleep("the `host` said no"), None),
+            "⬢ purlis: `build the form` can't wait on request 12: purlis could not put it to \
+             sleep (`the host said no`). For a fix round, dispatch a new task, or tell the \
+             person. This line is purlis's own."
+        );
+        assert!(
+            wait_said(&word(None, Became::AtTheCap { most: 16 }))
+                .contains(&at_the_cap("build the form", 16))
+        );
     }
 
     #[test]
@@ -229,6 +353,73 @@ mod tests {
                 format!(
                     "⬢ purlis: the person closed `build the form` (chat 7), which had reported. \
                      Request 12 is still open; {who}. This line is purlis's own."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_that_ended_at_a_restart_is_said_with_its_request_and_the_way_out() {
+        assert_eq!(
+            wait_said(&word(Some("app"), Became::EndedAtARestart)),
+            "⬢ purlis: `build the form` (chat 7) waited on request 12 of `app`, and ended as \
+             purlis restarted. Read the request to see whether it is still open; the person can \
+             merge it in the Review tab. This line is purlis's own."
+        );
+    }
+
+    #[test]
+    fn a_task_that_had_ended_before_the_launch_is_not_said_to_have_ended_with_it() {
+        assert_eq!(
+            wait_said(&word(Some("app"), Became::EndedUntold)),
+            "⬢ purlis: `build the form` (chat 7) waited on request 12 of `app`, and has ended. \
+             Read the request to see whether it is still open; the person can merge it in the \
+             Review tab. This line is purlis's own."
+        );
+    }
+
+    #[test]
+    fn a_task_stopped_at_a_limit_is_said_with_the_limit_and_never_as_closed_by_the_person() {
+        use crate::dispatchlimits::Reached;
+        for (reached, how) in [
+            (
+                Reached::Time {
+                    limit: 30,
+                    worked: 30,
+                },
+                "at its time limit",
+            ),
+            (
+                Reached::Above { limit: 30 },
+                "with the task above it, at that task's time limit",
+            ),
+        ] {
+            let became = Became::StoppedAtALimit {
+                limit: reached.named().to_owned(),
+                merges: StillMerges::ThisChat,
+            };
+            assert_eq!(
+                wait_said(&word(Some("app"), became)),
+                format!(
+                    "⬢ purlis: `build the form` (chat 7), which had reported, was stopped \
+                     {how}. Request 12 of `app` is still open; this chat can still merge it. \
+                     This line is purlis's own."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_resumed_chat_is_told_which_requests_its_tasks_left_open_and_the_way_out() {
+        for (waits, how) in [
+            (true, "still waits on request 12 of `app`."),
+            (false, "ended while request 12 of `app` was still open."),
+        ] {
+            assert_eq!(
+                wait_said(&word(Some("app"), Became::LeftOpen { waits })),
+                format!(
+                    "⬢ purlis: `build the form`, asked for before this chat was resumed, {how} \
+                     The person can merge it in the Review tab. This line is purlis's own."
                 )
             );
         }

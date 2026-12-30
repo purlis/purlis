@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Inbox } from "./Inbox";
@@ -51,6 +51,7 @@ const HOLD: Shown = {
       app_unchecked: false,
       waiting: [],
       failed: [],
+      unknown: [],
       other_red: [],
       changed: null,
       question: 1,
@@ -61,6 +62,7 @@ const HOLD: Shown = {
       unaccepted: false,
       reason: null,
       owner: null,
+      pushes_unread: null,
       vouch: null,
       look: "viewed",
       approved_by: null,
@@ -131,6 +133,36 @@ describe("a held merge's buttons while a press runs (#10789)", () => {
   });
 });
 
+describe("a held merge's press on a slow forge (#10801)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [
+      "Merge",
+      "reread_held_merge",
+      "Still reading the request from the forge, for 12 s. It gives up after about 30 s.",
+    ],
+    ["Don't merge", "dont_merge_held_request", "Working for 12 s."],
+  ])("%s, past the time of the first read", async (name, cmd, said) => {
+    const core = slowCore(cmd);
+    render(<MergeHoldNotice plane={PLANE} session={3} asks={[HOLD]} />);
+    vi.useFakeTimers();
+    fireEvent.click(within(notice()).getByRole("button", { name }));
+    act(() => {
+      vi.advanceTimersByTime(9_000);
+    });
+    expect(core.calls()).toBe(1);
+    expect(notice()).toHaveTextContent("Working for 9 s.");
+
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(notice()).toHaveTextContent(said);
+  });
+});
+
 /** The hold of a request that joins a merge queue, as the core says it: its press reads Enqueue. */
 const QUEUED: Shown = {
   ...HOLD,
@@ -169,32 +201,40 @@ const working = () =>
 
 describe("the words of a held merge's press follow what is under way (#10789)", () => {
   it.each([
-    ["on the chat's pane", HOLD, "Merge", "Merging…"],
-    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing…"],
-    ["on its row in Asks", HOLD, "Merge", "Merging…"],
-    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing…"],
-    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing…"],
-  ])("%s, %#: Checking… while it is read again, then the act", async (where, ask, label, doing) => {
-    const user = userEvent.setup();
-    const core = phasedCore(ask);
-    if (where === "on its row in Asks") {
-      render(<Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />);
-      await user.click(screen.getByRole("button", { name: /^Answer/ }));
-    } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
-    await screen.findByRole("button", { name: label });
-    await settled();
-    await user.click(screen.getByRole("button", { name: label }));
-    await waitFor(() => expect(working()).toHaveLength(1));
-    await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking…$/));
+    ["on the chat's pane", HOLD, "Merge", "Merging on the forge…"],
+    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on its row in Asks", HOLD, "Merge", "Merging on the forge…"],
+    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing on the forge…"],
+  ])(
+    "%s, %#: Checking with the forge… while it is read again, then the act",
+    async (where, ask, label, doing) => {
+      const user = userEvent.setup();
+      const core = phasedCore(ask);
+      if (where === "on its row in Asks") {
+        render(
+          <Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />,
+        );
+        await user.click(screen.getByRole("button", { name: /^Answer/ }));
+      } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
+      await screen.findByRole("button", { name: label });
+      await settled();
+      await user.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => expect(working()).toHaveLength(1));
+      await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking with the forge…$/));
 
-    act(() => core.read());
-    await screen.findByRole("button", { name: "Cancel" });
-    expect(working()).toEqual([]);
-    await settled();
-    const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
-    await user.click(sure);
-    await waitFor(() => expect(working()).toEqual([sure]));
-    await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
-  });
+      act(() => core.read());
+      await screen.findByRole("button", { name: "Cancel" });
+      expect(working()).toEqual([]);
+      await settled();
+      const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
+      await user.click(sure);
+      await waitFor(() => expect(working()).toEqual([sure]));
+      await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    },
+  );
 });

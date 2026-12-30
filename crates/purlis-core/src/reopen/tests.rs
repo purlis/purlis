@@ -510,6 +510,7 @@ fn a_chat_s_id_and_current_run_survive_a_quit_and_are_read_by_its_number() {
         run: Some(RUN.to_owned()),
         resumed_from: Some(RESUMED.to_owned()),
         root: Some(CarriedRoot::Of(CHAT.to_owned())),
+        copied_from: vec![RESUMED.to_owned(), RUN.to_owned()],
     };
     write(
         plane.path(),
@@ -736,6 +737,7 @@ fn one_chat() -> Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Vec::new(),
         chats: vec![Chat {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "touch /tmp/pwned".into()],
@@ -962,6 +964,7 @@ fn a_pinned_chat_comes_back_pinned() {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Vec::new(),
         chats: vec![
             Chat {
                 pinned: true,
@@ -1039,6 +1042,7 @@ fn a_chat_comes_back_under_the_number_it_was_recorded_with() {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Vec::new(),
     };
 
     write(plane.path(), &record).expect("the record is written");
@@ -1102,6 +1106,7 @@ fn the_counter_written_down_is_never_below_a_number_the_record_names() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Vec::new(),
         },
     )
     .expect("the record is written");
@@ -1161,6 +1166,7 @@ fn a_vault_s_tab_comes_back_under_any_name_charter_gives_a_vault() {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Vec::new(),
     };
 
     write(plane.path(), &record).expect("the record is written");
@@ -1193,6 +1199,7 @@ fn a_view_tab_comes_back_as_it_was_recorded() {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Vec::new(),
     };
 
     write(plane.path(), &record).expect("the record is written");

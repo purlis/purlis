@@ -331,6 +331,11 @@ const PLACES: readonly Place[] = [
     opener: /\bmod said \{/g,
   },
   {
+    file: "crates/purlis-core/src/diskwait.rs",
+    what: "what a task waiting for disk needs, and its row's words (D5, R-264, R-265, R-633)",
+    opener: /\bpub fn (?:needs_said|row_said|person_starts_it_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,
@@ -474,6 +479,8 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
   "app/src-tauri/src/dispatchaway.rs: Shown::default": "a derived Default: it writes no words",
   "app/src-tauri/src/handoff.rs: purlis_core::unknownkeys::Unknown::default":
     "a derived Default, of the fields a newer build wrote: it writes no words",
+  "crates/purlis-core/src/runnertaint.rs: Marks::default":
+    "a derived Default, of a record with no marks in it: it writes no words",
   "app/src-tauri/src/skillgrade/batch.rs: with":
     "a parameter: the closure `batches` runs over the batches held; it writes no words",
   "app/src-tauri/src/curation.rs: StartRefused::from":

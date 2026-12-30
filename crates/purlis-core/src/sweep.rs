@@ -179,6 +179,8 @@ pub enum Trigger {
     Prune,
     FirstSweep,
     SettingChanged,
+    /// A task began to wait for disk (#8208).
+    DiskWait,
 }
 
 impl Trigger {
@@ -193,6 +195,7 @@ impl Trigger {
             Self::Prune => "prune",
             Self::FirstSweep => "first_sweep",
             Self::SettingChanged => "setting_changed",
+            Self::DiskWait => "disk_wait",
         }
     }
 
@@ -220,6 +223,7 @@ impl Trigger {
             "prune" => Self::Prune,
             "first_sweep" => Self::FirstSweep,
             "setting_changed" => Self::SettingChanged,
+            "disk_wait" => Self::DiskWait,
             unknown => return Err(format!("an unknown trigger: {unknown}")),
         };
         match request {
@@ -385,6 +389,33 @@ pub struct Swept {
     /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
     /// there and that git answered for is in it.
     pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
+    /// **Each folder whose build outputs may be judged for clearing** (D4.2, #8207): one the run
+    /// judged and left, whose commits were read, in a workspace whose links were. A folder with
+    /// git's own lock is kept from every cleanup, and is not in it.
+    pub clearable: Vec<Clearable>,
+}
+
+/// **Whether a folder's commits reached its base** (R-234), as a run read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachedBase {
+    No,
+    /// `Carried` or `InMergedRequest`: commits of its own did.
+    Yes,
+    /// `OnBase`: every commit of its branch is on its base, as those of a branch just cut are
+    /// too. It counts once a commit was made on the branch, which only a clearing asks.
+    IfCommitted,
+}
+
+/// **A folder whose build outputs may be judged for clearing**, as a run read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clearable {
+    pub folder: Folder,
+    pub reached_base: ReachedBase,
+    /// The branch it is on, and the commit that was at, where they were read.
+    pub branch: Option<String>,
+    pub tip: Option<String>,
+    /// Where the links of the workspace's other folders point in it, resolved (R-239).
+    pub linked_into: Vec<std::path::PathBuf>,
 }
 
 impl Swept {
@@ -2107,6 +2138,57 @@ pub mod mounted {
     }
 }
 
+/// **Whether a task a chat dispatches waits for disk below the floor** (R-631, D5, #8208): false
+/// until #8217 draws the waiting row and its Start anyway, so no task is held where the person
+/// cannot let it go. While it is false a task below the floor is cut as one above it is, and
+/// nothing waits. A test sets it through [`tasks_wait_for_a_test`]; a release build cannot.
+pub fn tasks_wait_for_disk() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        tasks_wait::SET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        TASKS_WAIT_AS_SHIPPED
+    }
+}
+
+/// What a release build answers [`tasks_wait_for_disk`] with, and a test that sets nothing: #8217
+/// turns it on.
+pub const TASKS_WAIT_AS_SHIPPED: bool = false;
+
+/// **[`tasks_wait_for_disk`] answers `wait` until the guard is dropped**, then as shipped, held
+/// by one test at a time as [`view_mounted_for_a_test`]'s guard is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn tasks_wait_for_a_test(wait: bool) -> tasks_wait::Guard {
+    let held = tasks_wait::ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tasks_wait::SET.store(wait, std::sync::atomic::Ordering::SeqCst);
+    tasks_wait::Guard { _held: held }
+}
+
+/// What [`tasks_wait_for_a_test`] holds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod tasks_wait {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+
+    pub(super) static SET: AtomicBool = AtomicBool::new(super::TASKS_WAIT_AS_SHIPPED);
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
+
+    /// While held, [`super::tasks_wait_for_disk`] answers what the test set.
+    pub struct Guard {
+        pub(super) _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SET.store(super::TASKS_WAIT_AS_SHIPPED, Ordering::SeqCst);
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 mod open_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -2348,6 +2430,9 @@ pub struct Limits {
     pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
+    /// How far the wall and the monotonic clock may part before the clock is said to have moved
+    /// (design §3.6, R-529).
+    pub clocks_apart: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2454,12 +2539,11 @@ pub struct DiskLimits {
     pub low: u64,
     /// Pressure's lowest step, and the admission wait (design §5.4, §5.5).
     pub floor: u64,
-    /// **The step**: one number with five uses, which move together (H-12): pressure turns off
+    /// **The step**: one number with four uses, which move together (H-12): pressure turns off
     /// at `low` plus this (`Pressure::next`, design §5.4); clearing build outputs stops once
-    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); the floor
-    /// clearing before the yes stops at [`DiskLimits::resume`]; a task waiting for disk resumes
-    /// there too (design §5.5); and a dismissed disk notice comes back once free space falls a
-    /// further step (design §5.4).
+    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); a task waiting for
+    /// disk resumes at [`DiskLimits::resume`] (design §5.5); and a dismissed disk notice comes back
+    /// once free space falls a further step (design §5.4).
     pub step: u64,
 }
 
@@ -2520,6 +2604,7 @@ impl Default for Limits {
             mergeability_retry: MINUTE,
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
+            clocks_apart: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2558,8 +2643,11 @@ pub const TRASH: &str = "trash";
 pub mod child;
 #[cfg(unix)]
 pub mod clearing;
+mod clocks;
 #[cfg(unix)]
 pub mod deleter;
+#[cfg(unix)]
+pub mod ended;
 pub mod here;
 #[cfg(unix)]
 pub mod intent;

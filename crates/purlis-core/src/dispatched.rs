@@ -62,6 +62,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::dispatchdecision::Mode;
+use crate::dispatchtalk::PersonSaid;
 use crate::handback::{Handback, Outcome};
 use crate::reopen::{HandedFrom, Owed};
 
@@ -161,6 +162,10 @@ pub enum What {
     /// **Which of the reports `names` in `folder` the app wrote** (#8411), with nothing
     /// taken: what a hook asks before it prints them.
     OwnHandbacks { folder: String, names: Vec<String> },
+    /// **[`Self::OwnHandbacks`], of the reports kept for this chat's place, asked at a later turn**:
+    /// answered of those alone that waited there as the chat began, which its start was not handed as
+    /// the app did not answer in time.
+    LateHandbacks { folder: String, names: Vec<String> },
     /// **The turn has read the reports named `names` in `folder`** ([`crate::handback::waiting`]):
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
@@ -339,6 +344,9 @@ pub enum Waited {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
     },
+    /// **The task waits for disk** (#8208), and no chat has started for it. Answered at once, with
+    /// what it `needs` in the core's words ([`crate::diskwait::needs_said`]).
+    ForDisk { needs: String },
 }
 
 /// **The chat number of a task whose number is not known to be its own** (#1485, #3900,
@@ -455,7 +463,8 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_secs: Option<u64>,
     /// **No chat has started for it yet** (#9842): it waits on the person's answer about the
-    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
+    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number. Or it
+    /// waits for disk (#8208), under the number it was dealt, which a wait and a cancel take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_to_start: bool,
     /// **The number a finished task's chat had** (#10458), where `chat` is 0: what its asking
@@ -762,8 +771,6 @@ pub fn owes_at_turn_end(from: &HandedFrom) -> bool {
 /// record names. `by_head` is a fresh read of the forge, asked for no other report. One that
 /// failed, or that answers a merged or closed request or none, starts nothing: the task ends at
 /// its report.
-///
-/// Nothing calls it yet: the report path does once every way a wait ends is built.
 pub fn starts_waiting<E>(
     outcome: Outcome,
     by_head: impl FnOnce() -> Result<Option<crate::forge::pr::Request>, E>,
@@ -1080,6 +1087,8 @@ struct Task {
     report: Option<Kept>,
     /// How far ending it has got, from its report on (#1485).
     end: Option<End>,
+    /// The request it waited on merged or closed ([`Ledger::wait_over`]).
+    wait_over: bool,
     /// A turn began in it after its report: the bound on the reporting turn is spent.
     later_turn: bool,
     /// After its report, it was last seen waiting on work of its own (#3921): its bound does
@@ -1764,6 +1773,30 @@ impl Ledger {
         if entry.started.is_none() {
             entry.started = Some(SystemTime::from(at));
         }
+    }
+
+    /// Task `task` waits on its request and was put back owing a report of a fix it was told
+    /// before the restart (#10653), so it is asked for one as its turn ends.
+    pub fn still_owes_a_fix(&mut self, task: u32) {
+        self.tasks.entry(task).or_default().told_since = true;
+    }
+
+    /// **Chat `chat`, known by `key`, is back from a restart** (#10653): purlis's words of its
+    /// waiting tasks that no turn of it had read are its again, and it is typed its line for them.
+    /// Answers whether there were any.
+    pub fn words_brought_back(&mut self, chat: u32, key: &str) -> bool {
+        let back = self.talk.words_restored(chat, key);
+        for said in &back {
+            let what = match said {
+                PersonSaid::StoppedWaiting { word, .. } => Landed::StoppedWaiting(word.chat),
+                PersonSaid::RequestEnded { word, .. } => Landed::RequestEnded(word.chat),
+                PersonSaid::WentOut { word, .. } => Landed::WentOut(word.chat),
+                PersonSaid::Wait { word, .. } => Landed::Wait(word.chat),
+                _ => continue,
+            };
+            self.landed(chat, what);
+        }
+        !back.is_empty()
     }
 
     /// Task `task` did `did` at `at` (#3900): it ran a command, or sent its asking chat a note.
@@ -2931,9 +2964,16 @@ impl Ledger {
         let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
         let entry = self.tasks.entry(task).or_default();
         entry.end = Some(End::Reported);
+        entry.wait_over = true;
         entry.later_turn = in_a_turn;
         entry.bound_owed = false;
         in_a_turn
+    }
+
+    /// Whether [`Self::wait_over`] was said of task `task`: it is ending, so it is told nothing
+    /// more.
+    pub fn wait_is_over(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|entry| entry.wait_over)
     }
 
     /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**
@@ -3071,17 +3111,21 @@ impl Ledger {
     /// by what is known to be there, whatever turn has begun or ended since, and anything else by
     /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
     pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
-        let for_a_phone = self
-            .landed
-            .get(&chat)
-            .is_some_and(|told| told.contains(&Landed::FromAPhone));
-        if !for_a_phone {
+        if !self.holds_a_line_for_a_phone(chat) {
             return self.nudge_step(chat, seen);
         }
         if prompt != InPrompt::Nothing {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// Whether a message from a phone waits for chat `chat`'s next line, which only a prompt known to
+    /// be empty takes.
+    pub fn holds_a_line_for_a_phone(&self, chat: u32) -> bool {
+        self.landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone))
     }
 
     /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for
@@ -3228,7 +3272,7 @@ pub fn list_text(rows: &[Row]) -> String {
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
             // No chat has started for it yet, so it has no number (#9842).
-            (false, _) if row.waits_to_start => match row.waiting {
+            (false, NO_NUMBER_KNOWN) if row.waits_to_start => match row.waiting {
                 // What its asking chat cancels it by (#9940).
                 Some(waiting) => {
                     format!(

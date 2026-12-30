@@ -541,6 +541,11 @@ pub struct Identity {
     /// anything a chat sent. `None` for every other chat, and for one started so before this was
     /// kept, which has no root either ([`Chat::lineage_root`]).
     pub root: Option<CarriedRoot>,
+    /// **The ids this chat had in the projects this one was copied from** (#10660), oldest first:
+    /// a copy's launch gives its open chats new ids ([`arrive`]), and the record of a chat that
+    /// closed before the copy was made keeps the old one. Written there alone, so that such a
+    /// record is known for this same chat's. Empty for every chat of a project that is no copy.
+    pub copied_from: Vec<String>,
 }
 
 /// The lineage root of the chat a **Resume** or a **Reopen** started this one from (#10640).
@@ -972,6 +977,11 @@ pub struct Record {
     /// until the window reports a layout. Kept with [`Record::views`] because it is the same
     /// kind of thing: how the window was arranged, which starts nothing.
     pub layout: Option<Layout>,
+    /// **The tasks waiting for disk** (R-263, D5, #8208), oldest first: decided, dealt a number and
+    /// not cut yet ([`crate::diskwait`]). A launch puts them back waiting. **Clone state,
+    /// device-bound in content**: a copy and a backup restore drop it ([`arrival`]), since the disk
+    /// it waits for and the chat that asked are the original's; a moved project keeps it.
+    pub waiting_for_disk: Vec<crate::diskwait::Waiting>,
 }
 
 /// A branch the window focused its sidebar on: its workspace, its repo, and its folder's name,
@@ -1018,12 +1028,13 @@ pub enum Choice {
 }
 
 impl Record {
-    /// Whether a launch has anything to put back — a chat or a view tab. The counter of
-    /// numbers dealt is bookkeeping and is not something that was open.
+    /// Whether a launch has anything to put back — a chat, a view tab or a task waiting for disk,
+    /// which would start one. The counter of numbers dealt is bookkeeping and is not something that was open.
     pub fn holds_anything(&self) -> bool {
         !self.chats.is_empty()
             || !self.views.is_empty()
             || self.layout.as_ref().is_some_and(Layout::holds_a_view)
+            || !self.waiting_for_disk.is_empty()
     }
 
     /// **Whether the chat of id `id` is open** (#10635): whether it has an entry here, be it
@@ -1600,6 +1611,12 @@ fn read_held(plane_root: &Path) -> Result<Held, std::io::Error> {
         focus: on_disk.focus.and_then(FocusOnDisk::held),
         focuses: on_disk.focuses.map(focuses_held).unwrap_or_default(),
         layout: layout::held(on_disk.tabs, on_disk.strip.unwrap_or_default()),
+        waiting_for_disk: on_disk
+            .waiting_for_disk
+            .into_iter()
+            .flatten()
+            .filter_map(crate::diskwait::from_json)
+            .collect(),
     };
     // Held to the same invariant on the way in as on the way out: a file whose counter sits
     // below a number it still names — hand-edited, or written by a charter that did not know
@@ -1763,6 +1780,16 @@ struct OnDisk {
         deserialize_with = "lenient"
     )]
     worked: Option<worked::OnDisk>,
+    /// See [`Record::waiting_for_disk`]: each as [`crate::diskwait::to_json`] writes it. **Absent
+    /// while none waits**, so such a plane writes the record it always wrote. An entry that is not
+    /// one purlis would write is dropped, and a value that is not a list reads as absent. Not a
+    /// version bump, for [`Chat::pinned`]'s reason: an older build ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    waiting_for_disk: Option<Vec<serde_json::Value>>,
 }
 
 /// A value that does not read as `T` reads as absent, never as a record that does not read.
@@ -2139,6 +2166,10 @@ struct ChatOnDisk {
     /// [`Identity::root`]. Any other word reads as `"unknown"`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     lineage_root: String,
+    /// The ids the chat had before the project was copied, each a ULID — see
+    /// [`Identity::copied_from`]. Anything else in the list is dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copied_from: Vec<String>,
     /// The process the chat's program runs as, or absent — see [`Chat::pid`]. Zero, the
     /// whole process group to `kill(2)`, is never one and reads as absent.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -2458,6 +2489,13 @@ impl From<&Record> for OnDisk {
             strip,
             // Filled by [`write`], which carries what the record on disk held forward.
             worked: None,
+            waiting_for_disk: (!record.waiting_for_disk.is_empty()).then(|| {
+                record
+                    .waiting_for_disk
+                    .iter()
+                    .map(crate::diskwait::to_json)
+                    .collect()
+            }),
         }
     }
 }
@@ -2472,6 +2510,8 @@ fn highest_dealt(record: &Record) -> u32 {
     record
         .chats
         .iter()
+        // A task waiting for disk was dealt its number, and starts under it.
+        .chain(record.waiting_for_disk.iter().map(|task| &task.chat))
         .filter_map(|chat| chat.number)
         .fold(record.dealt, u32::max)
 }
@@ -2544,6 +2584,7 @@ impl From<&Chat> for ChatOnDisk {
                 .as_ref()
                 .map(|root| root.word().to_owned())
                 .unwrap_or_default(),
+            copied_from: chat.identity.copied_from.clone(),
             pid: chat.pid.unwrap_or_default(),
             model: chat.model.clone().unwrap_or_default(),
             plane_skills: chat.plane_skills,
@@ -2636,6 +2677,11 @@ impl From<ChatOnDisk> for Chat {
                 run: a_ulid(&chat.run),
                 resumed_from: a_ulid(&chat.resumed_from),
                 root: CarriedRoot::of_word(&chat.lineage_root),
+                copied_from: chat
+                    .copied_from
+                    .iter()
+                    .filter_map(|id| a_ulid(id))
+                    .collect(),
             },
             pid: (chat.pid > 0).then_some(chat.pid),
             model: crate::state::Model::new(&chat.model).map(|model| model.as_str().to_owned()),

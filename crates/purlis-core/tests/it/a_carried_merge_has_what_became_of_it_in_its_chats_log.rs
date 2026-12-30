@@ -7,11 +7,14 @@
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use purlis_core::enforcement::{self, Mode};
-use purlis_core::forge::mergestance::{ChatFloors, PolicyMergeStance};
+use purlis_core::enforcement::{self, CarriedMerge, Mode};
+use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
+use purlis_core::forge::mergeending::MergeEnding;
+use purlis_core::forge::mergestance::{ChatFloors, MergeTeller, PolicyMergeStance};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
 };
@@ -27,8 +30,12 @@ use crate::support::forge_listener::{Answer, REAL, World, plain, tls};
 const CHAT: &str = "chat-listener";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 
-/// Every pull request is request 1 of its repo, from the chat's own branch at [`HEAD`].
-struct Heads;
+/// Every pull request is request 1 of its repo, from the chat's own branch at [`HEAD`], and
+/// request 2 from when it is `renumbered`.
+#[derive(Default)]
+struct Heads {
+    renumbered: Arc<AtomicBool>,
+}
 
 impl ObjectRepo for Heads {
     fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
@@ -45,15 +52,17 @@ impl ObjectRepo for Heads {
             branch: "topic".to_owned(),
             oid: HEAD.to_owned(),
             deletes_on_merge: Some(false),
-            number: Some(1),
+            number: Some(1 + u64::from(self.renumbered.load(Ordering::SeqCst))),
             base_ref: Some("main".to_owned()),
         })
     }
 }
 
-/// The person's credential: [`REAL`], and after a `401` another one where it `renews`.
+/// The person's credential: [`REAL`], and after a `401` another one where it `renews`, which
+/// `renewed` is told.
 struct SignIn {
     renews: bool,
+    renewed: Arc<AtomicBool>,
     now: Mutex<&'static str>,
 }
 
@@ -71,23 +80,57 @@ impl CredentialSource for SignIn {
             return CredentialRefused::RetryIn(Duration::from_secs(60));
         }
         *self.now.lock().unwrap() = "NEWforgeTOKEN-a913";
+        self.renewed.store(true, Ordering::SeqCst);
         CredentialRefused::Renewed
+    }
+}
+
+/// Someone to tell of every merge, who keeps how each ended.
+#[derive(Default)]
+struct Told(Mutex<Vec<MergeEnding>>);
+
+impl MergeTeller for Told {
+    fn can_tell(&self) -> bool {
+        true
+    }
+
+    fn tell(&self, _: &str, _: &CarriedMerge<'_>, ending: &MergeEnding) -> bool {
+        self.0.lock().unwrap().push(ending.clone());
+        true
     }
 }
 
 /// A chat whose merges are carried, its log kept in the project at `root`.
 fn carrying(root: &Path, renews: bool) -> World {
+    carrying_and_telling(root, renews, Arc::default(), false)
+}
+
+/// [`carrying`], each merge told to `told`, and its request another one once the credential is
+/// renewed where it `renumbers`.
+fn carrying_and_telling(root: &Path, renews: bool, told: Arc<Told>, renumbers: bool) -> World {
+    let renewed = Arc::new(AtomicBool::new(false));
+    let heads = Heads {
+        renumbered: if renumbers {
+            Arc::clone(&renewed)
+        } else {
+            Arc::default()
+        },
+    };
     let head = Arc::new(OnceLock::new());
     head.set(HEAD.to_owned()).expect("set once");
     World::carrying(
         Box::new(SignIn {
             renews,
+            renewed,
             now: Mutex::new(REAL),
         }),
-        Box::new(Heads),
+        Box::new(heads),
         Arc::new(PolicyMergeStance::reading_into(
             root,
-            &ChatFloors::fixed(None),
+            &ChatFloors {
+                teller: told,
+                ..ChatFloors::fixed(None)
+            },
             || Mode::Off,
         )),
         head,
@@ -277,7 +320,8 @@ fn a_merge_the_forge_did_not_answer_ends_so_and_the_chat_is_told_to_read_the_req
 fn a_merge_sent_again_after_a_401_has_one_line_and_one_ending() {
     purlis_core::unsteered!();
     let root = tempfile::tempdir().expect("a project");
-    let world = carrying(root.path(), true);
+    let told = Arc::new(Told::default());
+    let world = carrying_and_telling(root.path(), true, Arc::clone(&told), false);
     world
         .fake
         .answer(Answer::ok(r#"{"message":"Bad credentials"}"#).status(401));
@@ -286,6 +330,104 @@ fn a_merge_sent_again_after_a_401_has_one_line_and_one_ending() {
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(world.fake.requests().len(), 2);
     assert_eq!(ending(root.path()), "merged");
+    assert_eq!(*told.0.lock().unwrap(), [MergeEnding::Merged], "told once");
+}
+
+/// #10664: a merge sent again with a renewed credential is the one its line names, or is not sent.
+#[test]
+fn a_merge_that_reads_as_another_after_a_401_is_not_sent_again() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a project");
+    let told = Arc::new(Told::default());
+    let world = carrying_and_telling(root.path(), true, Arc::clone(&told), true);
+    world
+        .fake
+        .answer(Answer::ok(r#"{"message":"Bad credentials"}"#).status(401));
+    world.fake.answer(Answer::ok(r#"{"merged":true}"#));
+    let reply = plain(&world, &rest_merge(&world));
+    assert_eq!(reply.status, 503, "{}", reply.text());
+    assert_eq!(world.fake.requests().len(), 1);
+    assert_eq!(ending(root.path()), "refused HTTP 401");
+    assert_eq!(told.0.lock().unwrap().len(), 1, "told once");
+}
+
+/// A forge that says it merged, and is gone in the middle of saying so.
+struct CutShort;
+
+impl Upstream for CutShort {
+    fn send(&self, _: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        struct Reset;
+        impl Read for Reset {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::ConnectionReset.into())
+            }
+        }
+        let begun = Cursor::new(br#"{"merged":tr"#.to_vec());
+        Ok(UpstreamResponse {
+            status: 200,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: Box::new(begun.chain(Reset)),
+        })
+    }
+}
+
+/// #10664: an answer that breaks off says nothing of the merge.
+#[test]
+fn an_answer_that_breaks_off_ends_the_merge_as_no_answer() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a project");
+    let mut world = carrying(root.path(), false);
+    world.wiring.upstream = Arc::new(CutShort);
+    serve_plain(&world.wiring, Gone(Cursor::new(rest_merge(&world))));
+    assert_eq!(ending(root.path()), "no answer");
+}
+
+/// #10660: a merge sent again is judged again, so a vouch that no longer counts by then sends
+/// nothing, and the merge the forge refused ends as it was refused.
+#[test]
+fn a_merge_whose_vouch_no_longer_counts_after_a_401_is_not_sent_again() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a project");
+    let asked = AtomicUsize::new(0);
+    let world = World::carrying_as(
+        Box::new(SignIn {
+            renews: true,
+            renewed: Arc::default(),
+            now: Mutex::new(REAL),
+        }),
+        Box::new(Heads::default()),
+        Arc::new(PolicyMergeStance::reading_into(
+            root.path(),
+            &ChatFloors {
+                teller: Arc::new(Told::default()),
+                ..ChatFloors::fixed(None)
+            },
+            || Mode::Off,
+        )),
+        Arc::new(move |_| {
+            let own = Standing::Own(OwnedTip {
+                tip: HEAD.to_owned(),
+                fast_forward_only: false,
+            });
+            match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => AtMerge::vouched_by(own, "01JB0000000000000000000009"),
+                _ => AtMerge::unvouched(own),
+            }
+        }),
+    );
+    world
+        .fake
+        .answer(Answer::ok(r#"{"message":"Bad credentials"}"#).status(401));
+    world.fake.answer(Answer::ok(r#"{"merged":true}"#));
+    let reply = plain(&world, &rest_merge(&world));
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(
+        reply.text().contains("has no ready vouch at"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(world.fake.requests().len(), 1, "it was sent once");
+    assert_eq!(ending(root.path()), "refused HTTP 401");
 }
 
 #[test]

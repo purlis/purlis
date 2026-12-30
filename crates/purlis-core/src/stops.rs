@@ -11,6 +11,11 @@ use std::time::Duration;
 use crate::dispatched;
 use crate::state::State;
 
+pub mod asked;
+pub mod carries;
+pub mod keyed;
+pub mod presses;
+
 /// How long a stopped chat has, from the moment its stop begins, to end its last turn. A turn
 /// that writes a few lines takes seconds; this is room for a slow machine and a turn that was
 /// already under way, and short enough that Stop still means stop.
@@ -27,6 +32,19 @@ pub const PROMPT: &str = "The person stopped this chat. Start nothing new. In th
 /// What a chat being stopped, or a chat below one, is told when it asks to start a chat: by
 /// the person, or by purlis at a limit the person set (#1512).
 pub const STARTS_NOTHING: &str = "this chat is being stopped; it cannot start a chat";
+
+/// **Whether `chat` is one that is `stopped`, or below one**, where `started` answers the chat that
+/// started a chat. The window asks it of the stops its home carries out, and the home of its own.
+pub fn below_one_of(
+    chat: u32,
+    stopped: impl Fn(u32) -> bool,
+    started: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    // A lineage is at most a few deep; the bound is for one that loops.
+    std::iter::successors(Some(chat), |one| started(*one))
+        .take(64)
+        .any(stopped)
+}
 
 /// What a restart of a chat being stopped is refused with.
 pub const NOT_STARTED_AGAIN: &str = "This chat is being stopped, so it is not started again.";
@@ -115,7 +133,77 @@ pub struct Facts {
     pub cancelled: bool,
 }
 
+/// **What a side knows of an open chat, as a stop reads it** ([`Facts::of`]): the home and a window
+/// each fill it from their own record.
+#[derive(Debug, Clone, Copy)]
+pub struct Known<'a> {
+    pub state: State,
+    /// [`Facts::asking`].
+    pub asking: bool,
+    /// [`Facts::ask_open`].
+    pub ask_open: bool,
+    pub turns: u32,
+    /// [`Facts::shell`].
+    pub shell: bool,
+    pub harness: Option<crate::harness::Harness>,
+    /// The chat that asked for it; none for one the person opened.
+    pub from: Option<&'a crate::reopen::HandedFrom>,
+    /// A key of the person's may be in its pane.
+    pub keyed: bool,
+    /// The chat that asked is cancelling it.
+    pub cancelling: bool,
+}
+
 impl Facts {
+    /// The facts of the open chat `known`.
+    pub fn of(known: Known<'_>) -> Self {
+        let task = known
+            .from
+            .is_some_and(|from| from.mode == crate::dispatchdecision::Mode::Task);
+        // A task whose report is settled has nothing left to write: it sent it, or purlis
+        // said in its place that it went without one. **But a cancel of one that reported
+        // while its program still runs** (#3899) asks it for its one more report, which it
+        // may send (`Owed::Again`), so it is given the cancel's turn.
+        let ended = matches!(known.state, State::Done | State::Failed);
+        let settled = task
+            && known.from.is_some_and(|from| {
+                from.report != crate::reopen::Owed::Due
+                    && !(known.cancelling
+                        && dispatched::still_running_after_report(from.report, ended))
+            });
+        let measured = dispatched::told_by_a_line(known.harness);
+        Self {
+            state: known.state,
+            asking: known.asking,
+            ask_open: known.ask_open,
+            turns: known.turns,
+            shell: known.shell,
+            dispatched: known.from.is_some() && !settled,
+            task,
+            types: measured && !known.keyed,
+            measured,
+            interrupts: dispatched::interrupted_by_escape(known.harness),
+            cancelled: known.cancelling,
+        }
+    }
+
+    /// The facts of a chat that is not open: it reads as ended, which ends its stop.
+    pub fn gone(turns: u32) -> Self {
+        Self {
+            state: State::Done,
+            asking: false,
+            ask_open: false,
+            turns,
+            shell: false,
+            dispatched: false,
+            task: false,
+            types: false,
+            measured: false,
+            interrupts: false,
+            cancelled: false,
+        }
+    }
+
     /// **A prompt is in front of the person**, by the one rule the window's question and the
     /// asking chat's cancel read (`dispatched::Seen::prompt_showing`, #1525): an ask open in
     /// the window is one, and a prompt answered there is not. Nothing is typed into a chat
@@ -138,7 +226,7 @@ impl Facts {
 }
 
 /// Which of the two ways the person ends a chat (#1488).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Way {
@@ -273,6 +361,29 @@ enum Step {
     Sent { turns: u32 },
     /// A task that sent its report before it was asked: it ends when the turn it is in does.
     Wrote,
+    /// Its stop was the last host's, which may have typed its line: it is typed nothing more, and
+    /// ends when it next waits.
+    TakenOver,
+    /// The project's home carries its stop out, and says when it is over: nothing is done to it here.
+    AtHome,
+}
+
+/// **How far a chat's stop is**, as the next host's home is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HowFar {
+    /// Not begun: it waits for the chats below it.
+    Held,
+    /// It waits for its turn to end, before its line is typed.
+    Queued,
+    /// Its turn was ended for it, and its line is not typed yet.
+    Interrupted,
+    /// Its line was typed, or was about to be.
+    Asked,
+    /// It sent the one report its stop takes.
+    Wrote,
+    /// Its end is decided.
+    Ending,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,9 +475,15 @@ impl Stops {
             }
         }
         if fresh.is_empty() || way == Way::Now {
-            let mut acts: Vec<Act> = order
+            // One left to the home is the home's to end.
+            let here: Vec<u32> = order
                 .iter()
-                .filter_map(|session| self.take(*session))
+                .copied()
+                .filter(|session| !self.is_at_home(*session))
+                .collect();
+            let mut acts: Vec<Act> = here
+                .into_iter()
+                .filter_map(|session| self.take(session))
                 .collect();
             acts.extend(self.advance(&facts));
             return acts;
@@ -409,6 +526,121 @@ impl Stops {
             }
         }
         self.advance(&facts)
+    }
+
+    /// **The project's home carries out the stop of each of `order`**, none of which is being
+    /// stopped here: each is in its stop until the home says that it is over
+    /// ([`Self::over_at_home`]), or leaves it to this window ([`Self::takes_back`],
+    /// [`Self::goes_on_here`]).
+    pub fn leaves_to_the_home(
+        &mut self,
+        order: &[u32],
+        started: impl Fn(u32) -> Option<u32>,
+        facts: impl Fn(u32) -> Facts,
+    ) {
+        for session in order {
+            if self.stopping(*session) {
+                continue;
+            }
+            self.dealt += 1;
+            self.chats.insert(
+                *session,
+                Entry {
+                    step: Step::AtHome,
+                    number: self.dealt,
+                    asker: started(*session),
+                    below: Vec::new(),
+                    wrote: false,
+                    task: facts(*session).task,
+                    prompted: false,
+                },
+            );
+        }
+    }
+
+    /// **The home is stopping chat `session` too**, so the stop of it that began here gives way: it is
+    /// left to the home, and no clock of it runs out here. Answers whether one did: not one whose end is
+    /// decided, which is carried out here.
+    pub fn gives_way_to_the_home(&mut self, session: u32) -> bool {
+        if self.is_at_home(session) {
+            return false;
+        }
+        let Some(entry) = self.chats.get_mut(&session) else {
+            return false;
+        };
+        self.dealt += 1;
+        entry.step = Step::AtHome;
+        entry.number = self.dealt;
+        true
+    }
+
+    /// Whether the home carries out the stop of chat `session`.
+    pub fn is_at_home(&self, session: u32) -> bool {
+        self.chats
+            .get(&session)
+            .is_some_and(|entry| entry.step == Step::AtHome)
+    }
+
+    /// **The home does not carry out the stops of `order`**, deepest first, so they begin here, as a
+    /// press of them would have begun them. Nothing for one the home was not left.
+    pub fn takes_back(
+        &mut self,
+        order: &[u32],
+        way: Way,
+        started: impl Fn(u32) -> Option<u32>,
+        facts: impl Fn(u32) -> Facts,
+    ) -> Vec<Act> {
+        let order: Vec<u32> = order
+            .iter()
+            .copied()
+            .filter(|session| self.is_at_home(*session))
+            .collect();
+        for session in &order {
+            self.dealt += 1;
+            let number = self.dealt;
+            let below = order
+                .iter()
+                .copied()
+                .filter(|other| other != session && started(*other) == Some(*session))
+                .collect();
+            if let Some(entry) = self.chats.get_mut(session) {
+                entry.step = Step::Held;
+                entry.number = number;
+                entry.below = below;
+            }
+        }
+        let mut acts: Vec<Act> = match way {
+            Way::Now => order
+                .iter()
+                .filter_map(|session| self.take(*session))
+                .collect(),
+            Way::Report => Vec::new(),
+        };
+        acts.extend(self.advance(&facts));
+        acts
+    }
+
+    /// Nobody can say whether chat `session`, left to the home, was typed its line: it is typed none
+    /// here, and ends as it next waits. Answers the number its clock names; none for a chat not left
+    /// to the home.
+    pub fn goes_on_here(&mut self, session: u32) -> Option<u64> {
+        if !self.is_at_home(session) {
+            return None;
+        }
+        self.dealt += 1;
+        let entry = self.chats.get_mut(&session)?;
+        entry.step = Step::TakenOver;
+        entry.number = self.dealt;
+        Some(self.dealt)
+    }
+
+    /// The home says that the stop of chat `session` is over: the chat is ended here too. Nothing for
+    /// a chat not left to the home.
+    pub fn over_at_home(&mut self, session: u32, facts: impl Fn(u32) -> Facts) -> Vec<Act> {
+        if !self.is_at_home(session) {
+            return Vec::new();
+        }
+        self.end(session, &facts)
     }
 
     /// Whether chat `session` is being stopped, or is below a chat that is: `started` answers
@@ -480,7 +712,7 @@ impl Stops {
         }
         let ready = now.state == State::Waiting && !now.prompt_showing();
         match step {
-            Step::Held => Vec::new(),
+            Step::Held | Step::AtHome => Vec::new(),
             // A cancelled task purlis may type into now: its prompt was answered, or the key
             // of the person's in its pane is behind it. Its turn is ended as a cancel ends one.
             Step::Queued if now.cancelled && last_turn(&now) == LastTurn::Interrupted => {
@@ -500,6 +732,10 @@ impl Stops {
             Step::Queued => Vec::new(),
             Step::Sent { turns } if ready && now.turns > turns => self.end(session, &facts),
             Step::Sent { .. } => Vec::new(),
+            Step::TakenOver if ready || matches!(now.state, State::Done | State::Failed) => {
+                self.end(session, &facts)
+            }
+            Step::TakenOver => Vec::new(),
             // It reported before it was asked: the turn it reported in has ended, or its
             // program has.
             Step::Wrote if ready => self.end(session, &facts),
@@ -556,6 +792,43 @@ impl Stops {
         }
     }
 
+    /// How far the stop of chat `session` is; none for one not being stopped.
+    pub fn how_far(&self, session: u32) -> Option<HowFar> {
+        if self.ending.contains_key(&session) {
+            return Some(HowFar::Ending);
+        }
+        let entry = self.chats.get(&session)?;
+        Some(match entry.step {
+            _ if entry.wrote => HowFar::Wrote,
+            // One left to the home is the home's to keep.
+            Step::Held | Step::AtHome => HowFar::Held,
+            Step::Queued => HowFar::Queued,
+            Step::Interrupted => HowFar::Interrupted,
+            Step::Sent { .. } | Step::TakenOver => HowFar::Asked,
+            Step::Wrote => HowFar::Wrote,
+        })
+    }
+
+    /// **The last host was stopping chat `session`**, which chat `asker` started, as a `task` or
+    /// not, and it ran on: this one goes on with its stop, which took its one report already where
+    /// it `wrote`. Answers the number its clock names.
+    pub fn take_over(&mut self, session: u32, asker: Option<u32>, task: bool, wrote: bool) -> u64 {
+        self.dealt += 1;
+        self.chats.insert(
+            session,
+            Entry {
+                step: Step::TakenOver,
+                number: self.dealt,
+                asker,
+                below: Vec::new(),
+                wrote,
+                task,
+                prompted: false,
+            },
+        );
+        self.dealt
+    }
+
     /// The number of chat `session`'s stop, while it has one: what its clocks name it by.
     pub fn number(&self, session: u32) -> Option<u64> {
         self.chats.get(&session).map(|entry| entry.number)
@@ -569,10 +842,9 @@ impl Stops {
         number: u64,
         facts: impl Fn(u32) -> Facts,
     ) -> Vec<Act> {
-        let still = self
-            .chats
-            .get(&session)
-            .is_some_and(|entry| entry.number == number && entry.step != Step::Held);
+        let still = self.chats.get(&session).is_some_and(|entry| {
+            entry.number == number && !matches!(entry.step, Step::Held | Step::AtHome)
+        });
         if !still {
             return Vec::new();
         }
@@ -594,9 +866,10 @@ impl Stops {
     }
 
     /// Chat `session` is to be ended whatever its stop was waiting for: its prompt could not be
-    /// written, or its program ended on its own. Nothing for a chat that is not being stopped.
+    /// written, or its program ended on its own. Nothing for a chat that is not being stopped, or
+    /// that the home stops, which says so itself.
     pub fn give_up(&mut self, session: u32, facts: impl Fn(u32) -> Facts) -> Vec<Act> {
-        if !self.chats.contains_key(&session) {
+        if !self.chats.contains_key(&session) || self.is_at_home(session) {
             return Vec::new();
         }
         self.end(session, &facts)
@@ -625,7 +898,9 @@ impl Stops {
     /// stop's all the same, and it is then asked for nothing more.
     pub fn take_last_report(&mut self, session: u32) -> bool {
         match self.chats.get_mut(&session) {
-            Some(entry) if matches!(entry.step, Step::Sent { .. }) && !entry.wrote => {
+            Some(entry)
+                if matches!(entry.step, Step::Sent { .. } | Step::TakenOver) && !entry.wrote =>
+            {
                 entry.wrote = true;
                 true
             }

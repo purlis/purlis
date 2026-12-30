@@ -3,7 +3,7 @@
 
 import { forgetDismissed } from "./SetAsideLines";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
-import { goOnSettingUpAPool, showPool } from "./pools";
+import { doneWithTheAddedPool, goOnSettingUpAPool, showPool, stopAddingAPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
 import {
   useCallback,
@@ -58,8 +58,9 @@ import {
 } from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
-import { ReportConsentAsk } from "./ReportConsent";
 import { ReportCrashNotice } from "./ReportCrashNotice";
+import { UsageDataNotice } from "./UsageDataNotice";
+import { AskWhatPurlisMaySend } from "./WhatPurlisMaySend";
 import { ForgeSignInEnded } from "./ForgeSignInEnded";
 import { AddDockerPoolHost } from "./AddDockerPool";
 import { ActionResultNotice, ResultsGroup, SaidAloud } from "./ActionResultNotice";
@@ -164,7 +165,13 @@ import { placeOf, scopeLadder } from "./fileFind";
 import { useJumpAsks, type Pending } from "./fileJump";
 import type { Place } from "./pieceViews";
 import { ClosingProject } from "./ClosingProject";
-import { discardGoingWithSettings, discardUnsavedIn, unsavedIn, unsavedNow } from "./unsavedWork";
+import {
+  discardGoingWithSettings,
+  discardUnsavedIn,
+  keepEditing,
+  unsavedIn,
+  unsavedNow,
+} from "./unsavedWork";
 import { carriedBack, carryOut, useUnsavedAcrossWindows } from "./unsavedWindows";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { QuitWarning, type Ending } from "./QuitWarning";
@@ -219,6 +226,8 @@ import { unsavedMark } from "./unsavedMark";
 import { draftsFollow, renameIn, useUnsavedDrafts } from "./settings/drafts";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
 import { inADialog, SETTINGS_COVER } from "./keys/contexts";
 import { isKey } from "./keys/registry";
@@ -2681,7 +2690,7 @@ function App() {
       restartWithoutSandbox: () => undefined,
       restartInSandbox: () => undefined,
       moveChat: () => undefined,
-      endChat: () => undefined,
+      endChat: async () => nowhere(),
       askPersona: () => undefined,
       useSkill: () => undefined,
       listLinks: () => undefined,
@@ -4036,18 +4045,30 @@ function App() {
                   ))}
                 {/* A browser sign-in a forge ended, with Sign in again (#729). */}
                 <ForgeSignInEnded />
-                {/* Whether purlis may send reports, asked once on this machine (#5688), once the
-                launch has settled and while no other question has the window. */}
-                {launch !== undefined && !restoring && !settings.shows && (
-                  <ReportConsentAsk quiet={approving.length > 0 || asking} />
-                )}
+                {/* What purlis may send, asked once on this machine (#5688, #10707), once the
+                launch has settled and while no other question has the window. Where it cannot be
+                drawn, Close answers nothing for the person (#11035). */}
+                <DialogEdges>
+                  {launch !== undefined && !restoring && !settings.shows && (
+                    <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
+                  )}
+                </DialogEdges>
+                {/* Usage data, asked once of someone who already answered about reports (#10707). */}
+                <UsageDataNotice />
                 {/* Asked again once, after the next crash, for someone who chose Not now (#5700). */}
                 <ReportCrashNotice
                   onOpenSettingsAt={(group, setting) => openSettingsAt(group, undefined, setting)}
                 />
                 {/* Add a pool… (#2679): its setup in Settings › Pools, for the project in front
                 (#10265), else a dialog, opened from the palette or the Pools group. */}
-                <AddDockerPoolHost plane={inFront} />
+                <DialogEdge
+                  onClose={() => {
+                    stopAddingAPool();
+                    doneWithTheAddedPool();
+                  }}
+                >
+                  <AddDockerPoolHost plane={inFront} />
+                </DialogEdge>
                 {/* An entry the store itself would not take back, said the same way. */}
                 {notRestored.map((line) => (
                   <Notice
@@ -4114,45 +4135,60 @@ function App() {
                 // What each project costs to draw, for a stall to name (`slowLog.ts`, H9): the
                 // one in front apart from the ones behind it.
                 <Measured key={plane} id={plane === inFront ? "PlaneView" : "PlaneView (behind)"}>
-                  <PlaneView
-                    plane={plane}
-                    // Covered by Settings, no view is in front (the kept-behind path).
-                    inFront={plane === inFront && !covered}
-                    kept={keptDrawn.has(plane)}
-                    slot={projectSlot}
-                    projects={drawn}
-                    pinnedProjects={pinnedProjects}
-                    window={windowDoes}
-                    onReport={onReport}
-                    onSessionRows={onSessionRows}
-                    alerts={alertsOfEach.get(plane) ?? alerts}
-                    statusNotices={plane === inFront ? statusNotices : undefined}
-                    contributed={contributedPanels}
-                    views={extensionViews}
-                    commands={extensionCommands}
-                    savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
-                    licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
-                    focusMode={focusMode.on && !covered}
-                    tabWindow={tabWindow?.number}
-                    firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
-                    shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
-                    fileAsked={fileAsk?.plane === plane ? fileAsk : undefined}
-                    artifactAsked={artifactAsk?.plane === plane ? artifactAsk : undefined}
-                    closeAsked={closeAsk?.plane === plane ? closeAsk : undefined}
-                    onAsking={onAsking}
-                    awayRefused={awayRefusals.held[plane]}
-                    onAway={answerAway}
-                    waiting={registry.held[plane]}
-                    questions={registry.questions[plane]}
-                    inboxAsked={inboxAsk?.plane === plane ? inboxAsk.at : undefined}
-                    inboxGroup={inboxAsk?.plane === plane ? inboxAsk.session : undefined}
-                    inboxUpdate={inboxAsk?.plane === plane ? inboxAsk.update : undefined}
-                    elsewhere={elsewhere}
-                    everyChat={everyChat}
-                    windowLines={plane === inFront ? windowLines : undefined}
-                    profileNames={profileNames.of[plane]}
-                    onSeen={plane === inFront ? onSeen : undefined}
-                  />
+                  {/* **A project has a boundary of its own** (#10944): the title bar, the rail and
+                      every other project stay. One behind the front says nothing until it is. */}
+                  <DrawingBoundary
+                    of={plane}
+                    instead={(again, at) =>
+                      plane === inFront && !covered ? (
+                        <div className="body">
+                          <div className="panes">
+                            <DrawingBroke what="project" onAgain={again} at={at} />
+                          </div>
+                        </div>
+                      ) : null
+                    }
+                  >
+                    <PlaneView
+                      plane={plane}
+                      // Covered by Settings, no view is in front (the kept-behind path).
+                      inFront={plane === inFront && !covered}
+                      kept={keptDrawn.has(plane)}
+                      slot={projectSlot}
+                      projects={drawn}
+                      pinnedProjects={pinnedProjects}
+                      window={windowDoes}
+                      onReport={onReport}
+                      onSessionRows={onSessionRows}
+                      alerts={alertsOfEach.get(plane) ?? alerts}
+                      statusNotices={plane === inFront ? statusNotices : undefined}
+                      contributed={contributedPanels}
+                      views={extensionViews}
+                      commands={extensionCommands}
+                      savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
+                      licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
+                      focusMode={focusMode.on && !covered}
+                      tabWindow={tabWindow?.number}
+                      firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
+                      shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
+                      fileAsked={fileAsk?.plane === plane ? fileAsk : undefined}
+                      artifactAsked={artifactAsk?.plane === plane ? artifactAsk : undefined}
+                      closeAsked={closeAsk?.plane === plane ? closeAsk : undefined}
+                      onAsking={onAsking}
+                      awayRefused={awayRefusals.held[plane]}
+                      onAway={answerAway}
+                      waiting={registry.held[plane]}
+                      questions={registry.questions[plane]}
+                      inboxAsked={inboxAsk?.plane === plane ? inboxAsk.at : undefined}
+                      inboxGroup={inboxAsk?.plane === plane ? inboxAsk.session : undefined}
+                      inboxUpdate={inboxAsk?.plane === plane ? inboxAsk.update : undefined}
+                      elsewhere={elsewhere}
+                      everyChat={everyChat}
+                      windowLines={plane === inFront ? windowLines : undefined}
+                      profileNames={profileNames.of[plane]}
+                      onSeen={plane === inFront ? onSeen : undefined}
+                    />
+                  </DrawingBoundary>
                 </Measured>
               ))}
 
@@ -4222,39 +4258,42 @@ function App() {
           {/* What opening a project puts in force, and the question about it (ADR 0035).
           Nothing has been attached and nothing has been started while this is up: cancelling
           leaves the window exactly as it was. One at a time, oldest first. */}
-          {approving[0] && (
-            <ApprovePlane
-              ask={approving[0]}
-              onApprove={(ask) => void approveProject(ask)}
-              onCancel={() =>
-                setApproving((queue) => queue.filter((q) => q.path !== approving[0].path))
-              }
-            />
-          )}
+          <DialogEdges>
+            {approving[0] && (
+              <ApprovePlane
+                // Each project's question is a new dialog, with a boundary of its own (#11011).
+                key={approving[0].path}
+                ask={approving[0]}
+                onApprove={(ask) => void approveProject(ask)}
+                onCancel={() =>
+                  setApproving((queue) => queue.filter((q) => q.path !== approving[0].path))
+                }
+              />
+            )}
 
-          {/* Making a project: a plane charter scaffolds, opened through the gate like any other
+            {/* Making a project: a plane charter scaffolds, opened through the gate like any other
           (ADR 0035, spec decision 27). The window's, like the opener — what it ends in
           is a project this window holds — and mounted only while it is up. */}
-          {creating && (
-            <NewProject
-              trouble={createTrouble}
-              forgeAsk={createForgeAsk}
-              onEdit={() => setCreateForgeAsk(undefined)}
-              making={makingProject}
-              onCreate={(path, planeIsThisRepo, adopt, protection) =>
-                void makeProject(path, planeIsThisRepo, adopt, protection)
-              }
-              onOpenRepo={(path, protection) => dialogRepo(path, protection)}
-              opening={openingRepo}
-              onCancel={() => {
-                setCreating(false);
-                setCreateTrouble(undefined);
-                setCreateForgeAsk(undefined);
-              }}
-            />
-          )}
+            {creating && (
+              <NewProject
+                trouble={createTrouble}
+                forgeAsk={createForgeAsk}
+                onEdit={() => setCreateForgeAsk(undefined)}
+                making={makingProject}
+                onCreate={(path, planeIsThisRepo, adopt, protection) =>
+                  void makeProject(path, planeIsThisRepo, adopt, protection)
+                }
+                onOpenRepo={(path, protection) => dialogRepo(path, protection)}
+                opening={openingRepo}
+                onCancel={() => {
+                  setCreating(false);
+                  setCreateTrouble(undefined);
+                  setCreateForgeAsk(undefined);
+                }}
+              />
+            )}
 
-          {/* The primary input (spec decision 1), and there is exactly one of it.
+            {/* The primary input (spec decision 1), and there is exactly one of it.
           **Always mounted**, because what opens it is a keystroke it listens for itself, on
           the window, capture-phase — a palette the window had to decide to render would be
           one the operator could not reach from inside a pane's terminal, and one that waited
@@ -4265,59 +4304,72 @@ function App() {
           rest of that project's report, and the window's own when there is none — whose
           refusals are #111's. Under Settings it is the window's rows with Settings' own, and
           a row that is not Settings' closes Settings first (`runUnderSettings`). */}
-          <Palette
-            offers={coverOffers ?? paletteOffers ?? openerOffers}
-            projects={{ rows: switcherRows, asked: switcherAsk }}
-            files={files}
-            artifacts={paletteArtifacts}
-            chats={paletteChats}
-            said={said}
-            onSettings={followSaid}
-            onRun={covered ? runUnderSettings : (saying?.run ?? run)}
-            onOpened={setPaletteOpen}
-          />
+            <Palette
+              offers={coverOffers ?? paletteOffers ?? openerOffers}
+              projects={{ rows: switcherRows, asked: switcherAsk }}
+              files={files}
+              artifacts={paletteArtifacts}
+              chats={paletteChats}
+              said={said}
+              onSettings={followSaid}
+              onRun={covered ? runUnderSettings : (saying?.run ?? run)}
+              onOpened={setPaletteOpen}
+            />
 
-          {/* What has contributed what to this window (ADR 0041 item 5). Mounted only
+            {/* What has contributed what to this window (ADR 0041 item 5). Mounted only
           while it is asked for: it reads every installed extension's files to re-take its
           fingerprint, and a launch does not pay for that unless somebody looked. */}
-          {extensions && <Extensions onClose={() => setExtensions(false)} plane={inFront} />}
+            {extensions && <Extensions onClose={() => setExtensions(false)} plane={inFront} />}
 
-          {asking && <QuitWarning chats={everyEnding} onQuit={quit} onCancel={dontQuit} />}
+            {asking && <QuitWarning chats={everyEnding} onQuit={quit} onCancel={dontQuit} />}
 
-          {/* The one question a close asks about a view's unsaved work (#3929): a project's, a
+            {/* The one question a close asks about a view's unsaved work (#3929): a project's, a
           quit's. */}
-          {unsavedAsk && <UnsavedWorkQuestion asked={unsavedAsk} onAnswered={unsavedAnswered} />}
+            {unsavedAsk && (
+              <DialogEdge
+                onClose={() => {
+                  unsavedAnswered();
+                  keepEditing(unsavedAsk.work, unsavedAsk.kept);
+                }}
+              >
+                <UnsavedWorkQuestion asked={unsavedAsk} onAnswered={unsavedAnswered} />
+              </DialogEdge>
+            )}
 
-          {closing !== undefined && (
-            <ClosingProject
-              name={calledOn(closing)}
-              chats={reports[closing]?.ending ?? []}
-              waiting={reports[closing]?.waitingOnRequests}
-              heard={reports[closing]?.settled ?? false}
-              onClose={() => {
-                const plane = closing;
-                setClosing(undefined);
-                void letGoOf(plane).then((answer) =>
-                  setReport(
-                    answer.ok
-                      ? answer.said
-                        ? { from: `project.close:${plane}`, refused: false, words: answer.said }
-                        : undefined
-                      : { from: `project.close:${plane}`, refused: true, words: answer.refused },
-                  ),
-                );
-              }}
-              onCancel={() => setClosing(undefined)}
-            />
-          )}
+            {closing !== undefined && (
+              <ClosingProject
+                name={calledOn(closing)}
+                chats={reports[closing]?.ending ?? []}
+                waiting={reports[closing]?.waitingOnRequests}
+                heard={reports[closing]?.settled ?? false}
+                onClose={() => {
+                  const plane = closing;
+                  setClosing(undefined);
+                  void letGoOf(plane).then((answer) =>
+                    setReport(
+                      answer.ok
+                        ? answer.said
+                          ? { from: `project.close:${plane}`, refused: false, words: answer.said }
+                          : undefined
+                        : { from: `project.close:${plane}`, refused: true, words: answer.refused },
+                    ),
+                  );
+                }}
+                onCancel={() => setClosing(undefined)}
+              />
+            )}
 
-          {relaunchAsking && (
-            <RelaunchAsk
-              question={relaunchAsking.question}
-              nameOf={calledOn}
-              onAnswer={relaunchAsking.answer}
-            />
-          )}
+            {relaunchAsking && (
+              // The safe answer, as Escape is.
+              <DialogEdge onClose={() => relaunchAsking.answer("ReopenAll")}>
+                <RelaunchAsk
+                  question={relaunchAsking.question}
+                  nameOf={calledOn}
+                  onAnswer={relaunchAsking.answer}
+                />
+              </DialogEdge>
+            )}
+          </DialogEdges>
         </UpdatesHere.Provider>
       </SeenRowsOf.Provider>
     </div>
