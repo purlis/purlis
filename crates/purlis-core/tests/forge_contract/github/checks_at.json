@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"total_count\": 1, \"check_runs\": [{\"id\": 4, \"status\": \"completed\", \"conclusion\": \"success\"}]}",
+        "out": "{\"total_count\": 1, \"check_runs\": [{\"id\": 4, \"name\": \"check\", \"app\": {\"id\": 15368}, \"status\": \"completed\", \"conclusion\": \"success\"}]}",
         "err": ""
       }
     },

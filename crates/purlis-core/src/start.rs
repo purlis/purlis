@@ -230,6 +230,23 @@ impl Ready {
             .or_else(|| self.harness.map(Harness::declared))
     }
 
+    /// **This start with `message` as the chat's first**, by the route its harness takes one
+    /// ([`crate::handoff::first_message_argv`]): last on its line, since nothing may come after a
+    /// positional prompt. The start as it was, where its harness has no such route or it runs none:
+    /// whether it starts without the message or not at all is its caller's to say.
+    #[expect(clippy::result_large_err, reason = "the start itself, given back")]
+    pub fn told(mut self, message: &str) -> Result<Self, Self> {
+        let words = self
+            .harness
+            .and_then(|harness| crate::handoff::first_message_argv(harness.name(), message));
+        let Some(words) = words else {
+            return Err(self);
+        };
+        self.args.extend(words);
+        self.first_message = Some(message.to_owned());
+        Ok(self)
+    }
+
     /// Every argument after [`Self::program`], with `armed` — the arguments that arm the
     /// harness for this session alone ([`crate::harness::StateHooks`]) — in their place.
     ///

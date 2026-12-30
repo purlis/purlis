@@ -235,11 +235,12 @@ export function ReportConsentDialog({
 /**
  * The first-run question, asked while this machine has not answered it: on a fresh machine,
  * and once on the first launch after the update that brought it, since no older purlis kept an
- * answer. `quiet` holds it back while another question has the window.
+ * answer. `AskWhatPurlisMaySend` draws it, where Usage data is not to be asked beside it, and
+ * holds it back while another question has the window.
  */
-export function ReportConsentAsk({ quiet = false }: { quiet?: boolean }) {
+export function ReportConsentAsk() {
   const { consent, known } = useReportConsent();
-  if (!known || consent.asked || quiet) return null;
+  if (!known || consent.asked) return null;
   return (
     <ReportConsentDialog
       onSave={(answers) => void answerReports({ ...answers, asked: true })}

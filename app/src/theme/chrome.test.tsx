@@ -72,6 +72,9 @@ import { ForgeTokenSignIn } from "../ForgeTokenSignIn";
 import { UseApplication } from "../settings/oneLogin";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
+import { PrivacyNoticeDialog } from "../PrivacyNotice";
+import { AskingDialog, UsageDataRow } from "../UsageDataQuestion";
+import { TERMS, USAGE_SAMPLE } from "../usageData.testkit";
 import { SentReports } from "../settings/SentReports";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
@@ -2730,7 +2733,43 @@ const DIALOGS: Opened[] = [
       await userEvent.click(screen.getByRole("button", { name: "Undo turn 3…" }));
     },
   },
+  {
+    name: "the question about Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => askAboutUsageData(),
+  },
+  {
+    name: "the sample of Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => {
+      askAboutUsageData();
+      await userEvent.click(screen.getByRole("button", { name: "See exactly what's sent…" }));
+      await screen.findByRole("dialog", { name: "What usage data sends" });
+    },
+  },
+  {
+    name: "the privacy notice (#10707)",
+    file: "PrivacyNotice.tsx",
+    open: async () => render(<PrivacyNoticeDialog onClose={nothing} />),
+  },
 ];
+
+/** The question about Usage data, of a build that has a recipient, with nothing answered. */
+function askAboutUsageData() {
+  const question = { asks: true, terms: TERMS, sample: USAGE_SAMPLE };
+  render(
+    <AskingDialog
+      title="Usage data"
+      question={question}
+      answered={false}
+      unanswered="Choose first"
+      onSave={nothing}
+      onNotNow={nothing}
+    >
+      <UsageDataRow terms={TERMS} value={null} onChange={nothing} />
+    </AskingDialog>,
+  );
+}
 
 /** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
 async function hostForge(press: string) {

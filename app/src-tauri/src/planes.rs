@@ -2025,10 +2025,9 @@ impl Held {
         let mut finished_fresh = Vec::new();
         // A number a closed chat's record still answers to is never dealt again (#6740), even
         // where the record of open chats was lost, reset or cannot be read.
-        let closed = purlis_core::chatrecords::highest_number(&self.root);
         let record = record.map(|record| {
             let record = reopen::Record {
-                dealt: record.dealt.max(closed),
+                dealt: purlis_core::homenumbers::dealt_in(&self.root, record.dealt),
                 ..record
             };
             let was = record.clone_seat.clone();
@@ -2080,7 +2079,7 @@ impl Held {
                     reopen::path(&self.root).display()
                 ));
                 reopen::Record {
-                    dealt: closed,
+                    dealt: purlis_core::homenumbers::dealt_in(&self.root, 0),
                     ..reopen::Record::default()
                 }
             }

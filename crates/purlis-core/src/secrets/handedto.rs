@@ -215,7 +215,13 @@ struct Handed {
     /// The lines `known` is named on disk by, each written once ([`Named::same_hand_out`]).
     entries: Vec<Named>,
     blind: bool,
+    /// The run it is held for, where this process composed that run at the chat's home
+    /// ([`begins`]).
+    of: Option<OfARun>,
 }
+
+/// A chat's id, and the run it is in, where that has one.
+type OfARun = (String, Option<String>);
 
 /// A vault's entry, by its vault and its key, and the form its value was handed in: what [`dir`]
 /// names, never a value.
@@ -360,13 +366,11 @@ impl Named {
         ]))
     }
 
-    /// **What finds this line's value on the screen of the chat whose id is `chat`**, each way it
-    /// may be shown with its base drawn again: `None` where the line is not sealed by purlis, as
-    /// it stands and for that chat (#7129), or the plane has no key to tell.
-    fn sought(&self, ctx: &super::Ctx, chat: &str) -> Option<Vec<Sought>> {
-        if self.holds(ctx)? != chat {
-            return None;
-        }
+    /// **What finds this line's value on a screen**, each way it may be shown with its base drawn
+    /// again, under the id of the chat the line is for: `None` where the line is not sealed by
+    /// purlis, as it stands and for the chat it names (#7129), or the plane has no key to tell.
+    fn sought(&self, ctx: &super::Ctx) -> Option<Vec<Sought>> {
+        let chat = self.holds(ctx)?;
         let sealed = |purpose: &str, parts: &[&str]| {
             super::fingerprint::seal_with_the_key_there(ctx, purpose, parts)
         };
@@ -403,6 +407,11 @@ impl Named {
     /// (edited, of an earlier shape, or sealed under a key the plane no longer has) is not.
     fn is_for_another_chat(&self, ctx: &super::Ctx, chat: &str) -> bool {
         self.holds(ctx).is_some_and(|holds| holds != chat)
+    }
+
+    /// Whether this line is provably that of the chat whose id is `chat`.
+    fn is_for(&self, ctx: &super::Ctx, chat: &str) -> bool {
+        self.holds(ctx) == Some(chat)
     }
 
     /// Whether `other` is this very line: their seals, which cover each one's random nonce, are
@@ -556,22 +565,20 @@ pub fn remember(
     remember_known(
         root,
         chat,
-        id,
         &[Named::of(root, id, entry.clone(), value)?],
         Known::of(&entry.key, value),
     )
 }
 
-/// **Remembers that chat `chat` of the project at `root`, whose id is `id`, was handed
-/// `entries`, each sealed with its value for that chat ([`Named::of`]), known as `known`**, or, for `None`, as something that could not
-/// be known ([`Known::of`]): for values read before the chat had its number, as a profile's
-/// sign-in is. Each entry not named for the chat before is named on disk ([`dir`]); where that
+/// **Remembers that chat `chat` of the project at `root` was handed `entries`, each sealed with
+/// its value for that chat ([`Named::of`]), known as `known`**, or, for `None`, as something that
+/// could not be known ([`Known::of`]): for values read before the chat had its number, as a
+/// profile's sign-in is. Each entry not named for the chat before is named on disk ([`dir`]); where that
 /// fails, it answers why, as [`remember`] does, and the entries are named again at the next
 /// hand-out.
 pub fn remember_known(
     root: &Path,
     chat: u32,
-    id: &str,
     entries: &[Named],
     known: Option<Vec<Known>>,
 ) -> std::io::Result<()> {
@@ -596,7 +603,7 @@ pub fn remember_known(
     if new.is_empty() {
         return Ok(());
     }
-    name_on_disk(root, chat, id, &new).inspect_err(|_| {
+    name_on_disk(root, chat, &new).inspect_err(|_| {
         if let Some(one) = handed().as_mut().and_then(|handed| handed.get_mut(&key)) {
             one.entries
                 .retain(|had| !new.iter().any(|entry| entry.is_line(had)));
@@ -604,28 +611,31 @@ pub fn remember_known(
     })
 }
 
-/// `new` added to what chat `chat`, whose id is `id`, has named on disk, the file written whole
-/// and private, by one writer at a time: the window and the host each name what they hand, so
-/// the read and the write are under the store's lock ([`crate::rewrite::Lock`]). A file there
-/// that does not read is not written over: what it named would be lost. **A line there that is
-/// provably another chat's goes** (#7129): one a crash left of another chat dealt this number
-/// before, sealed by purlis for that chat, which would otherwise leave this chat's screen
-/// unmaskable for good. Every other line stays, whether it holds or not: one that cannot be told
-/// (of an earlier shape, or sealed under a key since made again) keeps the screen unmaskable, as
-/// it should, rather than let the value it names go unmasked.
-fn name_on_disk(root: &Path, chat: u32, id: &str, new: &[Named]) -> std::io::Result<()> {
+/// `new` added to what chat `chat` has named on disk, the file written whole and private, by one
+/// writer at a time: the window and the host each name what they hand, so the read and the write
+/// are under the store's lock ([`crate::rewrite::Lock`]). A file there that does not read is not
+/// written over: what it named would be lost. **Every line there stays**, another chat's too
+/// (#10618): a window on another host and the project's home may each have dealt this number, and
+/// each chat's lines are its own to take off ([`forget`]). One that is provably another chat's is
+/// looked for under that chat's id ([`Named::sought`]); one that cannot be told (of an earlier
+/// shape, or sealed under a key since made again) keeps the screen unmaskable, as it should,
+/// rather than let the value it names go unmasked.
+fn name_on_disk(root: &Path, chat: u32, new: &[Named]) -> std::io::Result<()> {
     crate::keptscreen::made_private(&dir(root))?;
     let _one_writer = crate::rewrite::Lock::bounded(&dir(root))?;
-    let ctx = super::Ctx::new(root, super::Env::from_process());
     let mut all = named(root, chat)?;
-    all.retain(|line| !line.is_for_another_chat(&ctx, id));
     for entry in new {
         if !all.iter().any(|line| line.is_line(entry)) {
             all.push(entry.clone());
         }
     }
+    written_whole(root, chat, &all)
+}
+
+/// `lines`, as all chat `chat` has named on disk. Under the store's lock.
+fn written_whole(root: &Path, chat: u32, lines: &[Named]) -> std::io::Result<()> {
     let mut text = String::new();
-    for entry in &all {
+    for entry in lines {
         text.push_str(&serde_json::to_string(entry).map_err(std::io::Error::other)?);
         text.push('\n');
     }
@@ -637,20 +647,75 @@ fn name_on_disk(root: &Path, chat: u32, id: &str, new: &[Named]) -> std::io::Res
     )
 }
 
-/// **Forgets what chat `chat` of the project at `root` was handed**, as it closes for good: a
-/// chat number is given again to a later chat. Under the store's lock, so a hand-out the other
-/// process is naming does not write the file back after it goes; a lock that cannot be had is
-/// not waited on past its bound, and the file goes all the same.
-pub fn forget(root: &Path, chat: u32) {
-    if let Some(handed) = handed().as_mut() {
-        handed.remove(&(root.to_path_buf(), chat));
-    }
-    let _one_writer = crate::rewrite::Lock::bounded(&dir(root));
-    match std::fs::remove_file(file(root, chat)) {
-        Err(why) if why.kind() != std::io::ErrorKind::NotFound => {
-            tracing::info!("purlis: what chat {chat} was handed is still named on disk ({why})");
+/// **Forgets what chat `chat` of the project at `root`, whose id is `id`, was handed**, as its
+/// window closes it for good. What is named of it on disk goes with it: the lines this process
+/// wrote and those sealed for `id`, and no other chat's of the same number. Under the store's
+/// lock, so a hand-out the other process is naming is not lost; a lock that cannot be had is not
+/// waited on past its bound, and the lines stay until they are swept ([`on_open`]).
+pub fn forget(root: &Path, chat: u32, id: Option<&str>) {
+    let had = handed()
+        .as_mut()
+        .and_then(|handed| handed.remove(&(root.to_path_buf(), chat)));
+    let one_writer = crate::rewrite::Lock::bounded(&dir(root));
+    named_no_more(root, chat, id, had, one_writer);
+}
+
+/// **Run `run` of the chat whose id is `id` begins at its home as chat `chat` of the project at
+/// `root`** (#10618): what is held for that number is this run's from now on, so the end of an
+/// earlier run forgets none of it ([`forget_run`]). What an earlier run was handed stays, as this
+/// one may draw it again.
+pub fn begins(root: &Path, chat: u32, id: &str, run: Option<&str>) {
+    handed()
+        .get_or_insert_with(HashMap::new)
+        .entry((root.to_path_buf(), chat))
+        .or_default()
+        .of = Some((id.to_owned(), run.map(str::to_owned)));
+}
+
+/// **[`forget`], for run `run` of the chat whose id is `id`**, which is over at its home (#10618):
+/// nothing where another run began under its number since ([`begins`]). Where none began in this
+/// process, as a chat a host started again took back, what is named on disk for `id` goes.
+pub fn forget_run(root: &Path, chat: u32, id: &str, run: Option<&str>) {
+    // Had before the look, so a run that begins after it names its own once this is done.
+    let one_writer = crate::rewrite::Lock::bounded(&dir(root));
+    let had = {
+        let mut held = handed();
+        let key = (root.to_path_buf(), chat);
+        let of = held.as_ref().and_then(|held| held.get(&key)?.of.as_ref());
+        if of.is_some_and(|(its_id, its_run)| its_id != id || its_run.as_deref() != run) {
+            return;
         }
-        _ => {}
+        held.as_mut().and_then(|held| held.remove(&key))
+    };
+    named_no_more(root, chat, Some(id), had, one_writer);
+}
+
+/// What is named on disk for chat `chat` goes, but for another chat's lines and those that cannot
+/// be told: what `had` wrote, and what is sealed for `id`. Nothing where the store is not locked.
+fn named_no_more(
+    root: &Path,
+    chat: u32,
+    id: Option<&str>,
+    had: Option<Handed>,
+    one_writer: std::io::Result<crate::rewrite::Lock>,
+) {
+    let wrote = had.map(|had| had.entries).unwrap_or_default();
+    let taken_off = || -> std::io::Result<()> {
+        let _one_writer = one_writer?;
+        let ctx = super::Ctx::new(root, super::Env::from_process());
+        let all = named(root, chat)?;
+        let its = |line: &Named| {
+            wrote.iter().any(|one| one.is_line(line)) || id.is_some_and(|id| line.is_for(&ctx, id))
+        };
+        let (gone, others): (Vec<_>, Vec<_>) = all.into_iter().partition(its);
+        match (gone.is_empty(), others.is_empty()) {
+            (true, _) => Ok(()),
+            (false, true) => std::fs::remove_file(file(root, chat)),
+            (false, false) => written_whole(root, chat, &others),
+        }
+    };
+    if let Err(why) = taken_off() {
+        tracing::info!("purlis: what chat {chat} was handed is still named on disk ({why})");
     }
 }
 
@@ -694,7 +759,7 @@ pub fn carry_over(root: &Path, from: u32, to: u32, id: &str) {
     if lines.is_empty() {
         return;
     }
-    if let Err(why) = name_on_disk(root, to, id, &lines) {
+    if let Err(why) = name_on_disk(root, to, &lines) {
         tracing::info!("purlis: what chat {from} was handed was not named for chat {to} ({why})");
         if let Some(one) = handed()
             .as_mut()
@@ -766,12 +831,13 @@ pub fn on_open(root: &Path, now: std::time::SystemTime, live: Option<&[u32]>) {
     }
 }
 
-/// **`screen`, what chat `chat` of the project at `root`, whose id is `id`, showed, masked** with
-/// every secret it was handed ([`masked`]): those this process knows, and each entry named on
-/// disk that it does not (a launch after a crash), found by what its line says of it ([`Named`])
-/// and no vault read (#6907). `None` where one could not be known: a line on disk not sealed by
-/// purlis, as it stands and for this chat (#7129), among them.
-pub fn masked_for(root: &Path, chat: u32, id: &str, screen: &str) -> Option<String> {
+/// **`screen`, what chat `chat` of the project at `root` showed, masked** with every secret it was
+/// handed ([`masked`]): those this process knows, and each entry named on disk that it does not
+/// (a launch after a crash), found by what its line says of it ([`Named`]) and no vault read
+/// (#6907). A line another chat of the same number left is looked for too, under that chat's id.
+/// `None` where one could not be known: a line on disk not sealed by purlis, as it stands and for
+/// the chat it names (#7129), among them.
+pub fn masked_for(root: &Path, chat: u32, screen: &str) -> Option<String> {
     let one = handed()
         .as_ref()
         .and_then(|handed| handed.get(&(root.to_path_buf(), chat)).cloned())
@@ -783,7 +849,7 @@ pub fn masked_for(root: &Path, chat: u32, id: &str, screen: &str) -> Option<Stri
     let mut sought = Vec::new();
     for named in named(root, chat).ok()? {
         if !one.entries.iter().any(|had| had.is_line(&named)) {
-            sought.extend(named.sought(&ctx, id)?);
+            sought.extend(named.sought(&ctx)?);
         }
     }
     masked_with(screen, &one.known, &sought, Some(&ctx))
