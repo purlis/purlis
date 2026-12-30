@@ -22,7 +22,9 @@ const result = await build({
       name: "families",
       enforce: "pre",
       transform: (code, id) =>
-        id.split("?")[0] === styles ? { code: withTheFamilies(code, here("../ui")), map: null } : undefined,
+        id.split("?")[0] === styles
+          ? { code: withTheFamilies(code, here("../ui")), map: null }
+          : undefined,
     },
     tailwind(),
     handedThemes(),
@@ -34,13 +36,26 @@ const result = await build({
     ],
   },
   css: { postcss: { plugins: [keyedOnClasses(), stopsAtItsEnd()] } },
-  build: { write: false, cssCodeSplit: false, assetsInlineLimit: 1e9, modulePreload: false, rollupOptions: { output: { inlineDynamicImports: true } } },
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    assetsInlineLimit: 1e9,
+    modulePreload: false,
+    rollupOptions: { output: { inlineDynamicImports: true } },
+  },
 });
 const output = (Array.isArray(result) ? result[0] : result).output;
 const js = output.find((one) => one.type === "chunk").code.replaceAll("</script", "<\\/script");
-const css = output.filter((one) => one.fileName.endsWith(".css")).map((one) => one.source).join("\n");
+const css = output
+  .filter((one) => one.fileName.endsWith(".css"))
+  .map((one) => one.source)
+  .join("\n");
 const page = readFileSync(here("index.html"), "utf8")
-  .replace("  </head>", () => `    <!-- Built by app/src/poolDraftPrototype/build.mjs. PROTOTYPE, never merged. -->\n    <style>${css}</style>\n  </head>`)
+  .replace(
+    "  </head>",
+    () =>
+      `    <!-- Built by app/src/poolDraftPrototype/build.mjs. PROTOTYPE, never merged. -->\n    <style>${css}</style>\n  </head>`,
+  )
   .replace(/ *<script type="module".*\n/, () => `    <script type="module">${js}</script>\n`);
 writeFileSync(here("../PoolDraft.prototype.html"), page);
 console.log(`PoolDraft.prototype.html, ${(page.length / 1e6).toFixed(1)} MB`);

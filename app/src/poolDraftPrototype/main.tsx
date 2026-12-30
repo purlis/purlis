@@ -10,6 +10,7 @@
  *
  * Drawn with the app's own families, tokens and stylesheet. All data is made up and in memory.
  */
+/// <reference path="../../.storybook/virtual.d.ts" />
 import "../../.storybook/handed";
 import "../styles.css";
 import "./prototype.css";
@@ -19,7 +20,13 @@ import { ChevronLeft, ChevronRight, CircleAlert, Clock, Loader2, PencilLine } fr
 import { themes } from "virtual:purlis-handed";
 import { drawIn, type Theme } from "../theme/theme";
 import { SettingsLayout } from "../settings/components";
-import { PoolDetail, PoolGroup, PoolInList, PoolsBeside, type PoolTabId } from "../settings/PoolCard";
+import {
+  PoolDetail,
+  PoolGroup,
+  PoolInList,
+  PoolsBeside,
+  type PoolTabId,
+} from "../settings/PoolCard";
 import { Badge } from "../ui/badge/Badge";
 import { Button, ButtonRow, IconButton } from "../ui/button/Button";
 import { CardButton } from "../ui/card/CardButton";
@@ -27,15 +34,7 @@ import { Fact, Facts } from "../ui/card/Facts";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { Select } from "../ui/select/Select";
-import {
-  Does,
-  Fields,
-  HeldContext,
-  Say,
-  UndoAsk,
-  type Asked,
-  type Held,
-} from "./fields";
+import { Does, Fields, HeldContext, Say, UndoAsk, type Asked, type Held } from "./fields";
 import {
   KEY,
   PLACES,
@@ -154,10 +153,7 @@ function App() {
 
   /** Every name taken but `d`'s own. */
   const takenBut = useCallback(
-    (id: string) => [
-      ...pools.map((p) => p.name),
-      ...drafts.filter((d) => d.id !== id).map(nameOf),
-    ],
+    (id: string) => [...pools.map((p) => p.name), ...drafts.filter((d) => d.id !== id).map(nameOf)],
     [pools, drafts],
   );
   /** Keeps a draft, its suggested name made again only where the place it comes from changed. */
@@ -192,7 +188,11 @@ function App() {
           hear(`${name} is a pool now. You can run chats on it.`);
         } else {
           setDrafts((all) => all.map((x) => (x.id === d.id ? done : x)));
-          hear(done.work ? workSaid(done, done.work.kind).doing : `${nameOf(d)}: done.`);
+          hear(
+            done.work
+              ? workSaid(done, done.work.kind).doing
+              : `${nameOf(d)}. Next: ${TITLES[currentOf(done)].toLowerCase()}.`,
+          );
         }
       }
     }, 500);
@@ -201,7 +201,11 @@ function App() {
 
   const heading = useRef<HTMLHeadingElement>(null);
   const start = (from: Partial<Draft> = {}) => {
-    const d: Draft = { ...blank(), ...(variant === "C" ? { place: "here" as const } : {}), ...from };
+    const d: Draft = {
+      ...blank(),
+      ...(variant === "C" ? { place: "here" as const } : {}),
+      ...from,
+    };
     d.suggest = suggested(d, takenBut(d.id));
     setDrafts((all) => [...all, d]);
     setShown(d.id);
@@ -240,11 +244,7 @@ function App() {
     },
     begin: (kind) => {
       setNow(Date.now());
-      setDrafts((all) =>
-        all.map((d) =>
-          d.id === draft.id ? begin(d, kind, Date.now()) : d,
-        ),
-      );
+      setDrafts((all) => all.map((d) => (d.id === draft.id ? begin(d, kind, Date.now()) : d)));
       hear(workSaid(draft, kind).doing);
     },
     stop: () => {
@@ -272,7 +272,11 @@ function App() {
     if (own && d.made) next = begin(next, at, Date.now());
     if (next.place === "cluster" && next.context && next.checked !== next.context)
       next = begin(next, "check", Date.now());
-    if ((next.place === "remote" || next.place === "native") && next.machine && next.met !== next.machine)
+    if (
+      (next.place === "remote" || next.place === "native") &&
+      next.machine &&
+      next.met !== next.machine
+    )
       next = begin(next, "meet", Date.now());
     setNow(Date.now());
     put(d, next);
@@ -375,7 +379,12 @@ function App() {
                 <section className="pool-detail" aria-labelledby="pd-draft" key={draft.id}>
                   <header className="pool-detail-head">
                     <div>
-                      <h3 id="pd-draft" ref={heading} tabIndex={-1} className="ui-text-title pd-name">
+                      <h3
+                        id="pd-draft"
+                        ref={heading}
+                        tabIndex={-1}
+                        className="ui-text-title pd-name"
+                      >
                         {nameOf(draft)} <Badge>Draft</Badge>
                       </h3>
                       <p className="ui-text-secondary">
@@ -435,7 +444,11 @@ function App() {
         {heard}
       </p>
       {discarding && draft && (
-        <Discard draft={draft} onKeep={() => setDiscarding(false)} onDiscard={() => goneFrom(draft)} />
+        <Discard
+          draft={draft}
+          onKeep={() => setDiscarding(false)}
+          onDiscard={() => goneFrom(draft)}
+        />
       )}
       {state && (
         <aside className="pd-stored" aria-label="What is stored">
@@ -451,15 +464,19 @@ function App() {
       )}
       <nav className="pd-bar" aria-label="Prototype controls">
         <div className="pd-bar-variant">
-          <IconButton aria-label="Previous structure" onPress={() => cycle(-1)}>
-            <ChevronLeft size={16} />
-          </IconButton>
+          <IconButton
+            aria-label="Previous structure"
+            icon={<ChevronLeft size={16} />}
+            onPress={() => cycle(-1)}
+          />
           <strong>
             {variant}: {VARIANTS[variant]}
           </strong>
-          <IconButton aria-label="Next structure" onPress={() => cycle(1)}>
-            <ChevronRight size={16} />
-          </IconButton>
+          <IconButton
+            aria-label="Next structure"
+            icon={<ChevronRight size={16} />}
+            onPress={() => cycle(1)}
+          />
         </div>
         <Select
           size="sm"
@@ -658,8 +675,8 @@ function PoolPage({
                 </Button>
               }
             >
-              A test chat answered on it in 6 seconds. It is offered wherever you choose where a chat
-              runs.
+              A test chat answered on it in 6 seconds. It is offered wherever you choose where a
+              chat runs.
             </Say>
           )
         }
@@ -671,7 +688,9 @@ function PoolPage({
               <Fact label="Runner">
                 0.4.2 <Badge variant="ok">Up to date</Badge>
               </Fact>
-              {d.place === "cluster" && <Fact label="Cluster">{`${d.context}, from ${d.file}`}</Fact>}
+              {d.place === "cluster" && (
+                <Fact label="Cluster">{`${d.context}, from ${d.file}`}</Fact>
+              )}
               {d.place === "cluster" && <Fact label="Claimed from">{d.poolThere ?? "team"}</Fact>}
               {section === "runner" && (
                 <Fact label="Runs">{d.runs === "chats" ? "Chats" : "Chats and code builds"}</Fact>

@@ -15,7 +15,17 @@ import { Button, ButtonRow } from "../ui/button/Button";
 import { CheckLine, CheckList, type CheckVerdict } from "../ui/checks/Checks";
 import { StepList } from "../ui/steps/Steps";
 import { tookWords } from "../poolsetup/took";
-import { Does, Fields, NameField, PressRow, Say, Under, WorkLine, pressOf, useHeld } from "./fields";
+import {
+  Does,
+  Fields,
+  NameField,
+  PressRow,
+  Say,
+  Under,
+  WorkLine,
+  pressOf,
+  useHeld,
+} from "./fields";
 import {
   PARTS,
   TITLES,
@@ -124,9 +134,7 @@ export function OneForm({ view, onView }: StructureProps) {
           </section>
         );
       })}
-      {d.place === undefined && (
-        <Does>The rest of the form follows from where the chats run.</Does>
-      )}
+      {d.place === undefined && <Does>The rest of the form follows from where the chats run.</Does>}
     </div>
   );
 }

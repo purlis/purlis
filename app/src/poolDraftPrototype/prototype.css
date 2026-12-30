@@ -1,47 +1,254 @@
 /* PROTOTYPE, throwaway, never merged. Places things only; every colour is one of the app's tokens. */
-.pd-window { display: grid; grid-template-rows: auto minmax(0, 1fr); block-size: 100vh; background: var(--surface-base); color: var(--text-primary); }
-.pd-window > .ui-settings { min-block-size: 0; padding-block-end: 4.5rem; }
-.pd-title { display: flex; justify-content: center; align-items: center; gap: var(--space-5); padding: var(--space-3) var(--space-5); border-block-end: 1px solid var(--border-subtle); color: var(--text-secondary); }
-.pd-title button { margin-inline-start: auto; }
-.pd-title span { margin-inline-start: auto; }
-.pd-elsewhere { display: grid; align-content: start; gap: var(--space-5); padding: var(--space-8); max-inline-size: 40rem; }
-.pd-elsewhere h2, .pd-h { margin: 0 0 var(--space-4); }
-.pd-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); outline-offset: var(--space-2); }
-.pd-form { display: grid; gap: var(--space-5); min-inline-size: 0; max-inline-size: 46rem; }
-.pd-form > h4 { margin: var(--space-4) 0 0; }
-.pd-field { max-inline-size: 26rem; inline-size: 100%; }
-.pd-section { display: grid; gap: var(--space-4); padding-block-start: var(--space-5); border-block-start: 1px solid var(--border-subtle); min-inline-size: 0; }
-.pd-section-head { display: flex; align-items: flex-start; gap: var(--space-4); }
-.pd-section-words { flex: 1 1 auto; min-inline-size: 0; }
-.pd-section-words h4, .pd-section-words p { margin: 0; }
-.pd-section-words p { color: var(--text-secondary); margin-block-start: var(--space-1); }
-.pd-section[data-state="later"] h4 { color: var(--text-secondary); }
-.pd-section-body { display: grid; justify-items: start; gap: var(--space-4); min-inline-size: 0; }
-.pd-section > .pd-section-body { padding-inline-start: calc(1.5rem + var(--space-4)); }
-.pd-section-body > * { max-inline-size: 100%; }
-.pd-section-body > :is([data-scope="checks"], [data-scope="notice"], [data-scope="code"], [data-scope="option-cards"], .pd-ask, .pd-work, .pool-setup-action, [data-scope="disclosure"]) { inline-size: 100%; }
-.pd-mark { flex: none; display: grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; border: 1px solid var(--border-strong); border-radius: var(--radius-full); color: var(--text-secondary); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
-.pd-mark[data-state="current"], .pd-mark[data-state="working"] { border-color: var(--accent-base); color: var(--accent-text); }
-.pd-mark[data-state="done"] { color: var(--state-success); }
-.pd-mark[data-state="attention"] { color: var(--state-failed); }
-.pd-mark[data-state="waiting"] { color: var(--state-waiting); }
-.pd-row { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); inline-size: 100%; }
-.pd-row > .pd-field { flex: 0 1 22rem; }
-.pd-labelled { display: grid; gap: var(--space-2); min-inline-size: 8rem; }
-.pd-work { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-raised); }
-.pd-work > div { flex: 1 1 auto; min-inline-size: 0; }
-.pd-work-doing { margin: 0; }
-.pd-time { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; margin-inline-start: var(--space-2); }
-.pd-ask { outline: none; }
-.pd-flat { margin: 0 0 var(--space-3); }
-.pd-list { margin: 0 0 var(--space-3); padding-inline-start: var(--space-6); list-style: disc; }
-.pd-command { display: inline-block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-deep); overflow-wrap: anywhere; }
-.pd-said { margin-block-start: var(--space-3); overflow-wrap: anywhere; }
-.pd-plan { display: grid; }
-.pd-plan-row { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-5); padding-block: var(--space-4); border-block-start: 1px solid var(--border-subtle); }
-.pd-plan-row h5 { margin: var(--space-2) 0 0; }
-.pd-bar { position: fixed; z-index: 5; inset-block-end: var(--space-4); inset-inline-start: 50%; translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); inline-size: max-content; max-inline-size: calc(100vw - 2rem); padding: var(--space-3) var(--space-4); border: 2px solid var(--accent-base); border-radius: var(--radius-xl); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); }
-.pd-bar-variant { display: flex; align-items: center; gap: var(--space-2); }
-.pd-bar-variant strong { min-inline-size: 8.5rem; text-align: center; }
-.pd-stored { position: fixed; z-index: 4; inset-block: 3.5rem 5rem; inset-inline-end: var(--space-4); inline-size: min(26rem, 90vw); overflow: auto; padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-overlay); }
-@container pools (max-width: 34rem) { .pd-plan-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); } }
+.pd-window {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100vh;
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.pd-window > .ui-settings {
+  min-block-size: 0;
+  padding-block-end: 4.5rem;
+}
+.pd-title {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.pd-title button {
+  margin-inline-start: auto;
+}
+.pd-title span {
+  margin-inline-start: auto;
+}
+.pd-elsewhere {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+  padding: var(--space-8);
+  max-inline-size: 40rem;
+}
+.pd-elsewhere h2,
+.pd-h {
+  margin: 0 0 var(--space-4);
+}
+.pd-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  outline-offset: var(--space-2);
+}
+.pd-form {
+  display: grid;
+  gap: var(--space-5);
+  min-inline-size: 0;
+  max-inline-size: 46rem;
+}
+.pd-form > h4 {
+  margin: var(--space-4) 0 0;
+}
+.pd-field {
+  max-inline-size: 26rem;
+  inline-size: 100%;
+}
+.pd-section {
+  display: grid;
+  gap: var(--space-4);
+  padding-block-start: var(--space-5);
+  border-block-start: 1px solid var(--border-subtle);
+  min-inline-size: 0;
+}
+.pd-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.pd-section-words {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.pd-section-words h4,
+.pd-section-words p {
+  margin: 0;
+}
+.pd-section-words p {
+  color: var(--text-secondary);
+  margin-block-start: var(--space-1);
+}
+.pd-section[data-state="later"] h4 {
+  color: var(--text-secondary);
+}
+.pd-section-body {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.pd-section > .pd-section-body {
+  padding-inline-start: calc(1.5rem + var(--space-4));
+}
+.pd-section-body > * {
+  max-inline-size: 100%;
+}
+.pd-section-body
+  > :is(
+    [data-scope="checks"],
+    [data-scope="notice"],
+    [data-scope="code"],
+    [data-scope="option-cards"],
+    .pd-ask,
+    .pd-work,
+    .pool-setup-action,
+    [data-scope="disclosure"]
+  ) {
+  inline-size: 100%;
+}
+.pd-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pd-mark[data-state="current"],
+.pd-mark[data-state="working"] {
+  border-color: var(--accent-base);
+  color: var(--accent-text);
+}
+.pd-mark[data-state="done"] {
+  color: var(--state-success);
+}
+.pd-mark[data-state="attention"] {
+  color: var(--state-failed);
+}
+.pd-mark[data-state="waiting"] {
+  color: var(--state-waiting);
+}
+.pd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-4);
+  inline-size: 100%;
+}
+.pd-row > .pd-field {
+  flex: 0 1 22rem;
+}
+.pd-labelled {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 8rem;
+}
+.pd-work {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+.pd-work > div {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.pd-work-doing {
+  margin: 0;
+}
+.pd-time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-inline-start: var(--space-2);
+}
+.pd-ask {
+  outline: none;
+}
+.pd-flat {
+  margin: 0 0 var(--space-3);
+}
+.pd-list {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: var(--space-6);
+  list-style: disc;
+}
+.pd-command {
+  display: inline-block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-deep);
+  overflow-wrap: anywhere;
+}
+.pd-said {
+  margin-block-start: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.pd-plan {
+  display: grid;
+}
+.pd-plan-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: var(--space-5);
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
+}
+.pd-plan-row h5 {
+  margin: var(--space-2) 0 0;
+}
+.pd-bar {
+  position: fixed;
+  z-index: 5;
+  inset-block-end: var(--space-4);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 2rem);
+  padding: var(--space-3) var(--space-4);
+  border: 2px solid var(--accent-base);
+  border-radius: var(--radius-xl);
+  background: var(--surface-overlay);
+  box-shadow: var(--elevation-overlay);
+}
+.pd-bar-variant {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.pd-bar-variant strong {
+  min-inline-size: 8.5rem;
+  text-align: center;
+}
+.pd-stored {
+  position: fixed;
+  z-index: 4;
+  inset-block: 3.5rem 5rem;
+  inset-inline-end: var(--space-4);
+  inline-size: min(26rem, 90vw);
+  overflow: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+}
+@container pools (max-width: 34rem) {
+  .pd-plan-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+}

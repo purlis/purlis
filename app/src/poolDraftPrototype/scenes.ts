@@ -128,7 +128,13 @@ export function startOf(scene: Scene, place: Place): Start {
       return only(running(midway(), main, 48_000));
     case "failed":
       return only(
-        fail(running(place === "cluster" ? at("cluster", "ready") : midway(), place === "cluster" ? "claim" : main, 9000)),
+        fail(
+          running(
+            place === "cluster" ? at("cluster", "ready") : midway(),
+            place === "cluster" ? "claim" : main,
+            9000,
+          ),
+        ),
       );
     case "admin":
       return only({

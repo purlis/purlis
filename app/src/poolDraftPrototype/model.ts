@@ -8,15 +8,7 @@
 
 export type Place = "here" | "remote" | "native" | "cluster";
 export type SectionId =
-  | "place"
-  | "cluster"
-  | "install"
-  | "claim"
-  | "machine"
-  | "runner"
-  | "add"
-  | "signins"
-  | "try";
+  "place" | "cluster" | "install" | "claim" | "machine" | "runner" | "add" | "signins" | "try";
 export type PartId = "upstream" | "definitions" | "key" | "operator";
 export type WorkKind =
   | "check"
@@ -234,13 +226,7 @@ export const WORK_AT: Record<WorkKind, SectionId> = {
 };
 
 export type SectionState =
-  | "done"
-  | "current"
-  | "working"
-  | "attention"
-  | "waiting"
-  | "skipped"
-  | "later";
+  "done" | "current" | "working" | "attention" | "waiting" | "skipped" | "later";
 
 export const cannotInstall = (d: Draft): boolean =>
   d.context !== undefined &&
@@ -421,8 +407,7 @@ export const keyWrong = (d: Draft): string | undefined =>
   !d.key || d.key.replace(/\s/g, "").toLowerCase() === KEY
     ? undefined
     : "This isn't the key the pool names, so nothing was trusted. Ask your admin for the key of this cluster's operator.";
-export const keyLacks = (d: Draft): boolean =>
-  needsKey(d) && (!d.key || keyWrong(d) !== undefined);
+export const keyLacks = (d: Draft): boolean => needsKey(d) && (!d.key || keyWrong(d) !== undefined);
 
 /** Saved logins go only to a runner the person says is theirs alone (#4071, #6271). */
 export const needsOnlyMe = (d: Draft): boolean =>
@@ -467,8 +452,7 @@ export function finish(d: Draft, now: number): Draft | "pool" {
   } else if (kind === "check") {
     next.checked = d.context;
     next.poolThere = poolsOf(next)[0];
-  }
-  else if (kind === "meet") next.met = d.machine;
+  } else if (kind === "meet") next.met = d.machine;
   else if (kind === "signin") next.signed = d.profiles;
   else if (kind === "try") return "pool";
   else {
@@ -594,7 +578,8 @@ export function undoes(d: Draft, at: SectionId): Undoes {
     gone.push("The runner is made again, which takes about a minute.");
   if (d.signed.length > 0 && at !== "runner" && at !== "signins")
     gone.push("The sign-ins on that runner go with it.");
-  if ((at === "place" || at === "cluster") && d.key) gone.push("The operator key you pasted is forgotten.");
+  if ((at === "place" || at === "cluster") && d.key)
+    gone.push("The operator key you pasted is forgotten.");
   if (d.trusted && at === "place") gone.push(`purlis no longer trusts ${d.machine}'s key.`);
   if (d.trusted && at === "machine") gone.push(`${d.machine}'s key is no longer trusted.`);
   if (d.admin && !d.admin.ready) gone.push("purlis stops waiting for your admin.");

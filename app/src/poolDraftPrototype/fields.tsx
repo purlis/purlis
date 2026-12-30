@@ -113,7 +113,10 @@ export function WorkLine() {
       <Loader2 aria-hidden size={18} className="spinning" />
       <div>
         <p className="pd-work-doing">
-          {said.doing} <span className="pd-time">{tookWords(Math.max(ran, 0) * 1000 || 0)?.replace(".0", "")}</span>
+          {said.doing}{" "}
+          <span className="pd-time">
+            {tookWords(Math.max(ran, 0) * 1000 || 0)?.replace(".0", "")}
+          </span>
         </p>
         <Does>
           {said.usual}.{said.on && ran >= 3 && <> Waiting on {said.on}.</>}
@@ -251,7 +254,9 @@ export function NameField() {
       value={name}
       placeholder={d.suggest}
       onChange={(named) => set({ named })}
-      error={clash ? `Another pool or draft is named ${d.named}. Give this one its own name.` : undefined}
+      error={
+        clash ? `Another pool or draft is named ${d.named}. Give this one its own name.` : undefined
+      }
       help={
         d.named
           ? "Yours alone: teammates never see it."
@@ -385,12 +390,10 @@ function InstallFields() {
     return (
       <>
         <Say tone="news" title="Waiting for your admin">
-          purlis looks at {d.context} again by itself, every half minute while this is open and every
-          ten minutes while it&apos;s closed. Needs you gets one entry when it&apos;s ready.
+          purlis looks at {d.context} again by itself, every half minute while this is open and
+          every ten minutes while it&apos;s closed. Needs you gets one entry when it&apos;s ready.
         </Say>
-        <P>
-          Send these words to your cluster&apos;s admin. They hold no password, token or key.
-        </P>
+        <P>Send these words to your cluster&apos;s admin. They hold no password, token or key.</P>
         <CodeBlock label="For your admin" text={ADMIN_WORDS} />
       </>
     );
@@ -441,8 +444,8 @@ function ClaimFields() {
         />
       ) : (
         <P>
-          {d.context} has no pool yet, so purlis makes one named <strong>team</strong>. Teammates can
-          claim runners of their own from it later.
+          {d.context} has no pool yet, so purlis makes one named <strong>team</strong>. Teammates
+          can claim runners of their own from it later.
         </P>
       )}
       {needsKey(d) ? (
@@ -532,7 +535,9 @@ function MachineFields() {
       {d.met && d.met === d.machine && (
         <>
           <CodeBlock
-            label={d.trusted ? `${d.machine}'s key, which you trusted` : `The key ${d.machine} shows`}
+            label={
+              d.trusted ? `${d.machine}'s key, which you trusted` : `The key ${d.machine} shows`
+            }
             text={FINGERPRINT}
             copy="Copy fingerprint"
           />
@@ -610,7 +615,9 @@ function SignInFields() {
         </Switch>
       )}
       {asks && (
-        <Does>purlis keeps sign-ins on it only while this is on, as anyone else there could use them.</Does>
+        <Does>
+          purlis keeps sign-ins on it only while this is on, as anyone else there could use them.
+        </Does>
       )}
       <CheckboxGroup aria-label="Profiles to sign in">
         {PROFILES.map((one) => (
@@ -662,8 +669,8 @@ export function Fields({ id, compact }: { id: SectionId; compact?: boolean }) {
     case "try":
       return (
         <P>
-          purlis starts one chat on it, waits for its answer, and ends it. Then <strong>{name}</strong>{" "}
-          is a pool, and you can run chats on it.
+          purlis starts one chat on it, waits for its answer, and ends it. Then{" "}
+          <strong>{name}</strong> is a pool, and you can run chats on it.
         </P>
       );
   }
@@ -693,7 +700,12 @@ export function pressOf(id: SectionId, held: Held): Press | undefined {
       const left = PARTS.length - partsOn(d).length;
       const kind = nextPart(d);
       return {
-        label: left === PARTS.length ? `Install ${left} parts` : `Install the other ${left}`,
+        label:
+          left === PARTS.length
+            ? `Install ${left} parts`
+            : left === 1
+              ? "Install the last part"
+              : `Install the other ${left}`,
         does: `Adds what isn't ticked above to ${d.context}, one after another, with your own sign-in. Others on the cluster can use it too. You can stop between parts.`,
         run: () => kind && begin(kind),
         see: `kubectl --context ${d.context} apply --server-side -k agent-sandbox/v1.0.6\nkubectl --context ${d.context} apply --server-side -f crds.yaml -f policy.yaml\nkubectl --context ${d.context} -n purlis-system create secret generic purlis-operator-key …\nkubectl --context ${d.context} apply --server-side -f operator.yaml`,
@@ -787,7 +799,9 @@ const isWorkAt = (kind: WorkKind, id: SectionId) =>
   id ===
   (kind.startsWith("part:")
     ? "install"
-    : ({ check: "cluster", meet: "machine", signin: "signins" } as Partial<Record<WorkKind, SectionId>>)[
-        kind
-      ] ?? kind);
+    : ((
+        { check: "cluster", meet: "machine", signin: "signins" } as Partial<
+          Record<WorkKind, SectionId>
+        >
+      )[kind] ?? kind));
 const stoppedAt = (d: Draft): SectionId => d.stoppedAt ?? "place";
