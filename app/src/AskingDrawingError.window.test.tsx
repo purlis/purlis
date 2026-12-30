@@ -105,7 +105,8 @@ describe("the question someone new is asked", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
 
     await theRestIsThere();
-    expect(answers()).toEqual(["answer_usage_data", "keep_report_consent"]);
+    // Each once. Neither waits for the other, so which goes first says nothing.
+    expect(answers().sort()).toEqual(["answer_usage_data", "keep_report_consent"]);
   }, 60_000);
 
   it("leaves the window when it fails as Settings takes its place", async () => {
