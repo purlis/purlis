@@ -407,6 +407,10 @@ describe("each alert in the Inbox", () => {
   });
 
   it("says a resolve left open for a day once, with since when, and opens the Saving view", async () => {
+    // At midday: 25 hours before the first hour of a day is two days back, not yesterday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 11, 30, 12, 0));
     rows = [
       {
         severity: "bad",

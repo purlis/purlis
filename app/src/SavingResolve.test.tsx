@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -302,6 +302,10 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
   });
 
   it("says since when only once it has been open for a day", () => {
+    // At midday: 25 hours before the first hour of a day is two days back, not yesterday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 11, 30, 12, 0));
     expect(said({ since: minutesAgo(23 * 60) })).not.toMatch(/Open since/);
     cleanup();
     expect(said({ since: minutesAgo(25 * 60) })).toMatch(
