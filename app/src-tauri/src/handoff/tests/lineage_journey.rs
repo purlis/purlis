@@ -18,11 +18,13 @@
 //! | The fake forge (`crates/fake-forge`) as the listener's upstream | `StrictUpstream`'s TLS to github.com | the forge-live nightly |
 //! | The programs: [`Pretend`] starts none, and the test acts for each chat | a harness, its hooks and its sandbox | `behaviour` |
 //! | A chat's `gh`: [`Lineage::sends`] hands its request to the listener's own `serve_plain`, on the test's thread, so a decision's per-thread test settings hold there | the run's unix socket, and the listener's framing | `crates/purlis-core/tests/it/a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential.rs` |
-//! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project, and `enforcement::record`, which writes in the app alone | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
+//! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
+//! | The policy the person accepted ([`merges_by_a_policy_of`]), under the app's own stance: what the app answers a process that is not it | the committed file and the sealed acceptance | `crates/purlis-core/src/forge/mergestance.rs`'s tests |
+//! | A GitLab chat's `glab`: its request is handed to its run's own proxy, which decides it | the listener's TLS door, the only one that serves GitLab | `crates/purlis-core/tests/it/a_chats_forge_listener_serves_the_real_gh_glab_and_git.rs` |
 //! | `Recorded::repos` and the sign-in (`forgeroute::stand_in`), and the forge as the person (`forgewiring::over_a_fake`) | the keyring, the confirmed clones, the sweep that frees ended chats' branch names, and the person's reads of the forge | the rows of `forgewiring/journey_j4.rs` |
 //! | The window's `Planes`, held by the test (`forgewiring::over_a_fake`) | `AppHeldSinks`' lookup of them in the `tauri::AppHandle` | none apart |
 //! | The forge's own branch rules: none (`Seams::protection`'s stub) | `RunProtection`'s read | `crates/purlis-core/src/forge/runprotection.rs`'s tests |
-//! | An ask's reads of the request's reviews and the repository's rulesets: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
+//! | An ask's reads of the request's reviews and the repository's rulesets, and on GitLab of its lock: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
 //! | The Updates' keeper: a list ([`Updates`]), where the app's is `dispatched::keep_update` | this machine's Inbox store | `crates/purlis-core/src/inboxupdates.rs`'s tests |
 //! | A restart ([`Lineage::restarts`]): the window's half, on the one set of routes this process has | the new process's own routes | `forgeroute::tests` |
 //!
@@ -49,23 +51,29 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::forgeroute::prod::CoreListenerKeeping;
-use crate::forgeroute::stand_in::{FailsComments, seams_of_a_project};
+use crate::forgeroute::stand_in::{FailsComments, OnTheFake, seams_of_a_project};
 use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
 
 /// A merge carried without the person always gets its ending (#10664).
 mod completion;
+/// Journeys L1 to L3, and the base another chat holds on GitLab (#10665).
+mod landing;
 
 /// The Updates the app kept, oldest first.
 type Updates = Arc<Mutex<Vec<Update>>>;
 
-/// The project's clone of the fake's `acme/app`, in workspace `alpha`.
+/// The project's clone of the fake's repository, in workspace `alpha`.
 const CLONE: &str = "app";
 
-/// What raising a merge's ask reads of the forge that the fake does not serve: the request's
-/// reviews and the repository's rulesets, facts the ask then shows as not read.
-const AN_ASK_READS_UNSERVED: [&str; 2] = ["/reviews", "/repos/acme/app/rulesets"];
+/// Whether `asked` is what raising a merge's ask reads of the forge that the fake does not serve:
+/// the request's reviews and the repository's rulesets, facts the ask then shows as not read.
+fn an_ask_reads(asked: &str) -> bool {
+    asked.strip_prefix("GET ").is_some_and(|read| {
+        read.ends_with("/reviews") || read.ends_with("/repos/acme/app/rulesets")
+    })
+}
 
 /// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
 /// chat's enforcement log as the app writes it.
@@ -76,6 +84,24 @@ fn merges_in(mode: Mode) -> MergesOf {
             &floors,
             move || mode,
         )) as Arc<dyn MergeStance>
+    })
+}
+
+/// **How merges run in the app, in a project whose accepted policy says `guards.merge` is `mode`**:
+/// the app's own stance, whose mode is read through the chat's floors and which writes the chat's
+/// enforcement log. A test's process is not the app, so the policy in force is what the app
+/// answered, kept on each thread that makes a route and on this one, which decides.
+fn merges_by_a_policy_of(mode: Mode) -> MergesOf {
+    let text = format!("[policy]\nguards.merge = \"{}\"\n", mode.word());
+    let accepted = enforcement::Resolved::of(
+        &enforcement::Settings::from_text(Some(&text)),
+        &purlis_core::sandbox::policy::Locks::none(),
+    );
+    enforcement::answered_on_this_thread(Some(accepted.clone()));
+    let as_the_app = merges_as_the_app_does();
+    Arc::new(move |project: &Path, floors: ChatFloors| {
+        enforcement::answered_on_this_thread(Some(accepted.clone()));
+        as_the_app(project, floors)
     })
 }
 
@@ -163,9 +189,11 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
     )
 }
 
-/// **The journeys' world**: a project in the window, its clone of the fake's `acme/app`, the
+/// **The journeys' world**: a project in the window, its clone of the fake's repository, the
 /// forge route in front of the fake, and a steward chat standing in the clone.
 struct Lineage {
+    /// The project's repository on the fake: `acme/app`, but where a journey is GitLab's.
+    at: OnTheFake,
     host: Pretend,
     held: Arc<Held>,
     planes: Arc<Planes>,
@@ -188,6 +216,11 @@ struct Lineage {
 impl Lineage {
     /// A steward chat in the project, whose chats' merges run as `merges` says.
     fn new(merges: MergesOf) -> Self {
+        Self::on(OnTheFake::GITHUB, merges)
+    }
+
+    /// [`Self::new`], of a project whose repository is `at` on the fake.
+    fn on(at: OnTheFake, merges: MergesOf) -> Self {
         // A short path: the runs' unix sockets are made in it.
         let dir = tempfile::Builder::new()
             .prefix("ml")
@@ -224,11 +257,11 @@ impl Lineage {
         let planes = a_window(&host, &updates, &dir.path().join("queued"));
         let id = planes.open(&plane.root);
         let held = planes.held(&id).expect("held");
-        let clone = a_clone_of_the_fakes(&fake, held.root());
+        let clone = a_clone_of_the_fakes(&fake, at, held.root());
 
         let sinks = Arc::new(OverAFake::new(
             &fake,
-            &clone,
+            (&clone, at),
             Folders {
                 config: config.clone(),
                 quarantines,
@@ -244,7 +277,7 @@ impl Lineage {
             seams_of_a_project(
                 &fake,
                 Arc::clone(&listener),
-                &clone,
+                (&clone, at),
                 &config,
                 Arc::clone(&sinks) as Arc<_>,
                 merges,
@@ -256,6 +289,7 @@ impl Lineage {
         held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
+            at,
             host,
             held,
             planes,
@@ -443,15 +477,26 @@ impl Lineage {
         read["merged"].as_bool().expect("whether it is merged")
     }
 
-    /// The forge answered everything it was asked but what [`AN_ASK_READS_UNSERVED`] names, and
-    /// saw no run's stand-in.
-    fn the_forge_was_asked_only_what_it_knows(&self) {
-        let mut unknown = self.fake.unknown();
-        unknown.retain(|asked| {
-            !AN_ASK_READS_UNSERVED
-                .iter()
-                .any(|unserved| asked.ends_with(unserved))
+    /// No Update is kept, though one that was on its way has had the time to come.
+    fn keeps_no_update(&self) {
+        let until = Instant::now() + std::time::Duration::from_secs(1);
+        let kept = eventually(|| {
+            Some(self.updates()).filter(|kept| !kept.is_empty() || Instant::now() >= until)
         });
+        assert_eq!(kept, Some(Vec::new()));
+    }
+
+    /// The forge answered everything it was asked, and saw no run's stand-in.
+    fn the_forge_was_asked_only_what_it_knows(&self) {
+        assert_eq!(self.fake.unknown(), Vec::<String>::new());
+        assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
+    }
+
+    /// [`Self::the_forge_was_asked_only_what_it_knows`], where a merge was asked of the person: but
+    /// for [`an_ask_reads`].
+    fn the_forge_was_asked_only_what_it_knows_and_an_ask_reads(&self) {
+        let mut unknown = self.fake.unknown();
+        unknown.retain(|asked| !an_ask_reads(asked));
         assert_eq!(unknown, Vec::<String>::new());
         assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
     }
@@ -507,17 +552,15 @@ impl Lineage {
     }
 }
 
-/// The project at `root`'s clone of `fake`'s `acme/app`, in workspace `alpha` and its inventory:
-/// the fake's history, with `origin` at the address the route serves.
-fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
+/// The project at `root`'s clone of `fake`'s repository `at`, in workspace `alpha` and its
+/// inventory: the fake's history, with `origin` at the address the route serves.
+fn a_clone_of_the_fakes(fake: &FakeForge, at: OnTheFake, root: &Path) -> PathBuf {
+    let url = format!("https://{}/{}", at.host, at.path);
     let clone = root.join("workspaces").join("alpha").join(CLONE);
     std::fs::create_dir_all(&clone).expect("the clone's folder");
     git(&clone, &["init", "-q", "-b", "main"]);
     git(&clone, &["config", "commit.gpgsign", "false"]);
-    git(
-        &clone,
-        &["remote", "add", "origin", "https://github.com/acme/app.git"],
-    );
+    git(&clone, &["remote", "add", "origin", &format!("{url}.git")]);
     let bare = fake.bare().display().to_string();
     git(
         &clone,
@@ -527,8 +570,11 @@ fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
 
     let inventory = purlis_core::inventory::path(root);
     std::fs::create_dir_all(inventory.parent().expect("its folder")).expect("its folder");
-    let row = json!({"path_with_namespace": "acme/app", "forge": "github",
-                     "web_url": "https://github.com/acme/app"});
+    let forge = match at.kind {
+        purlis_core::forge::Kind::GitHub => "github",
+        purlis_core::forge::Kind::GitLab => "gitlab",
+    };
+    let row = json!({"path_with_namespace": at.path, "forge": forge, "web_url": url});
     std::fs::write(inventory, json!({"repos": [row]}).to_string()).expect("the inventory");
     clone
 }
@@ -639,8 +685,8 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
     assert_eq!(facts.vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
-    assert!(world.updates().is_empty());
-    world.the_forge_was_asked_only_what_it_knows();
+    world.keeps_no_update();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
 
 /// #10662: a place in the queue is not its ending yet, and the one Update says so.
@@ -739,7 +785,7 @@ fn a_merge_the_stewards_full_log_cannot_take_is_held_and_the_forge_is_sent_nothi
     let raised = asks.iter().filter(|ask| ask.says.contains("acme/app"));
     assert_eq!(raised.count(), 1, "{asks:?}");
     assert_eq!(std::fs::read_to_string(&log).expect("the log"), almost);
-    world.the_forge_was_asked_only_what_it_knows();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
 
 #[test]
@@ -1114,26 +1160,31 @@ impl Lineage {
         crate::asking::counted(&self.held)
             .asks
             .iter()
-            .filter(|ask| ask.says.contains("acme/app"))
+            .filter(|ask| ask.says.contains(self.at.path))
             .map(|ask| ask.session)
             .collect()
     }
 
     /// Chat `chat` pushes `branch`, a branch of its own, through its route, and opens a pull
-    /// request for it. The commit is made on the forge, and the push recorded as the route
-    /// records one the forge confirmed.
+    /// request for it.
     fn requests_its_own(&self, chat: u32, branch: &str) -> Opened {
-        let head = self
-            .fake
-            .push_from_elsewhere(branch, "own.rs", "its work\n");
+        let head = self.pushed_its_own(chat, branch, "own.rs");
+        self.requests(chat, branch.to_owned(), head, branch)
+    }
+
+    /// Chat `chat` pushed `file` to `branch`, a branch of its own, through its route: its head. The
+    /// commit is made on the forge, and the push recorded as the route records one the forge
+    /// confirmed.
+    fn pushed_its_own(&self, chat: u32, branch: &str, file: &str) -> String {
+        let head = self.fake.push_from_elsewhere(branch, file, "its work\n");
         purlis_core::forge::createdbranches::record_via(
             &self.dir.path().join("config"),
             &purlis_core::scaffold::planefile::id_to_hold_by(self.held.root()).expect("its id"),
             &self.lasting_id(chat),
             &[purlis_core::forge::createdbranches::CreatedBranch {
-                host: "github.com".to_owned(),
-                repo: "acme/app".to_owned(),
-                repo_id: Some(crate::forgeroute::stand_in::REPO_ID),
+                host: self.at.host.to_owned(),
+                repo: self.at.path.to_owned(),
+                repo_id: Some(self.at.repo_id),
                 branch: branch.to_owned(),
                 tip: head.clone(),
                 fast_forward_only: false,
@@ -1141,7 +1192,7 @@ impl Lineage {
             Some(purlis_core::forge::createdbranches::Via::Route),
         )
         .expect("recorded");
-        self.requests(chat, branch.to_owned(), head, branch)
+        head
     }
 }
 
