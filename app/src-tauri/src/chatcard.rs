@@ -1343,7 +1343,7 @@ mod tests {
         let named = purlis_core::secrets::handedto::dir(root);
         std::fs::create_dir_all(&named).expect("made");
         let line =
-            Named::of(root, TASK, Entry::new("team", "github-token"), value).expect("sealed");
+            Named::of(root, TASK, None, Entry::new("team", "github-token"), value).expect("sealed");
         std::fs::write(
             named.join("7.names"),
             format!("{}\n", serde_json::to_string(&line).expect("a line")),

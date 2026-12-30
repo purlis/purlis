@@ -7184,7 +7184,11 @@ impl Chats {
         // (#6309): the values themselves go to its start.
         let signed_in_with = (!handed.is_empty()).then(|| {
             (
-                handed.named(&self.project, identity.id.as_deref()),
+                handed.named(
+                    &self.project,
+                    identity.id.as_deref(),
+                    identity.run.as_deref(),
+                ),
                 handed.known(),
             )
         });
@@ -7921,6 +7925,11 @@ impl Chats {
                 tracing::warn!(
                     "purlis: chat {session}'s number was not kept with its read-here folder ({why})"
                 );
+            }
+            // What it is handed from now on is named for its run (#10618).
+            if let Some(id) = &identity.id {
+                let run = identity.run.as_deref();
+                purlis_core::secrets::handedto::begins(&self.project, session, id, run);
             }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.
@@ -12469,6 +12478,21 @@ impl Chats {
         let KeepingLeft { screens, by, chats } = keeping;
         screens.wait_until(by);
         self.sessions.close_left(&chats);
+    }
+
+    /// Closes each of `dropped` that the session host left running, by its number and its run.
+    pub(crate) fn close_dropped_left(&self, dropped: &[Chat]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let left = self.sessions.runs_left();
+        let numbers: Vec<u32> = dropped
+            .iter()
+            .filter_map(|chat| chat.number.zip(chat.identity.run.clone()))
+            .filter(|its| left.contains(its))
+            .map(|(number, _)| number)
+            .collect();
+        self.sessions.close_left(&numbers);
     }
 
     /// Ends every chat, and does not return until their programs are gone.

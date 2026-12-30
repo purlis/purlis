@@ -215,9 +215,10 @@ struct Handed {
     /// The lines `known` is named on disk by, each written once ([`Named::same_hand_out`]).
     entries: Vec<Named>,
     blind: bool,
-    /// The run it is held for, where this process composed that run at the chat's home
-    /// ([`begins`]).
+    /// The run it is held for, where this process was told of it ([`begins`]).
     of: Option<OfARun>,
+    /// The runs that held it before that one, the latest last.
+    before: Vec<OfARun>,
 }
 
 /// A chat's id, and the run it is in, where that has one.
@@ -274,6 +275,11 @@ pub struct Named {
     /// chat's number ([`Self::holds`]). `None` on a line of an earlier shape.
     #[serde(default)]
     chat: Option<String>,
+    /// The run of that chat it was handed in, where the process that named it knew
+    /// ([`begins`]): the end of another run takes it off no more ([`forget_run`]). `None` on an
+    /// older line too, which goes by its chat alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
     #[serde(flatten)]
     entry: Entry,
     /// 32 hex characters drawn at random as the line is made, so no two lines, of one entry
@@ -315,11 +321,17 @@ fn no_plane_key() -> std::io::Error {
 }
 
 impl Named {
-    /// `entry`, handed `value` (in its form) by the chat whose id is `chat`, as the project at
-    /// `root` names it: an error where no seal can be made, as there is no plane key and none can
+    /// `entry`, handed `value` (in its form) to the chat whose id is `chat`, in its run `run` where
+    /// that is known, as the project at `root` names it: an error where no seal can be made, as there is no plane key and none can
     /// be made. **Every seal in it covers `chat`** (#7129), so the line holds for that chat's
     /// screen alone, whatever number another chat is dealt later.
-    pub fn of(root: &Path, chat: &str, entry: Entry, value: &str) -> std::io::Result<Self> {
+    pub fn of(
+        root: &Path,
+        chat: &str,
+        run: Option<&str>,
+        entry: Entry,
+        value: &str,
+    ) -> std::io::Result<Self> {
         let ctx = super::Ctx::new(root, super::Env::from_process());
         let sealed = |purpose: &str, parts: &[&str]| super::fingerprint::seal(&ctx, purpose, parts);
         let nonce = a_nonce()?;
@@ -336,11 +348,12 @@ impl Named {
         }
         let seal = sealed(
             LINE_SEALED_FOR,
-            &Self::line_parts(chat, &entry, &nonce, &shown)?.as_strs(),
+            &Self::line_parts(chat, run, &entry, &nonce, &shown)?.as_strs(),
         )
         .ok_or_else(no_plane_key)?;
         Ok(Self {
             chat: Some(chat.to_owned()),
+            run: run.map(str::to_owned),
             entry,
             nonce,
             shown,
@@ -349,21 +362,25 @@ impl Named {
         })
     }
 
-    /// What a line's own seal covers: the chat it was written for, by its id, its nonce, and its
-    /// entry and each way its value may be shown, as JSON.
+    /// What a line's own seal covers: the chat it was written for, by its id, its nonce, its
+    /// entry and each way its value may be shown, as JSON, and the run it was handed in, where it
+    /// names one: a line that names none is sealed as an older one is.
     fn line_parts(
         chat: &str,
+        run: Option<&str>,
         entry: &Entry,
         nonce: &str,
         shown: &[Shown],
     ) -> std::io::Result<Parts> {
-        Ok(Parts(vec![
+        let mut parts = vec![
             chat.to_owned(),
             entry.vault.clone(),
             entry.key.clone(),
             nonce.to_owned(),
             serde_json::to_string(&(entry, shown)).map_err(std::io::Error::other)?,
-        ]))
+        ];
+        parts.extend(run.map(str::to_owned));
+        Ok(Parts(parts))
     }
 
     /// **What finds this line's value on a screen**, each way it may be shown with its base drawn
@@ -396,7 +413,8 @@ impl Named {
     /// where it names none (a line of an earlier shape), and where the plane has no key to tell.
     fn holds(&self, ctx: &super::Ctx) -> Option<&str> {
         let chat = self.chat.as_deref()?;
-        let parts = Self::line_parts(chat, &self.entry, &self.nonce, &self.shown).ok()?;
+        let run = self.run.as_deref();
+        let parts = Self::line_parts(chat, run, &self.entry, &self.nonce, &self.shown).ok()?;
         let seal =
             super::fingerprint::seal_with_the_key_there(ctx, LINE_SEALED_FOR, &parts.as_strs())?;
         (seal == self.seal).then_some(chat)
@@ -420,11 +438,14 @@ impl Named {
         self.seal == other.seal
     }
 
-    /// Whether `other` names the hand-out this line names: the same entry, in the same form, and
-    /// the same value, as this process's digests of the two say. Never for a line read from disk,
+    /// Whether `other` names the hand-out this line names: the same entry, in the same form and the
+    /// same run of the same chat, and the same value, as this process's digests of the two say. Never for a line read from disk,
     /// which holds no digest.
     fn same_hand_out(&self, other: &Self) -> bool {
-        self.entry == other.entry && self.handed.is_some() && self.handed == other.handed
+        self.entry == other.entry
+            && (&self.chat, &self.run) == (&other.chat, &other.run)
+            && self.handed.is_some()
+            && self.handed == other.handed
     }
 }
 
@@ -553,7 +574,8 @@ fn file(root: &Path, chat: u32) -> PathBuf {
 /// before the value is handed: where its entry could not be named on disk, it answers why, and
 /// the value is not handed, or a launch after a crash would keep the chat's screen unmasked. A
 /// chat with no id (`None`) is handed nothing: what is named on disk is sealed for one chat
-/// alone (#7129), and there would be none to seal it for.
+/// alone (#7129), and there would be none to seal it for. It is named for the run this process
+/// was told holds that number ([`begins`]), and for none where it was told of none.
 pub fn remember(
     root: &Path,
     chat: u32,
@@ -562,10 +584,14 @@ pub fn remember(
     value: &str,
 ) -> std::io::Result<()> {
     let id = id.ok_or_else(no_chat_id)?;
+    let run = handed()
+        .as_ref()
+        .and_then(|handed| handed.get(&(root.to_path_buf(), chat))?.of.clone())
+        .and_then(|(its_id, run)| run.filter(|_| its_id == id));
     remember_known(
         root,
         chat,
-        &[Named::of(root, id, entry.clone(), value)?],
+        &[Named::of(root, id, run.as_deref(), entry.clone(), value)?],
         Known::of(&entry.key, value),
     )
 }
@@ -649,65 +675,137 @@ fn written_whole(root: &Path, chat: u32, lines: &[Named]) -> std::io::Result<()>
 
 /// **Forgets what chat `chat` of the project at `root`, whose id is `id`, was handed**, as its
 /// window closes it for good. What is named of it on disk goes with it: the lines this process
-/// wrote and those sealed for `id`, and no other chat's of the same number. Under the store's
-/// lock, so a hand-out the other process is naming is not lost; a lock that cannot be had is not
-/// waited on past its bound, and the lines stay until they are swept ([`on_open`]).
+/// wrote and those sealed for `id`, whichever run each names, and no other chat's of the same
+/// number. Under the store's lock, so a hand-out the other process is naming is not lost; a lock
+/// that cannot be had is not waited on past its bound, and the lines stay until they are swept
+/// ([`on_open`]).
 pub fn forget(root: &Path, chat: u32, id: Option<&str>) {
-    let had = handed()
+    let wrote = handed()
         .as_mut()
-        .and_then(|handed| handed.remove(&(root.to_path_buf(), chat)));
+        .and_then(|handed| handed.remove(&(root.to_path_buf(), chat)))
+        .map(|had| had.entries)
+        .unwrap_or_default();
     let one_writer = crate::rewrite::Lock::bounded(&dir(root));
-    named_no_more(root, chat, id, had, one_writer);
+    named_no_more(root, chat, one_writer, |ctx, line| {
+        wrote.iter().any(|one| one.is_line(line)) || id.is_some_and(|id| line.is_for(ctx, id))
+    });
 }
 
-/// **Run `run` of the chat whose id is `id` begins at its home as chat `chat` of the project at
-/// `root`** (#10618): what is held for that number is this run's from now on, so the end of an
-/// earlier run forgets none of it ([`forget_run`]). What an earlier run was handed stays, as this
-/// one may draw it again.
+/// **Run `run` of the chat whose id is `id` begins as chat `chat` of the project at `root`**
+/// (#10618), as its home composes it or its window starts it or takes it back: what is held for
+/// that number is this run's from now on, each value handed from now on is named for it
+/// ([`remember`]), and the end of an earlier run forgets none of it ([`forget_run`]). What an
+/// earlier run was handed stays, as this one may draw it again.
 pub fn begins(root: &Path, chat: u32, id: &str, run: Option<&str>) {
-    handed()
+    let mut held = handed();
+    let one = held
         .get_or_insert_with(HashMap::new)
         .entry((root.to_path_buf(), chat))
-        .or_default()
-        .of = Some((id.to_owned(), run.map(str::to_owned)));
+        .or_default();
+    let begun = (id.to_owned(), run.map(str::to_owned));
+    if one.of.as_ref() != Some(&begun) {
+        one.before.extend(one.of.replace(begun));
+    }
+}
+
+/// What a start that failed was, for [`did_not_begin`].
+#[derive(Debug, Clone, Copy)]
+pub struct Failed {
+    /// What it was handed is its home's to forget: no window handed it with a launch of its own.
+    pub its_own: bool,
+    /// It was to go on with an earlier run's conversation, or may have been.
+    pub goes_on: bool,
+}
+
+/// **Run `run` of the chat whose id is `id`, which began as chat `chat` of the project at `root`
+/// ([`begins`]), did not start** (#10618): what `failed` was handed is forgotten where that is
+/// this process's to forget, and nothing of an earlier run, whose screen the next start may draw
+/// again.
+///
+/// The number is the earlier run's again, so that run's end is heard as if this one had never
+/// begun, except where this one [`Failed::goes_on`]: the next start does too, so the earlier run's
+/// end still takes off nothing, and what it was handed goes with a later run's.
+pub fn did_not_begin(root: &Path, chat: u32, id: &str, run: Option<&str>, failed: Failed) {
+    let one_writer = crate::rewrite::Lock::bounded(&dir(root));
+    let of_it = |line: &Named| line.chat.as_deref() == Some(id) && line.run.as_deref() == run;
+    if let Some(all) = handed().as_mut() {
+        let key = (root.to_path_buf(), chat);
+        if let Some(one) = all.get_mut(&key) {
+            if !failed.goes_on && one.of.as_ref().is_some_and(|of| is_run(of, id, run)) {
+                one.of = one.before.pop();
+            }
+            if failed.its_own {
+                one.entries.retain(|line| !of_it(line));
+            }
+            // With nothing named and no run left, nothing is known of the number.
+            if one.entries.is_empty() && one.of.is_none() {
+                all.remove(&key);
+            }
+        }
+    }
+    if failed.its_own {
+        named_no_more(root, chat, one_writer, |ctx, line| {
+            of_it(line) && line.is_for(ctx, id)
+        });
+    }
 }
 
 /// **[`forget`], for run `run` of the chat whose id is `id`**, which is over at its home (#10618):
-/// nothing where another run began under its number since ([`begins`]). Where none began in this
-/// process, as a chat a host started again took back, what is named on disk for `id` goes.
+/// what that run was handed goes, with what the runs of that chat this process knows came before it
+/// were, and each line of the chat that names no run. A line of any other run stays.
+/// Nothing goes where this process began another run of the chat under the number since
+/// ([`begins`]), which may draw it again: it goes with that one.
 pub fn forget_run(root: &Path, chat: u32, id: &str, run: Option<&str>) {
     // Had before the look, so a run that begins after it names its own once this is done.
     let one_writer = crate::rewrite::Lock::bounded(&dir(root));
-    let had = {
+    let over = {
         let mut held = handed();
         let key = (root.to_path_buf(), chat);
-        let of = held.as_ref().and_then(|held| held.get(&key)?.of.as_ref());
-        if of.is_some_and(|(its_id, its_run)| its_id != id || its_run.as_deref() != run) {
-            return;
+        let mut over = vec![run.map(str::to_owned)];
+        if let Some(one) = held.as_mut().and_then(|held| held.get_mut(&key)) {
+            match &one.of {
+                Some((its_id, its_run)) if its_id == id && its_run.as_deref() != run => {
+                    let ended = (id.to_owned(), run.map(str::to_owned));
+                    if !one.before.contains(&ended) {
+                        one.before.insert(0, ended);
+                    }
+                    return;
+                }
+                of => {
+                    let its = one.before.iter().filter(|(its_id, _)| its_id == id);
+                    over.extend(its.map(|(_, its_run)| its_run.clone()));
+                    // Where another chat has the number, what is held of it is that chat's.
+                    let is_anothers = of.as_ref().is_some_and(|(its_id, _)| its_id != id);
+                    if !is_anothers && let Some(held) = held.as_mut() {
+                        held.remove(&key);
+                    }
+                }
+            }
         }
-        held.as_mut().and_then(|held| held.remove(&key))
+        over
     };
-    named_no_more(root, chat, Some(id), had, one_writer);
+    named_no_more(root, chat, one_writer, |ctx, line| {
+        (line.run.is_none() || over.contains(&line.run)) && line.is_for(ctx, id)
+    });
 }
 
-/// What is named on disk for chat `chat` goes, but for another chat's lines and those that cannot
-/// be told: what `had` wrote, and what is sealed for `id`. Nothing where the store is not locked.
+fn is_run(of: &OfARun, id: &str, run: Option<&str>) -> bool {
+    of.0 == id && of.1.as_deref() == run
+}
+
+/// Each line `goes` says so of is named on disk for chat `chat` no more. Nothing where the store
+/// is not locked.
 fn named_no_more(
     root: &Path,
     chat: u32,
-    id: Option<&str>,
-    had: Option<Handed>,
     one_writer: std::io::Result<crate::rewrite::Lock>,
+    goes: impl Fn(&super::Ctx, &Named) -> bool,
 ) {
-    let wrote = had.map(|had| had.entries).unwrap_or_default();
     let taken_off = || -> std::io::Result<()> {
         let _one_writer = one_writer?;
         let ctx = super::Ctx::new(root, super::Env::from_process());
         let all = named(root, chat)?;
-        let its = |line: &Named| {
-            wrote.iter().any(|one| one.is_line(line)) || id.is_some_and(|id| line.is_for(&ctx, id))
-        };
-        let (gone, others): (Vec<_>, Vec<_>) = all.into_iter().partition(its);
+        let (gone, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|line| goes(&ctx, line));
         match (gone.is_empty(), others.is_empty()) {
             (true, _) => Ok(()),
             (false, true) => std::fs::remove_file(file(root, chat)),
