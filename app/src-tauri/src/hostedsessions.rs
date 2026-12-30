@@ -6923,6 +6923,9 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         .map_err(|why| format!("this project has no id the session host can name it by: {why}"))?;
     // Before the hold, so the host's first line for the project is heard.
     if let Some(relayed) = lock(relayed).clone() {
+        if !*kept_on_the_runner {
+            relayed.home().is_awaited();
+        }
         link.hear_project(&project, relayed);
     }
     // A runner that keeps the project in its own checkout logs its chats' skill runs there: the
@@ -6996,6 +6999,8 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
         if link.version() >= purlis_session_protocol::session::DECIDES {
             relayed.home().tell_through(home_teller(&link, &project));
+        } else {
+            relayed.home().is_none();
         }
     }
     // What the host still runs, or ran, in the project from before this window: each chat a
@@ -8202,6 +8207,34 @@ impl SessionHost for HostedSessions {
     /// Its chats run in the host: who is open is the host's to say (H1.1).
     fn answers_who_is_open(&self) -> bool {
         true
+    }
+
+    /// Asked over the link the project is held on now, and never waiting on a hold, as
+    /// [`Self::build_slot_place`] is. A host too old to say keeps no slots.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        if self.kept_on_the_runner {
+            return Ok(Vec::new());
+        }
+        let (on, project) = {
+            let held = match self.held.try_lock() {
+                Ok(held) => held,
+                Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err("the project is being held on its session host".to_owned());
+                }
+            };
+            held.as_ref()
+                .map(|on| (on.on, on.project.clone()))
+                .ok_or("the project is not held on a session host yet")?
+        };
+        let link = self
+            .link_open_now()
+            .filter(|link| link.id == on)
+            .ok_or("the link to the session host is lost")?;
+        Ok(link
+            .build_slots()?
+            .map(|slots| purlis_core::buildslots::building(&slots, &project))
+            .unwrap_or_default())
     }
 
     /// Asked over the link the project is held on now, and never waiting on a hold, as

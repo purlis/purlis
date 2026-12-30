@@ -23,7 +23,8 @@ use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
 use super::{
-    Asked, Because, BranchFate, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept,
+    Asked, Because, BranchFate, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, ReachedBase,
+    Removal, Swept,
 };
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
@@ -113,6 +114,36 @@ struct Read {
     /// Its `git status --ignored` reading, for the measure (design §5.1); `None` where it was
     /// not read or git would not say.
     ignored: Option<Vec<String>>,
+    /// Whether its commits reached its base, for a clearing of its build outputs ([`Beside`]).
+    reached_base: Option<ReachedBase>,
+}
+
+/// **What judging a folder read beside its answer.**
+#[derive(Default)]
+struct Beside {
+    /// Its `git status --ignored` reading where its files were read (`Some`, itself `None` where
+    /// git would not say); `None` where it was kept before.
+    ignored: Option<Option<Vec<String>>>,
+    /// **Whether its commits reached its base** (R-234), for a clearing of its build outputs.
+    /// `None` where that, or who holds it, could not be read, and where git's own lock keeps it
+    /// from every cleanup: nothing of it is cleared then.
+    reached_base: Option<ReachedBase>,
+}
+
+/// Whether commits that stand so reached their own base (R-234); `None` where they were not read.
+fn reached_base(commits: &Result<Commits, NotFinished>) -> Option<ReachedBase> {
+    match commits {
+        Ok(Commits::OnBase) => Some(ReachedBase::IfCommitted),
+        Ok(Commits::Carried | Commits::InMergedRequest(_)) => Some(ReachedBase::Yes),
+        Ok(
+            Commits::InHistory
+            | Commits::NoBranch
+            | Commits::InRequestMergedElsewhere(_)
+            | Commits::InClosedRequestOnOrigin(_),
+        ) => Some(ReachedBase::No),
+        Err(NotFinished::Unread(_)) => None,
+        Err(_) => Some(ReachedBase::No),
+    }
 }
 
 /// A folder that may go, and how its commits stand.
@@ -146,6 +177,9 @@ pub(super) struct Reading {
     pub(super) repos: Vec<String>,
     /// Each folder's `git status --ignored` reading, for the measure ([`Swept::ignored`]).
     pub(super) ignored: Vec<(Folder, Vec<String>)>,
+    /// What a clearing of each folder's build outputs reads ([`Swept::clearable`]): none where a
+    /// folder's links could not be read, since it may link into any of them.
+    pub(super) clearable: Vec<super::Clearable>,
 }
 
 /// **What a run does once it has read**: lists what may go, or removes it.
@@ -251,6 +285,7 @@ pub(crate) fn run_through(
         };
         swept.proposed.extend(aside.iter().cloned());
         swept.ignored.extend(std::mem::take(&mut reading.ignored));
+        let clearable = std::mem::take(&mut reading.clearable);
         // What becomes of each branch if its folder is removed, told with the answers (R-314).
         let fates: Vec<(Folder, BranchFate)> = reading
             .candidates
@@ -342,6 +377,17 @@ pub(crate) fn run_through(
             }
         }
         swept.kept.extend(kept);
+        // What this run took away has nothing left to clear.
+        let gone = |folder: &Folder| {
+            swept.removed.iter().any(|line| {
+                ws == folder.ws && line.repo == folder.repo && line.piece == folder.piece
+            })
+        };
+        let there: Vec<_> = clearable
+            .into_iter()
+            .filter(|one| !gone(&one.folder))
+            .collect();
+        swept.clearable.extend(there);
     }
     swept
 }
@@ -580,6 +626,7 @@ fn read_workspace(
                 tip: tip.clone(),
                 links: None,
                 ignored: None,
+                reached_base: None,
             };
             let ran = broker.in_folder(plane, &item.folder, asked.isolation, &mut || {
                 read = read_one(
@@ -603,6 +650,7 @@ fn read_workspace(
                     tip: None,
                     links: None,
                     ignored: None,
+                    reached_base: None,
                 };
             }
             read
@@ -613,9 +661,19 @@ fn read_workspace(
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut held: Vec<(Folder, String, String)> = Vec::new();
     let mut ignored: Vec<(Folder, Vec<String>)> = Vec::new();
+    let mut clearable: Vec<super::Clearable> = Vec::new();
     for (item, read) in items.iter().zip(reads) {
         if let Some(paths) = read.ignored {
             ignored.push((item.folder.clone(), paths));
+        }
+        if let (Some(reached_base), false) = (read.reached_base, item.gone) {
+            clearable.push(super::Clearable {
+                folder: item.folder.clone(),
+                reached_base,
+                branch: branch_of(&listed, &item.folder),
+                tip: read.tip.clone(),
+                linked_into: Vec::new(),
+            });
         }
         if let Some(at) = path_of(&item.folder) {
             there.push((plain(&item.folder), at.to_owned(), read.links));
@@ -653,8 +711,17 @@ fn read_workspace(
         kept.extend(stay.into_iter().map(|one| (one.folder, why.clone())));
         kept.extend(held.drain(..).map(|(folder, _, _)| (folder, why.clone())));
         candidates = gone;
+        clearable.clear();
         Vec::new()
     });
+    for one in &mut clearable {
+        let into = plain(&one.folder);
+        one.linked_into = links
+            .iter()
+            .filter(|link| link.into == into)
+            .map(|link| link.target.clone())
+            .collect();
+    }
     // A held folder another links into is not finished: `linked` must be read and empty.
     let (held, linked_into): (Vec<_>, Vec<_>) = held
         .into_iter()
@@ -683,6 +750,7 @@ fn read_workspace(
         kept,
         repos,
         ignored,
+        clearable,
     })
 }
 
@@ -784,6 +852,7 @@ fn read_one(
     forge: finished::Forge<'_>,
 ) -> Read {
     let mut ignored = None;
+    let mut reached = None;
     let judged = item.judged.then(|| {
         if item.gone {
             match gone_folder(plane, listed, &item.folder, prune, forge, asked.records) {
@@ -791,8 +860,9 @@ fn read_one(
                 Err(why) => Judged::Stays(why),
             }
         } else {
-            let (judged, read) = judge(plane, listed, &item.folder, asked, prune, forge);
-            ignored = match read {
+            let (judged, beside) = judge(plane, listed, &item.folder, asked, prune, forge);
+            reached = beside.reached_base;
+            ignored = match beside.ignored {
                 Some(read) => read,
                 // Kept before its files were read (a running task, git's lock, a holder not
                 // known, the stand): its one `status --ignored` alone, so the measure has its
@@ -811,6 +881,7 @@ fn read_one(
         tip: None,
         links,
         ignored,
+        reached_base: reached,
     }
 }
 
@@ -870,8 +941,7 @@ fn gone_folder(
 /// but held by an open chat, by the chat's name; or why it stays. Under `prune`, a held folder
 /// is kept before anything else is read of it, as prune always has.
 ///
-/// Beside it, the folder's `git status --ignored` reading where its files were read
-/// (`Some`, itself `None` where git would not say); `None` where it was kept before.
+/// Beside it, what else was read of the folder ([`Beside`]).
 fn judge(
     plane: &Path,
     listed: &finished::Listed,
@@ -879,13 +949,13 @@ fn judge(
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
-) -> (Judged, Option<Option<Vec<String>>>) {
-    let mut ignored = None;
-    let judged = judged(plane, listed, folder, asked, prune, forge, &mut ignored);
-    (judged, ignored)
+) -> (Judged, Beside) {
+    let mut beside = Beside::default();
+    let judged = judged(plane, listed, folder, asked, prune, forge, &mut beside);
+    (judged, beside)
 }
 
-/// [`judge`]'s answer, setting `ignored` where the folder's files were read.
+/// [`judge`]'s answer, setting `beside` as it reads.
 fn judged(
     plane: &Path,
     listed: &finished::Listed,
@@ -893,13 +963,25 @@ fn judged(
     asked: &Asked<'_>,
     prune: bool,
     forge: finished::Forge<'_>,
-    ignored: &mut Option<Option<Vec<String>>>,
+    beside: &mut Beside,
 ) -> Judged {
     if asked.asker.stands_in == Some(&plain(folder)) {
         return Judged::Stays(PruneKept::StandsIn);
     }
+    // Step 1 (R-113, C45): git's lock on its registration, for a reason that is not purlis's,
+    // keeps it from every cleanup, with that reason. purlis's own lock names a mark, whose open
+    // marker refuses another removal at step 3.
+    let locked = listed
+        .of(&folder.repo)
+        .ok()
+        .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
+        .and_then(|p| p.locked.clone())
+        .filter(|reason| super::purlis_locked(reason).is_none());
     match dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
+            // Its commits are not asked after: it is taken as ahead of its base, so low disk alone
+            // clears its `target/`, and only once no chat has worked there for an hour.
+            beside.reached_base = locked.is_none().then_some(ReachedBase::No);
             return Judged::Stays(PruneKept::TaskNotEnded(crate::shown::short(
                 &record.task.unwrap_or(record.worker.chat.name),
             )));
@@ -933,15 +1015,6 @@ fn judged(
         }
         Some(finished::held::Holder::Chat { by, why }) => Some((by, why)),
     };
-    // Step 1 (R-113, C45): git's lock on its registration, for a reason that is not purlis's,
-    // keeps it from every cleanup, with that reason. purlis's own lock names a mark, whose open
-    // marker refuses another removal at step 3.
-    let locked = listed
-        .of(&folder.repo)
-        .ok()
-        .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
-        .and_then(|p| p.locked.clone())
-        .filter(|reason| super::purlis_locked(reason).is_none());
     let commits = if let Some(reason) = locked {
         let reason = reason.trim();
         Err(PruneKept::Locked(
@@ -956,7 +1029,8 @@ fn judged(
             listed.of(&folder.repo).as_deref().map_err(String::as_str),
             forge,
         );
-        *ignored = Some(read.ignored.take());
+        beside.ignored = Some(read.ignored.take());
+        beside.reached_base = reached_base(&read.commits);
         read.folded().map_err(PruneKept::NotFinished)
     };
     match (commits, held_by) {
