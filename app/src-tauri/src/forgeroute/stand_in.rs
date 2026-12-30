@@ -134,9 +134,9 @@ pub(crate) fn seams_that_push(
 
 /// **[`seams`], of a project the window holds** (#10642): `listener` in front of `fake`, `held` as
 /// the project's held acts and push gate, `merges` as how its merges run, its one repository `at`
-/// served from the clone beside it, the administrator's pin as the app reads it, the record of its chats' branches the app's own under `config`, and what
-/// a request names asked of `fake`, as the run's sign-in. The forge fails to take as many of the
-/// comments purlis posts as `comments` says.
+/// served from the clone beside it, the administrator's pin as the app reads it, the record of its
+/// chats' branches the app's own under `config`, and what a request names asked of `fake`, as the
+/// run's sign-in. The forge fails to take as many of the comments purlis posts as `comments` says.
 pub(crate) fn seams_of_a_project(
     fake: &Arc<fake_forge::FakeForge>,
     listener: Arc<super::prod::CoreListenerKeeping>,

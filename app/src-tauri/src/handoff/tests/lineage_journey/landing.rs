@@ -251,7 +251,24 @@ fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat
         world.is_told(task, "PUT", &target, &json!({ "sha": head }))
     };
 
+    let state = || {
+        let live = enforcement::in_force(world.held.root());
+        format!(
+            "chain {:?}; live {:?} opted in {}; head {head:?}; unknown {:?}; request {opened}",
+            world.held.chats().chain_floor(task),
+            live.mode(Family::GuardsMerge),
+            live.merges_opted_in(),
+            world.fake.unknown(),
+        )
+    };
     let said = merges();
+    let by_id = world.is_told(
+        task,
+        "PUT",
+        &format!("/api/v4/projects/42/merge_requests/{iid}/merge"),
+        &json!({ "sha": head }),
+    );
+    let said = format!("{said}\nby id: {by_id}\n{}", state());
     let unvouched = format!(
         "Refused, and nobody was asked: request {iid} of `group/proj` has no ready vouch at `{}`.",
         &head[..12]
@@ -275,4 +292,20 @@ fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat
     assert_eq!(world.log_of(task), []);
     world.keeps_no_update();
     assert_eq!(world.fake.saw_what_it_must_not(), Vec::<String>::new());
+}
+
+/// A task's own unvouched merge on GitHub, under the same stance.
+#[test]
+fn a_tasks_own_unvouched_merge_under_the_projects_policy_is_refused_and_nobody_is_asked() {
+    let world = Lineage::new(merges_by_a_policy_of(Mode::Log));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let (status, said) = told(world.merges(task, &request));
+    let chain = world.held.chats().chain_floor(task);
+    assert_eq!(status, 403, "{said}");
+    assert!(
+        said.contains("Refused, and nobody was asked") && said.contains("no ready vouch"),
+        "{said}\nchain {chain:?}"
+    );
+    assert_eq!(world.asked(), Vec::<u32>::new());
 }
