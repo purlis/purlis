@@ -450,18 +450,43 @@ describe("a held merge on its chat's pane", () => {
     );
   });
 
-  it("names a required check whose state purlis can't tell, and says it asks again (#10798)", () => {
+  it.each([
+    [["gate"], false, "Failed: gate. Re-run it on the forge", "You can merge once it passes."],
+    [["gate"], true, "Failed: gate. Re-run it on the forge", "You can enqueue once it passes."],
+    [
+      ["gate", "web"],
+      true,
+      "Failed: gate, web. Re-run them on the forge",
+      "You can enqueue once they pass.",
+    ],
+  ])("says of %j, queued %s, what brings its press back (#11058)", (failed, queues, does, then) => {
     core();
-    const unknown: Shown = {
-      ...showing({ checks: "UNKNOWN", unknown: ["gate"] }),
-      options: hold.options.filter((one) => one.id === "dont-merge"),
-    };
-    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[unknown]} />);
+    const { answer } = showing({ checks: "FAILED", by_required: true, failed });
+    const asked = { ...hold, answer: { ...answer, queues } as Shown["answer"] };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
 
-    expect(notice().textContent).toContain(
-      "purlis can't tell whether these required checks passed: gate. It asks the forge again by itself.",
-    );
+    expect(notice().textContent).toContain(`${does}, or have the chat push a fix. ${then}`);
   });
+
+  it.each([
+    [["gate"], "this required check passed: gate."],
+    [["gate", "web"], "these required checks passed: gate, web."],
+  ])(
+    "says it can't tell the state of %j, that it asks again, and the way out (#10798, #11058)",
+    (unknown, whether) => {
+      core();
+      const asked: Shown = {
+        ...showing({ checks: "UNKNOWN", unknown }),
+        options: hold.options.filter((one) => one.id === "dont-merge"),
+      };
+      render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
+
+      expect(buttons()).toEqual(["Don't merge", "View changes"]);
+      expect(notice().textContent).toContain(
+        `purlis can't tell whether ${whether} It asks the forge again by itself. You can also merge the request on the forge.`,
+      );
+    },
+  );
 
   it("says GitHub confirms the app of a required check a status passed, and offers Merge (#10785)", () => {
     core();

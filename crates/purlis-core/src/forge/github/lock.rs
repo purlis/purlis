@@ -712,16 +712,42 @@ mod tests {
         ));
     }
 
+    /// The rule that requires `gate`, as a ruleset's detail and a branch's rules both word it.
+    fn gate_rule() -> Value {
+        json!({"type": "required_status_checks", "parameters":
+            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}})
+    }
+
+    /// Ruleset 101, which requires `gate` of the branches `include` matches and `exclude` does not.
+    fn requires_gate(include: &[&str], exclude: &[&str]) -> Value {
+        let mut ruleset = detail("Repository", json!([]));
+        ruleset["conditions"]["ref_name"] = json!({"include": include, "exclude": exclude});
+        ruleset["rules"] = json!([gate_rule()]);
+        ruleset
+    }
+
     /// The checks `release` requires, as one read of its rules gives them, with each path of the
     /// repo asked, in turn: ruleset 101 requires `gate` where `include` matches, and the classic
     /// protection is answered `classic`, a code and a body.
     fn required_of_release(include: &str, classic: (u16, Value)) -> (Vec<String>, Vec<String>) {
+        let ruleset = (200, requires_gate(&[include], &[]));
+        required_of("release", ruleset, &json!([gate_rule()]), classic)
+    }
+
+    /// The checks `branch` requires, as one read of its rules gives them, and which of its two
+    /// paths were asked again: the detail of ruleset 101 is answered `ruleset` and the branch's
+    /// classic protection `classic`, each a code and a body, and `rules/branches` lists `listed`.
+    fn required_of(
+        branch: &str,
+        ruleset: (u16, Value),
+        listed: &Value,
+        classic: (u16, Value),
+    ) -> (Vec<String>, Vec<String>) {
         use crate::forge::checks::Required;
-        let rule = json!({"type": "required_status_checks", "parameters":
-            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}});
-        let mut ruleset = detail("Repository", json!([]));
-        ruleset["conditions"]["ref_name"]["include"] = json!([include]);
-        ruleset["rules"] = json!([rule]);
+        let at = quote(branch);
+        let protection = format!("repos/acme/api/branches/{at}/protection");
+        let rules = format!("repos/acme/api/rules/branches/{at}?per_page=100");
+        let shown = format!("repos/acme/api/branches/{at}");
         let answers = [
             ("user", 200, json!({"login": "octo-person", "id": 1000001})),
             (
@@ -736,26 +762,18 @@ mod tests {
             ),
             (
                 "repos/acme/api/rulesets/101?includes_parents=true",
-                200,
-                ruleset,
+                ruleset.0,
+                ruleset.1,
             ),
             (
                 "repos/acme/api/branches/main/protection",
                 404,
                 json!({"message": "Branch not protected", "status": "404"}),
             ),
+            (protection.as_str(), classic.0, classic.1),
+            (rules.as_str(), 200, listed.clone()),
             (
-                "repos/acme/api/branches/release/protection",
-                classic.0,
-                classic.1,
-            ),
-            (
-                "repos/acme/api/rules/branches/release?per_page=100",
-                200,
-                json!([rule]),
-            ),
-            (
-                "repos/acme/api/branches/release",
+                shown.as_str(),
                 200,
                 json!({"protection": {"required_status_checks":
                     {"enforcement_level": "everyone", "checks": [{"context": "web", "app_id": null}]}}}),
@@ -780,15 +798,14 @@ mod tests {
         let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
         let read = Forge::default_of(Kind::GitHub)
             .backend_over(recorded.clone())
-            .base_rules(&Caller::command(), "acme/api", "release");
+            .base_rules(&Caller::command(), "acme/api", branch);
         let Ok(Required::Named(named)) = read.required else {
             panic!("{:?}", read.required);
         };
         let unasked = format!("{:?}", recorded.unspent());
-        let again = ["rules/branches/release", "branches/release\""]
+        let again = [format!("rules/branches/{at}"), format!("branches/{at}\"")]
             .into_iter()
             .filter(|path| !unasked.contains(path))
-            .map(str::to_owned)
             .collect();
         (named.into_iter().map(|one| one.name).collect(), again)
     }
@@ -836,6 +853,120 @@ mod tests {
             let (named, again) = required_of_release(include, classic);
             assert_eq!(named, requires, "{what}");
             assert_eq!(again, asked_again, "{what}");
+        }
+    }
+
+    /// #11058: the one read decides with purlis's own matcher which rulesets apply to the branch,
+    /// where GitHub's `rules/branches` decides it otherwise. It names the checks that answer lists
+    /// and asks GitHub for no rule again: for a pattern that excludes the branch and one that
+    /// misses it, and for a ruleset that is not active, whose rules GitHub leaves out ("Get rules
+    /// for a branch").
+    ///
+    /// Whether GitHub lists the rule is no recorded answer: a chat's forge route refuses the
+    /// rulesets. It is what Ruby 2.6's `File.fnmatch(pattern, ref, File::FNM_PATHNAME)` answered
+    /// of each pattern, as the table in [`lock`]'s own tests is. A recording of GitHub's own answer
+    /// beside its rulesets is #11079.
+    #[test]
+    fn the_one_read_names_the_checks_githubs_rules_of_the_branch_list() {
+        /// The enforcement, the include and exclude patterns, the branch, and whether GitHub's
+        /// rules of the branch list the ruleset's.
+        type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a str, bool);
+        let releases: &[&str] = &["refs/heads/release/*"];
+        let cases: [Case<'_>; 12] = [
+            ("active", releases, &[], "release/1.0", true),
+            ("active", &["~ALL"], releases, "release/1.0", false),
+            ("active", &["~ALL"], releases, "release/1.0/fix", true),
+            (
+                "active",
+                &["~ALL"],
+                &["refs/heads/release/**/*"],
+                "release/1.0/fix",
+                false,
+            ),
+            (
+                "active",
+                &["refs/heads/**/*"],
+                &["refs/heads/release/**"],
+                "release/1.0/fix",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/release/1.?"],
+                "release/1.0",
+                false,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/release/[!1]*"],
+                "release/1.0",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/Release/*"],
+                "release/1.0",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["~DEFAULT_BRANCH"],
+                "release/1.0",
+                true,
+            ),
+            ("active", &["~DEFAULT_BRANCH"], &[], "release/1.0", false),
+            ("evaluate", releases, &[], "release/1.0", false),
+            ("disabled", releases, &[], "release/1.0", false),
+        ];
+        let unprotected = json!({"message": "Branch not protected", "status": "404"});
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(enforcement, include, exclude, branch, lists)| {
+                let mut ruleset = requires_gate(include, exclude);
+                ruleset["enforcement"] = json!(enforcement);
+                let listed = if lists {
+                    json!([gate_rule()])
+                } else {
+                    json!([])
+                };
+                let (named, again) =
+                    required_of(branch, (200, ruleset), &listed, (404, unprotected.clone()));
+                let githubs: &[&str] = if lists { &["gate"] } else { &[] };
+                (named != githubs || !again.is_empty()).then(|| {
+                    format!(
+                        "{enforcement} {include:?} but {exclude:?} on {branch}: GitHub \
+                         {githubs:?}, purlis {named:?}, asked again {again:?}"
+                    )
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// #11058: a ruleset whose detail GitHub did not give is never read as one that requires
+    /// nothing: GitHub is asked which rules the branch has, and what it lists is what is required.
+    #[test]
+    fn a_ruleset_that_could_not_be_read_leaves_the_required_checks_to_githubs_own_answer() {
+        for (code, said) in [(403, "Must have admin rights"), (502, "Server Error")] {
+            let (named, again) = required_of(
+                "release",
+                (code, json!({"message": said, "status": code.to_string()})),
+                &json!([gate_rule()]),
+                (
+                    404,
+                    json!({"message": "Branch not protected", "status": "404"}),
+                ),
+            );
+            assert_eq!(named, ["gate", "web"], "{code}");
+            assert_eq!(
+                again,
+                ["rules/branches/release", "branches/release\""],
+                "{code}"
+            );
         }
     }
 
