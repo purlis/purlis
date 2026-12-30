@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798601328509,
+  "lastUpdate": 1798603529132,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92988,6 +92988,48 @@ window.BENCHMARK_DATA = {
             "value": 101.95378,
             "unit": "ms",
             "extra": "median of 5 runs: 101.771, 101.953, 101.954, 102.114, 102.184 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d225043e36bb81f0e43ebda493d6c4571ef9e9d9",
+          "message": "The live GitHub contract expects the one check by name (#10791) (#11031)\n\nchecks_at expected no named check, which forge-live's run 52524368759 refuted.\nThe recorded case hid it: its check run had no name, which GitHub always sends.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB1W01Q9FNTQJDY0MQTK0XPF\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T02:31:47Z",
+          "tree_id": "d62aaaaf3eceaf48f58c0e9fa7125c4e4bbdcc1d",
+          "url": "https://github.com/purlis/purlis/commit/d225043e36bb81f0e43ebda493d6c4571ef9e9d9"
+        },
+        "date": 1798603512024,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.712845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.709, 0.713, 0.729, 0.732 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.599086,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.509, 16.544, 16.599, 16.678, 16.768 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0811655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.551, 101.751, 102.081, 102.191, 103.171 ms"
           }
         ]
       }
