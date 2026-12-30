@@ -80,7 +80,7 @@ export function waitingSaid(ending: TaskEnding): string | undefined {
   const waits = `\`${ending.name}\` waits on request ${ending.request}.`;
   return ending.can_merge === null
     ? `${waits} If you close it, only you can merge the request.`
-    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it.`;
+    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it until its branch is given to another task.`;
 }
 
 /**

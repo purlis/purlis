@@ -8375,7 +8375,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     A running task's record with a report among `earlier` and no `waits` is read as waiting too.
     **Version floor:** a purlis from before this key ends such a record without `end_told`, so the
     next launch of this one may tell a chat of an end it was told of already. No purlis before it
-    starts such a wait.
+    starts such a wait: a task's `done` report starts one since #10659, which came after this key,
+    and only in the app, so a pool's runner of any version starts none.
 
   **A finished task's row** is every record with `mode: "task"` and a `report`, not `cleared`,
   whose `asker.id` is the id of a chat the app has open and whose `worker.id` is not, oldest
@@ -9538,8 +9539,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   - An entry of `words` (#10653) is purlis's own words of the chat's waiting tasks that no turn of
     it has had, oldest first, each as `purlis_core::dispatchtalk::PersonSaid` writes it: that one's
     program stopped, that its request ended, that a tell went out, or what became of it as a chat
-    above it ended, the person closed it, purlis stopped it at a limit or restarted, or the chat
-    that asked was resumed. A word names its task by its chat's `id`, since a number is dealt again.
+    above it ended, the person closed it, purlis stopped it at a limit or restarted, the chat
+    that asked was resumed, or why it ended at its report and did not wait (#10659: `at_the_cap`
+    with `most`, or `cannot_wait` with `why` and the `branch` a fix goes on). A word names its task by its chat's `id`, since a number is dealt again.
     Taken out as a turn has it, as its chat closes, and at a launch its chat did not come back at.
     Absent where there is none, and an entry that does not read is dropped alone.
   - **A key this purlis does not know is kept** as the file is written again (#10653). **Version

@@ -4479,6 +4479,37 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
     assert_eq!(ending.usage, Some(cost));
 }
 
+/// #10983's review: a report settled in the project's home answers the fix, so a launch does not
+/// tell the task to carry on with it.
+#[test]
+fn a_fix_reported_with_no_window_there_is_owed_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = waiting_fixture::waiting_task_fixture(root).record.id;
+    let follow_up = crate::dispatchtalk::Kind::FollowUp;
+    let sent = at("2026-12-27T12:00:00Z");
+    said_by(root, &id, follow_up, None, "The build is red.", sent).unwrap();
+    let owes_the_fix = || read(root, &id).unwrap().waits.unwrap().fix_owed;
+    assert!(owes_the_fix(), "precondition");
+
+    let settling = AtHome {
+        lands: crate::taskreport::Lands::WhileItWaits,
+        ending: Ending {
+            report: Some(done("Fixed.")),
+            usage: None,
+        },
+        owes: waiting_fixture::WAITING,
+        undelivered: None,
+        unread: false,
+        by: None,
+        way: None,
+    };
+    assert!(settled_at_home(root, &id, settling, at("2026-12-27T12:30:00Z")).unwrap());
+
+    assert!(!owes_the_fix());
+    assert!(read(root, &id).unwrap().running());
+}
+
 #[test]
 fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
     // #8208: cancelled while it waited for disk, so its asking chat never waits on it.

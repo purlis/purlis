@@ -990,6 +990,125 @@ fn a_vouch_heard_from_a_pool_is_refused() {
 }
 
 impl Lineage {
+    /// The person merges `request`, which waits in Asks for chat `chat`: both presses, as the window
+    /// sends them, the second with what the row showed.
+    fn the_person_merges(&self, chat: u32, request: &Opened) {
+        let number = u32::try_from(request.number).expect("its number");
+        // The first press reads the request again and asks; the second merges.
+        crate::mergeholds::reread(
+            &*self.held,
+            chat,
+            "acme/app",
+            number,
+            &request.head,
+            purlis_core::mergehold::Reread::AsksOnceMore,
+        )
+        .expect("the person is asked once more");
+        let waits = crate::mergeholds::waiting_now(&*self.held)
+            .into_iter()
+            .find(|one| one.session == chat)
+            .expect("the held merge waits in Asks");
+        // As the window's command presses it, with the fake in the place of the forge.
+        let over = |on: &purlis_core::forge::pr::Repo| {
+            on.forge.backend_over(Arc::clone(&self.over) as Arc<_>)
+        };
+        crate::mergeholds::pressed_in(
+            &*self.held,
+            chat,
+            "acme/app",
+            number,
+            &request.head,
+            waits.facts.ruleset.seen(),
+            &waits.digest(),
+            &over,
+        )
+        .expect("the person's press merges it");
+    }
+
+    /// The merge watch reads the forge's closed list once, and tells the project's waiting tasks.
+    fn the_watch_reads(&self) {
+        use crate::requestends::{OfAProject, Reader, Waiting, by_number};
+        use purlis_core::forge::poll::WatchKey;
+        use purlis_core::forge::{Account, Caller, Forge, Kind, pr::Asking};
+        let forge = Forge {
+            kind: Kind::GitHub,
+            host: "github.com".to_owned(),
+        };
+        let backend = forge.backend_over(Arc::clone(&self.over) as Arc<_>);
+        let caller = Caller::window().background();
+        let closed = backend
+            .recently_closed(&caller, "acme/app", Asking::Whole)
+            .expect("the closed list");
+        let project: Arc<dyn Waiting> = Arc::new(OfAProject(Arc::downgrade(&self.held)));
+        let waiting = project
+            .waiting()
+            .into_iter()
+            .map(|one| (Arc::clone(&project), one))
+            .collect();
+        let key = WatchKey {
+            account: Account {
+                kind: Kind::GitHub,
+                host: "github.com".to_owned(),
+                login: "octocat".to_owned(),
+            },
+            path: "acme/app".to_owned(),
+        };
+        Reader::default().heard(&key, &closed, waiting, &|number| {
+            backend.state(&caller, "acme/app", &by_number(number))
+        });
+    }
+}
+
+/// J6 (#10659): nobody writes the wait for it. Its own `done` report starts it, on the request it
+/// opened itself.
+#[test]
+fn a_task_that_reported_waits_through_a_relaunch_and_ends_as_the_person_merges_its_request() {
+    use purlis_core::reopen::Owed;
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let owes = |world: &Lineage, task| world.held.chats().handed_from(task).map(|one| one.report);
+    let waits = Some(Owed::Waiting {
+        request: request.number,
+    });
+
+    let said = tasks_report(
+        &world.held,
+        &world.id,
+        &Tickets::default(),
+        task,
+        purlis_core::handback::Outcome::Done,
+        None,
+    );
+
+    assert!(matches!(said, Answer::Reported { .. }), "{said:?}");
+    assert_eq!(owes(&world, task), waits);
+    let (id, record) = (world.lasting(task), record_of(&world.held, task).id);
+
+    let world = world.restarts();
+
+    let task = world.held.chats().session_of_id(&id).expect("it is back");
+    assert_eq!(owes(&world, task), waits);
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 403, "it is asked of the person: {said}");
+    world.the_watch_reads();
+    assert_eq!(owes(&world, task), waits, "its request is open");
+
+    world.the_person_merges(world.steward, &request);
+    assert!(world.is_merged(&request));
+    world.the_watch_reads();
+
+    let ended = eventually(|| {
+        purlis_core::dispatchrecord::read(world.held.root(), &record).filter(|one| !one.running())
+    })
+    .expect("its dispatch ended with its request");
+    assert_eq!(
+        ended.report.expect("the report it waited with").text,
+        "Forty are stuck."
+    );
+}
+
+impl Lineage {
     /// The merges that wait for the person in Asks, by the chat that asked.
     fn asked(&self) -> Vec<u32> {
         crate::asking::counted(&self.held)

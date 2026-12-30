@@ -198,6 +198,17 @@ pub fn goes_on_waiting(from: &HandedFrom, cancelling: bool) -> bool {
     from.report.request().is_some() && !cancelling
 }
 
+/// **Whether a report of the task dispatched as `from` that came out as `outcome` may start it
+/// waiting on its request** (#10659): its first report, `done`, with nobody stopping or cancelling
+/// it. Never a second one: a task that reported before, blocked or by purlis from its last message,
+/// has a dispatch record that ended then, and one whose wait is over does not wait again.
+pub fn may_start_waiting(from: &HandedFrom, outcome: dispatchrecord::Outcome, stop: Stop) -> bool {
+    from.mode == Mode::Task
+        && from.report == Owed::Due
+        && outcome == dispatchrecord::Outcome::Done
+        && !(stop.stopping || stop.cancelling || stop.asked_for_it)
+}
+
 /// How a report lands on its dispatch's record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lands {

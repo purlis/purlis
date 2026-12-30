@@ -763,6 +763,18 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(ReadOver(transport));
     }
 
+    /// The forge [`Self::forge_over_for_a_test`] set, where a test set one.
+    #[cfg(test)]
+    pub(crate) fn forge_of_a_test(
+        &self,
+    ) -> Option<std::sync::Arc<dyn purlis_core::forge::transport::Transport>> {
+        let over = self
+            .read_over_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        over.as_ref().map(|ReadOver(transport)| transport.clone())
+    }
+
     /// **The watch reads once that `session`'s request `key`, which it found in a merge queue on
     /// `on`, ended as `landing`** (#10650): for a test that drives the app's own project.
     #[cfg(test)]

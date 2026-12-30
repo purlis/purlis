@@ -162,6 +162,9 @@ impl Home {
             summary: &back.summary,
             said: back.task.as_ref(),
             below,
+            // It starts no wait: no window is there to read its request and hold it, or the home is
+            // stopping the task. So it ends at its report.
+            starts: None,
         };
         let standing = Standing {
             from,

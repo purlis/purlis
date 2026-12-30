@@ -447,7 +447,7 @@ describe("the second step, for a task that is not in the middle of a turn", () =
     });
     const MERGES =
       "`sweep` waits on request 12. If you close it, `steward 1` can still merge the request, " +
-      "but no chat can push fixes to it.";
+      "but no chat can push fixes to it until its branch is given to another task.";
     const ONLY_YOU =
       "`sweep` waits on request 12. If you close it, only you can merge the request.";
 
