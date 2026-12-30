@@ -344,10 +344,18 @@ fn open(path: &Path, fresh: bool) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Each line of `path` that is text, read only when it is a regular file, not a link, owned by
-/// this user, that nobody else may read or write, and no longer than [`READ_AT_MOST`]. A line
-/// that is not text, a torn last one among them, is passed over alone.
+/// Each line of `path` that is text, read as [`read_private_bytes`] reads it. A line that is not
+/// text, a torn last one among them, is passed over alone.
 pub(crate) fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
+    Ok(read_private_bytes(path)?
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| String::from_utf8(line.to_vec()).ok())
+        .collect())
+}
+
+/// What `path` holds, read only when it is a regular file, not a link, owned by this user, that
+/// nobody else may read or write, and no longer than [`READ_AT_MOST`].
+pub(crate) fn read_private_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let refused = |why: &str| std::io::Error::other(format!("{} {why}", path.display()));
     let mut opened = File::options()
         .read(true)
@@ -370,10 +378,7 @@ pub(crate) fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
     if bytes.len() as u64 > READ_AT_MOST {
         return Err(refused("is larger than a host record is"));
     }
-    Ok(bytes
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| String::from_utf8(line.to_vec()).ok())
-        .collect())
+    Ok(bytes)
 }
 
 /// Every program `lines` say started and do not say ended, in the order they started. A line

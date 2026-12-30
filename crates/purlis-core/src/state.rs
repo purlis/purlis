@@ -192,6 +192,18 @@ pub struct Detail {
         skip_serializing_if = "crate::skillspan::PromptMarks::is_empty"
     )]
     pub prompt_marks: crate::skillspan::PromptMarks,
+    /// On a `UserPromptSubmit` of a harness whose prompt was measured: the digest of the whole
+    /// prompt ([`crate::promptline::WholePrompt`]), so the session host knows that the line it
+    /// typed is all there was in it (#10601). Never the prompt itself, never kept at rest
+    /// ([`crate::hookwire::Report::at_rest`]) and never on a board
+    /// ([`crate::hookwire::Report::without_its_digest`]). Absent from an older hook, and on every
+    /// other event, which proves nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::promptline::WholePrompt::lenient"
+    )]
+    pub whole_prompt: Option<Box<crate::promptline::WholePrompt>>,
     /// On a `StopFailure`: which kind of error ended the turn, as the harness's own category
     /// names it (#5718). Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2034,7 +2046,7 @@ impl Board {
     /// its chat's ask and never the end of its turn, so `waits` is not asked of it.
     pub fn reported_while(&mut self, report: &crate::hookwire::Report, waits: Waits) -> bool {
         self.tell(report.chat, || Move::Reported {
-            report: report.clone(),
+            report: report.without_its_digest(),
             waits,
         });
         let Some(tracked) = self.chats.get_mut(&report.chat) else {

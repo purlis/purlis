@@ -51,6 +51,7 @@ use super::record::{Member, Record};
 use crate::forge::checks::{Checks, Ci};
 use crate::forge::pr::{MergeAs, MergedAt, Pr, Repo, Request, State};
 use crate::forge::{Caller, ForgeBackend};
+use crate::pressing::{On, waits};
 use crate::repocmd::Say;
 use crate::shown;
 use crate::worktree::git;
@@ -159,8 +160,10 @@ fn reach(
             named(repo)
         ));
     };
-    let on = Repo::of_clone(plane, &clone.path)
-        .map_err(|why| format!("{}: {}", named(repo), forge_said(&why)))?;
+    let on = waits(On::Git, "reading its remote", || {
+        Repo::of_clone(plane, &clone.path)
+    })
+    .map_err(|why| format!("{}: {}", named(repo), forge_said(&why)))?;
     Ok(Reached {
         backend: backend_of(&on),
         clone: clone.path,
@@ -569,6 +572,7 @@ fn gated(
     let caller = Caller::command();
     let sigil = me.on.forge.kind.change_sigil();
     let path = me.on.path.as_str();
+    let forge = On::Forge(me.on.forge.kind);
     let mut books = Books {
         plane,
         ws,
@@ -580,7 +584,10 @@ fn gated(
     };
 
     // Gate: the member has a request, and it is open.
-    let req = match me.backend.by_head(&caller, path, &member.branch) {
+    let asked_for = waits(forge, "asking for its request", || {
+        me.backend.by_head(&caller, path, &member.branch)
+    });
+    let req = match asked_for {
         Ok(Some(req)) => req,
         Ok(None) => {
             return refuse(
@@ -668,7 +675,9 @@ fn gated(
     }
 
     // Gate: the checks, at this head and no other.
-    let checks = me.backend.checks_at(&caller, path, &req.head, req.number);
+    let checks = waits(forge, "reading its checks", || {
+        me.backend.checks_at(&caller, path, &req.head, req.number)
+    });
     if checks.ci != Ci::Passed {
         return refuse(
             say,
@@ -685,7 +694,10 @@ fn gated(
         .into(),
     ));
 
-    let queued = match me.backend.lands_through_queue(&caller, path, &pr) {
+    let lands = waits(forge, "reading how it lands", || {
+        me.backend.lands_through_queue(&caller, path, &pr)
+    });
+    let queued = match lands {
         Ok(queued) => queued,
         Err(why) => {
             say(Say::Fail(
@@ -750,21 +762,26 @@ fn gated(
         ));
         return 1;
     }
-    let asked = if queued {
-        me.backend
-            .enqueue_at(&caller, path, &pr, &req.head, &merge_as)
-            .map(|_| MergedAt::Now)
-    } else {
-        me.backend
-            .merge_at(&caller, path, &pr, &req.head, &merge_as)
-    };
+    let asked = waits(forge, "landing it", || {
+        if queued {
+            me.backend
+                .enqueue_at(&caller, path, &pr, &req.head, &merge_as)
+                .map(|_| MergedAt::Now)
+        } else {
+            me.backend
+                .merge_at(&caller, path, &pr, &req.head, &merge_as)
+        }
+    });
     let asked = match asked {
         Ok(asked) => asked,
         Err(why) => {
             let noted = books.pend(started.at(Stage::Refused, now));
             // The forge's refusal is the evidence. Whether the head moved is asked again, so
             // the refusal names it in charter's words whichever words the forge used.
-            let (said, code) = match me.backend.by_head(&caller, path, &member.branch) {
+            let now_at = waits(forge, "reading where its head is", || {
+                me.backend.by_head(&caller, path, &member.branch)
+            });
+            let (said, code) = match now_at {
                 Ok(Some(now_at)) if now_at.head != req.head => (
                     format!(
                         "{}: the head moved since the check: checks PASSED at {}, and the \
@@ -844,7 +861,10 @@ fn gated(
         named(slug),
         named(repo)
     );
-    let confirmed = match me.backend.by_head(&caller, path, &member.branch) {
+    let read_back = waits(forge, "reading it back", || {
+        me.backend.by_head(&caller, path, &member.branch)
+    });
+    let confirmed = match read_back {
         Ok(Some(Request {
             state: State::Merged { commit: Some(c) },
             head,
@@ -1068,21 +1088,27 @@ fn member_landed(
     m: &Member,
     reached: &Reached,
 ) -> Result<Option<String>, String> {
-    let req = reached
-        .backend
-        .by_head(&Caller::command(), &reached.on.path, &m.branch)
-        .map_err(|why| why.to_string())?;
+    let forge = On::Forge(reached.on.forge.kind);
+    let req = waits(forge, "asking for a blocker's request", || {
+        reached
+            .backend
+            .by_head(&Caller::command(), &reached.on.path, &m.branch)
+    })
+    .map_err(|why| why.to_string())?;
     let Some(req) = req else {
         return Ok(Some("it has no request".into()));
     };
-    match verdict(
-        books.plane,
-        &books.log,
-        &books.pending,
-        &m.repo,
-        &reached.clone,
-        &req,
-    ) {
+    let found = waits(On::Git, "reading whether a blocker landed", || {
+        verdict(
+            books.plane,
+            &books.log,
+            &books.pending,
+            &m.repo,
+            &reached.clone,
+            &req,
+        )
+    });
+    match found {
         Verdict::Landed => Ok(None),
         Verdict::NotLanded(why) => Ok(Some(why)),
         Verdict::ToRecord(commit) => {

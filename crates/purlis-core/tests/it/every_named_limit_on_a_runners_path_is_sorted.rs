@@ -672,6 +672,42 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "depends on the setup: the person's link and the image's size (#8489)",
     ),
     (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "CLEARED_WITHIN",
+        Internal,
+        "a clearing cut short is settled by the next",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "ENDS_WITHIN",
+        Internal,
+        "what a desktop waits for a clearing that ends itself",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "STOPS_WITHIN",
+        Internal,
+        "a start tries to stop a clearing, then says it could not",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "TRIES_EVERY",
+        Internal,
+        "between two tries of a start",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "LOOKS_EVERY",
+        Internal,
+        "how soon a runner started past purlis ends its clearing",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/clearing.rs",
+        "LEFT_BEHIND_AFTER",
+        Internal,
+        "a start takes the name whatever this says",
+    ),
+    (
         "crates/purlis-core/src/dockerpool/contract.rs",
         "INSIDE_WITHIN",
         Internal,

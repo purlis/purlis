@@ -1002,6 +1002,7 @@ describe("a change's Push and Land (#474)", () => {
       change: "api-2",
       confirmed: QUESTION,
       squash: false,
+      waiting: expect.anything(),
     });
     // Closed after it ran, the view is read again.
     await userEvent.click(within(asking).getByRole("button", { name: "Close" }));

@@ -552,6 +552,9 @@ impl Project for Journey {
     fn merge_commit(&self, on: &OnForge, key: &MergeKey) -> Option<String> {
         super::merge_commit_of(self.backend(on).as_ref(), &on.path, key.number)
     }
+    fn tell_merged_after(&self, session: u32, key: &MergeKey, on: &OnForge) {
+        super::tell_merged(self, session, key, on);
+    }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         mergehold::LandedRead::start(Arc::from(self.backend(on)), &on.path, key)
     }

@@ -98,6 +98,29 @@ fn a_board_told_every_move_of_another_reads_as_that_one_does() {
     assert_eq!(host.lock().unwrap().state(1), State::Unknown);
 }
 
+/// #10601: only the host that follows the keys reads the digest, off the line it hears.
+#[test]
+fn a_board_is_told_of_a_report_without_the_digest_of_its_prompt() {
+    let mut board = Board::new();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    board.opened(1, Some(Harness::ClaudeCode), Some(CONVERSATION.into()));
+    board.told_to(Arc::new(move |_, moved: &Move| {
+        telling.lock().unwrap().push(moved.clone());
+    }));
+    let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+    let mut sent = its_own(1, Event::UserPromptSubmit);
+    sent.detail.whole_prompt = crate::promptline::WholePrompt::of("go on", &key).map(Box::new);
+    assert!(sent.detail.whole_prompt.is_some());
+    board.reported(&sent);
+
+    let expected = Move::Reported {
+        report: its_own(1, Event::UserPromptSubmit),
+        waits: Waits::default(),
+    };
+    assert_eq!(*told.lock().unwrap(), [expected]);
+}
+
 #[test]
 fn a_board_that_takes_another_whole_reads_as_that_one_does_and_moves_on_from_it() {
     let mut host = Board::new();
