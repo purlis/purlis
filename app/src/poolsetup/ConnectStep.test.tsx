@@ -411,7 +411,7 @@ describe("ConnectStep", () => {
         url: null,
       },
       machine: {
-        ...step({}).machine!,
+        ...tlsMachine({ route: "ssh://sam@build-box", host: "build-box", over: "ssh" }),
         key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
       },
     });

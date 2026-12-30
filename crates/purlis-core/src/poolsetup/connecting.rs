@@ -1757,6 +1757,14 @@ pub fn trust_and_create(
     desktop: &purlis_session_protocol::hostlink::Pinned,
 ) -> Result<Result<super::asked::Created, Finding>, crate::runners::Refused> {
     let pool = asked.pool().map_err(crate::runners::Refused::Other)?;
+    // Before the machine is contacted: a name the add would refuse is refused with nothing done.
+    crate::runners::sshhost::name_usable(config, pool.name())?;
+    if !crate::tlsroute::is_tcp(&chosen.route)
+        && let Ok((engine_links, _)) = crate::sshroute::pool::folders_for(docker)
+    {
+        crate::sshroute::socket_of(&engine_links, pool.name())
+            .map_err(crate::runners::Refused::Other)?;
+    }
     if let Err(finding) = trust_chosen_for(config, docker, chosen, fingerprint, Some(pool.image()))?
     {
         return Ok(Err(finding));
