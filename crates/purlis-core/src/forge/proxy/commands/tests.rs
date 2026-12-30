@@ -52,7 +52,7 @@ fn never_posted(text: &str, fault: Fault) {
 
 /// What keeps `text` out, however long it is.
 fn fault_alone(text: &str) -> Option<Fault> {
-    unpostable(text, Path::new(PROJECT))
+    unpostable(text, &OwnFolders::of(Path::new(PROJECT)))
 }
 
 /// `title` gives way to the lasting id of the chat it is of, the vouching one and the head owner.
@@ -565,7 +565,10 @@ fn a_path_written_with_a_lookalike_is_refused_as_the_path_it_looks_like() {
     never_posted("See \u{ff5e}someone/work for it", Fault::PrivatePath);
     never_posted("Looks right, \u{ff42}ors", Fault::BotName);
     for tilde in ['\u{223c}', '\u{2053}', '\u{2dc}', '\u{301c}'] {
-        never_posted(&format!("See {tilde}/work for it"), Fault::PrivatePath);
+        never_posted(
+            &format!("See {tilde}someone/work for it"),
+            Fault::PrivatePath,
+        );
     }
     // A fraction is a number, and letters are read as letters.
     for fine in [
@@ -831,11 +834,12 @@ fn a_merge_bots_name_is_refused_with_a_letter_straight_before_it() {
     }
 }
 
-/// The screen reads a text a fixed number of times, whatever is in it: one twice as long takes
-/// about twice the time, where a scan that starts again at each place would take four times.
+/// The screen reads a text a fixed number of times, whatever is in it: one eight times as long
+/// takes about eight times the time, where a scan that starts again at each place takes sixty-four.
 #[test]
 fn a_long_hostile_text_takes_time_in_proportion_to_its_length() {
-    const LONG: usize = 50_000;
+    const SHORT: usize = 12_500;
+    const LONG: usize = 8 * SHORT;
     /// A busy machine slows one reading, not every one: the quickest of each length are compared.
     const MOST_ROUNDS: usize = 8;
     let hostile = [
@@ -864,7 +868,7 @@ fn a_long_hostile_text_takes_time_in_proportion_to_its_length() {
     ];
     for (start, part, end, fault) in hostile {
         let of = |long: usize| format!("{start}{}{end}", part.repeat(long / part.len()));
-        let (once, twice) = (of(LONG), of(2 * LONG));
+        let (short, long) = (of(SHORT), of(LONG));
         let timed = |text: &str| {
             let began = std::time::Instant::now();
             assert_eq!(fault_alone(text), Some(fault), "{start}{part}");
@@ -872,8 +876,8 @@ fn a_long_hostile_text_takes_time_in_proportion_to_its_length() {
         };
         let mut quickest = (std::time::Duration::MAX, std::time::Duration::MAX);
         let in_proportion = (0..MOST_ROUNDS).any(|_| {
-            quickest = (quickest.0.min(timed(&once)), quickest.1.min(timed(&twice)));
-            quickest.1 < quickest.0 * 3
+            quickest = (quickest.0.min(timed(&short)), quickest.1.min(timed(&long)));
+            quickest.1 < quickest.0 * 20
         });
         assert!(in_proportion, "{start}{part}: {quickest:?}");
     }
