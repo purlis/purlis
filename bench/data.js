@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798588247617,
+  "lastUpdate": 1798588844504,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92862,6 +92862,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5643585,
             "unit": "ms",
             "extra": "median of 5 runs: 101.055, 101.256, 101.564, 101.926, 103.073 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "42271f9427c1137baa3563a4cdd47827612531db",
+          "message": "Low disk clears unused build outputs by itself, reached-base folders first (#8207) (#10976)\n\n* Low disk clears unused build outputs by itself (#8207)\n\nAfter each run the sweeper passes over each disk that holds branch folders:\nreached-base folders first, then the longest unused, then the largest, one at a\ntime, until there is room. Only at the floor before the person's yes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Keep build outputs that were in use and looked idle (#8207)\n\nFrom the review of the change: the routing passes on who builds, the clock is\nread again before a clearing, target/ is looked into as deep as Cargo writes, a\nchat's own background work counts, a run of some folders clears none for low\ndisk, every project's trash counts, and hidden windows no longer hide a full disk.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix the tests CI found red for the disk clearing (#8207)\n\nA test struct took a reserved model name, a consent test's state folder was\nopen to others, and #8206's last-hour test pinned the shallower look.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A runner clears with no yes, and reads a deep build as use (#8207)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations (#8207)\n\nOne break per guard, in code only, so CI shows each test red. The next commit\nreverts it to the tree of 2c112f6f1.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, second round (#8207)\n\nRestores the reviewed code of 2c112f6f1 and breaks only what the first round\nleft open: the tests of core part 4, which never ran, both guards before the\nyes, and the trash count without the swapped order.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take the mutations out again: the tree of 2c112f6f1 (#8207)\n\nEvery listed test was seen red on its own assertion, over b2e569b52 and\n4cfabad24. This restores the reviewed code exactly.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T22:03:32Z",
+          "tree_id": "770a471f5531e5ea3146d3e8c6d4747515ab9a3a",
+          "url": "https://github.com/purlis/purlis/commit/42271f9427c1137baa3563a4cdd47827612531db"
+        },
+        "date": 1798588820966,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6942339999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.690, 0.690, 0.694, 0.703, 0.713 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.495898,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.452, 16.490, 16.496, 16.615, 16.680 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.35983999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.820, 102.123, 102.360, 102.822, 102.873 ms"
           }
         ]
       }
