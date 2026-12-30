@@ -233,9 +233,37 @@ fn a_stop_left_to_a_home_stays_that_one_s_where_the_next_host_is_none() {
     assert!(crate::stopping::is_at_home_in_a_test(&held, task));
     assert!(held.stopping().is_stopping(task));
     assert!(host.typed(task).is_empty());
-    // The person's second press ends it now.
+    // Asked to again, it is not hurried. Ended now, its run ends, though no home answers for it.
     ends(&held, task, Way::Report);
-    until("its run is ended", || !host.programs_ended().is_empty());
+    assert!(crate::stopping::is_at_home_in_a_test(&held, task));
+    assert!(host.typed(task).is_empty());
+    assert!(host.programs_ended().is_empty());
+    ends(&held, task, Way::Now);
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+}
+
+/// #10619: the person was told that the home did not answer, and that the next stop ends it now.
+#[test]
+fn a_stop_a_home_left_unanswered_is_ended_by_the_next_one_where_the_next_host_is_none() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, None);
+    ends(&held, task, Way::Report);
+    until("the home is told", || !before.presses().is_empty());
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+    home.is_none();
+    crate::stopping::said_unanswered_in_a_test(&held);
+    assert!(host.programs_ended().is_empty());
+
+    ends(&held, task, Way::Report);
+
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+    assert!(host.typed(task).is_empty());
 }
 
 #[test]
