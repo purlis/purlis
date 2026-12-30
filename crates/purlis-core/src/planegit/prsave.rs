@@ -1086,16 +1086,21 @@ pub(super) enum Settled {
 }
 
 /// Moves the project onto `theirs`, which holds everything `request` carried. `Err` is why the
-/// plane waits, and the next look tries again: `--keep` keeps uncommitted work, and refuses rather
-/// than overwrite a file with some.
+/// plane waits, and the next look tries again: nothing that no commit has is written over, an
+/// ignored file included ([`super::update::in_the_way`]).
 fn onto_what_merged(root: &Path, theirs: &str, request: &str, target: &str) -> Result<(), String> {
+    let waits = |why: &str| {
+        Err(format!(
+            "{request} merged, and {target} moves onto the remote's once nothing here is in the \
+             way: {why}"
+        ))
+    };
+    if let Some(why) = super::update::waits_to_move(root, theirs) {
+        return waits(&why);
+    }
     match super::move_keeping(root, theirs) {
         Ok(run) if run.ok() => Ok(()),
-        Ok(run) => Err(format!(
-            "{request} merged, and {target} moves onto the remote's once nothing here is in the \
-             way: {}",
-            tail(&run)
-        )),
+        Ok(run) => waits(&tail(&run)),
         Err(unavailable) => Err(format!(
             "{request} merged, and moving {target} did not finish: {unavailable}"
         )),

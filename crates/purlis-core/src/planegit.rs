@@ -1765,7 +1765,7 @@ pub(crate) fn changed_paths(root: &Path) -> Result<Vec<String>, String> {
     status_of(root).map(|unsaved| unsaved.paths)
 }
 
-/// What a sentence says where [`changed_paths`] could not be asked.
+/// What a sentence says where [`changed_paths`], or [`update::in_the_way`], could not be asked.
 fn said_unread(why: &str) -> String {
     format!("git could not say what is unsaved here ({why})")
 }

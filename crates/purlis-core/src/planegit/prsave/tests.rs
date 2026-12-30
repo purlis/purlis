@@ -639,6 +639,33 @@ fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_once_a_reque
 }
 
 #[test]
+fn a_project_whose_request_merged_waits_where_an_ignored_file_is_in_the_way() {
+    use crate::planegit::tests::twoclones::{Two, read, run, write};
+    let two = Two::new(&[("notes/kept.md", "kept\n")]);
+    write(&two.theirs, "cache", "theirs\n");
+    two.land_theirs("theirs");
+    // Ignored here alone, by this clone's own list.
+    let list = run(&two.mine, &["rev-parse", "--git-path", "info/exclude"]);
+    let list = two.mine.join(list.trim());
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(list, "cache\n").unwrap();
+    write(&two.mine, "cache/kept", "mine, ignored\n");
+    let before = two.head();
+
+    let moved = onto_what_merged(
+        &two.mine,
+        "refs/remotes/origin/release",
+        "pull request #7",
+        "release",
+    );
+
+    let why = moved.expect_err("it waits");
+    assert!(why.contains("`cache`"), "{why}");
+    assert_eq!(two.head(), before);
+    assert_eq!(read(&two.mine, "cache/kept"), "mine, ignored\n");
+}
+
+#[test]
 fn what_is_kept_of_a_request_keeps_every_field_a_newer_build_put_there() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

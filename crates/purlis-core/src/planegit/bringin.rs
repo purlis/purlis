@@ -177,12 +177,18 @@ pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> Bro
             super::said_sandbox_stops(&stops)
         ));
     }
+    let waits = |why: &str| {
+        BroughtIn::Waiting(format!(
+            "{target} comes in once nothing here is in the way: {why}"
+        ))
+    };
+    // What git ignores is looked for too: the move would write over it.
+    if let Some(why) = super::update::waits_to_move(root, &onto) {
+        return waits(&why);
+    }
     match super::move_keeping(root, &onto) {
         Ok(run) if run.ok() => BroughtIn::Moved(behind),
-        Ok(run) => BroughtIn::Waiting(format!(
-            "{target} comes in once nothing here is in the way: {}",
-            tail(&run)
-        )),
+        Ok(run) => waits(&tail(&run)),
         Err(unavailable) => BroughtIn::Waiting(format!(
             "bringing {target} in did not finish: {unavailable}"
         )),

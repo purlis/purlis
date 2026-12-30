@@ -846,13 +846,23 @@ pub(super) fn look(root: &Path, before: &str, to: &str) -> Found {
 }
 
 /// The files a move of the tree at `root` onto `to` would write that hold what no commit has:
-/// changed and not saved, or there and ignored by git where the move adds one of that name. What
-/// a save holds back is among them (ADR 0141), and **a move never writes over one**. `from` is
-/// the commit whose difference to `to` the move writes. `Err` with git's words where it cannot say
-/// what is unsaved.
+/// changed and not saved, or ignored by git where the move adds one: a file of that name, a folder
+/// where the move needs a file, or a file where it needs a folder. What a save holds back is among
+/// them (ADR 0141), and **a move never writes over one**. `from` is the commit whose difference to
+/// `to` the move writes. `Err` where git cannot say what is unsaved, or what the move writes.
 pub(super) fn in_the_way(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
-    Ok(clashes(root, &unsaved, differing(root, from, to)))
+    in_the_way_of(root, &unsaved, from, to)
+}
+
+/// Why a move of the project at `root` onto `to` waits, as a clause: [`in_the_way`] names a file,
+/// or could not be asked. `None` where the move may be made.
+pub(super) fn waits_to_move(root: &Path, to: &str) -> Option<String> {
+    match in_the_way(root, "HEAD", to) {
+        Ok(files) if files.is_empty() => None,
+        Ok(files) => Some(super::said_in_the_way(&files)),
+        Err(why) => Some(super::said_unread(&why)),
+    }
 }
 
 /// [`in_the_way`] for a tree that is about to be put at `from` with the files `unsaved` left as
@@ -863,18 +873,27 @@ pub(super) fn in_the_way_of(
     from: &str,
     to: &str,
 ) -> Result<Vec<String>, String> {
-    let moved = differing_or_none(root, from, to).ok_or("git could not say what would move")?;
-    Ok(clashes(root, unsaved, moved))
+    let moved = differing_or_none(root, from, to).ok_or(NOT_SAID)?;
+    clashes(root, unsaved, moved)
 }
 
+/// Said where git could not list what a move writes.
+const NOT_SAID: &str = "it could not list what the remote's commits change";
+
 /// Those of `moved`, the paths a move writes, that hold one of `unsaved` or an ignored file.
-fn clashes(root: &Path, unsaved: &BTreeSet<String>, moved: Vec<(bool, String)>) -> Vec<String> {
+fn clashes(
+    root: &Path,
+    unsaved: &BTreeSet<String>,
+    moved: Vec<(bool, String)>,
+) -> Result<Vec<String>, String> {
     // A name that only changes its case is the file git moves, on a disk that ignores case.
     let removed: HashSet<String> = moved
         .iter()
         .filter(|(added, _)| !added)
         .map(|(_, path)| path.to_lowercase())
         .collect();
+    // Whether a file no commit has stands where the move needs a folder, asked once for each.
+    let mut in_place_of: HashMap<String, bool> = HashMap::new();
     let mut found = BTreeSet::new();
     for (added, path) in moved {
         // An unsaved file itself, one the move needs a folder in place of, and one in a folder
@@ -893,16 +912,52 @@ fn clashes(root: &Path, unsaved: &BTreeSet<String>, moved: Vec<(bool, String)>) 
             found.insert(one.to_owned());
         } else if let Some(one) = below {
             found.insert(one.clone());
-        } else if unsaved.contains(&path)
-            || (added
-                && !removed.contains(&path.to_lowercase())
-                && std::fs::symlink_metadata(root.join(&path)).is_ok_and(|meta| !meta.is_dir())
-                && !super::in_head(root, &path))
-        {
+        } else if unsaved.contains(&path) {
             found.insert(path);
+        } else if added && !removed.contains(&path.to_lowercase()) {
+            let folders = Path::new(&path).ancestors().skip(1);
+            let file = folders
+                .filter_map(Path::to_str)
+                .filter(|folder| !folder.is_empty())
+                .find(|folder| {
+                    *in_place_of.entry((*folder).to_owned()).or_insert_with(|| {
+                        !removed.contains(&folder.to_lowercase())
+                            && is_a_file_of_no_commit(root, folder)
+                    })
+                });
+            if let Some(file) = file {
+                found.insert(file.to_owned());
+            } else if holds_what_no_commit_has(root, &path)? {
+                found.insert(path);
+            }
         }
     }
-    found.into_iter().collect()
+    Ok(found.into_iter().collect())
+}
+
+/// Whether `path` is on disk, is no folder, and is not in the last commit.
+fn is_a_file_of_no_commit(root: &Path, path: &str) -> bool {
+    std::fs::symlink_metadata(root.join(path)).is_ok_and(|meta| !meta.is_dir())
+        && !super::in_head(root, path)
+}
+
+/// Whether what is at `path`, where a move adds a file, holds what git ignores: a file of that
+/// name, or a folder with an ignored file in it. git takes both away for the file it writes.
+fn holds_what_no_commit_has(root: &Path, path: &str) -> Result<bool, String> {
+    if !std::fs::symlink_metadata(root.join(path)).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(is_a_file_of_no_commit(root, path));
+    }
+    let inside = super::literally(path);
+    let ignored = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        &inside,
+    ];
+    Ok(!super::ondisk::listed(root, &ignored)?.is_empty())
 }
 
 /// How far the project may move onto the remote's commits ([`reach`]).
@@ -918,8 +973,8 @@ pub(super) struct Reach {
 /// **How far the project at `root` may move onto `theirs`** (ADR 0141): git's history is taken in
 /// order, so the commits that come in are those before the first one that changes a file nobody
 /// has saved, such as one a save holds back. Commits that leave no such file changed between them
-/// all come in. The order is the remote branch's own, a merge into it being one step. `Err` with
-/// git's words where it cannot say what is unsaved: then nothing comes in.
+/// all come in. The order is the remote branch's own, a merge into it being one step. `Err` where
+/// git cannot say what is unsaved, or what a commit changes: then nothing comes in.
 pub(super) fn reach(root: &Path, theirs: &str) -> Result<Reach, String> {
     let all = commit_of(root, theirs);
     let Some(base) = super::line_of(root, &["merge-base", "HEAD", theirs]) else {
@@ -930,8 +985,8 @@ pub(super) fn reach(root: &Path, theirs: &str) -> Result<Reach, String> {
         });
     };
     let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
-    let clash = |to: &str| clashes(root, &unsaved, differing(root, &base, to));
-    let whole = clash(theirs);
+    let clash = |to: &str| in_the_way_of(root, &unsaved, &base, to);
+    let whole = clash(theirs)?;
     if whole.is_empty() {
         return Ok(Reach {
             to: all,
@@ -952,7 +1007,7 @@ pub(super) fn reach(root: &Path, theirs: &str) -> Result<Reach, String> {
         .unwrap_or_default();
     let mut to = None;
     for commit in commits.lines() {
-        let waits_for = clash(commit);
+        let waits_for = clash(commit)?;
         if !waits_for.is_empty() {
             return Ok(Reach { to, waits_for });
         }
