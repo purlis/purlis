@@ -1215,16 +1215,14 @@ fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
         return Answer::Nothing;
     }
     let warned = match read_back(hook, input, fp) {
-        Written::NotRead => kind_written(hook, input, fp)
-            .filter(|_| first_told_unread(hook, input, fp))
-            .and_then(|kind| {
-                let name = Path::new(fp)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let chat = chat_of(hook);
-                crate::writecheck::of_a_memory_unread(hook.root, chat.as_deref(), &name, kind)
-            }),
+        Written::NotRead => news_unread(hook, input, fp).and_then(|(rule, kind)| {
+            let name = Path::new(fp)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let chat = chat_of(hook);
+            crate::writecheck::of_a_memory_unread(hook.root, chat.as_deref(), &name, rule, kind)
+        }),
         Written::Clean => None,
         Written::Holds { path, found } => warned_once(hook, &path, found),
     };
@@ -1234,27 +1232,44 @@ fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
     }
 }
 
-/// [`first_told`] for a file no save of this project reads: whether what a tool wrote to `fp`, or
-/// the file as it stands, holds a value this chat has not been told of there. One no value can be
-/// told of is always news.
-fn first_told_unread(hook: &Hook, input: &Value, fp: &str) -> bool {
+/// What is news in a file no save of this project reads: the rule and the kind of a value in what a
+/// tool wrote to `fp`, or in the file as it stands, that this chat has not been told of there. A
+/// kind no value could be told of is always news. `None` where the check ran out of its time, as
+/// for a file the save reads.
+fn news_unread(hook: &Hook, input: &Value, fp: &str) -> Option<(&'static str, &'static str)> {
     let form = crate::secretshape::Structured::of(fp);
-    let mut texts = edit_in(hook, input).texts;
-    texts.extend(crate::memstore::read_text(&on_disk(hook, fp)));
-    let found: Vec<_> = texts
-        .iter()
-        .flat_map(|text| crate::secretshape::sightings(form, text))
-        .collect();
-    let mut news = found.is_empty();
-    // Every one is marked told, so none is asked after the first that is news.
-    for one in &found {
-        news |= first_told(hook, &[fp, one.rule, &one.fingerprint]);
+    let (file, input, mut texts) = (on_disk(hook, fp), input.clone(), edit_in(hook, input).texts);
+    let (kind, found) = within(CHECK_TAKES_AT_MOST, move || {
+        let now = crate::memstore::read_text(&file);
+        let kind = kind_written(form, &input, now.as_deref())?;
+        texts.extend(now);
+        let found: Vec<_> = texts
+            .iter()
+            .flat_map(|text| crate::secretshape::sightings(form, text))
+            .collect();
+        Some((kind, found))
+    })??;
+    if found.is_empty() {
+        return Some((crate::writecheck::rule_of(kind), kind));
     }
-    news
+    // Every one is marked told, so none is asked after the first that is news.
+    let news: Vec<_> = found
+        .iter()
+        .filter(|one| first_told(hook, &[fp, one.rule, &one.fingerprint]))
+        .collect();
+    news.iter()
+        .find(|one| one.kind == kind)
+        .or_else(|| news.first())
+        .map(|one| (one.rule, one.kind))
 }
 
-/// The kind of credential in what a tool wrote to `fp`, or in the file as it stands.
-fn kind_written(hook: &Hook, input: &Value, fp: &str) -> Option<&'static str> {
+/// The kind of credential in what a tool's `input` says it wrote, or in the file as it stands
+/// (`now`).
+fn kind_written(
+    form: Option<crate::secretshape::Structured>,
+    input: &Value,
+    now: Option<&str>,
+) -> Option<&'static str> {
     let written: Vec<&Value> = ["content", "new_string", "newString", "new_str"]
         .iter()
         .filter_map(|k| input.get(*k).filter(|v| truthy(Some(v))))
@@ -1264,17 +1279,15 @@ fn kind_written(hook: &Hook, input: &Value, fp: &str) -> Option<&'static str> {
         .map(|v| crate::pyrepr::str_json(v))
         .collect::<Vec<_>>()
         .join(" ");
-    let now = crate::memstore::read_text(&on_disk(hook, fp));
-    if let Some(now) = &now {
+    if let Some(now) = now {
         text.push('\n');
         text.push_str(now);
     }
-    let form = crate::secretshape::Structured::of(fp);
     crate::secretshape::secret_kind(&text).or_else(|| {
         written
             .iter()
             .filter_map(|v| v.as_str())
-            .chain(now.as_deref())
+            .chain(now)
             .find_map(|one| crate::secretshape::kind_as_read(form, one))
     })
 }

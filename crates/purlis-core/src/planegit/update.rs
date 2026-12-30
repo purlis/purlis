@@ -792,9 +792,27 @@ fn differing(root: &Path, from: &str, to: &str) -> Vec<(bool, String)> {
     differing_or_none(root, from, to).unwrap_or_default()
 }
 
-/// The paths two commits' trees differ in, each with whether `to` adds it, or `None` where git
-/// could not answer.
+/// [`moves_of`], each path with whether `to` adds it.
 fn differing_or_none(root: &Path, from: &str, to: &str) -> Option<Vec<(bool, String)>> {
+    let moved = moves_of(root, from, to)?;
+    let added = moved
+        .into_iter()
+        .map(|(change, path)| (change == Change::Added, path));
+    Some(added.collect())
+}
+
+/// What a move does with a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Added,
+    Removed,
+    /// Written anew, or made another kind of file.
+    Written,
+}
+
+/// The paths two commits' trees differ in, each with what a move from `from` to `to` does with it,
+/// or `None` where git could not answer.
+fn moves_of(root: &Path, from: &str, to: &str) -> Option<Vec<(Change, String)>> {
     let run = git::run(
         root,
         &[
@@ -814,7 +832,12 @@ fn differing_or_none(root: &Path, from: &str, to: &str) -> Option<Vec<(bool, Str
     let mut fields = run.out.split('\0');
     while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
         if !path.is_empty() {
-            out.push((status.starts_with('A'), path.to_string()));
+            let change = match status.as_bytes().first() {
+                Some(b'A') => Change::Added,
+                Some(b'D') => Change::Removed,
+                _ => Change::Written,
+            };
+            out.push((change, path.to_string()));
         }
     }
     Some(out)
@@ -848,8 +871,9 @@ pub(super) fn look(root: &Path, before: &str, to: &str) -> Found {
 /// The files a move of the tree at `root` onto `to` would write that hold what no commit has:
 /// changed and not saved, or ignored by git where the move adds one: a file of that name, a folder
 /// where the move needs a file, or a file where it needs a folder. What a save holds back is among
-/// them (ADR 0141), and **a move never writes over one**. `from` is the commit whose difference to
-/// `to` the move writes. `Err` where git cannot say what is unsaved, or what the move writes.
+/// them (ADR 0141), and **a move never writes over one**. A file deleted here that the move removes
+/// too is in no move's way. `from` is the commit whose difference to `to` the move writes. `Err`
+/// where git cannot say what is unsaved, or what the move writes.
 pub(super) fn in_the_way(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
     in_the_way_of(root, &unsaved, from, to)
@@ -873,29 +897,57 @@ pub(super) fn in_the_way_of(
     from: &str,
     to: &str,
 ) -> Result<Vec<String>, String> {
-    let moved = differing_or_none(root, from, to).ok_or(NOT_SAID)?;
-    clashes(root, unsaved, moved)
+    clashes(root, unsaved, from, to, &mut Here::default())
+}
+
+/// What is on disk at the paths [`clashes`] asked about, so [`reach`] asks git once for each path
+/// however many commits it looks at.
+#[derive(Debug, Default)]
+struct Here {
+    /// [`is_a_file_of_no_commit`].
+    file: HashMap<String, bool>,
+    /// [`holds_what_no_commit_has`].
+    holds: HashMap<String, bool>,
+}
+
+impl Here {
+    fn is_a_file(&mut self, root: &Path, path: &str) -> bool {
+        *self
+            .file
+            .entry(path.to_owned())
+            .or_insert_with(|| is_a_file_of_no_commit(root, path))
+    }
+
+    fn holds(&mut self, root: &Path, path: &str) -> Result<bool, String> {
+        if let Some(known) = self.holds.get(path) {
+            return Ok(*known);
+        }
+        let holds = holds_what_no_commit_has(root, path)?;
+        self.holds.insert(path.to_owned(), holds);
+        Ok(holds)
+    }
 }
 
 /// Said where git could not list what a move writes.
 const NOT_SAID: &str = "it could not list what the remote's commits change";
 
-/// Those of `moved`, the paths a move writes, that hold one of `unsaved` or an ignored file.
+/// [`in_the_way_of`], keeping what it asked of the disk in `here`.
 fn clashes(
     root: &Path,
     unsaved: &BTreeSet<String>,
-    moved: Vec<(bool, String)>,
+    from: &str,
+    to: &str,
+    here: &mut Here,
 ) -> Result<Vec<String>, String> {
+    let moved = moves_of(root, from, to).ok_or(NOT_SAID)?;
     // A name that only changes its case is the file git moves, on a disk that ignores case.
     let removed: HashSet<String> = moved
         .iter()
-        .filter(|(added, _)| !added)
+        .filter(|(change, _)| *change != Change::Added)
         .map(|(_, path)| path.to_lowercase())
         .collect();
-    // Whether a file no commit has stands where the move needs a folder, asked once for each.
-    let mut in_place_of: HashMap<String, bool> = HashMap::new();
     let mut found = BTreeSet::new();
-    for (added, path) in moved {
+    for (change, path) in moved {
         // An unsaved file itself, one the move needs a folder in place of, and one in a folder
         // the move needs a file in place of.
         let above = Path::new(&path)
@@ -913,21 +965,23 @@ fn clashes(
         } else if let Some(one) = below {
             found.insert(one.clone());
         } else if unsaved.contains(&path) {
-            found.insert(path);
-        } else if added && !removed.contains(&path.to_lowercase()) {
+            // Gone here and gone there: the move has nothing to write or take away.
+            let gone =
+                change == Change::Removed && std::fs::symlink_metadata(root.join(&path)).is_err();
+            if !gone {
+                found.insert(path);
+            }
+        } else if change == Change::Added && !removed.contains(&path.to_lowercase()) {
             let folders = Path::new(&path).ancestors().skip(1);
             let file = folders
                 .filter_map(Path::to_str)
                 .filter(|folder| !folder.is_empty())
                 .find(|folder| {
-                    *in_place_of.entry((*folder).to_owned()).or_insert_with(|| {
-                        !removed.contains(&folder.to_lowercase())
-                            && is_a_file_of_no_commit(root, folder)
-                    })
+                    !removed.contains(&folder.to_lowercase()) && here.is_a_file(root, folder)
                 });
             if let Some(file) = file {
                 found.insert(file.to_owned());
-            } else if holds_what_no_commit_has(root, &path)? {
+            } else if here.holds(root, &path)? {
                 found.insert(path);
             }
         }
@@ -954,10 +1008,15 @@ fn holds_what_no_commit_has(root: &Path, path: &str) -> Result<bool, String> {
         "--others",
         "--ignored",
         "--exclude-standard",
-        "--",
-        &inside,
     ];
-    Ok(!super::ondisk::listed(root, &ignored)?.is_empty())
+    let folders = ["--directory", "--no-empty-directory"];
+    let here = ["--", &inside];
+    // A folder git ignores whole is one line, not each file in it. Asked so, git leaves out an
+    // ignored file beside others nobody has saved, so where it names none each file is asked for.
+    let whole = [&ignored[..], &folders[..], &here[..]].concat();
+    let each = [&ignored[..], &here[..]].concat();
+    Ok(!super::ondisk::listed(root, &whole)?.is_empty()
+        || !super::ondisk::listed(root, &each)?.is_empty())
 }
 
 /// How far the project may move onto the remote's commits ([`reach`]).
@@ -985,7 +1044,8 @@ pub(super) fn reach(root: &Path, theirs: &str) -> Result<Reach, String> {
         });
     };
     let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
-    let clash = |to: &str| in_the_way_of(root, &unsaved, &base, to);
+    let mut here = Here::default();
+    let mut clash = |to: &str| clashes(root, &unsaved, &base, to, &mut here);
     let whole = clash(theirs)?;
     if whole.is_empty() {
         return Ok(Reach {

@@ -22,6 +22,7 @@ use crate::planesave::Mode as PlaneMode;
 use crate::repocmd::Say;
 use crate::rewrite::{self, Mode};
 use crate::scanallow::{self, Allowlist, Seen};
+use crate::secretshape::Certainty;
 use crate::shown;
 use crate::worktree::git;
 
@@ -228,7 +229,11 @@ pub enum IgnoreAnswer {
 /// saved, or a commit of it alone cannot be made, the line is written and left for the next save.
 ///
 /// Everything that refuses is asked before anything is written: [`IgnoreAnswer::Refused`] means
-/// that `.gitignore` is as it was.
+/// that `.gitignore` is as it was. The line and the commit's message both hold the file's name, so
+/// each is read as a save reads what it takes, and a name that looks like a secret refuses.
+///
+/// **An edit made to the file on disk between its being read here and the line being written is
+/// written over**, and is in no commit: the two are one after the other, and that is accepted.
 pub fn ignore(root: &Path, path: &str, say: Sink) -> IgnoreAnswer {
     match ignored(root, path, say) {
         Ok(answer) => answer,
@@ -245,9 +250,23 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
     if held_for_size(root, path).is_none() {
         return Err(format!("{named} {LOOK_AGAIN}"));
     }
+    let message = format!("Ignore {}", blockedby::short_path(path));
+    if let Some(found) = super::secrets_in("", &message)
+        .iter()
+        .find(|one| one.certainty == Certainty::Definite)
+    {
+        return Err(named_a_secret(found.kind));
+    }
     let line = ignoring(path).ok_or_else(|| {
         format!("{IGNORED} can't name {named}. Rename the file, then choose again.")
     })?;
+    let found = super::secrets_in(IGNORED, &line);
+    if !found.is_empty() {
+        let allowlist = crate::diffscan::allowlist_at_head(root);
+        if let Some(found) = super::not_allowed(&allowlist, IGNORED, &found).first() {
+            return Err(named_a_secret(found.kind));
+        }
+    }
     // Under the claim, so no save stages the list half-way.
     let claim = Claim::of(root).ok_or(super::ALREADY_SAVING)?;
     if let Some(why) = crate::compat::read_only(root) {
@@ -283,22 +302,19 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
     };
     rewrite::replace(root, &file, &with_line(text, &line), Mode::Kept)
         .map_err(|why| format!("{IGNORED} can't be written: {why}"))?;
-    let message = format!("Ignore {}", blockedby::short_path(path));
     let waits = if waits.is_none() {
         line_committed(root, &line, &message, say).err()
     } else {
         waits
     };
-    let answer = if waits.is_none() {
-        // Pushed as a save's commit is, with nothing of the tree staged for it.
-        save_as_pressed(root, &message, &claim, Staging::Nothing, say);
-        IgnoreAnswer::Saved
+    let (answer, and) = if waits.is_some() {
+        (IgnoreAnswer::Unsaved, "")
+    // Pushed as a save's commit is, with nothing of the tree staged for it. One that did not go
+    // through has said why.
+    } else if save_as_pressed(root, &message, &claim, Staging::Nothing, say) == 0 {
+        (IgnoreAnswer::Saved, ", and saved that")
     } else {
-        IgnoreAnswer::Unsaved
-    };
-    let and = match answer {
-        IgnoreAnswer::Saved => ", and saved that",
-        _ => "",
+        (IgnoreAnswer::Saved, "")
     };
     say(Say::Done(
         format!(
@@ -311,6 +327,14 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
         say(Say::Info(why.into()));
     }
     Ok(answer)
+}
+
+/// Why a file whose name holds what looks like a secret is not ignored. The name is not repeated.
+fn named_a_secret(kind: &str) -> String {
+    format!(
+        "Nothing was written: the file's name holds what looks like a secret ({kind}), and \
+         ignoring it would save the name. Rename the file, then choose again."
+    )
 }
 
 /// `text` with `line` as its last one.

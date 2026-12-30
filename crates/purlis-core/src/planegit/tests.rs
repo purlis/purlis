@@ -9013,6 +9013,45 @@ mod large {
         assert_eq!(held(&fixture), Vec::new());
     }
 
+    /// The line and the commit's message would both hold the name.
+    #[test]
+    fn a_file_named_after_a_secret_is_not_ignored_and_the_name_is_not_repeated() {
+        let fixture = committing();
+        let name = format!("{}.bin", token());
+        large(&fixture, &name, ELEVEN_MIB);
+        run(&fixture.root, &["add", "-A"]);
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+        let list = std::fs::read_to_string(fixture.root.join(".gitignore")).unwrap();
+
+        let (answer, said) = ignoring(&fixture, &name);
+
+        assert_eq!(answer, IgnoreAnswer::Refused);
+        assert!(said.contains("the file's name holds what looks like a secret"));
+        assert!(!said.contains(&token()), "the name is repeated");
+        let now = std::fs::read_to_string(fixture.root.join(".gitignore")).unwrap();
+        assert!(now == list, "the list was written");
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        // Asked before the file was taken out of what is staged.
+        assert!(ask(&fixture.root, &["diff", "--cached", "--name-only"]).trim() == name);
+    }
+
+    /// The last commit has a folder of the name, so the file is new to it.
+    #[test]
+    fn a_large_file_in_place_of_a_saved_folder_is_held_back() {
+        let fixture = committing();
+        std::fs::create_dir(fixture.root.join("data")).unwrap();
+        std::fs::write(fixture.root.join("data/a.md"), "one\n").unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "a folder"]);
+        std::fs::remove_dir_all(fixture.root.join("data")).unwrap();
+        large(&fixture, "data", ELEVEN_MIB);
+
+        assert_eq!(
+            held(&fixture),
+            [("data".to_owned(), HeldFor::Large(ELEVEN_MIB))]
+        );
+    }
+
     /// Each leaves the line written for the next save, commits nothing, and answers so.
     #[test]
     fn ignore_leaves_its_line_for_the_next_save_where_it_could_not_be_saved_alone() {
