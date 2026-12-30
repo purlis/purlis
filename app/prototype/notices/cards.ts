@@ -10,6 +10,7 @@ export type FileChange = {
 const file = (path: string, lines: string[], ...says: string[]): FileChange => ({
   path, lines, says, plus: lines.filter((one) => one[0] === "+").length, minus: lines.filter((one) => one[0] === "-").length,
 });
+/** What cannot be taken back is never the brightest button: its `variant` is quiet. */
 export type Yes = {
   says: string; working: string; done: string; variant: "grants" | "primary" | "danger" | "secondary";
   /** Asked once more, in the same place. */
@@ -100,7 +101,7 @@ const OTHERS: FileChange[] = [
 export const min = 60_000;
 /** The first step sends nothing yet, so a Stop in it can say so. */
 export const SENDING: [number, string][] = [[0, "Reading"], [4, "Sending"], [14, "Waiting"]];
-const pushYes = (done: string, opens?: "changes"): Yes => ({ says: "Push", working: "Pushing", done, variant: "primary", opens, ms: 1100 });
+const pushYes = (done: string, opens?: "changes"): Yes => ({ says: "Push", working: "Pushing", done, variant: "secondary", opens, ms: 1100 });
 /** Its title counts every file that goes, not only the CI files. */
 const push = (to: string, files: FileChange[], more: Partial<Made> = {}, what?: string): Made => { const all = files.length + (more.others ?? OTHERS).length, q = `Push ${what ?? (all === files.length ? `${all} CI ${all === 1 ? "file" : "files"}` : `${all} files, ${files.length} for CI,`)} to \`${to}\`?`; return ({
   kind: "push", short: q.replace(/`|\?$/g, ""), q, where: "acme/web-shop", long: true, files, others: OTHERS,
@@ -146,12 +147,12 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
     ask: {
       kind: "merge", short: "Merge #482 into main", q: "Merge #482 into `main`?", where: "acme/web-shop", long: true, heavy: "No undo", others: [CI, ...OTHERS],
       facts: [{ says: "Required checks passed at 14:02." }, { says: "Failed, not required: lint", warn: true }],
-      quote: "Fix the login page", yes: { says: "Merge", working: "Merging", done: "Merged #482 into main", variant: "primary", again: "Merge #482 into `main`? There is no undo.", ms: 1400 }, no: { says: "Don't merge", done: "Not merged" },
+      quote: "Fix the login page", yes: { says: "Merge", working: "Merging", done: "Merged #482 into main", variant: "secondary", again: "Merge #482 into `main`? There is no undo.", ms: 1400 }, no: { says: "Don't merge", done: "Not merged" },
       details: [["Head", "4be1c07d92aa"], ["Lock", "The repo's rule, as when you were asked"], ["Opened by", "sam"]],
     },
   },
-  tag: { says: "A tag", ask: { kind: "tag", short: "Tag v2.4.0", q: "Tag `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", yes: { says: "Tag", working: "Tagging", done: "Tagged v2.4.0", variant: "primary", again: "Tag v2.4.0? release.yml publishes then.", ms: 900 }, no: { says: "Don't tag", done: "Not tagged" }, details: [["Commit", "4be1c07d92aa"], ["Its words", "Login keeps its session"]] } },
-  release: { says: "A release", ask: { kind: "release", short: "Publish release v2.4.0", q: "Publish release `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", quote: "Login keeps its session. A missing session is no session.", yes: { says: "Publish", working: "Publishing", done: "Published v2.4.0", variant: "primary", again: "Publish v2.4.0? A mail that went out does not come back.", ms: 900 }, no: { says: "Don't publish", done: "Not published" }, details: [["Tag", "v2.4.0"]] } },
+  tag: { says: "A tag", ask: { kind: "tag", short: "Tag v2.4.0", q: "Tag `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", yes: { says: "Tag", working: "Tagging", done: "Tagged v2.4.0", variant: "secondary", again: "Tag v2.4.0? release.yml publishes then.", ms: 900 }, no: { says: "Don't tag", done: "Not tagged" }, details: [["Commit", "4be1c07d92aa"], ["Its words", "Login keeps its session"]] } },
+  release: { says: "A release", ask: { kind: "release", short: "Publish release v2.4.0", q: "Publish release `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", quote: "Login keeps its session. A missing session is no session.", yes: { says: "Publish", working: "Publishing", done: "Published v2.4.0", variant: "secondary", again: "Publish v2.4.0? A mail that went out does not come back.", ms: 900 }, no: { says: "Don't publish", done: "Not published" }, details: [["Tag", "v2.4.0"]] } },
   policy: {
     says: "A policy, 9 looser rules",
     ask: {

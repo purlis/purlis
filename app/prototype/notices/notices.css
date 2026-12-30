@@ -66,7 +66,7 @@ body textarea { overscroll-behavior-y: none; }
 .n-details dt { flex: none; inline-size: 88px; color: var(--text-muted); }
 .n-brief { font-size: 13px; line-height: 20px; user-select: text; }
 .w-window .n-brief > p { margin: 0; }
-.n-left { flex: none; min-inline-size: 38px; text-align: end; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.n-left { flex: none; min-inline-size: 58px; white-space: nowrap; text-align: end; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .n-left[data-soon] { color: var(--text-primary); font-weight: 600; }
 .n-foot, .n-once { display: grid; gap: 4px; }
 .n-foot { position: relative; margin-block-start: 4px; }
@@ -196,7 +196,7 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-line-says { min-inline-size: 0; line-height: 18px; overflow-wrap: anywhere; }
 .n-line-more { flex: none; color: var(--text-muted); font-size: 12px; }
 .n-line-acts { flex: none; display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-.n-line .n-left { min-inline-size: 30px; }
+.n-line .n-left { min-inline-size: 52px; }
 /* A pane too low for a line: its head asks. The chat's name is in its mark's tab. */
 .n-asked-head { flex: 1 1 0; min-inline-size: 0; display: flex; align-items: center; gap: 6px; }
 .n-asked-head > .n-line-what { flex: 1 1 0; align-items: center; }
@@ -278,3 +278,8 @@ html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-col
 /* A chat at work: the same open ring, slow, in its mark's corner. */
 .calm-shape[data-state="working"] > svg { animation: n-turn 2.4s linear infinite; }
 @keyframes n-turn { to { rotate: 1turn; } }
+
+/* As wide as its longest answer from its first frame. At the window's edge a menu that takes the room it
+   finds grows each time it is placed, and its rows move under the pointer. */
+.ds-popover.dp-root:has(> .dp-list[aria-label="Other answers"]) { inline-size: max-content; max-inline-size: calc(100vw - 16px); }
+.dp-list[aria-label="Other answers"] [role="menuitem"] { white-space: nowrap; }

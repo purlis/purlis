@@ -16,6 +16,12 @@ export type Face = {
   code?: boolean;
   /** The gravest thing, alone, in words. */
   grave?: string;
+  /** The same, short, for where the count stands after it. */
+  short?: string;
+  /** So many more changes are to be looked at. */
+  more?: number;
+  /** The chat's own sentence, only where it says more than the act does. */
+  why?: string;
   /** The one quiet row: what is behind it. */
   fold?: string;
   /** It has to be opened, in place, before its yes: what the first answer says until then. */
@@ -25,16 +31,17 @@ export const ago = (since: number) => { const m = Math.round((Date.now() - since
 /** A change this short is read in its card. */
 export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && ask.files.reduce((sum, one) => sum + one.lines.length, 0) <= 6;
 
-/** The gravest first: what gives something away, then what runs at another time, then what got tighter. */
-const GRAVE: [RegExp, (name: string) => string][] = [
-  [/^Publishes on every/, (name) => `${name} publishes on every v* tag`],
-  [/^May sign in elsewhere/, (name) => `${name} may sign in elsewhere as this repo`],
-  [/^Decides who reviews/, () => "Anyone in acme may review now"],
-  [/^Runs on weekdays/, (name) => `${name} runs on weekdays only now`],
-  [/^May only read/, (name) => `${name} may only read the repo now`],
+/** The gravest first: what gives something away, then what runs at another time, then what got tighter.
+ * The last of each is short enough to stand whole before "and 2 more". */
+const GRAVE: [RegExp, (name: string) => string, string][] = [
+  [/^Publishes on every/, (name) => `${name} publishes on every v* tag`, "v* tags now publish"],
+  [/^May sign in elsewhere/, (name) => `${name} may sign in elsewhere as this repo`, "It may sign in elsewhere"],
+  [/^Decides who reviews/, () => "Anyone in acme may review now", "Anyone may review now"],
+  [/^Runs on weekdays/, (name) => `${name} runs on weekdays only now`, "Runs on weekdays only"],
+  [/^May only read/, (name) => `${name} may only read the repo now`, "Runs may only read"],
 ];
 const gravest = (files: readonly FileChange[]) => {
-  for (const [is, says] of GRAVE) for (const one of files) if (one.says.some((two) => is.test(two))) return says(one.path.split("/").at(-1)!);
+  for (const [is, says, short] of GRAVE) for (const one of files) if (one.says.some((two) => is.test(two))) return { grave: says(one.path.split("/").at(-1)!), short };
   return undefined;
 };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -44,7 +51,13 @@ const LONG = 90;
 /** Two rows at most: a place too long for them says its repo in the details. */
 const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.where?.split("/").at(-1)}`; return whole.length > 66 ? says : whole; };
 
+/** What git wrote by itself says nothing that the act does not. */
+const says = (quote: string | undefined) => (quote && !/^Merge \S+ into /.test(quote) ? quote : undefined);
+
 export function faceOf(ask: Ask): Face {
+  return { why: says(ask.quote), ...face(ask) };
+}
+function face(ask: Ask): Face {
   const files = ask.files ?? [], others = ask.others ?? [];
   const all = files.length + others.length;
   const to = ask.q.split("`").at(-2) ?? "";
@@ -57,7 +70,9 @@ export function faceOf(ask: Ask): Face {
       return {
         line: inRepo(`Push ${count(all, "file")} to ${to === "CODEOWNERS" ? "main" : to}`, ask),
         title: only ? `Push ${only}` : all === files.length ? `Push ${count(all, "CI file")}` : `Push ${count(all, "file")}, ${files.length} for CI`, what: to,
-        grave: ask.signIn ? "It needs a sign-in that allows CI files" : gravest(files) ?? `Changes ${count(files.length, "CI file")}`,
+        short: ask.signIn ? "It needs another sign-in" : gravest(files)?.short,
+        grave: ask.signIn ? "It needs a sign-in that allows CI files" : gravest(files)?.grave ?? `Changes ${count(files.length, "CI file")}`,
+        more: Math.max(0, ask.signIn ? more + 1 : more),
         fold: isSmall(ask) ? `Its ${files[0].lines.length} lines` : more > 0 ? `${more} more to look at` : "Its files", first: isSmall(ask) ? "View changes" : undefined,
       };
     }

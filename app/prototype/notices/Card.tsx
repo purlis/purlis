@@ -33,7 +33,7 @@ export function Left({ until }: { until: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
   const s = Math.max(0, Math.ceil((until - now) / 1000));
-  return <span className="n-left" data-soon={s < 300 || undefined}><span className="sr-only">Runs out in </span>{s >= 3600 ? `${Math.floor(s / 3600)} h` : s >= 300 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>;
+  return <span className="n-left" data-soon={s < 300 || undefined}>{s >= 3600 ? `${Math.floor(s / 3600)} h left` : s >= 120 ? `${Math.round(s / 60)} min left` : `${s} s left`}</span>;
 }
 /** Look at this: a mark of its own, so a warning never reads as the doubt of "Stuck?". */
 export const Warn = () => <span className="calm-shape n-warn" data-alone="" aria-hidden="true"><svg viewBox="0 0 13 13"><path d="M6.5.9 12.6 11.9H.4z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" /><path className="cut" d="M6.5 4.6v3.2M6.5 9.9v.05" fill="none" strokeWidth="1.5" strokeLinecap="round" /></svg></span>;
@@ -68,7 +68,7 @@ export function Answers({ ask, children, ...rest }: { ask: Ask; children: React.
     const { offsetLeft: x, offsetTop: y, offsetWidth: w } = button, { clientWidth: wide, clientHeight: high } = box.current!;
     const after = x + w + 8;
     // Beside the button; else in the row that is off; else the words before it and Stop after it.
-    if (wide - after >= 156) setAt([{ insetInlineStart: after, insetBlockStart: y }, { insetInlineStart: after + 100, insetBlockStart: y }]);
+    if (wide - after >= 136 || (high <= 40 && x < 92)) setAt([{ insetInlineStart: after, insetBlockStart: y }, { insetInlineStart: after + 92, insetBlockStart: y }]);
     else if (high > 40) setAt([{ insetInlineStart: 0, insetBlockStart: y > 10 ? 0 : 32 }, { insetInlineStart: 100, insetBlockStart: y > 10 ? 0 : 32 }]);
     else setAt([{ insetInlineStart: 0, insetBlockStart: y }, { insetInlineStart: after, insetBlockStart: y }]);
   }, [on]);

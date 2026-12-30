@@ -3,7 +3,8 @@
 **Second round.** The first is on the switch "Round one" of the striped bar (`notices-one.html`,
 its files in `../notices-one/`, unchanged but for the way back).
 
-**Mended after its score** (comment 8198680926): its nine rules and eight small faults, no new look.
+**Mended after its score** (comment 8198680926): its nine rules and eight small faults. Then a new
+look for three parts: **the ask card**, **the busy sign** and **the tooltips**.
 
 Throwaway, never merged. Drawn inside version D of the whole window (#10905). Everything in it is
 made up, and nothing it does leaves the page.
@@ -27,6 +28,7 @@ has the switches and acts for that. Every switch is in the address, so a view ca
 | 5 Buttons | 100 ms, 1 s, 20 s, and one that is refused, beside today's two ways. |
 | 6 Tooltips | Rest on one icon, then go along the row. Three ways of leaving, one under the other. |
 | 7 From Settings | A runner that is gone and a save that is blocked, seen from Settings. |
+| 8 Every kind | The push card in three versions beside the one before, then sixteen kinds in the version "The ask" picks. |
 
 ## The files
 
@@ -36,7 +38,8 @@ has the switches and acts for that. Every switch is in the address, so a view ca
   a pane's card
 - `place.ts`: where the keyboard was, and the way back; the place that was just pressed, which takes no
   second press; the Enter that is kept out of a terminal; and the word that says a press did nothing
-- `Card.tsx`: one part that draws every kind of ask, and the changes in the main area
+- `Ask.tsx`, `ask.css`: the calm card, one shape for every kind; `face.ts`: what it says, kind by kind
+- `Card.tsx`: the parts every ask is made of, the changes in the main area, and the card before
 - `Panes.tsx`: the floating line and where it stands; `Term.tsx`: the xterm
 - `Act.tsx`: the busy button; `Hand.tsx`: the signal; `Inbox.tsx`: the list
 - `Cut.tsx`: a name cut in its middle, and a chat's first line; `Today.tsx`: the app's own cards
@@ -44,11 +47,22 @@ has the switches and acts for that. Every switch is in the address, so a view ca
 
 `npm run notices:rules -- [1 … 11]` presses the eleven rules of the score, each a part of its own.
 `DIST=<another build's dist>` in front of it presses that one: round one's fails every part.
-`node prototype/notices/mend.mjs [1 … 9 small]` presses the nine rules of the second score, and
+`node prototype/notices/mend.mjs [1 … 9 small more]` presses the nine rules of the second score, and
 `node prototype/notices/attack.mjs [list|pane|last]` every answer of every kind twice. `last` is an
 ask with no other after it, so the keyboard goes back to the terminal.
-`node prototype/notices/try.mjs [hand|line|mine|places|asks|buttons|tips|axe-<theme>]` presses the
+`node prototype/notices/try.mjs [hand|line|mine|places|asks|buttons|tips|calm|mended|axe-<theme>]` presses the
 rest; `places` counts what a line hides at the top and at the bottom. `npm run notices:shoot -- <folder> "<name>?stop=asks&card=ci2"` takes pictures.
+
+## The calm card
+
+Four lines, always in this order: the act as purlis knows it; the gravest thing, when there is one;
+who asks and its own sentence; the answers. Everything else is behind Details, which opens under the
+answers, so none of them moves. What has to be read first stands where its yes will be, so a yes that
+cannot be taken back is two presses for every kind.
+
+A page that takes the card over needs `queue.ts` and `place.ts` with it; terminals inside `.n-term`
+and the pane in front marked `data-front`, or an Enter is not kept out of them; and
+`purlisTipOpen = 800`, `purlisTipClose = 16` on `globalThis`, as `main.tsx` sets them.
 
 ## To see the mending
 
@@ -59,7 +73,6 @@ rest; `places` counts what a line hides at the top and at the bottom. `npm run n
 - **New lines:** stop 4, open the changes, "The branch moves, other lines", then Push.
 
 ## Not in it
-
 
 - What a real harness draws while purlis holds a permission, and where a full-screen program
   leaves its cursor: the terminals here show written pages.

@@ -112,7 +112,8 @@ let fresh = 0;
 const FRONT = ".w-pane[data-front] .n-term textarea";
 /** `answered`: a press ended an ask, and the keyboard goes back by itself. */
 export function goBack(answered = false) {
-  fresh = answered ? performance.now() + 1000 : 0;
+  // A second hand-back, such as a card that closes after its last answer, does not end it early.
+  if (answered) fresh = performance.now() + 1500;
   // They typed in no terminal: then what is typed next is meant for none. The keyboard rests on the list.
   const terminal = last?.isConnected ? last.closest(".n-term") !== null : true;
   if (answered && terminal && !(typedIn?.isConnected && (typedIn === last || !last?.isConnected))) return keyTo(() => document.querySelector<HTMLElement>('[data-view="asks"] .n-asks') ?? document.querySelector<HTMLElement>(".w-pane[data-front]"));
