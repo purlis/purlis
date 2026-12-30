@@ -150,6 +150,7 @@ function theCore({
           algorithm: "ssh-ed25519",
           fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BrsShGA2mYPq2pTEVOBpEeXk",
           known: true,
+          known_by_another_type: false,
         } satisfies PoolMet;
       // The person's warming setting is kept, as the core keeps it (#7866).
       if (cmd === "set_pool_warms_on_open") {

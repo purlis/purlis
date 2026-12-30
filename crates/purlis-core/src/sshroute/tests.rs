@@ -1122,10 +1122,10 @@ fn a_sign_in_is_refused_only_where_the_machine_then_shows_the_trusted_key() {
 const ECDSA: &str = "ecdsa-sha2-nistp256 \
     AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
 
-/// **The key met is compared with the known one of its own type**: `known_hosts` may list a
-/// machine's other keys first, and those say nothing of this one.
+/// **The key met is compared with the known one of its own type first**: `known_hosts` may list a
+/// machine's other keys before it. Where it holds only those, one of them is told.
 #[test]
-fn a_key_met_is_compared_only_with_a_known_key_of_its_own_type() {
+fn a_key_met_is_held_against_a_known_key_of_its_own_type_before_any_other() {
     let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExxHsYI9UnIswq1HBUE9zECyyjh0ixyp2O+1SfSzZmy";
     let found = "# Host box found: line 3";
     let known = |lines: &str| connect::known_in(lines, &key());
@@ -1140,7 +1140,12 @@ fn a_key_met_is_compared_only_with_a_known_key_of_its_own_type() {
     );
     // Of two of the same type, the one met is known.
     assert_eq!(known(&format!("box {other}\nbox {KEY}\n")), Some(key()));
-    assert_eq!(known(&format!("box {ECDSA}\n")), None);
+    // Only one of another type is known: told as that, never as no key known.
+    assert_eq!(
+        known(&format!("box {ECDSA}\n")),
+        Some(HostKey::parse(ECDSA).unwrap())
+    );
+    assert_eq!(known(found), None);
 }
 
 /// **What purlis runs there is read by POSIX `sh`, whatever the account's login shell is**

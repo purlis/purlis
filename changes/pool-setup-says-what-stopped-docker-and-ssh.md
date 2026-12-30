@@ -12,5 +12,5 @@
 - **Setting up Docker on another machine no longer gets stuck.** Open Docker's install page opens
   it and says why it is needed, Trust and create the pool shows what it is doing and for how long,
   and a name you can't use is refused before the machine is contacted. purlis finds Docker there
-  with `fish` or `csh` as the login shell, and compares the machine's key only with a known one of
-  the same type.
+  with `fish` or `csh` as the login shell, and compares the machine's key with a known one of
+  the same type first; a known key of another type is told too.

@@ -144,7 +144,17 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     let other = met(OTHER);
     assert_eq!(other.machine.unwrap().known, Some(false));
     assert!(other.findings[0].contains("knows a different one"));
+    // One of another type is neither: a caution of its own.
+    let of_another_type = met(ECDSA);
+    assert_eq!(of_another_type.machine.unwrap().known, Some(false));
+    let said = &of_another_type.findings[0];
+    assert!(said.contains("by a key of another type"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert!(!said.contains("knows a different one"), "{said}");
 }
+
+const ECDSA: &str = "ecdsa-sha2-nistp256 \
+    AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
 
 #[test]
 fn a_trusted_machine_is_done_with_its_key_and_pool_makes_its_runner_there() {

@@ -105,6 +105,17 @@ pub struct Met {
     pub known: Option<HostKey>,
 }
 
+impl Met {
+    /// **Whether the person's ssh knows the machine only by a key of another type** than the one
+    /// met: no mismatch, and not a machine it knows by this key either.
+    #[must_use]
+    pub fn known_by_another_type(&self) -> bool {
+        self.known
+            .as_ref()
+            .is_some_and(|known| known.algorithm() != self.key.algorithm())
+    }
+}
+
 /// A key, as Connect shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeyShown {
@@ -292,6 +303,13 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
     machine.key = Some((&met.key).into());
     machine.known = met.known.as_ref().map(|known| *known == met.key);
     let finding = match machine.known {
+        // Not a mismatch: a machine has a key of each type. Not a key its ssh knows either.
+        Some(false) if met.known_by_another_type() => format!(
+            "This is the key {host} shows. Your SSH knows {host} by a key of another type, not by \
+             this one, so it can't tell you whether this is the same machine. Check it on {host} \
+             before you trust it: run the command under See what this does there, and compare \
+             the two."
+        ),
         Some(true) => format!(
             "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
              use this machine for the pool."
