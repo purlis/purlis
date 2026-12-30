@@ -15,6 +15,25 @@ known to the home alone (#10619, under #10606).*
   there, and each chat it is of is one that may repeat what the window does not know: the home shows
   its asks as a mask, and a phone reads nothing of it. After, it is a chat as any other. Where the
   window cannot take the list, or the home goes first, the chat stays such a one.
+- **Each window takes it for itself.** With two windows on one home, the home keeps the list until both
+  have taken it, and what it answers one says nothing of the other. A window whose link ended, and
+  whose home names a chat no more that it had named, marks that chat itself: another window may have
+  taken what it was of.
+- **What cannot be handed over marks its chat for good.** A value too large to be told, or a list the
+  window refuses, never comes to be masked there. The home names those chats, the window writes each
+  into `remembered/marked-chats` and says so, and then the home keeps its own mark for them no more.
+- **A window gives what it learns under the home's own key.** It is given that key over its own link that
+  holds the project, once it gave the home its masks, and over no other. Both keep it in memory alone: it
+  is in no file, log, error or `Debug` output, and is not handed over to the host that takes over from
+  this one. So a value two windows learned, one after the other, is one to the home. A home that has no
+  key to give is given each window's own.
+- **The home has room for 1,048,576 digests**, whatever keys they are under. A value costs about one for
+  each of its bytes. A window that starts again adds those of what it learned before it had the home's
+  key, under a key of its own, and none of what it learned after. What the app keeps on the disk is under
+  one key over every start. A window that was told more than 262,144 digests' worth by its chats gives
+  all of it under its own key again, so that one adds them all as it starts again.
+- **Where there is no more room, too much is withheld and never too little.** The home then relies on no
+  masks of that project for as long as it holds it, so each ask is shown to a paired device as a mask.
 - **A chat is named to the window as it reads such a value**, before it is answered, so no phone reads it
   from then on, and not only from the next telling. What the home answered before that says nothing of
   the chat. Where the value was only taken late, the next answer makes it a chat as any other.
@@ -28,11 +47,13 @@ known to the home alone (#10619, under #10606).*
   is taken as one that no phone reads, and so it is at the next start where the app stops first: that it
   waits is on the disk, in `remembered/marked-chats`, before the words are given. A home that answers
   after the wait ended changes nothing for that reader, even where the words were an ordinary chat's:
-  it stays one that no phone reads.
+  it stays one that no phone reads. Nor does a link that ends again begin the wait anew.
+- **The window goes on asking** while its link is there: after one second, then ever later, and after a
+  minute at most. It asks as rarely again for a list it could not take or write.
 - **A mark on the disk says that the home knows something alone**: an empty file,
   `remembered/not-handed-over`, there before the line that told the home is answered, and gone once a
-  window keeps it all. Where the mark cannot be made, the home relies on no masks until the host starts
-  again.
+  window keeps it all, or has marked the chats it cannot mask. Where the mark cannot be made, the home
+  relies on no masks until the host starts again, and the window marks the chats it was for.
 - **Where a host starts and finds the mark**, or lets go of a project that way, no process knows what
   it was of. The home then relies on no masks, of any project, and each chat there was by then is one no
   phone reads. The mark stays, however often the host starts. Nothing takes it away by itself.

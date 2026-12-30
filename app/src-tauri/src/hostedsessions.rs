@@ -7672,6 +7672,7 @@ fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller 
                     (holds.lines_ended, holds.since) = (None, None);
                     // Nor is anything it says it masks alone taken.
                     holds.to_come.clear();
+                    holds.to_mark.clear();
                     (holds.offer, holds.one_is_gone) = (None, false);
                 }
                 Ok(holds)

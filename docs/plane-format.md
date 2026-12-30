@@ -2274,7 +2274,9 @@ and its tab says so (#3787).
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
   is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
-  chat begins. One that cannot be written is emptied.
+  chat begins. A chat is written into `waiting` before the words it waits with are given to it, and
+  taken out once it is judged, or where the words were not given after all. One that cannot be written
+  is emptied.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
   file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
   and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and
@@ -2282,6 +2284,25 @@ and its tab says so (#3787).
 - **Tier:** Machine, device-bound — never synced, and never in a plane.
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
 - **Read by:** the same, once, as the app starts.
+
+### `remembered/not-handed-over` — that a project's home alone knows a value
+
+- **Format:** `remembered/not-handed-over` in purlis's data home on the machine ([ADR 0134 as amended
+  2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)), an empty file, one
+  for the session host and every project it holds. It names no project and no chat, and holds no value
+  and nothing of one.
+- **Platforms:** all.
+- **Access:** as `remembered/values`: no chat reads or writes the folder.
+- **Writes:** made as a chat tells its home a value that no window took, before the line that told it is
+  answered, and synced to the disk with its folder. It is removed once a window keeps what each such
+  value is looked for by, or has marked each chat that told one in `remembered/marked-chats`.
+- **Status:** **internal**. A host that starts and finds it relies on no masks, of any project, for as
+  long as the file is there: a permission ask of a chat is shown to a paired device as a mask. That start
+  does not remove it. Where it cannot be made, the host that could not make it does the same until it
+  ends, and the chats it was for are marked.
+- **Tier:** Machine, device-bound — never synced, and never in a plane.
+- **Written by:** `purlis_core::decider`, in the session host's process.
+- **Read by:** the same, once, as the host first holds a project.
 
 ### `push-asks/<project>.json` — a project's asks to let a chat push a branch
 

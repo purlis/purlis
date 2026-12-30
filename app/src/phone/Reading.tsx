@@ -32,7 +32,8 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
   />
 );
 
-/** That `what` is read on the computer, and why. */
+/** That `what` is read on the computer, and why where that is known: the home does not say yet whether it
+ *  could not mask a value in it or has still to learn what to mask. */
 export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLarge?: boolean }) {
   if (tooLarge)
     return (
@@ -48,12 +49,12 @@ export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLar
       role="status"
       variant="panel"
       headline={`The ${what} can't be shown on a phone`}
-      body={`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
+      body="Open the chat on your computer to read it."
     />
   );
 }
 
-/** Why the home keeps something to itself. */
+/** Why the home keeps one message to itself. */
 export const MAY_HOLD_A_SECRET = "It may hold a secret that purlis can't mask.";
 
 type Got<T> = { from: () => Promise<Read<T>>; tries: number; read?: Read<T> };

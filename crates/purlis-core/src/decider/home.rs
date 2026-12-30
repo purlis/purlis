@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use super::alone::{Alone, Offer, Took};
+use super::alone::{Alone, Offer, THE_KEY, Took};
 use super::word::{Line as Going, Lines, Said, Word};
 use super::*;
 use crate::attendance::ClaudeCodeMode;
@@ -53,6 +53,10 @@ pub struct Telling {
     /// What the window made of the list the home offered ([`HomeHolds::offer`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub took: Option<Took>,
+    /// Each chat of [`HomeHolds::to_mark`] that this window marked, by number and id: it is marked on
+    /// the disk as this is said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<(u32, Option<String>)>,
 }
 
 /// **What the home holds that the window should too**: each chat it was told is attended that it
@@ -87,6 +91,10 @@ pub struct HomeHolds {
     /// knows alone. A window that does not know this counts them as the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to_come: Vec<(u32, Option<String>)>,
+    /// Those of [`Self::untaken`] a mark on the disk still stands for, to a window that gave this home its
+    /// own masks: it marks each for good, and says so ([`Telling::marked`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_mark: Vec<(u32, Option<String>)>,
     /// The list of that, to a window that gave this home its own masks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Offer>,
@@ -249,7 +257,11 @@ impl Home {
         if !(holds.links.contains(&link) && holds.gave.contains(&link)) {
             return Err("this link is given nothing of what this home masks".to_owned());
         }
-        let part = holds.alone.part(name, at);
+        let part = if name == THE_KEY {
+            Masks::of_the_key().and_then(|key| key.as_a_list(None).parts.get(at).cloned())
+        } else {
+            holds.alone.part(name, at)
+        };
         part.ok_or_else(|| "this home has no such list".to_owned())
     }
 
@@ -382,21 +394,31 @@ impl Home {
         for chat in telling.gone {
             holds.close(chat);
         }
+        let mut done_with = 0;
         // Last, and under the same hold: what it says is all is so of these facts.
         if let Some(relies) = &self.relies {
             if let Some(said) = telling.word {
                 relies.word.says(link, said, Instant::now());
             }
-            let gave = holds.gave.contains(&link);
-            if let Some(took) = telling.took.filter(|_| gave) {
-                relies.lines.mark.is_done_with(holds.alone.took(&took));
+            if holds.gave.contains(&link) {
+                if let Some(took) = &telling.took {
+                    let there = holds.links.clone();
+                    done_with += holds.alone.took(link, took, &there);
+                }
+                done_with += holds.alone.are_marked(&telling.marked);
+                lower.offer = holds.alone.offers(link);
+                lower.to_mark = holds.alone.to_mark().into_iter().collect();
             }
-            lower.offer = gave.then(|| holds.alone.offers()).flatten();
             lower.one_is_gone = relies.lines.mark.is_of_one_gone();
         }
-        let to_come = holds.alone.to_come();
+        let to_come = holds.alone.to_come(link);
         lower.untaken = holds.alone.never().union(&to_come).cloned().collect();
         lower.to_come = to_come.into_iter().collect();
+        drop(holds);
+        // The disk may take its time.
+        if let Some(relies) = &self.relies {
+            relies.lines.mark.is_done_with(done_with);
+        }
         Ok(lower)
     }
 
@@ -420,6 +442,8 @@ impl Home {
         let mut holds = lock(&self.holds);
         holds.links.remove(&link);
         holds.gave.remove(&link);
+        let there = holds.links.clone();
+        holds.alone.are_there(&there);
         holds.left_behind();
         if let Some(relies) = &self.relies {
             relies.word.let_go_by(link);

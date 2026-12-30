@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use purlis_core::decider::alone::{self, Took};
 use purlis_core::decider::gives::{Gives, Here, Known, SAID_AGAIN_EVERY};
@@ -64,8 +64,10 @@ struct Unknown {
     for_good: BTreeSet<Named>,
     /// Those it is so of until this window has taken what the home knows alone.
     to_come: BTreeSet<Named>,
-    /// The home that named them, by when it began.
+    /// The home that named them, by when it began, and which it was among this window's
+    /// ([`HomeTold::number`]).
     of: Option<u64>,
+    link: u64,
     /// The home that said last that one is gone ([`HomeHolds::one_is_gone`]).
     one_is_gone: Option<u64>,
 }
@@ -76,6 +78,13 @@ impl Unknown {
         named.iter().any(|(number, named)| match named {
             Some(named) => named == id || from == Some(named.as_str()),
             None => *number == chat,
+        })
+    }
+
+    /// Whether one of `named` is `one`, or may be: what either is named by its number alone, that number.
+    fn has(named: &BTreeSet<Named>, one: &Named) -> bool {
+        named.iter().any(|(number, id)| {
+            *number == one.0 && (*id == one.1 || id.is_none() || one.1.is_none())
         })
     }
 }
@@ -287,13 +296,16 @@ const TOLD_AFTER: Duration = Duration::from_millis(50);
 /// next is [`SAID_AGAIN_EVERY`] after.
 const SAID_AT_ONCE: usize = 3;
 
+/// The longest until something that failed is done again.
+const AGAIN_WITHIN: Duration = Duration::from_secs(60);
+
 /// How long after its `failed`-th failure in a row the home is told again with nothing changed:
-/// 1 s, doubled each time. None once five have failed, or where the last telling was taken: the
-/// next change tells it.
+/// 1 s, doubled each time, and [`AGAIN_WITHIN`] at most. None where the last telling was taken, or there is
+/// no home to tell: the next change tells it.
 fn told_again_after(failed: u32) -> Option<Duration> {
-    (1..=5)
-        .contains(&failed)
-        .then(|| Duration::from_secs(1 << (failed - 1)))
+    let doubled = failed.checked_sub(1)?;
+    let after = Duration::from_secs(1 << doubled.min(6));
+    Some(after.min(AGAIN_WITHIN))
 }
 
 /// How long the home is told nothing where nothing changes: until it is told again after the
@@ -320,6 +332,8 @@ struct Tells {
     next: u64,
     /// The first one whose home ends the wait for one ([`HomeTold::is_awaited`]).
     awaited: u64,
+    /// Since when one is waited for: none once one was heard.
+    waits: Option<SystemTime>,
     /// The project it is of, once it is followed.
     held: Weak<Held>,
     /// The person pressed Accept since the home was last told.
@@ -328,6 +342,14 @@ struct Tells {
     knows: std::collections::BTreeSet<String>,
     /// Wakes the thread that tells it.
     wake: Option<mpsc::SyncSender<()>>,
+}
+
+/// A list the home offered that this window has not taken, as it was not given all of it or could not keep
+/// it.
+struct Later {
+    list: String,
+    failed: u32,
+    at: Instant,
 }
 
 /// What the home of teller `of` was last told.
@@ -342,6 +364,12 @@ struct Said {
     gives: Gives,
     /// What it made of the home's own list, to be told with the next telling.
     took: Option<Took>,
+    /// The chats it marked for good as the home asked, to be told so too ([`HomeHolds::to_mark`]).
+    marked: Vec<Named>,
+    /// When a list is asked for again.
+    later: Option<Later>,
+    /// The home was asked for its key ([`alone::takes_the_key`]).
+    asked_for_its_key: bool,
 }
 
 impl Said {
@@ -370,9 +398,28 @@ impl Said {
             project: (whole || self.project.as_ref() != Some(project)).then(|| project.clone()),
             accepted,
             took: self.took.clone(),
+            marked: self.marked.clone(),
             ..Telling::default()
         };
         (telling != Telling::default()).then_some(telling)
+    }
+
+    /// Whether the list `name` is asked for at `now`: each time one could not be taken, only once it has
+    /// waited as long as [`told_again_after`] says.
+    fn asks_for_the_list(&self, name: &str, now: Instant) -> bool {
+        let later = self.later.as_ref().filter(|later| later.list == name);
+        let waits = later.and_then(|later| Some((later.at, told_again_after(later.failed)?)));
+        waits.is_none_or(|(at, wait)| now.saturating_duration_since(at) >= wait)
+    }
+
+    /// The list `name` was asked for, and could not be taken.
+    fn could_not_take(&mut self, name: &str) {
+        let before = self.later.take().filter(|later| later.list == name);
+        self.later = Some(Later {
+            list: name.to_owned(),
+            failed: before.map_or(0, |later| later.failed).saturating_add(1),
+            at: Instant::now(),
+        });
     }
 
     fn told(&mut self, of: u64, chats: Vec<ChatFacts>, project: ProjectFacts) {
@@ -416,17 +463,25 @@ impl HomeTold {
     }
 
     /// The link to home `number` ended, so the next one is waited for ([`Self::is_awaited`]). Nothing where
-    /// that one tells already.
+    /// that one tells already. It is told nothing more: its link is not coming back.
     pub(crate) fn is_gone(&self, number: u64) {
-        let state = self.state();
+        let mut state = self.state();
         if state.next == number {
+            state.home = None;
             self.next_is_awaited(state);
         }
+    }
+
+    /// Since when no phone reads a chat of the project, as its home was not heard yet.
+    pub(crate) fn waits(&self) -> Option<SystemTime> {
+        self.state().waits
     }
 
     fn next_is_awaited(&self, mut state: MutexGuard<'_, Tells>) {
         state.awaited = state.next + 1;
         state.has_none = false;
+        // One that is waited for again is waited for since the first time.
+        state.waits.get_or_insert_with(SystemTime::now);
         let held = state.held.upgrade();
         // Under the lock, so that no home before it ends this wait.
         if let Some(held) = &held {
@@ -444,7 +499,8 @@ impl HomeTold {
     /// The home was heard as `is_it` says, of the state of now: `held`'s chats `to_come` read a value
     /// this window has still to take. `gives` says which chats had a report from it, before the wait ends:
     /// each is judged as it does, so none that reads a report of theirs is judged before them. One that is
-    /// awaited meanwhile is waited for still, and nothing is given of a home from before.
+    /// awaited meanwhile is waited for still, and nothing is given of a home from before: **the wait ends
+    /// under the lock it begins under**, so it is no other's that ends. What was given is judged after.
     fn is_heard(
         &self,
         held: &Held,
@@ -456,13 +512,15 @@ impl HomeTold {
             return;
         }
         gives(held);
-        if !is_it(&self.state()) {
-            return;
-        }
-        held.chats().home_is_heard(to_come);
-        if !is_it(&self.state()) {
-            held.chats().awaits_its_home();
-        }
+        let moved = {
+            let mut state = self.state();
+            if !is_it(&state) {
+                return;
+            }
+            state.waits = None;
+            held.chats().hears_the_home(to_come)
+        };
+        held.chats().follows_what_was_heard(moved);
     }
 
     /// The host that holds the project answers nothing itself, so there is nothing to wait for.
@@ -592,6 +650,7 @@ impl HomeTold {
                 let has_none = state.has_none;
                 drop(state);
                 if has_none {
+                    nobody_is_heard_of_them(held, unknown);
                     self.is_heard(held, BTreeSet::new(), |state| state.has_none, |_| {});
                 }
                 return Some(false);
@@ -631,22 +690,32 @@ impl HomeTold {
             Ok((holds, mut again)) => {
                 said.told(of, chats, project);
                 self.state().knows.retain(|one| !knows.contains(one));
-                said.took = None;
+                (said.took, said.marked) = (None, Vec::new());
+                if said.gives.has_given() && !std::mem::replace(&mut said.asked_for_its_key, true) {
+                    alone::takes_the_key(&*home.asks_for);
+                }
                 // Each chat the home names is marked first, and what it handed over is judged by that.
                 if let Some(holds) = &holds {
-                    let (is_more, to_come) = hears(held, holds, unknown);
-                    again |= is_more;
+                    let heard = hears(held, of, holds, unknown);
+                    again |= heard.again;
+                    said.marked = heard.marked;
                     // Last: until then no phone reads any of them.
                     let gives = |held: &Held| {
                         if is_whole {
                             crate::handoff::handed_over_at_home(held);
                         }
                     };
-                    self.is_heard(held, to_come, |state| of >= state.awaited, gives);
+                    let is_it = |state: &Tells| of >= state.awaited;
+                    self.is_heard(held, heard.to_come, is_it, gives);
                 }
                 if let Some(holds) = holds {
-                    if let Some(offer) = &holds.offer {
+                    if let Some(offer) = &holds.offer
+                        && said.asks_for_the_list(&offer.list, Instant::now())
+                    {
                         said.took = alone::takes(offer, &*home.asks_for, &alone::here);
+                        if said.took.is_none() {
+                            said.could_not_take(&offer.list);
+                        }
                         again |= said.took.is_some();
                     }
                     self.takes_over(held, holds.wrote, holds.settled);
@@ -663,16 +732,43 @@ impl HomeTold {
                 // Told whole again in a moment, or to the home that comes after this one.
                 *said = Said::default();
                 self.state().accepted |= accepted;
-                tracing::warn!("purlis: this project's home was not told of its chats: {why}");
+                // For how long no phone was shown any of them, where that is why.
+                let waited = self
+                    .waits()
+                    .map(|since| since.elapsed().unwrap_or_default().as_secs());
+                tracing::warn!(
+                    waited,
+                    "purlis: this project's home was not told of its chats: {why}"
+                );
                 None
             }
         }
     }
 }
 
-/// **What the home answered, kept**: whether this window tells it something else of a chat from now on,
-/// and the chats that read a value this window has still to take.
-fn hears(held: &Held, holds: &HomeHolds, unknown: &mut Unknown) -> (bool, BTreeSet<Named>) {
+/// What this window heard of its home.
+struct Heard {
+    /// Whether it tells it something else at once.
+    again: bool,
+    /// The chats that read a value this window has still to take.
+    to_come: BTreeSet<Named>,
+    /// Those it marked for good as the home asked, each by an id the mark is on the disk under.
+    marked: Vec<Named>,
+}
+
+/// There is no home to ask any more: what the last one had still to give, and each chat its host named, may
+/// repeat what nobody knows now.
+fn nobody_is_heard_of_them(held: &Held, unknown: &mut Unknown) {
+    let mut in_doubt = held.chats().named_before();
+    in_doubt.append(&mut unknown.to_come);
+    for one in in_doubt {
+        held.chats().handed_one_not_masked(one.0, one.1.as_deref());
+        unknown.for_good.insert(one);
+    }
+}
+
+/// **What the home `of` answered, kept.**
+fn hears(held: &Held, of: u64, holds: &HomeHolds, unknown: &mut Unknown) -> Heard {
     let chats = held.chats();
     for (chat, id) in &holds.unattended {
         chats.unattended_at_home(*chat, id.as_deref());
@@ -681,10 +777,16 @@ fn hears(held: &Held, holds: &HomeHolds, unknown: &mut Unknown) -> (bool, BTreeS
     let mut for_good: BTreeSet<Named> = holds.untaken.iter().cloned().collect();
     for_good.retain(|one| !to_come.contains(one));
     let was_to_come = std::mem::replace(&mut unknown.to_come, to_come.clone());
-    if unknown.of != holds.since {
-        // Another home: what the last one had still to give is known to nobody now.
-        unknown.of = holds.since;
-        for_good.extend(was_to_come.iter().cloned());
+    let is_the_same = unknown.of == holds.since;
+    if !is_the_same || unknown.link != of {
+        (unknown.of, unknown.link) = (holds.since, of);
+        // Another home: what the last one had still to give is known to nobody now, and nor is what a chat
+        // its host named read. And of the same home over another link, what it names no more was taken while
+        // this window was away, by another.
+        let mut in_doubt = chats.named_before();
+        in_doubt.extend(was_to_come.iter().cloned());
+        in_doubt.retain(|one| !(is_the_same && Unknown::has(&to_come, one)));
+        for_good.append(&mut in_doubt);
     }
     let mut again = was_to_come != to_come;
     for one in for_good {
@@ -692,12 +794,25 @@ fn hears(held: &Held, holds: &HomeHolds, unknown: &mut Unknown) -> (bool, BTreeS
         // Told of these chats what this changes, at once.
         again |= unknown.for_good.insert(one);
     }
+    let mut marked = Vec::new();
+    for (chat, id) in &holds.to_mark {
+        // On the disk as this returns, so the home may let go of what it kept for it there.
+        if chats.marks_for_good(*chat, id.as_deref()) {
+            marked.push((*chat, id.clone()));
+        }
+        unknown.for_good.insert((*chat, id.clone()));
+    }
+    again |= !marked.is_empty();
     if holds.one_is_gone && holds.since.is_some() && unknown.one_is_gone != holds.since {
         unknown.one_is_gone = holds.since;
         seen::some_marks_are_missing();
         chats.what_is_read_moved();
     }
-    (again, to_come)
+    Heard {
+        again,
+        to_come,
+        marked,
+    }
 }
 
 /// `held`'s home is told once and answers `holds`, for a test.

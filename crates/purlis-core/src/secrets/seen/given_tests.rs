@@ -151,20 +151,52 @@ fn what_the_last_window_knew_is_looked_for_still_once_another_gives_its_own() {
 }
 
 #[test]
-fn a_window_past_the_most_whose_masks_are_kept_says_that_less_is_looked_for() {
-    let given = Given::default();
+fn a_window_there_is_no_room_for_beside_the_last_says_that_less_is_looked_for() {
     let value = |at: usize| format!("given-by-window-{at}-Hx11-value");
-    let of = |at: usize| window(&format!("window-hx-{at}"), &[&value(at)], &[]).as_a_list(None);
-    for at in 0..KEYS_KEPT_AT_MOST {
-        assert_eq!(give(&given, 1, &of(at)), [Taken::Whole], "window {at}");
+    let of = |at: usize| window(&format!("window-hx-{at}"), &[&value(at)], &[]);
+    let given = Given::of_at_most(3 * of(0).digests());
+    let gives = |at: usize| give(&given, 1, &of(at).as_a_list(None));
+    for at in 0..3 {
+        assert_eq!(gives(at), [Taken::Whole], "window {at}");
     }
-    assert!((0..KEYS_KEPT_AT_MOST).all(|at| holds(&value(at))));
+    assert!((0..3).all(|at| holds(&value(at))));
 
-    assert_eq!(
-        give(&given, 1, &of(KEYS_KEPT_AT_MOST)),
-        [Taken::WholeWithLess]
+    assert_eq!(gives(3), [Taken::WholeWithLess]);
+    assert!(holds(&value(3)), "its own are");
+}
+
+/// #10619: each window process has a key of its own, and a home outlives many. What one learned before it
+/// was given its home's key is under its own alone.
+#[test]
+fn a_window_digests_what_it_learns_under_its_homes_key_once_it_has_it() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (first, read) = ("learned-before-the-key-Nx1", "learned-after-the-key-Nx2");
+    let told = "told-after-the-key-Nx3 in words";
+    super::super::remember(first);
+    let before = Masks::now().expect("it remembers all it read");
+    let key = window("a-home-nx", &[], &[]);
+
+    assert!(learns_under(&key));
+
+    assert!(
+        before.is_all_in(&Masks::now().expect("it does")),
+        "still given"
     );
-    assert!(holds(&value(KEYS_KEPT_AT_MOST)), "its own are");
+    super::super::remember(read);
+    let teller = super::super::Teller::default();
+    teller.tell(told).expect("it is kept");
+    let now = Masks::now().expect("it does");
+    let its = window("a-home-nx", &[read], &[told]);
+    assert!(its.is_all_in(&now));
+    let more = now.without(&before);
+    assert!(more.is_all_in(&its), "nothing more is under its own key");
+    // The next home's key takes the place of none.
+    let next = window("a-home-nx-that-came-next", &[], &[]);
+    assert!(!learns_under(&next));
+    assert!(its.is_all_in(&Masks::now().expect("it does")));
+    assert!(holds(first) && holds(read) && !found_for_a_phone(told).is_empty());
 }
 
 /// #10619: a home alone knew it, as its chat read it with no window there.

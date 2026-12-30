@@ -53,6 +53,8 @@ pub mod given;
 mod kept;
 mod marked;
 
+#[cfg(test)]
+pub(crate) use kept::AS_A_MARK_IS_MADE;
 pub(crate) use kept::{folder, make_a_mark};
 
 pub use kept::{
@@ -61,8 +63,8 @@ pub use kept::{
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
 pub use marked::{
-    any_is_marked, handed_one_not_masked, is_judged, is_marked, some_marks_are_missing,
-    waits_to_be_judged,
+    any_is_marked, handed_one_not_masked, handed_one_unwritten, is_judged_unwritten, is_marked,
+    marks_are_written, some_marks_are_missing, waits_unwritten,
 };
 
 /// The shortest value remembered, in bytes.
@@ -240,9 +242,12 @@ impl Told {
         Some(next)
     }
 
-    /// Whether one of its chats told all of `told`.
-    fn has_all_of(&self, told: &OfAChat) -> bool {
-        self.chats.values().any(|one| {
+    /// Whether one from before this start told all of `told`, as what is taken from another process counts
+    /// ([`Self::taking_from_another`]). What a chat of this run told goes once it is closed, so it says
+    /// nothing of how long the same is known.
+    fn has_from_before(&self, told: &OfAChat) -> bool {
+        let before = self.before.iter().filter_map(|at| self.chats.get(at));
+        before.into_iter().any(|one| {
             let has = |(length, some): (&usize, &BTreeSet<Digest>)| {
                 one.short.get(length).is_some_and(|its| some.is_subset(its))
             };
@@ -565,11 +570,13 @@ fn joined(mut found: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
 /// often carries.
 pub fn remember(value: &str) {
     let changed = kept::remember(value).unwrap_or_else(|| {
-        let mut held = held();
-        let seen = Arc::make_mut(&mut held);
-        let before = seen.generation;
-        seen.remember(keyed(), value);
-        seen.generation != before
+        given::read_too(value, || {
+            let mut held = held();
+            let seen = Arc::make_mut(&mut held);
+            let before = seen.generation;
+            seen.remember(keyed(), value);
+            seen.generation != before
+        })
     });
     if changed {
         told_remembered();
@@ -643,7 +650,7 @@ impl Teller {
             let next = seen().told.taking(self.0, telling)?;
             let changed = next.is_some();
             if let Some(next) = next {
-                now_told(next);
+                given::told_too(value, || now_told(next));
                 kept::missed();
             }
             changed

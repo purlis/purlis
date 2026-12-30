@@ -7,7 +7,9 @@
 //! **In a small file of their own**, [`FILE`] in the folder of what the app remembers
 //! ([`super::DIR`]), which no chat reads or writes. A chat's id is no secret, so the file has no key,
 //! and it is kept on every platform. A mark is written before [`handed_one_not_masked`] returns, which is
-//! before anything that rests on it is given.
+//! before anything that rests on it is given. **The disk is waited for with nothing held that another
+//! thread asks after a mark by**: whoever marks a chat under a lock of its own does so in memory
+//! ([`waits_unwritten`]), and waits for the disk ([`marks_are_written`]) once it has let go.
 //!
 //! **Where marks may be missing, each chat from before then counts as marked** ([`is_marked`]): the
 //! file could not be read or written, or had more than [`MOST`]. A chat this app saw begin since is
@@ -16,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,14 +58,14 @@ struct Marks {
     /// The folder of the file; none where this process keeps none.
     dir: Option<PathBuf>,
     file: File,
-    /// Whether the file on the disk may say less.
-    is_behind: bool,
+    /// How many times the file changed here, and how many of those the disk has.
+    changed: u64,
+    written: u64,
 }
 
 impl Marks {
-    /// What is in `dir`, for an app that starts. **It is written again at once**, so a folder that
-    /// takes no file is known before a chat is marked. With no folder nothing outlives a start, so
-    /// marks may be missing from the first one.
+    /// What is in `dir`, for an app that starts, to be written again at once. With no folder nothing
+    /// outlives a start, so marks may be missing from the first one.
     fn starts(dir: Option<PathBuf>) -> Self {
         let read = match &dir {
             Some(dir) => read(dir),
@@ -72,7 +74,8 @@ impl Marks {
         let mut marks = Self {
             dir,
             file: File::default(),
-            is_behind: true,
+            changed: 1,
+            written: 0,
         };
         match read {
             Ok(Some(file)) => marks.file = file,
@@ -83,40 +86,25 @@ impl Marks {
         for id in std::mem::take(&mut marks.file.waiting) {
             marks.adds(id);
         }
-        marks.write();
         marks
+    }
+
+    /// It changed where `is_new`.
+    fn changes(&mut self, is_new: bool) {
+        self.changed += u64::from(is_new);
     }
 
     /// Every chat there is now counts as marked.
     fn some_are_missing(&mut self) {
         self.file.some_missing = true;
         self.file.begun_since.clear();
-        self.is_behind = true;
+        self.changes(true);
     }
 
-    /// Writes the file where it may say less. **One that cannot be written is emptied**, which the
-    /// next start cannot read, and all of now count as marked: what is marked here may not be there.
-    fn write(&mut self) {
-        let Some(dir) = self.dir.clone().filter(|_| self.is_behind) else {
-            return;
-        };
-        if write(&dir, &self.file).is_ok() {
-            self.is_behind = false;
-            return;
-        }
-        self.some_are_missing();
-        let emptied = crate::contain::create_no_link(&dir, &dir.join(FILE));
-        let _ = emptied.and_then(|file| file.sync_all());
-    }
-
-    fn marks(&mut self, id: &str) {
-        self.adds(id.to_owned());
-        self.write();
-    }
-
-    /// [`Self::marks`], to be written.
+    /// Marks chat `id`.
     fn adds(&mut self, id: String) {
-        self.is_behind |= self.file.chats.insert(id);
+        let is_new = self.file.chats.insert(id);
+        self.changes(is_new);
         if self.file.chats.len() > MOST {
             self.file.chats.pop_first();
             self.some_are_missing();
@@ -126,17 +114,17 @@ impl Marks {
     /// Chat `id` waits to be judged. One more than [`MOST`] is marked instead.
     fn waits(&mut self, id: &str) {
         if self.file.waiting.len() >= MOST && !self.file.waiting.contains(id) {
-            self.marks(id);
+            self.adds(id.to_owned());
             return;
         }
-        self.is_behind |= self.file.waiting.insert(id.to_owned());
-        self.write();
+        let is_new = self.file.waiting.insert(id.to_owned());
+        self.changes(is_new);
     }
 
     /// Chat `id` waits no more.
     fn is_judged(&mut self, id: &str) {
-        self.is_behind |= self.file.waiting.remove(id);
-        self.write();
+        let was_there = self.file.waiting.remove(id);
+        self.changes(was_there);
     }
 
     /// Chat `id` begins, which is kept while marks may be missing.
@@ -147,8 +135,7 @@ impl Marks {
         while self.file.begun_since.len() > MOST {
             self.file.begun_since.pop_first();
         }
-        self.is_behind = true;
-        self.write();
+        self.changes(true);
     }
 
     fn has(&self, id: &str) -> bool {
@@ -208,63 +195,111 @@ fn sync_folder(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-static MARKS: Mutex<Option<Marks>> = Mutex::new(None);
-
-fn marks() -> MutexGuard<'static, Option<Marks>> {
-    MARKS.lock().unwrap_or_else(PoisonError::into_inner)
+/// The marks, and what puts them on the disk.
+#[derive(Debug, Default)]
+struct Kept {
+    marks: Mutex<Marks>,
+    /// Held as the file is written: by one at a time, and with the marks not held.
+    writing: Mutex<()>,
 }
 
-/// **The app starts, and keeps the marks in `dir`**: before it opens a project.
+impl Kept {
+    fn held(&self) -> MutexGuard<'_, Marks> {
+        self.marks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `change` made to the marks, and written as this returns.
+    fn with(&self, change: impl FnOnce(&mut Marks)) {
+        change(&mut self.held());
+        self.write();
+    }
+
+    /// Writes the file where it may say less than the marks as this is called. **One that cannot be written
+    /// is emptied**, which the next start cannot read, and all of now count as marked: what is marked here
+    /// may not be there.
+    fn write(&self) {
+        let _one_at_a_time = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let (dir, file, changed) = {
+            let marks = self.held();
+            let is_behind = marks.changed != marks.written;
+            let Some(dir) = marks.dir.clone().filter(|_| is_behind) else {
+                return;
+            };
+            (dir, marks.file.clone(), marks.changed)
+        };
+        if write(&dir, &file).is_ok() {
+            self.held().written = changed;
+            return;
+        }
+        self.held().some_are_missing();
+        let emptied = crate::contain::create_no_link(&dir, &dir.join(FILE));
+        let _ = emptied.and_then(|file| file.sync_all());
+    }
+}
+
+static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
+
+fn marks() -> MutexGuard<'static, Marks> {
+    KEPT.held()
+}
+
+/// **The app starts, and keeps the marks in `dir`**: before it opens a project. **What it read is written
+/// again at once**, so a folder that takes no file is known before a chat is marked.
 pub(super) fn starts(dir: Option<PathBuf>) {
     let read = Marks::starts(dir);
-    *marks() = Some(read);
+    KEPT.with(|marks| *marks = read);
 }
 
 /// Chat `id` begins in this process.
 pub(super) fn begins(id: &str) {
-    if let Some(marks) = marks().as_mut() {
-        marks.begins(id);
-    }
+    KEPT.with(|marks| marks.begins(id));
 }
 
 /// **Chat `id` was handed a value that is not masked**: marked from now on, and after a restart. Written
 /// once this returns, or every chat there is now counts as marked.
 pub fn handed_one_not_masked(id: &str) {
-    marks().get_or_insert_default().marks(id);
+    KEPT.with(|marks| marks.adds(id.to_owned()));
 }
 
-/// **Whether chat `id` was handed a value that is not masked is not known yet**: written as this returns,
-/// so an app that stops first starts with it marked. Whoever asks keeps it from a phone until
-/// [`is_judged`].
-pub fn waits_to_be_judged(id: &str) {
-    marks().get_or_insert_default().waits(id);
+/// [`handed_one_not_masked`], on the disk only once [`marks_are_written`] returns.
+pub fn handed_one_unwritten(id: &str) {
+    marks().adds(id.to_owned());
 }
 
-/// Chat `id` waits no more: it was marked first where it is to be.
-pub fn is_judged(id: &str) {
-    if let Some(marks) = marks().as_mut() {
-        marks.is_judged(id);
-    }
+/// **Whether chat `id` was handed a value that is not masked is not known yet**: once that is written
+/// ([`marks_are_written`]), an app that stops first starts with it marked. Whoever asks keeps it from a
+/// phone until [`is_judged_unwritten`].
+pub fn waits_unwritten(id: &str) {
+    marks().waits(id);
+}
+
+/// Chat `id` waits no more, where that is written ([`marks_are_written`]): it was marked first where it is
+/// to be.
+pub fn is_judged_unwritten(id: &str) {
+    marks().is_judged(id);
+}
+
+/// **Every mark made until now is on the disk as this returns**, or every chat there is counts as marked.
+/// Called with no lock held that another thread waits for.
+pub fn marks_are_written() {
+    KEPT.write();
 }
 
 /// **Any chat there is now may have been handed a value that is not masked**: each counts as marked from
 /// now on, and one that begins after does not.
 pub fn some_marks_are_missing() {
-    let mut held = marks();
-    let marks = held.get_or_insert_default();
-    marks.some_are_missing();
-    marks.write();
+    KEPT.with(Marks::some_are_missing);
 }
 
 /// **Whether chat `id` was handed a value that is not masked** ([`handed_one_not_masked`]), or may have
 /// been, as its mark may be missing.
 pub fn is_marked(id: &str) -> bool {
-    marks().as_ref().is_some_and(|marks| marks.has(id))
+    marks().has(id)
 }
 
 /// Whether any chat is ([`is_marked`]).
 pub fn any_is_marked() -> bool {
-    marks().as_ref().is_some_and(Marks::has_any)
+    marks().has_any()
 }
 
 /// **The app starts again** with what is in `dir`, for a test of what it then shows.

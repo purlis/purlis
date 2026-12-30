@@ -594,6 +594,38 @@ fn what_a_window_takes_from_a_home_is_kept_across_a_restart_once_it_says_so() {
     assert_eq!(unknown_before(), None);
 }
 
+/// #10619: the chat that told the same here may close, and what it told goes with it.
+#[test]
+fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same_is_closed() {
+    use seen::given::{FromAHome, Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-8p");
+    starts(dir.path());
+    let value = "told-here-and-to-a-home-alone-8q in words";
+    let here = seen::Teller::default();
+    here.tell(value).expect("it is kept");
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+
+    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+
+    drop(here);
+    // No two have a part in common, as a part of one is looked for too: "070 071 072 …" is the seventh's.
+    let of_another = |at: usize| {
+        let parts: Vec<String> = (0..8).map(|part| format!("{at:02}{part}")).collect();
+        parts.join(" ")
+    };
+    for at in 0..=seen::CLOSED_KEPT {
+        let another = seen::Teller::default();
+        another.tell(&of_another(at)).expect("it is kept");
+    }
+    assert!(seen::found_for_a_phone(&of_another(0)).is_empty());
+    assert!(!seen::found_for_a_phone(value).is_empty());
+}
+
 #[test]
 fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     let dir = tempfile::tempdir().unwrap();

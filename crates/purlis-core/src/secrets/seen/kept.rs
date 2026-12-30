@@ -835,6 +835,13 @@ fn make_the_mark(dir: &Path) -> io::Result<()> {
     make_a_mark(dir, UNWRITTEN)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// What this test's thread does as a mark is made on the disk.
+    pub(crate) static AS_A_MARK_IS_MADE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Makes the empty file `name` in `dir`, and syncs it, its folder, and the folder that one is new in.
 pub(crate) fn make_a_mark(dir: &Path, name: &str) -> io::Result<()> {
     let is_new = !dir.is_dir();
@@ -850,7 +857,14 @@ pub(crate) fn make_a_mark(dir: &Path, name: &str) -> io::Result<()> {
     };
     mark.sync_all()?;
     #[cfg(test)]
-    tests::synced(&path);
+    {
+        tests::synced(&path);
+        AS_A_MARK_IS_MADE.with_borrow(|does| {
+            if let Some(does) = does {
+                does();
+            }
+        });
+    }
     sync_folder(dir)?;
     match dir.parent() {
         Some(parent) if is_new => sync_folder(parent),
@@ -1216,7 +1230,7 @@ pub(super) fn takes_told(key: &super::given::RawKey, told: OfAChat) -> bool {
     if its != *key {
         return false;
     }
-    if seen.told.has_all_of(&told) {
+    if seen.told.has_from_before(&told) {
         return true;
     }
     let Some(next) = seen.told.taking_from_another(told) else {

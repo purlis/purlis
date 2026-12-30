@@ -46,14 +46,14 @@ fn a_home_that_takes_the_project_is_told_every_chat_and_then_only_what_changed()
 }
 
 #[test]
-fn a_telling_that_failed_is_made_again_a_few_times_and_then_only_on_a_change() {
-    let waits: Vec<Option<u64>> = (0..=6)
+fn a_telling_that_failed_is_made_again_ever_later_and_a_minute_after_at_most() {
+    let waits: Vec<Option<u64>> = (0..=8)
         .map(|failed| told_again_after(failed).map(|wait| wait.as_secs()))
         .collect();
-    assert_eq!(
-        waits,
-        [None, Some(1), Some(2), Some(4), Some(8), Some(16), None]
-    );
+    let after = [1, 2, 4, 8, 16, 32, 60, 60].map(Some);
+    assert_eq!(waits[0], None);
+    assert_eq!(waits[1..], after);
+    assert_eq!(told_again_after(u32::MAX), Some(AGAIN_WITHIN));
 }
 
 #[test]
@@ -197,6 +197,9 @@ fn a_home_that_offers(
         }
     });
     let asks_for: AsksFor = Arc::new(move |name, at| {
+        if name == alone::THE_KEY {
+            return Err("it is a home that gives none".to_owned());
+        }
         assert_eq!(name, list.name);
         if !gives.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("its link ended".to_owned());
@@ -227,7 +230,8 @@ fn a_chat_is_kept_from_a_phone_until_this_window_took_what_the_home_knows_alone_
     assert!(held.chats().may_repeat_one_not_masked(session));
 
     gives.store(true, Ordering::SeqCst);
-    // As the thread that tells it does, every few seconds.
+    // As the thread that tells it does, every few seconds: past the first wait for one it was not given.
+    std::thread::sleep(Duration::from_millis(1100));
     for _ in 0..2 {
         assert!(home.tell(&held, &mut said, &mut unknown));
     }
@@ -364,12 +368,12 @@ fn a_home_that_answers_after_the_wait_ended_leaves_the_reader_marked() {
     chats.end_all();
 }
 
-/// #10619: the wait ends by itself, with a home that was given up on and nothing that changes.
+/// #10619: the wait ends by itself, with a home that has gone and nothing that changes.
 #[test]
-fn a_wait_for_the_home_ends_though_the_home_is_told_no_more() {
+fn a_wait_for_the_home_ends_though_nothing_changes() {
     let (short, long) = (Duration::from_secs(3), Duration::from_secs(600));
 
-    assert_eq!(next_told_in(6, None, Some(long)), Some(long));
+    assert_eq!(next_told_in(0, None, Some(long)), Some(long));
     assert_eq!(next_told_in(0, Some(long), Some(short)), Some(short));
     assert_eq!(
         next_told_in(1, None, Some(long)),
@@ -526,16 +530,389 @@ fn where_the_home_says_that_one_is_gone_every_chat_there_is_is_kept_from_a_phone
     };
     let mut unknown = Unknown::default();
 
-    hears(&held, &holds, &mut unknown);
+    hears(&held, 1, &holds, &mut unknown);
 
     assert!(seen::is_marked(&id));
     assert!(held.chats().may_repeat_one_not_masked(session));
     // Said once of each home: a chat that begins after is not one of them.
     let after = "01J9CHAT000000000000000AFT";
     seen::began_here(after);
-    hears(&held, &holds, &mut unknown);
+    hears(&held, 1, &holds, &mut unknown);
     assert!(!seen::is_marked(after));
     held.chats().end_all();
+}
+
+/// A home as [`HomeTold::follows`] has it, with no thread that tells it.
+#[cfg(unix)]
+fn a_followed_home(held: &Arc<Held>) -> HomeTold {
+    let home = HomeTold::default();
+    home.state().held = Arc::downgrade(held);
+    home
+}
+
+/// `home` is, from now on, one that began at `since` and names each chat of `to_come` as one that read a
+/// value this window has still to take.
+#[cfg(unix)]
+fn comes_a_home(home: &HomeTold, since: u64, to_come: &[Named]) {
+    let to_come = to_come.to_vec();
+    let tell: Teller = Arc::new(move |_, _| {
+        Ok(HomeHolds {
+            lines_ended: Some(0),
+            since: Some(since),
+            untaken: to_come.clone(),
+            to_come: to_come.clone(),
+            ..HomeHolds::default()
+        })
+    });
+    home.is_awaited();
+    home.tell_through(tell, has_no_list());
+}
+
+/// #10619: a host names a chat, and its link ends before it was asked. The next home may be another, which
+/// knows nothing of it, or the same one, which knows of it still, or not, as another window took it.
+#[cfg(unix)]
+#[test]
+fn a_chat_named_over_a_link_that_ended_is_marked_unless_the_same_home_names_it_still() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    for (since, names_it, is_marked) in [(5, false, true), (4, true, false), (4, false, true)] {
+        let (_dir, _planes, held, session) = a_held_chat();
+        let its = (session, held.chats().id_of(session));
+        let id = its.1.clone().expect("it has an id");
+        let home = a_followed_home(&held);
+        let mut unknown = Unknown::default();
+        comes_a_home(&home, 4, &[]);
+        assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+        assert!(!held.chats().may_repeat_one_not_masked(session));
+
+        held.chats().is_named_by_its_host(session);
+        home.is_gone(home.number());
+        let named = names_it.then_some(its);
+        comes_a_home(&home, since, named.as_slice());
+        assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+
+        assert!(held.chats().may_repeat_one_not_masked(session));
+        assert_eq!(seen::is_marked(&id), is_marked, "{since} {names_it}");
+        held.chats().end_all();
+    }
+}
+
+/// #10619: nor does a host that answers nothing itself.
+#[cfg(unix)]
+#[test]
+fn a_chat_named_over_a_link_that_ended_is_marked_where_no_home_comes_after() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let home = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    comes_a_home(&home, 4, &[]);
+    assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+    held.chats().is_named_by_its_host(session);
+
+    home.is_gone(home.number());
+    home.is_awaited();
+    home.is_none();
+    assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+
+    assert!(held.chats().may_repeat_one_not_masked(session));
+    assert!(seen::is_marked(
+        &held.chats().id_of(session).expect("an id")
+    ));
+    held.chats().end_all();
+}
+
+/// #10619: its link drops at any moment, also as what it answered is taken in.
+#[cfg(unix)]
+#[test]
+fn a_link_that_drops_as_its_home_is_heard_leaves_every_chat_waiting_for_the_next() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let home = a_followed_home(&held);
+    let (mut said, mut unknown) = (Said::default(), Unknown::default());
+    for round in 0..500 {
+        comes_a_home(&home, 4, &[]);
+        let begins = std::sync::Barrier::new(2);
+        let is_heard = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                begins.wait();
+                home.is_gone(home.number());
+                // Said and never taken back, whatever the other thread is at.
+                loop {
+                    let is_over = is_heard.load(std::sync::atomic::Ordering::SeqCst);
+                    let is_kept = held.chats().may_repeat_one_not_masked(session);
+                    assert!(is_kept, "round {round}");
+                    if is_over {
+                        break;
+                    }
+                }
+            });
+            begins.wait();
+            home.tell(&held, &mut said, &mut unknown);
+            is_heard.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    held.chats().end_all();
+}
+
+/// #10619: a home that answers late is heard as it does, however often it did not.
+#[cfg(unix)]
+#[test]
+fn a_home_that_did_not_answer_is_asked_again_by_itself_until_it_does() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let home = Arc::new(HomeTold::default());
+    let answers = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    home.follows(Arc::downgrade(&held));
+    home.is_awaited();
+    let since = home.waits();
+    assert!(since.is_some());
+    // Waited for anew, which is one wait.
+    home.is_awaited();
+    assert_eq!(home.waits(), since);
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tell: Teller = Arc::new({
+        let (answers, asked) = (Arc::clone(&answers), Arc::clone(&asked));
+        move |_, _| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if answers.load(std::sync::atomic::Ordering::SeqCst) {
+                Ok(HomeHolds::default())
+            } else {
+                Err("it did not answer".to_owned())
+            }
+        }
+    });
+    home.tell_through(tell, has_no_list());
+    let until = |is_so: &dyn Fn() -> bool| {
+        let begun = Instant::now();
+        while !is_so() {
+            assert!(begun.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&|| asked.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert!(held.chats().may_repeat_one_not_masked(session));
+
+    // Nothing but the next try finds that it answers now.
+    answers.store(true, std::sync::atomic::Ordering::SeqCst);
+    until(&|| !held.chats().may_repeat_one_not_masked(session));
+
+    assert_eq!(home.waits(), None);
+    held.chats().end_all();
+}
+
+/// #10619: a link that drops again and again begins no wait anew of a chat that waits already.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_waits_for_the_home_waits_no_longer_for_a_link_that_drops_again() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let home = a_followed_home(&held);
+    let (reader, id) = (session + 1, "01J9CHAT000000000000000001");
+    let longest = Duration::from_secs(600);
+    home.is_awaited();
+    chats.hands_words_to(session, reader, Some(id));
+    let first = chats.waits_end_in(longest).expect("it waits");
+
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(100));
+        home.is_gone(home.number());
+        chats.hands_words_to(session, reader, Some(id));
+    }
+
+    let left = chats.waits_end_in(longest).expect("it waits");
+    assert!(left + Duration::from_millis(300) <= first, "{left:?}");
+    // And each of its words is over as the first is.
+    chats.ends_waits_of(Duration::from_millis(300));
+    assert_eq!(chats.waits_end_in(longest), None);
+    assert!(seen::is_marked(id));
+    chats.end_all();
+}
+
+/// #10619: a value no window can be given. The home keeps a mark for it on the disk until this is said.
+#[cfg(unix)]
+#[test]
+fn a_chat_the_home_asks_to_have_marked_is_marked_on_the_disk_before_the_home_is_told_so() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let its = (session, Some(id.clone()));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let home = HomeTold::default();
+    home.tell_through(
+        Arc::new({
+            let (told, its, folder) = (Arc::clone(&told), its.clone(), dir.path().to_path_buf());
+            move |telling: Telling, _| {
+                if !telling.marked.is_empty() {
+                    let file = std::fs::read_to_string(folder.join("marked-chats")).unwrap();
+                    assert!(file.contains(its.1.as_deref().unwrap()), "{file}");
+                    told.lock().unwrap().push(telling.marked);
+                }
+                let to_mark = if told.lock().unwrap().is_empty() {
+                    vec![its.clone()]
+                } else {
+                    Vec::new()
+                };
+                Ok(HomeHolds {
+                    lines_ended: Some(0),
+                    since: Some(0),
+                    untaken: vec![its.clone()],
+                    to_mark,
+                    ..HomeHolds::default()
+                })
+            }
+        }),
+        has_no_list(),
+    );
+    let (mut said, mut unknown) = (Said::default(), Unknown::default());
+
+    for _ in 0..3 {
+        assert!(home.tell(&held, &mut said, &mut unknown));
+    }
+
+    assert_eq!(*told.lock().unwrap(), [vec![its]], "once");
+    assert!(seen::is_marked(&id));
+    held.chats().end_all();
+}
+
+/// #10619: the window asks for a list again as it says its word again, every few seconds, for as long as
+/// it is there.
+#[cfg(unix)]
+#[test]
+fn a_list_that_could_not_be_taken_is_asked_for_ever_less_often() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session);
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let times = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    let (home, _) = a_home_that_offers((session, id), Arc::default());
+    let asks_for: AsksFor = Arc::new({
+        let asked = Arc::clone(&asked);
+        move |name, _| {
+            if name != alone::THE_KEY {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Err("it is not all there".to_owned())
+        }
+    });
+    let tell = home.state().home.clone().expect("there is one").tell;
+    home.tell_through(tell, asks_for);
+    let (mut said, mut unknown) = (Said::default(), Unknown::default());
+
+    for _ in 0..5 {
+        assert!(home.tell(&held, &mut said, &mut unknown));
+    }
+    assert_eq!(times(), 1);
+    std::thread::sleep(Duration::from_millis(1100));
+    for _ in 0..5 {
+        assert!(home.tell(&held, &mut said, &mut unknown));
+    }
+
+    assert_eq!(times(), 2, "and not again within two seconds");
+    held.chats().end_all();
+}
+
+/// #10619: a home outlives many windows, and each gives it what it learns under the home's own key.
+#[cfg(unix)]
+#[test]
+fn what_this_window_learns_is_given_under_the_key_its_home_gave_it() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    const KEY: &str = "QSBrZXkgb2YgYSBob21lJ3Mgb3duLCBpbiBhIHRlc3Q=";
+    let (_dir, _planes, held, _session) = a_held_chat();
+    let parts = Arc::new(Mutex::new(Vec::new()));
+    let home = HomeTold::default();
+    let tell: Teller = Arc::new({
+        let parts = Arc::clone(&parts);
+        move |_, part| {
+            if let Some(part) = part {
+                let sent = serde_json::to_value(part).expect("it is sent");
+                parts.lock().unwrap().push(sent["keys"].clone());
+            }
+            Ok(HomeHolds {
+                lines_ended: Some(0),
+                since: Some(0),
+                ..HomeHolds::default()
+            })
+        }
+    });
+    let asks_for: AsksFor = Arc::new(|name, at| {
+        assert_eq!((name, at), (alone::THE_KEY, 0));
+        let part = serde_json::json!({
+            "list": "its key", "at": 0, "of": 1, "keys": [KEY], "records": "",
+        });
+        Ok(serde_json::from_value(part).expect("it is a part"))
+    });
+    home.tell_through(tell, asks_for);
+    let (mut said, mut unknown) = (Said::default(), Unknown::default());
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    parts.lock().unwrap().clear();
+
+    seen::remember("learned-with-a-home-there-Pp1");
+    assert!(home.tell(&held, &mut said, &mut unknown));
+
+    assert_eq!(*parts.lock().unwrap(), [serde_json::json!([KEY])]);
+    held.chats().end_all();
+}
+
+/// #10619: words are readied under no lock that others wait for, and may then be given to none.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_words_were_readied_is_marked_only_where_they_were_given() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    chats.handed_one_not_masked(session, None);
+    let reader = |at: u32| (session + at, format!("01J9CHAT00000000000000000{at}"));
+
+    // Refused: it is as it was, and is so after a restart.
+    let (number, id) = reader(1);
+    let words = chats.words_of(session, number, Some(&id));
+    drop(chats.readies(&words));
+    assert!(!seen::is_marked(&id));
+    stops_and_starts();
+    assert!(!seen::is_marked(&id));
+
+    let (number, id) = reader(2);
+    let words = chats.words_of(session, number, Some(&id));
+    let readied = chats.readies(&words);
+    readied.are_given();
+    assert!(seen::is_marked(&id));
+    drop(readied);
+    stops_and_starts();
+    assert!(seen::is_marked(&id));
+
+    // The app is stopped as they are given.
+    let (number, id) = reader(3);
+    let words = chats.words_of(session, number, Some(&id));
+    let readied = chats.readies(&words);
+    readied.are_given();
+    stops_and_starts();
+    assert!(seen::is_marked(&id));
+    drop(readied);
+    chats.end_all();
 }
 
 /// What a home that began at `since` was last told of the one chat of `held`.

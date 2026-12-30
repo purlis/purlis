@@ -1263,6 +1263,7 @@ describe("what a chat made", () => {
     if (what === "changes") await showTab(user, "Changes");
     await screen.findByText(said);
     expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
+    expect(screen.queryByText(/may hold a secret/)).toBeNull();
   });
 
   /** A home whose screen says what the test says, and how many of its watches are open. */
