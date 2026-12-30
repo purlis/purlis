@@ -663,7 +663,7 @@ fn object_id(sha: &str) -> bool {
 /// loose object nothing reaches**: no ref, no reflog and no index of any of the repository's
 /// work trees. A packed object, or one anything reaches, stays; where git cannot say what is
 /// reached, every one stays.
-fn forget(root: &Path, blobs: &[String]) {
+pub(super) fn forget(root: &Path, blobs: &[String]) {
     let Some(objects) = objects_dir(root) else {
         return;
     };

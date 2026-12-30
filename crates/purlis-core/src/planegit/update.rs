@@ -855,6 +855,18 @@ pub(super) fn in_the_way(root: &Path, from: &str, to: &str) -> Result<Vec<String
     Ok(clashes(root, &unsaved, differing(root, from, to)))
 }
 
+/// [`in_the_way`] for a tree that is about to be put at `from` with the files `unsaved` left as
+/// they are on disk (a recovery's snapshot). `Err` where git cannot say what the move writes.
+pub(super) fn in_the_way_of(
+    root: &Path,
+    unsaved: &BTreeSet<String>,
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, String> {
+    let moved = differing_or_none(root, from, to).ok_or("git could not say what would move")?;
+    Ok(clashes(root, unsaved, moved))
+}
+
 /// Those of `moved`, the paths a move writes, that hold one of `unsaved` or an ignored file.
 fn clashes(root: &Path, unsaved: &BTreeSet<String>, moved: Vec<(bool, String)>) -> Vec<String> {
     // A name that only changes its case is the file git moves, on a disk that ignores case.

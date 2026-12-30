@@ -18,7 +18,8 @@
 //! recovers it without touching anything a person or a chat wrote since:
 //!
 //! 1. What the root holds now, uncommitted, is snapshot into a commit of its own, through an
-//!    index of its own (`add -A`, as a save stages it, so `.gitignore` holds). A file git
+//!    index of its own (`add -A`, as a save stages it, so `.gitignore` holds). What a save holds
+//!    back is left out of it (ADR 0141), and stays on disk as it is. A file git
 //!    calls unmerged, or one holding conflict markers, is never snapshot: the recovery is
 //!    refused, naming it ([`Recovered::Unsettled`]).
 //! 2. Where the step was going is worked out off to the side: the root's own commits since the
@@ -31,7 +32,9 @@
 //! 4. The stop is put away (`rebase --quit`, or the merge's files), the root's HEAD is set to
 //!    the snapshot with a mixed reset (nothing in the work tree moves), then onto the result with
 //!    `reset --keep`, which writes only the files the snapshot does not already have as the
-//!    result has them, and the branch is pointed at it, only from where the step found it.
+//!    result has them, and the branch is pointed at it, only from where the step found it. Where
+//!    the result would write over a file the snapshot left out, none of this starts
+//!    ([`Recovered::InTheWay`]).
 //!
 //! A conflict in what a person wrote is said, naming the files, and nothing moves. A stop
 //! without the marker is the person's: it is said, and nothing changes. Under a chat's sandbox
@@ -57,12 +60,13 @@
 //! left for a minute or more.
 
 use crate::unknownkeys::Unknown;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{git, git_dir_of, is_object_name, line_of, rebase_in_progress, tail};
+use super::{blockedby, git, git_dir_of, is_object_name, line_of, rebase_in_progress, tail};
 
 /// The file in a plane's git directory that says a root git step is under way.
 pub const MARKER: &str = "purlis-op.json";
@@ -169,6 +173,9 @@ pub enum Recovered {
     /// These files hold a conflict git stopped on: unmerged, or with its markers in them. A
     /// snapshot would commit the markers, so nothing moved.
     Unsettled(Vec<String>),
+    /// The recovery would write over these files, which hold what no commit has: a save holds
+    /// them back, or git ignores them. Nothing moved.
+    InTheWay(Vec<String>),
     /// Not recovered from here, and why: the window's own look does it.
     Waiting(String),
     /// git could not do it, in its words. What it did not finish is marked still, so the next
@@ -187,6 +194,12 @@ impl Recovered {
             Self::Unsettled(files) => Some(format!(
                 "a step purlis left part-way stopped on a conflict still unsettled in {}",
                 files.join(", ")
+            )),
+            Self::InTheWay(files) => Some(format!(
+                "a step purlis left part-way would write over {}, which {} changes that are not \
+                 saved",
+                files.join(", "),
+                crate::counts::plural(files.len(), "has", "have")
             )),
             Self::Failed(why) => Some(format!("a step purlis left part-way: {why}")),
             Self::Nothing | Self::Persons(_) | Self::Recovered { .. } | Self::Waiting(_) => None,
@@ -450,8 +463,16 @@ fn recovered(
         return Ok(Err(Recovered::Unsettled(unmerged)));
     }
     let parent = head(root).ok_or("HEAD names no commit")?;
-    let snapshot = snapshot(root, &parent)?;
-    let marked = with_markers(root, &stop.stop_head, &snapshot)?;
+    let Snapshot {
+        commit: snapshot,
+        holding,
+        left,
+    } = snapshot(root, &parent)?;
+    let mut written = changed(root, &stop.stop_head, &snapshot)?;
+    written.extend(holding.files.iter().map(|one| one.path.clone()));
+    written.sort_unstable();
+    written.dedup();
+    let marked = with_markers(root, written);
     if !marked.is_empty() {
         return Ok(Err(Recovered::Unsettled(marked)));
     }
@@ -519,6 +540,16 @@ fn recovered(
             &tip[..tip.len().min(7)]
         ));
     }
+    // Asked before the root moves: a move never writes over what no commit has.
+    let in_the_way = super::update::in_the_way_of(root, &left, &snapshot, &result)?;
+    if !in_the_way.is_empty() {
+        let held = super::held_among(&holding, &in_the_way);
+        return Ok(Err(Recovered::InTheWay(if held.is_empty() {
+            in_the_way
+        } else {
+            held
+        })));
+    }
     // From here the root moves: the stop's HEAD is kept in the marker, so a recovery cut off
     // in turn starts again from the same stop.
     Marker {
@@ -542,16 +573,21 @@ fn recovered(
         let _ = std::fs::remove_file(git_dir.join(file));
     }
     step(root, &["reset", "-q", "--mixed", &snapshot])?;
+    // Before the next step asks whether any file is untracked: this one wrote the index beside them.
+    super::remember_the_folders_again(root);
     // Only what the snapshot does not already hold as the result has it is written.
-    step(root, &["reset", "-q", "--keep", &result])?;
+    let moved = super::move_keeping(root, &result).map_err(|gone| gone.to_string())?;
+    if !moved.ok() {
+        return Err(tail(&moved));
+    }
     step(root, &["update-ref", &stop.branch, &result, &tip])?;
     step(root, &["symbolic-ref", "HEAD", &stop.branch])?;
     Ok(Ok((result, lock_removed)))
 }
 
-/// The files `snapshot` changes from `from` that hold a conflict marker.
-fn with_markers(root: &Path, from: &str, snapshot: &str) -> Result<Vec<String>, String> {
-    let changed = git::run(
+/// The files `to` has otherwise than `from`, but for those it does not have.
+fn changed(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    super::ondisk::listed(
         root,
         &[
             "diff-tree",
@@ -561,23 +597,17 @@ fn with_markers(root: &Path, from: &str, snapshot: &str) -> Result<Vec<String>, 
             "--name-only",
             "--diff-filter=d",
             from,
-            snapshot,
+            to,
         ],
-        git::READ,
     )
-    .map_err(|unavailable| unavailable.to_string())?;
-    if !changed.ok() {
-        return Err(tail(&changed));
-    }
-    Ok(changed
-        .out
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .filter(|path| {
-            std::fs::read(root.join(path)).is_ok_and(|text| super::resolve::markers_in(&text))
-        })
-        .map(str::to_owned)
-        .collect())
+}
+
+/// Those of `paths` that hold a conflict marker on disk.
+fn with_markers(root: &Path, mut paths: Vec<String>) -> Vec<String> {
+    paths.retain(|path| {
+        std::fs::read(root.join(path)).is_ok_and(|text| super::resolve::markers_in(&text))
+    });
+    paths
 }
 
 /// Whether a git process works in `root` (its folder is at or under it), by the process list.
@@ -631,10 +661,22 @@ fn step(root: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
+/// What the work tree held when a recovery looked at it ([`snapshot`]).
+struct Snapshot {
+    /// The commit of it.
+    commit: String,
+    /// What a save would hold back, which is not in the commit.
+    holding: blockedby::Holding,
+    /// Each file on disk that is not as the commit has it: those held back, what waits with them,
+    /// and what no save stages. Files git ignores are not among them.
+    left: BTreeSet<String>,
+}
+
 /// A commit of what the work tree at `root` holds, on `parent`, staged as a save stages it in an
 /// index of its own: the root's own index, with whatever a stop left in it, is never read or
-/// written.
-fn snapshot(root: &Path, parent: &str) -> Result<String, String> {
+/// written. **What a save would hold back is left out** ([`blockedby::holding`]), decided before
+/// anything is staged, so git is never handed it.
+fn snapshot(root: &Path, parent: &str) -> Result<Snapshot, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let index = dir.path().join("index");
     let in_index = |args: &[&str]| -> Result<git::Run, String> {
@@ -642,18 +684,71 @@ fn snapshot(root: &Path, parent: &str) -> Result<String, String> {
             .map_err(|unavailable| unavailable.to_string())?;
         if run.ok() { Ok(run) } else { Err(tail(&run)) }
     };
+    let unstaged = || -> Result<BTreeSet<String>, String> {
+        let listed = in_index(&[
+            "ls-files",
+            "-z",
+            "--modified",
+            "--deleted",
+            "--others",
+            "--exclude-standard",
+            "--deduplicate",
+        ])?;
+        // `--others` names a nested repository as its folder, with a `/` after it.
+        let paths = listed
+            .out
+            .split('\0')
+            .map(|path| path.trim_end_matches('/'));
+        Ok(paths
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
+    };
+    let holding_of =
+        |paths: &[String]| blockedby::holding(root, paths, blockedby::Chosen::default());
     in_index(&["read-tree", parent])?;
-    let stages = super::save_stages();
+    // Which files are as `parent` has them, noted in the index so each is read once. It exits 1
+    // where any is not, which the listing answers.
+    let _ = git::run_with_index(root, &index, &["update-index", "-q", "--refresh"]);
+    let (never, asked): (Vec<String>, Vec<String>) = unstaged()?
+        .into_iter()
+        .partition(|path| super::kept_out(path));
+    let holding = holding_of(&asked);
+    let left_out = asked
+        .iter()
+        .filter(|path| holding.leaves_out(path) || holding.indexes.contains_key(*path))
+        .chain(&never)
+        .map(|path| format!(":(exclude,literal){path}"));
+    let stages: Vec<String> = super::save_stages().into_iter().chain(left_out).collect();
     let stages: Vec<&str> = stages.iter().map(String::as_str).collect();
     in_index(&stages)?;
-    let tree = in_index(&["write-tree"])?.line().trim().to_owned();
-    super::bringin::commit_tree(
+    let mut tree = in_index(&["write-tree"])?.line().trim().to_owned();
+    // Looked at again: a file written between the look and the staging is not committed unread.
+    let late = holding_of(&changed(root, parent, &tree)?).files;
+    if !late.is_empty() {
+        let blobs: Vec<String> = late
+            .iter()
+            .filter_map(|one| line_of(root, &["rev-parse", &format!("{tree}:{}", one.path)]))
+            .collect();
+        super::ondisk::forget(root, &blobs);
+        return Err("a file changed while it was read, so nothing was moved".to_owned());
+    }
+    // A memory index is committed without the line of a memory held back.
+    for (path, text) in &holding.indexes {
+        tree = super::bringin::tree_with(root, &tree, path, text)?;
+    }
+    let commit = super::bringin::commit_tree(
         root,
         &tree,
         &[parent],
         "What the plane held when purlis recovered it",
         false,
-    )
+    )?;
+    Ok(Snapshot {
+        commit,
+        holding,
+        left: unstaged()?,
+    })
 }
 
 #[cfg(test)]

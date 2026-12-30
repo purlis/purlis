@@ -46,6 +46,8 @@ fn mark(root: &Path, op: Op, onto: &str, base: &str) -> Option<Marked> {
     })
 }
 
+const INDEX: &str = "personas/steward/memory/MEMORY.md";
+
 const SHARED: &str = "one\ntwo\nthree\nfour\nfive\n";
 
 /// A plane with four commits of its own since the seed, and a commit of the remote's it has
@@ -55,6 +57,8 @@ fn ahead_and_behind() -> (Two, String) {
         ("shared.md", SHARED),
         ("old.md", "old\n"),
         ("gone-later.md", "a chat deletes this\n"),
+        ("notes/kept.md", "kept\n"),
+        (INDEX, "# Memory\n"),
     ]);
     let base = two.head();
     write(&two.mine, "mine-1.md", "one of mine\n");
@@ -169,6 +173,120 @@ fn a_rebase_killed_part_way_with_chats_writing_since_is_recovered_with_nothing_l
         assert!(!root.join(gone).exists(), "{gone} came back on disk");
     }
     assert_eq!(run(root, &["status", "--porcelain"]), "");
+}
+
+/// A line a save holds a file back for, made as the test runs.
+fn secret() -> String {
+    ["pass", "word: hunter", "2is\n"].concat()
+}
+
+/// Whether git's object store has what is in the file at `path` now.
+fn is_stored(root: &Path, path: &str) -> bool {
+    let id = run(root, &["hash-object", "--", path]);
+    crate::testgit::run(root, &["cat-file", "-e", &id]).ok()
+}
+
+#[test]
+fn what_a_save_holds_back_stays_out_of_a_recovery_and_the_rest_is_recovered() {
+    let (two, base) = ahead_and_behind();
+    let root = &two.mine;
+    marked_and_cut_off(&two, &base);
+    a_chat_writes(root);
+    let memory = "personas/steward/memory/held.md";
+    let allowlist = crate::scanallow::with_entry(None, "x.md", &crate::scanallow::fingerprint("x"));
+    let held = [
+        ("notes/new.md", secret()),
+        ("notes/kept.md", format!("kept\n{}", secret())),
+        (memory, format!("# Held\n{}", secret())),
+        (crate::scanallow::NEW_FILE, allowlist),
+    ];
+    for (path, text) in &held {
+        write(root, path, text);
+    }
+    // One of them staged by hand: a recovery reads what is on disk, and unstages it.
+    run(root, &["add", "-N", "notes/new.md"]);
+    let index = "# Memory\n- [Held](held.md)\n- [New](new.md)\n";
+    write(root, INDEX, index);
+    write(root, "personas/steward/memory/new.md", "# New\n");
+    write(root, "skills.local.lock", "this machine's\n");
+
+    let got = recover(root, false);
+
+    assert!(matches!(got, Recovered::Recovered { .. }), "{got:?}");
+    for (path, text) in &held {
+        assert!(&read(root, path) == text, "{path} on disk");
+        assert!(!is_stored(root, path), "{path} is in git");
+    }
+    assert_eq!(tracked(root, "notes/kept.md").as_deref(), Some("kept\n"));
+    for left_out in ["notes/new.md", memory, "skills.local.lock"] {
+        assert_eq!(tracked(root, left_out), None, "{left_out}");
+    }
+    // The index loses the held memory's line in the commit, and on disk it does not.
+    assert_eq!(
+        tracked(root, INDEX).as_deref(),
+        Some("# Memory\n- [New](new.md)\n")
+    );
+    assert_eq!(read(root, INDEX), index);
+    for file in ["chat.md", "mine-4.md", "personas/steward/memory/new.md"] {
+        assert!(tracked(root, file).is_some(), "{file} is recovered");
+    }
+    let mut named: Vec<String> = crate::planegit::standing(root)
+        .held
+        .into_iter()
+        .map(|one| one.path)
+        .collect();
+    named.sort();
+    let mut expected: Vec<&str> = held.iter().map(|(path, _)| *path).collect();
+    expected.sort_unstable();
+    assert_eq!(named, expected);
+}
+
+#[test]
+fn a_held_file_the_recovery_would_write_over_stops_it_named_and_nothing_moves() {
+    let (two, base) = ahead_and_behind();
+    let root = &two.mine;
+    marked_and_cut_off(&two, &base);
+    // Of the commits not replayed yet, one adds the first and one removes the second.
+    for path in ["mine-4.md", "old.md"] {
+        write(root, path, &secret());
+    }
+    let head = run(root, &["rev-parse", "HEAD"]);
+    let status = run(root, &["status", "--porcelain"]);
+
+    let got = recover(root, false);
+
+    let Recovered::InTheWay(mut files) = got else {
+        panic!("not stopped: {got:?}");
+    };
+    files.sort();
+    assert_eq!(files, ["mine-4.md", "old.md"]);
+    assert!(root.join(".git/rebase-merge").is_dir(), "nothing moved");
+    assert_eq!(run(root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(run(root, &["status", "--porcelain"]), status);
+    let marker = std::fs::read_to_string(root.join(".git").join(MARKER)).unwrap();
+    assert!(!marker.contains("\"result\""), "no move began: {marker}");
+    for path in ["mine-4.md", "old.md"] {
+        assert!(read(root, path) == secret(), "{path}");
+        assert!(!is_stored(root, path), "{path} is in git");
+    }
+    let blocked = crate::planegit::standing(root).blocked.unwrap_or_default();
+    assert!(blocked.contains("mine-4.md"), "{blocked}");
+}
+
+/// The recovery writes the index twice beside a file git's untracked cache does not know of.
+#[test]
+fn a_held_file_made_in_the_indexs_second_is_still_named_after_a_recovery() {
+    let (two, base) = ahead_and_behind();
+    let root = &two.mine;
+    marked_and_cut_off(&two, &base);
+    crate::planegit::tests::twoclones::made_in_the_indexs_second(root, "notes/held.md", &secret());
+
+    let got = recover(root, false);
+
+    assert!(matches!(got, Recovered::Recovered { .. }), "{got:?}");
+    let held = crate::planegit::standing(root).held;
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].path, "notes/held.md");
 }
 
 #[test]
@@ -397,6 +515,13 @@ fn a_marked_rebase_cut_off_on_a_conflict_is_refused_and_its_markers_never_commit
 
     // Staged with its markers still in it, the file is no longer unmerged: still refused.
     run(root, &["add", "shared.md"]);
+    let got = recover(root, false);
+    assert_eq!(got, Recovered::Unsettled(vec!["shared.md".to_owned()]));
+    assert_eq!(run(root, &["rev-parse", "HEAD"]), head);
+
+    // Held back as well, it is still a conflict nobody settled.
+    let text = read(root, "shared.md") + &secret();
+    write(root, "shared.md", &text);
     let got = recover(root, false);
     assert_eq!(got, Recovered::Unsettled(vec!["shared.md".to_owned()]));
     assert_eq!(run(root, &["rev-parse", "HEAD"]), head);

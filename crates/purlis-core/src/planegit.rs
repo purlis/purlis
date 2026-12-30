@@ -1539,6 +1539,14 @@ fn recover_first(root: &Path, sign: bool, say: Sink) {
             )
             .into(),
         )),
+        recover::Recovered::InTheWay(files) => say(Say::Warn(
+            format!(
+                "Not recovered: it would write over {}, which {} changes that are not saved.",
+                files.join(", "),
+                plural(files.len(), "has", "have")
+            )
+            .into(),
+        )),
         recover::Recovered::Waiting(why) => {
             say(Say::Warn(format!("Not recovered here: {why}.").into()));
         }
