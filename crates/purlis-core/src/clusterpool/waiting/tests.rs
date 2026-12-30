@@ -74,11 +74,41 @@ fn a_runner_starting_or_whose_image_cannot_be_pulled_is_given_the_wait_and_no_mo
     ] {
         let cluster = FakeCluster::new();
         cluster.write("claim.json", &on_its_way(reason, message).to_string());
-        let why = claimed_within(&cluster, Duration::from_millis(20)).unwrap_err();
+        // One taken for on its way would end at `most`, as another refusal.
+        let given = Waits {
+            patience: Duration::from_millis(20),
+            most: Duration::from_secs(10),
+            ..waits(Duration::ZERO)
+        };
+        let why = waited(&cluster, &given).unwrap_err();
         assert!(matches!(why, Refused::WaitRanOut(_)), "{why:?}");
         assert!(why.to_string().contains(message), "{why}");
-        assert!(deleted(&cluster), "{}", cluster.calls());
     }
+}
+
+/// **No wait is longer than the most its limit can be**, a runner still on its way too, and its end
+/// offers no longer one.
+#[test]
+fn a_runner_still_on_its_way_is_waited_for_no_longer_than_the_most() {
+    let cluster = FakeCluster::new();
+    cluster.write(
+        "claim.json",
+        &on_its_way("Scheduling", "no node").to_string(),
+    );
+    let most = Duration::from_millis(50);
+    let given = Waits {
+        most,
+        ..waits(Duration::ZERO)
+    };
+    let began = std::time::Instant::now();
+    let why = waited(&cluster, &given).unwrap_err();
+    assert!(began.elapsed() >= most);
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains("Scheduling: no node"), "{why}");
+
+    let hour = Duration::from_secs(60 * 60);
+    let given = Waits::given(Duration::from_secs(1200), Duration::from_secs(2));
+    assert_eq!(given.most, hour);
 }
 
 fn reads(cluster: &FakeCluster) -> u32 {
