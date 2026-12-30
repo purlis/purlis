@@ -1,8 +1,9 @@
 // PROTOTYPE (#10909), throwaway: never merged. What makes one window of three: how a scene begins, the two
 // warnings that stand both in Settings and in Asks, and Settings as a page over the work.
 import { SCENES } from "../scenes";
+import { PERSONAS } from "../world";
 import type { Size } from "../world";
-import { begin, ends, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
+import { begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
 import { signs } from "../whole/views";
 import { CARDS, type Made } from "../notices/cards";
 import { clear, fill, finish, listen as onQueue, make, marked, put as putQ, q } from "../notices/queue";
@@ -74,11 +75,23 @@ export function start(size: Size = SCENES.busy.size) {
   if (size.noise || chats.length > 2) fill(size.noise ? 5 : 1); else clear();
   const tab = tabOf(get());
   const seen = tab ? panesOf(tab.tree) : [];
-  const here = seen.filter((id) => get().chats[id].state === "needs").map((id, at) => make("question", id, 0, Date.now() - (at + 1) * 60_000));
+  const here = seen.filter((id) => get().chats[id].state === "needs").map((id, at) => make(["keep", "banner", "name"][at % 3], id, 0, Date.now() - (at * 7 + 3) * 60_000));
   if (here.length > 0) putQ((was) => ({ asks: [...was.asks, ...here] }));
   const asked = new Set(q().asks.map((one) => one.chat));
   set((s) => ({ chats: Object.fromEntries(Object.entries(s.chats).map(([id, one]) => [id, one.state === "needs" && !asked.has(id) ? { ...one, state: "idle" as const, doing: "Idle" } : one])) }));
   for (const id of asked) marked(id);
+  // Whoever started a chat that asks waits for it, and nobody waits for a chat that is not there.
+  set((s) => {
+    const chats = { ...s.chats };
+    const over = new Set<string>();
+    for (const id of asked) for (let at = chats[id ?? ""]?.from; at !== undefined && chats[at]; at = chats[at].from) over.add(at);
+    const busy = new Set(Object.values(chats).filter((one) => ["working", "needs", "waiting"].includes(one.state)).map((one) => one.from));
+    for (const one of Object.values(chats)) {
+      if (over.has(one.id) && !["needs", "failed", "stuck"].includes(one.state)) chats[one.id] = { ...one, state: "waiting", doing: "Waiting on a chat" };
+      else if (one.state === "waiting" && !busy.has(one.id)) chats[one.id] = { ...one, state: "idle", doing: "Idle" };
+    }
+    return { chats };
+  });
   busy = false;
   // The project's own warnings, in a scene where a project has any.
   if (size.noise) agree(); else put({ expects: "not-now", devops: "allowed" });
@@ -95,6 +108,8 @@ export function openSettings(page?: string, row?: string) {
 }
 export const turnSettings = () => (now().open ? put({ open: false }) : openSettings());
 export function joined() {
+  // A new chat starts as the project's default persona, from the moment that is set.
+  starts.who = () => { const who = String(now().set.persona ?? ""); return PERSONAS.includes(who) ? who : "steward"; };
   onChange(() => {
     agree();
     const { open } = now();

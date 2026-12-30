@@ -25,6 +25,8 @@ const media = (query: string) => {
 };
 /** No room beside a sheet of 640 for the pools: they come first, as a page. */
 const useOneAtATime = media("(max-width: 1199px)");
+/** The first page of a level that is drawn. */
+const firstOf = (level: Level) => { const mine = LISTED.filter((one) => one.level === level); return (mine.find((one) => drawnOf(one.id)) ?? mine[0]).id; };
 const lost = () => requestAnimationFrame(() => document.querySelector<HTMLElement>(".sf-page h1")?.focus({ preventScroll: true }));
 
 export function Round() {
@@ -65,7 +67,7 @@ export function Round() {
       <nav className="sf-side" aria-label="Pages of Settings">
         <header><span className="calm-title">Settings</span></header>
         <div className="sf-levels">
-          <SegmentedControl aria-label="Whose settings" value={s.level} onChange={(to: string) => put({ level: to as Level })}>
+          <SegmentedControl aria-label="Whose settings" value={s.level} onChange={(to: string) => put({ level: to as Level, page: firstOf(to as Level), aimed: null, inPool: false })}>
             {(["you", "project", "workspace"] as const).map((one) => <Segment key={one} value={one}>{LEVEL_SAYS[one].name}</Segment>)}
           </SegmentedControl>
         </div>

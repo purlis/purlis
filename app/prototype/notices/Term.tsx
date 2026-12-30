@@ -6,7 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme/theme";
 import { ours } from "./place";
-import { typed } from "./queue";
+import { listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
 import { get } from "../whole/store";
 
@@ -70,6 +70,9 @@ const clear = (theme: Theme) => {
   return { ...own, background: `${(own.background ?? "#000000").slice(0, 7)}00`, overviewRulerBorder: "#00000000" };
 };
 
+/** The first thing this chat asks, in the words its ask has. */
+const asksIn = (id: string) => q().asks.find((one) => one.chat === id && one.kind !== "stopped")?.q.replaceAll("`", "") ?? "";
+
 export function Term({ id, name, program, theme, front }: { id: string; name: string; program: Program; theme: Theme; front: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const looks = useRef(theme);
@@ -96,17 +99,26 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id]) : page(program, pane.cols, pane.rows)}`);
+      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();
+    // Answered: the terminal goes on with the answer, as its program would.
+    const heard = new Set(q().ended.map((one) => one.ask.id));
+    const deaf = listen(() => {
+      for (const one of q().ended) {
+        if (heard.has(one.ask.id)) continue;
+        heard.add(one.ask.id);
+        if (program === "talk" && one.ask.chat === id && one.how === "answered") pane.write(`${one.says.replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
+      }
+    });
     const seen = new ResizeObserver(draw);
     seen.observe(box.current!);
     pane.onData((data) => {
       typed();
       pane.write(data === "\r" ? "\r\n" : data === "\x7f" ? "\b \b" : data.startsWith("\x1b") ? "" : data);
     });
-    return () => { seen.disconnect(); if (terms.get(id) === pane) terms.delete(id); pane.dispose(); };
+    return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) terms.delete(id); pane.dispose(); };
   }, [id, program]);
   useLayoutEffect(() => { if (made.current) made.current.options.theme = clear(theme); }, [theme]);
   return <div ref={box} className="n-term" data-front={front || undefined} role="group" aria-label={`Terminal of ${name}`} />;

@@ -21,7 +21,7 @@ import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work } f
 import { switches } from "./switches";
 import { Term, terms, type Program } from "./Term";
 
-type Spot = "high" | "low" | "bell";
+type Spot = "high" | "low" | "head" | "bell";
 const pointer = { x: -1, y: -1 };
 addEventListener("pointermove", (event) => { pointer.x = event.clientX; pointer.y = event.clientY; }, true);
 /** What only purlis shows opens it. A prompt the terminal has already does not while it is in view,
@@ -38,6 +38,17 @@ function typedRows(id: string, body: HTMLElement) {
   let first = now.cursorY;
   while (first > 0 && now.getLine(now.baseY + first)?.isWrapped) first -= 1;
   return { top: grid.top + first * high, bottom: grid.top + (now.cursorY + 1) * high, grid, high };
+}
+
+/** Whether words stand on the terminal's rows between these heights, from `left` on. */
+function wordsUnder(id: string, body: HTMLElement, top: number, bottom: number, left: number) {
+  const term = terms.get(id);
+  const grid = body.querySelector(".xterm-screen")?.getBoundingClientRect();
+  if (!term || !grid) return false;
+  const high = grid.height / term.rows, wide = grid.width / term.cols;
+  for (let row = Math.max(0, Math.floor((top - grid.top) / high)); row < term.rows && grid.top + row * high < bottom; row += 1)
+    if (term.buffer.active.getLine(term.buffer.active.viewportY + row)?.translateToString(false, Math.max(0, Math.floor((left - grid.left) / wide))).trim()) return true;
+  return false;
 }
 
 export function Pane({ id, program }: { id: string; program: Program }) {
@@ -70,11 +81,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   // ---- Where it stands
   const covers = useCallback((at: Spot) => {
     const typed = body.current && typedRows(id, body.current);
-    if (!typed || at === "bell") return false;
+    if (!body.current || at === "bell" || at === "head") return false;
     const high = (line.current?.offsetHeight ?? 32) + 4;
     const pane = body.current!.parentElement!.getBoundingClientRect();
     const top = at === "high" ? body.current!.getBoundingClientRect().top + 1 : pane.bottom - (pane.width < 460 ? 26 : 2) - high;
-    return typed.top < top + high && typed.bottom > top;
+    if (wordsUnder(id, body.current, top, top + high, pane.right - 8 - (line.current?.offsetWidth ?? Math.min(320, pane.width - 16)))) return true;
+    return typed !== undefined && typed !== null && typed.top < top + high && typed.bottom > top;
   }, [id]);
   /** The end the switch asks for, unless the cursor is there. Read back or selecting: the bell. */
   useLayoutEffect(() => {
@@ -87,7 +99,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     const want: Spot = switches.stands === "foot" ? "low" : "high";
     const other: Spot = want === "high" ? "low" : "high";
     moves.current = [];
-    setSpot(term.hasSelection() || (now.viewportY < now.baseY && !first?.inTerminal) || (over_ && want === "high") ? "bell" : !covers(want) ? want : !covers(other) ? other : "bell");
+    setSpot(term.hasSelection() || (now.viewportY < now.baseY && !first?.inTerminal) || (over_ && want === "high") ? "bell" : !covers(want) ? want : !covers(other) ? other : "head");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [which === undefined, id, switches.stands, covers]);
   // The terminal goes on after it was placed: once the cursor comes under it, it gives way.
@@ -102,7 +114,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         if (!line.current || !covers(now)) return now;
         const other: Spot = now === "high" ? "low" : "high";
         moves.current = [...moves.current.filter((at) => Date.now() - at < 10_000), Date.now()];
-        return moves.current.length > 2 || covers(other) ? "bell" : other;
+        return moves.current.length > 2 || covers(other) ? "head" : other;
       });
     };
     look();
@@ -119,7 +131,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const trouble = first && (all.troubles[first.id] ?? all.stops[first.id]?.says);
   const result = front ? s.result : null;
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
-  const head = mode === "float" && place === "head" && lined;
+  const head = mode === "float" && place === "head" && shown;
   return (
     <section className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
@@ -128,9 +140,11 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           : <Mark who={chat.who} state={chat.state} theme={theme} />}
         {head ? (
           <span className="n-asked-head" role="group" aria-label={`Asked in ${chat.name}`}>
-            <LineSays ask={first!} work={work} trouble={trouble} />
-            <Count ask={first!} work={work} more={told.length - 1} />
-            <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>Answer</Button>
+            <span className="w-pane-name">{chat.name}</span>
+            {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
+            {first && <Count ask={first} work={work} more={told.length - 1} />}
+            {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
+            <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
         ) : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>}
         {!head && front && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}

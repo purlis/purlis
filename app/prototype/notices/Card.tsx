@@ -12,7 +12,7 @@ import { Icon, useAll } from "../whole/ui";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { byKey, goBack, hold, keyTo } from "./place";
-import { act, askForge, branchOf, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
+import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
 
 /** Words in backticks are code. A long name may break after a slash. */
@@ -21,6 +21,8 @@ export function Rich({ text }: { text: string }) {
 }
 /** A host or a path breaks after a dot or a slash, never in a word. */
 export const Breaks = ({ text }: { text: string }) => text.split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
+/** Why it stands first. */
+export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
 /** A change this short stands whole in its card. */
 export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && ask.files.reduce((sum, one) => sum + one.lines.length, 0) <= 6;
 
@@ -176,6 +178,8 @@ export function AskCard({ ask, from, close, last }: CardProps) {
         {ask.same ? <span>{ask.same} chats ask the same</span> : from === "pane" ? inPane && <span className="n-fact"><Rich text={inPane.says} /></span> : chat
           ? <Tooltip tip={`Asked by ${chat.name}. Open the chat`}><button type="button" className="n-chat" onClick={() => openChat(chat.id)}>{chat.name}</button></Tooltip>
           : !ask.where && <span>This project</span>}
+        {from === "asks" && holds(ask) > 0 && <span>{holdsSays(holds(ask))}</span>}
+        {ask.until === undefined && waited(ask.since) !== "" && <span><span className="sr-only">Waits </span>{waited(ask.since)}</span>}
         {ask.details && <button type="button" className="n-more" aria-expanded={details} onClick={() => setDetails(!details)}>Details<ChevronRight aria-hidden="true" /></button>}
       </p>}
       {ask.words && <p>{ask.words}</p>}

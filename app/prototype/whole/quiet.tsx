@@ -79,11 +79,11 @@ export function useNames(on_: boolean) {
       made.className = "w-over";
       made.setAttribute("aria-hidden", "true");
       made.textContent = one.textContent;
-      made.style.cssText = `left:${at.left - 4}px;top:${at.top + at.height / 2 - 11}px;font-weight:${getComputedStyle(one).fontWeight}`;
+      const look = getComputedStyle(one);
+      const column = row.closest<HTMLElement>(".w-side")?.getBoundingClientRect().right ?? innerWidth;
+      // It begins on its own line, ends inside its column, and goes on under itself.
+      made.style.cssText = `left:${at.left - 4}px;top:${at.top - 1}px;max-width:${Math.max(120, column - at.left - 4)}px;font-weight:${look.fontWeight};font-size:${look.fontSize};line-height:${Math.max(16, Math.round(at.height))}px`;
       document.querySelector(".w-window")!.append(made);
-      // Never past the window's edge: it comes in as far as it has to.
-      const past = made.getBoundingClientRect().right - innerWidth + 8;
-      if (past > 0) made.style.left = `${Math.max(8, at.left - 4 - past)}px`;
       float.current = made;
     };
     const rest = (row: HTMLElement | null) => { back(); on = row; if (row) timer = window.setTimeout(whole, REST); };

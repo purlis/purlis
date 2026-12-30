@@ -1,7 +1,8 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook, useSlot } from "./ui";
@@ -36,7 +37,7 @@ export function Palette() {
     ]),
     ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
-    [s.stopped === null ? "Stop everything" : "Start everything again", "", stopAll],
+    [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${running(s, true).length} chats` : "Start again what was stopped", "", () => stopAll(true)], ...(s.stopped === null ? [[`Stop everything: ${running(s, false).length} chats, in every project`, "", () => stopAll()] as [string, string, () => void]] : []),
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => set({ ws: { ...s.ws, [s.project]: one } })]),
     ...Object.values(s.chats).filter((one) => one.project === s.project).map((one): [string, string, () => void] => [one.name, one.ws, () => openChat(one.id)]),
   ];

@@ -68,10 +68,12 @@ export const updatesIn = (project: number, size: Size) =>
     id: one.key, chat: idOf(project, one.session as number), name: one.chain[0], says: one.says ?? "", read: one.read ?? false,
     wrong: /fail|stuck|refused/.test(String(one.kind)), when: at < 2 ? `${12 + at * 40} min` : at < 24 ? `${at} h` : `${(at / 24) | 0} d`,
   }));
-export const noticesIn = (size: Size) => world.alertsOf(size).map((one, at) => ({
+/** What went wrong and nobody has read: the bell has a dot for it. */
+export const BLOCKER = { id: "doctor", wrong: true, subject: "Doctor", detail: "Doctor found 1 blocker: no chat can start on runner-2.", way: "Open Doctor" };
+export const noticesIn = (size: Size) => [...(size.noise ? [BLOCKER] : []), ...world.alertsOf(size).map((one, at) => ({
   id: `n${at}`, wrong: one.severity === "fail", subject: one.subject, detail: one.detail,
   way: ["Add an email address", "Save again", "Review the hosts", "Shorten the memory", "Link the skills"][at],
-}));
+}))];
 export const DAYS: [string, number][] = [["Today", 1], ["Yesterday", 1], ["Earlier", 99]];
 export const memoriesIn = (size: Size) => world.MEMORIES.slice(0, size.noise ? 21 : 7).map((text, at) => ({ id: `m${at}`, text, day: at === 0 ? "Today" : at === 1 ? "Yesterday" : "Earlier", when: at < 2 ? "" : `${at + 1} Dec` }));
 export const todosIn = (size: Size) => [...world.MEMORIES].reverse().slice(0, size.noise ? 14 : 5).map((text, at) => ({ id: `t${at}`, text }));
@@ -103,8 +105,9 @@ export const FILES: File[] = [
 
 /** What a new chat's terminal shows. */
 export const freshScreen = "\x1b[2mClaude Code, in checkout-flow. Say what to do.\x1b[0m\r\n\r\n> ";
-export const screenFor = (chat: Chat) =>
-  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" ? "running" : "waiting");
+/** What a chat asks stands in its terminal too, in the same words, and nothing else does. */
+export const screenFor = (chat: Chat, asks = "") =>
+  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" || chat.state === "waiting" ? "running" : "waiting", asks);
 
 export type Bit = { text: string; bold?: boolean; faint?: boolean; colour?: string };
 const COLOURS: Record<string, string> = { "31": "red", "32": "green", "33": "yellow", "36": "cyan" };

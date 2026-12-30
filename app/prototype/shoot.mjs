@@ -30,7 +30,7 @@ const TYPES = {
 
 /** Builds the window when it was never built, or when `again`. */
 export function build(again = false) {
-  if (!again && existsSync(join(DIST, "window.html"))) return;
+  if (!again && existsSync(join(DIST, "one.html"))) return;
   execFileSync("npx", ["vite", "build", "--config", "prototype/vite.config.ts"], {
     cwd: APP,
     stdio: ["ignore", "ignore", "inherit"],
@@ -101,7 +101,7 @@ export async function show(page, query = {}) {
   page.troubles.length = 0;
   await page.emulateMedia({ colorScheme: String(query.theme).startsWith("light") ? "light" : "dark" });
   const asked = new URLSearchParams(Object.entries({ bar: "off", ...query }).filter(([, value]) => value));
-  await page.goto(`${ORIGIN}/window.html?${asked}`);
+  await page.goto(`${ORIGIN}/one.html?${asked}`);
   await page.waitForFunction(() => document.querySelector("#root")?.childElementCount > 0);
   // Its reads are in: nothing new asked of the core for a second.
   await page.waitForFunction(

@@ -2,7 +2,7 @@
 // their answers, the rest are rows. While the pointer or the keyboard is in it every ask keeps its
 // place: an answered one leaves its room with a word in it, a new one comes last, and the foot says
 // what is out of sight.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Clock, TriangleAlert, Undo2, X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { Mark } from "../calm/parts";
@@ -11,13 +11,12 @@ import { PROJECTS } from "../world";
 import { goAsks, waitingAway } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase } from "./Act";
-import { AskCard, Breaks, isSmall, Left, Rich } from "./Card";
-import { byKey, goBack, hold, keyTo } from "./place";
-import { dismiss, put, q, takeBack, urgent, useQ, type Ask, type Ended, type Work } from "./queue";
+import { AskCard, Breaks, holdsSays, isSmall, Left, Rich } from "./Card";
+import { goBack, hold, keyTo } from "./place";
+import { dismiss, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work } from "./queue";
 import { switches } from "./switches";
 
 const folds = (ask: Ask) => ask.long === true && ask.until === undefined && !isSmall(ask);
-const ago = (since: number) => { const m = Math.round((Date.now() - since) / 60_000); return m < 1 ? "now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`; };
 
 /** One place in the list. It is the place that is kept, not the ask: what stood in it may be over. */
 type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number };
@@ -98,9 +97,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     focused.current = null;
     // Not by an answer: it stays on the word that says how it ended.
     if (at >= 0 && gone!.how !== "answered") return keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ghost="${idOf(next[at])}"]`));
-    // Answered: on to the next ask itself, never to one of its answers. A pointer needs no place in
-    // the list: then the keyboard is back where it was.
-    const to = byKey ? [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone) : undefined;
+    // Answered, by key or pointer: on to the next ask itself, never to one of its answers.
+    const to = [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone);
     if (to) keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ask="${idOf(to)}"]`));
     else goBack(true);
   });
@@ -112,7 +110,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const work = id === undefined ? undefined : all.works[id];
     if (!work?.ends || handed.current === work.since) return;
     handed.current = work.since;
-    if (byKey && (work.stop || next.some((one) => !one.gone && idOf(one) !== id))) return;
+    if (work.stop || next.some((one) => !one.gone && idOf(one) !== id)) return;
     focused.current = null;
     goBack(true);
   });
@@ -163,7 +161,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   return (
     <div ref={area} className="n-area">
       <div
-        ref={box} className="w-scroll w-cards n-asks" data-from={from} role="group" aria-label={label}
+        ref={box} className="w-scroll w-cards n-asks" data-from={from} role="group" aria-label={label} tabIndex={-1}
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
@@ -200,14 +198,15 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
   const phase = usePhase(work?.since);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const who = here ? "" : chat?.name ?? "This project";
+  const held = holds(ask);
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first"><Breaks text={ask.short} /></span>
-        {(work || trouble || ask.heavy || who) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{ask.heavy && <b>{ask.heavy}</b>}{ask.heavy && who && ", "}{who}</>}</span>}
+        {(work || trouble || ask.heavy || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[ask.heavy && <b key="heavy">{ask.heavy}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
-      <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ago(ask.since)}</span>
+      <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>
     </button>
   );
 }

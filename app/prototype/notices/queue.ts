@@ -57,13 +57,34 @@ export const q = () => state;
 /** D's own parts (the rail, the workspaces, "Stop everything under it") read their asks from the
  *  window's state, so it holds the same ones. */
 let mirrored: InD[] = [];
+/** The one record: every mark, count and line reads a chat's state, and a chat's state is its asks'. */
+function agreed(ids: readonly (string | null)[]) {
+  const { chats = {}, stopped = null } = get() ?? {};
+  const now = { ...chats };
+  for (const id of new Set(ids)) {
+    const chat = id === null ? undefined : now[id];
+    if (!chat) continue;
+    if (state.asks.some((one) => one.chat === id)) now[chat.id] = { ...chat, state: "needs", doing: "Needs you" };
+    else if (chat.state === "needs") now[chat.id] = { ...chat, ...(stopped?.includes(chat.id) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
+  }
+  return now;
+}
+/** The chats over it that can't go on until it is answered. */
+export function holds(ask: Ask) {
+  const { chats = {} } = get() ?? {};
+  let n = 0;
+  for (let at = chats[ask.chat ?? ""]?.from; at !== undefined && chats[at]; at = chats[at].from) n += Number(chats[at].state === "waiting");
+  return n;
+}
+/** How long it has waited, from two minutes on. */
+export const waited = (since: number) => { const m = Math.floor((Date.now() - since) / min); return m < 2 ? "" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`; };
 export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   const was = state.asks;
   const given = typeof next === "function" ? next(state) : next;
   state = { ...state, ...given };
   if (state.asks !== was) {
     mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
-    setWindow({ asks: mirrored });
+    setWindow({ asks: mirrored, chats: agreed([...was, ...state.asks].map((one) => one.chat)) });
   }
   heard.forEach((one) => one());
 }
@@ -98,7 +119,7 @@ export const useQ = () => useSyncExternalStore(listen, q);
 export const urgent = (ask: Ask, now = Date.now()) => ask.until !== undefined && ask.until - now < 5 * min;
 /** What runs out first, then what holds the most, then the longest wait. */
 const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
-export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || a.since - b.since);
+export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
@@ -258,11 +279,7 @@ function call(ask: Ask) {
 }
 /** Its chat's mark says so in every list. */
 export function marked(id: string | null) {
-  const chat = id === null ? undefined : get().chats[id];
-  if (!chat) return;
-  const mine = state.asks.filter((one) => one.chat === id);
-  const now = mine.length === 0 ? "working" : mine.some((one) => one.kind !== "stopped") ? "needs" : "stuck";
-  setWindow({ chats: { ...get().chats, [chat.id]: { ...chat, state: now, doing: now === "working" ? "Thinking" : "Needs you" } } });
+  if (id !== null && get().chats[id]) setWindow({ chats: agreed([id]) });
 }
 let sayAt = 0;
 let recent: string[] = [];

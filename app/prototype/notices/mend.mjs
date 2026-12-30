@@ -15,7 +15,7 @@ const open = async (query, size = { width: 1440, height: 900 }) => {
   page.troubles.length = 0;
   await page.setViewportSize(size);
   await page.mouse.move(1, 1);
-  await page.goto(`http://window.invalid/notices.html?${query}`);
+  await page.goto(`http://window.invalid/one.html?bar=off&${query}`);
   await page.waitForFunction(() => document.querySelector(".w-window") && globalThis.notices, undefined, { timeout: 25_000 });
   // What reaches any terminal.
   await run(() => { window.typed = ""; const heard = new Set(); setInterval(() => { for (const one of notices.terms.values()) if (!heard.has(one)) { heard.add(one); one.onData((data) => { window.typed += data; }); } }, 50); });
@@ -84,7 +84,8 @@ const twice = async (kinds) => {
       await page.keyboard.press("Enter");
       await wait(gap);
       await page.keyboard.press("Enter");
-      await wait(450);
+      // An answer shows itself at work for a second at least.
+      await wait(1500);
       const left = (await ids()).length;
       const itself = await run(() => document.activeElement.matches("[data-ask]"));
       if (left !== 2 || !itself) wrong.push(`${gap} ms: ${3 - left} answered, the keyboard on ${await on()}`);
@@ -186,7 +187,7 @@ const parts = {
     for (let n = 0; n < 20 && (await off(yes)); n++) { await page.mouse.wheel(0, 120); await wait(60); }
     said("3 and on after it", !(await off(yes)));
     await yes.click();
-    await wait(1100);
+    await wait(2300);
     said("3 and it starts the task", (await ids()).length === 0);
   },
   async "4a"() {
@@ -304,7 +305,7 @@ const parts = {
     for (const kind of ["ci2", "ci6", "merge", "dispatch"]) {
       await only_([[kind, "hidden"], ["question", "hidden"], ["permission", "hidden"]]);
       const id = (await ids()).find((one) => one.startsWith(kind));
-      const go = async () => { await card(id).getByRole("button", { name: /View changes|Read the brief/ }).click(); await wait(800); };
+      const go = async () => { await card(id).getByRole("button", { name: /View changes|Read the brief/ }).click(); await wait(1500); };
       const seen = [await tops(id)];
       await go();
       seen.push(await tops(id));

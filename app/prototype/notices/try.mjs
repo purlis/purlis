@@ -12,7 +12,7 @@ const open = async (query, size = { width: 1440, height: 900 }) => {
   page.troubles.length = 0;
   await page.setViewportSize(size);
   await page.mouse.move(1, 1);
-  await page.goto(`http://window.invalid/notices.html?${query}`);
+  await page.goto(`http://window.invalid/one.html?bar=off&${query}`);
   await page.waitForFunction(() => document.querySelector(".w-window") && globalThis.notices, undefined, { timeout: 25_000 });
   await page.waitForTimeout(400);
 };

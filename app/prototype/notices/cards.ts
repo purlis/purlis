@@ -137,6 +137,9 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
     },
   },
   question: { says: "A question with choices", ask: { kind: "question", short: "Which rounding is right?", q: "Which rounding is right?", words: "The two invoices round differently. The old one rounds half to even, the new one half up.", choices: ["Half to even", "Half up"] } },
+  keep: { says: "A question about time", ask: { kind: "question", short: "How long is a basket kept?", q: "How long is a basket kept?", words: "After a reload the basket is there again. I can't tell from the ticket for how long it should be.", choices: ["30 days", "Until sign-out"] } },
+  banner: { says: "A question about words", ask: { kind: "question", short: "Say it in a banner or a dialog?", q: "Say it in a banner or a dialog?", words: "Two people can hold the same parcel. The second one has to be told.", choices: ["Banner", "Dialog"] } },
+  name: { says: "A question about a name", ask: { kind: "question", short: "What is the new column called?", q: "What is the new column called?", words: "The old one is still read by two jobs, so both names stay for a week.", choices: ["settled_at", "paid_at"] } },
   login: { says: "A login", ask: { kind: "login", short: "Log in to shop.example.com", q: "Log in to `shop.example.com` as bot?", facts: [{ says: "With its password from vault team." }, { says: "First time on this site.", warn: true }], until: 12 * min, yes: allow({ working: "Logging in", done: "Logged in once", ms: 900 }), no: { says: "Don't allow", done: "Not logged in" }, details: [["Address", "https://shop.example.com/admin/login"]] } },
   merge: {
     says: "A merge",

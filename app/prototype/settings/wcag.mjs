@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
-const at = pathToFileURL(fileURLToPath(new URL("../dist/settings.html", import.meta.url))).href;
+const at = pathToFileURL(fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
 const axe = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });

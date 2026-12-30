@@ -61,8 +61,13 @@ export const idOf = (project: number, session: number) =>
 function made(project: number, size: Size): Made[] {
   const out: Made[] = [];
   let session = 0;
-  const add = (workspace: string, name: string, depth: number, from: Made | null): Made => {
+  const named = new Map<string, number>();
+  const add = (workspace: string, plain: string, depth: number, from: Made | null): Made => {
     session += 1;
+    // No two have one name: an ask says whose it is by it.
+    const had = named.get(plain) ?? 0;
+    named.set(plain, had + 1);
+    const name = had === 0 ? plain : `${plain}, ${REPOS[(had - 1) % REPOS.length]}${had > REPOS.length ? ` ${Math.ceil(had / REPOS.length)}` : ""}`;
     const persona = pick(PERSONAS, session * 5 + depth);
     const one: Made = {
       workspace,
@@ -313,7 +318,7 @@ export function workRows(): WorkRow[] {
 }
 
 /** What a pane's terminal shows: an invented harness screen, coloured as one is. */
-export function screenOf(name: string, state: string): string {
+export function screenOf(name: string, state: string, asks = ""): string {
   const b = "\x1b[1m", d = "\x1b[2m", z = "\x1b[0m", g = "\x1b[32m", c = "\x1b[36m", y = "\x1b[33m", r = "\x1b[31m";
   return [
     `${d}> ${z}${b}${name}${z}`, "",
@@ -330,7 +335,7 @@ export function screenOf(name: string, state: string): string {
     `     ${r}keeps a basket across a reload${z}: expected 3 items, got 0`, "",
     `${g}●${z} It fails for the right reason: the reload reads the old key. Next I'll`,
     `  move the read behind the version check and run the suite again.`, "",
-    state === "running" ? `${y}✻ Working… ${d}(1m 12s · 4.1k tokens)${z}` : `${c}? What should happen to baskets older than 30 days?${z}`,
+    state === "running" ? `${y}✻ Working… ${d}(1m 12s · 4.1k tokens)${z}` : asks ? `${c}? ${asks}${z}` : `${g}●${z} Done. ${g}39 passed${z}, nothing else changed.`,
     "", `${d}────────────────────────────────────────────────${z}`, "> ",
   ].join("\r\n");
 }

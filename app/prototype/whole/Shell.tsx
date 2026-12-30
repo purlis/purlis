@@ -1,12 +1,12 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw, Stethoscope } from "lucide-react";
+import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
-import { tintVariables } from "../../src/theme/theme";
-import { asksOf, ends, get, projectsOf, pressView, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
+import { hueIn, tintVariables, type Theme } from "../../src/theme/theme";
+import { asksOf, ends, get, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
@@ -35,6 +35,15 @@ export function useWide() {
   return wide;
 }
 
+/** Within 25 degrees of "needs you", "failed" or "stuck". The workspace's own dot keeps its colour. */
+const likeAState = (theme: Theme, colour: string) => {
+  const hue = hueIn(theme, colour);
+  return hue !== undefined && (["needs-you.base", "state.failed", "state.unreadable"] as const).some((one) => {
+    const its = hueIn(theme, String(theme.values[one]));
+    return its !== undefined && Math.abs(((hue - its + 540) % 360) - 180) < 25;
+  });
+};
+
 export function Shell() {
   const s = useAll();
   const { choices, theme, two } = useLook();
@@ -47,8 +56,10 @@ export function Shell() {
   useViewKeys(ends.on);
   ends.tall = tall;
   const joined = choices.rail === "joined";
-  const colour = COLOURS[WORKSPACES.indexOf(wsOf(s))];
-  const tint = choices.accent === "workspace" && s.project === 0
+  const own = COLOURS[WORKSPACES.indexOf(wsOf(s))];
+  // The accent's rule: no workspace, no colour, or one that could be read as a state's: the theme's own.
+  const colour = own && !likeAState(theme, own) ? own : null;
+  const tint = choices.accent === "workspace" && s.project === 0 && colour
     ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
     <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} style={tint as CSSProperties}>
@@ -156,7 +167,7 @@ function TitleBar() {
       {!two && (
         <Icon
           aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
-          icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
+          icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={() => stopAll()}
         />
       )}
       {slot.hand ?? <Tooltip tip={two && asking ? "Asks, ⌘⇧I" : two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
@@ -309,34 +320,36 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
 
 function StatusBar() {
   const s = useAll();
-  const running = Object.values(s.chats).filter((one) => one.project === s.project && one.ws === wsOf(s) && one.state === "working").length;
+  const inWs = running(s, true).filter((one) => one.ws === wsOf(s)).length;
   const { two, choices } = useLook();
   if (two) {
     const stopSays = s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped";
     // Its words say what it does: no tooltip, and a reader is told the rest.
-    const stop = (
-          <button type="button" className="w-stop-all" data-stopped={s.stopped !== null || undefined} aria-description={stopSays} onClick={stopAll}>
-            {s.stopped === null ? <><CircleStop aria-hidden="true" />Stop everything</> : <><Play aria-hidden="true" />Stopped · Start again</>}
-          </button>
+    const every = running(s, false);
+    const all = running(s, true).length;
+    const many = new Set(every.map((one) => one.project)).size;
+    // What it would stop is said before the press, and the first row is what the words beside it name.
+    const stop = s.stopped === null ? (
+      <More label="Stop…" className="w-rest-tabs w-stop-some" icon={<><CircleStop aria-hidden="true" /><span>Stop…</span></>} groups={[{ rows: [
+        { id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} ${all === 1 ? "chat" : "chats"}`, act: () => stopAll(true) },
+        ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => stopAll() }] : []),
+      ] }]} />
+    ) : (
+      <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped · Start again</button>
     );
-    const all = Object.values(s.chats).filter((one) => one.project === s.project && one.state === "working").length;
-    const shown = s.right.top === "notices" || s.right.low === "notices";
     return (
       <footer className="w-status" aria-label="Status">
-        {/* One press and no question (ADR 0071): nothing is lost, and the same press starts them again. */}
+        {/* No question (ADR 0071): nothing is lost, and one press starts them again. */}
         {choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
-        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} chats are stopped, in every project. No chat starts until you start again.`}</span>
-        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${running} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
+        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
+        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${inWs} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
         <span className="w-space" />
-        {/* Doctor has a place only while it found something. */}
-        {s.size.noise && <button type="button" className="w-doctor" onClick={() => say("Doctor would open in a tab. Not drawn here.")}><Stethoscope aria-hidden="true" />Doctor found 1 blocker</button>}
-        <button type="button" aria-pressed={shown} onClick={() => pressView("right", "notices")}>Notices</button>
       </footer>
     );
   }
   return (
     <footer className="w-status" aria-label="Status">
-      <span>{s.stopped !== null ? "Everything is stopped" : running === 0 ? "No chat is running" : running === 1 ? "1 chat running" : `${running} chats running`}</span>
+      <span>{s.stopped !== null ? "Everything is stopped" : inWs === 0 ? "No chat is running" : inWs === 1 ? "1 chat running" : `${inWs} chats running`}</span>
       <span className="w-space" />
       <button type="button" onClick={() => s.right.top !== "notices" && s.right.low !== "notices" && pressView("right", "notices")}>Notices</button>
     </footer>

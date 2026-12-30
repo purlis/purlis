@@ -3,7 +3,7 @@
 // under `[data-calm]`, and `calm.css` draws them.
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
-import { IconButton } from "../../src/ui/button/Button";
+import { Button, IconButton } from "../../src/ui/button/Button";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Tree, TreeRow, type Key } from "../../src/ui/tree/Tree";
@@ -84,6 +84,8 @@ export type CalmTreeProps = {
   inPart?: boolean;
   /** A folded row with something that waits says a hand and how many wait, never all it holds. */
   hand?: boolean;
+  /** What waits under a folded row: since when, and the way to it. */
+  waitsFor?: (ids: string[]) => { says: string; go: () => void } | undefined;
   className?: string;
 };
 
@@ -99,12 +101,14 @@ function loudest(node: Node): State | undefined {
 
 const LOUDEST = (state: State | undefined) => state !== undefined && LOUD.includes(state);
 /** How many under it wait for you. */
-const waits = (node: Node): number => node.over ? 0 : (node.under ?? []).reduce((sum, one) => sum + Number(LOUDEST(one.state)) + waits(one), 0);
+const waits = (node: Node): number => node.over ? 0 : (node.under ?? []).reduce((sum, one) => sum + Number(one.state === "needs") + waits(one), 0);
+const failed = (node: Node): number => node.over ? 0 : (node.under ?? []).reduce((sum, one) => sum + Number(LOUDEST(one.state) && one.state !== "needs") + failed(one), 0);
+const asking = (node: Node): string[] => (node.under ?? []).flatMap((one) => [...(one.state === "needs" ? [one.id] : []), ...asking(one)]);
 
 /** The rows of a tree on the app's own `Tree`, so its keys are the window's. */
 export function CalmTree({
   label, nodes, theme, open, onFold, chosen, onOpen, stateAt = "mark", chevron = "hover",
-  files = false, acts, onAct, actsFor, inPart = false, hand = false, className,
+  files = false, acts, onAct, actsFor, inPart = false, hand = false, waitsFor, className,
 }: CalmTreeProps) {
   const lines = useMemo(() => {
     const ids: string[] = [];
@@ -126,8 +130,10 @@ export function CalmTree({
     const parent = (node.under?.length ?? 0) > 0;
     const folded = parent && !open.has(node.id);
     const waiting = hand && folded ? waits(node) : 0;
-    const below = hand ? (waiting > 0 ? "needs" as const : undefined) : folded && !files ? loudest(node) : undefined;
-    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
+    const wrong = hand && folded && waiting === 0 ? failed(node) : 0;
+    const asked = waiting > 0 ? waitsFor?.(asking(node)) : undefined;
+    const below = hand ? (waiting > 0 ? "needs" as const : wrong > 0 ? loudest(node) : undefined) : folded && !files ? loudest(node) : undefined;
+    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
     return (
       <TreeRow
         key={node.id}
@@ -142,7 +148,7 @@ export function CalmTree({
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
         data-below={below}
-        data-waits={hand ? waiting + Number(LOUDEST(node.state)) : undefined}
+        data-waits={hand ? waiting + Number(node.state === "needs") : undefined}
         data-state-end={(stateAt === "end" && node.state !== undefined) || undefined}
         content={
           <>
@@ -159,10 +165,12 @@ export function CalmTree({
             <RowTrail>
               {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
               {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
-              {folded && !files ? (
+              {folded && !files ? asked ? (
+                <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={asked.go}><Shape state="needs" alone />{asked.says}</Button>
+              ) : (
                 <>
                   {below && <Shape state={below} alone />}
-                  <span>{waiting || count(node)}</span>
+                  <span>{waiting || wrong || count(node)}</span>
                 </>
               ) : (
                 node.fact !== undefined && <span className="calm-fact">{node.fact}</span>

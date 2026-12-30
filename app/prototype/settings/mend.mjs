@@ -3,7 +3,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
-const at = pathToFileURL(fileURLToPath(new URL("../dist/settings.html", import.meta.url))).href;
+const at = pathToFileURL(fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
 const versions = process.argv[2] ? [process.argv[2]] : ["a", "b", "c"];
 const browser = await launch(process.env.BROWSER ?? "chromium");
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -23,7 +23,7 @@ const stands = () => page.evaluate(() => { const on = document.activeElement; re
 const comes = async (what, is) => { const from = Date.now(); while (!(await is())) { if (Date.now() - from > patience) throw new Error(typeof what === "function" ? await what() : what); await wait(50); } };
 const inRow = (what, id) => comes(async () => `${what}: the keyboard is at ${await stands()}`, async () => (await stands()).startsWith(`${id}/`));
 const state = (what) => page.evaluate((one) => globalThis.settings.now()[one], what);
-const asks = () => page.evaluate(() => globalThis.whole.get().asks.filter((one) => one.project === 0).length);
+const asks = () => page.evaluate(() => globalThis.notices.q().asks.filter((one) => one.project === 0).length);
 const choose = async (id, option) => { await page.click(`#${id}`); await page.getByRole("option", { name: option, exact: true }).click(); await wait(350); };
 const live = "limits-live-per-lineage";
 
@@ -143,7 +143,7 @@ const MENDINGS = [
   }],
   ["8 a persona's changed hosts are in the hand, and go from it when answered", "page=project.sandbox", async () => {
     const had = await asks();
-    holds("in the hand", await page.evaluate(() => globalThis.whole.get().asks.some((one) => /devops's hosts/.test(one.asks))));
+    holds("in the hand", await page.evaluate(() => globalThis.notices.q().asks.some((one) => /devops's hosts/.test(one.asks))));
     await press(row("devops").getByRole("button", { name: "Allow again" }));
     holds("one less", (await asks()) === had - 1);
   }],

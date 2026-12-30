@@ -34,7 +34,7 @@ import { Announcer, Asks } from "../notices/Inbox";
 import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
-import { add, make, put, q, useQ } from "../notices/queue";
+import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -43,6 +43,8 @@ import { now, put as putSettings, useSettings } from "../settings/state";
 import { choicesOf as settingsChoices } from "../settings/versions";
 import { drawLook, joined, look as lookNow, openSettings, start, turnSettings } from "./joint";
 import { Bar } from "./Bar";
+import { bench, program } from "./bench";
+import { reduceMotionInPurlis } from "../../src/theme/motion";
 
 fetchFacesWith(async (asset) => {
   const text = (faces as Record<string, string | undefined>)[asset];
@@ -53,7 +55,6 @@ Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
 Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted", round: "two", press: switches.press });
 Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
 switches.count = "nine";
-switches.card = "ci6";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
 joined();
@@ -61,12 +62,14 @@ if (asked.has("settings")) openSettings(asked.get("settings")!);
 
 function lay(look: Drawn) {
   delete document.documentElement.dataset.contrast;
+  reduceMotionInPurlis(switches.motion === "reduced");
   drawIn(themeOf(look));
   setCalm(true, look);
   drawPerson({ ...NO_PERSON, density: "comfortable" });
 }
 drawLook(lookOf(asked.get("theme")));
 lay(lookNow());
+const forScripts = bench();
 
 /** Not saved is an ask, so the hand counts it: these words are its way there. */
 function Saved() {
@@ -84,7 +87,7 @@ const GearButton = () => { const { open } = useSettings(); return <Icon aria-lab
 const opened = new Map<string, Program>();
 const PROGRAMS: Program[] = ["talk", "talk", "talk", "shell"];
 const paneIn = (id: string) => {
-  if (!opened.has(id)) opened.set(id, id.includes("new") ? "fresh" : q().asks.some((one) => one.chat === id && one.inTerminal) ? "prompt" : PROGRAMS[Number(id.split(":")[1]) % 4]);
+  if (!opened.has(id)) opened.set(id, program ? program : id.includes("new") ? "fresh" : q().asks.some((one) => one.chat === id && one.inTerminal) ? "prompt" : PROGRAMS[Number(id.split(":")[1]) % 4]);
   return <Pane key={id} id={id} program={opened.get(id)!} />;
 };
 /** The work, and over it the changes of a push. The terminals stay where they are under them. */
@@ -98,7 +101,8 @@ function Main() {
     return () => { setTimeout(() => {
       if (document.activeElement !== document.body) return;
       const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
-      if (next) keyTo(() => next.matches("button") ? next : next.querySelector<HTMLElement>("[data-no], [data-choices] button, .w-answers button:not([data-yes])")); else goBack();
+      // The next ask itself, never one of its answers.
+      if (next) keyTo(() => next); else goBack(true);
     }, 60); };
   }, [shown]);
   // The window under Settings takes no press and no key; its title bar and rail go on.
@@ -113,6 +117,8 @@ function Main() {
     </div>
   );
 }
+/** Whether a list goes on under its edge. */
+setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>(".w-window .w-scroll")) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
 const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
@@ -142,4 +148,4 @@ function App() {
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, terms, say }, settings: { now, put: putSettings }, one: { start, openSettings } });
+Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings } });

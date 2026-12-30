@@ -13,7 +13,7 @@ const page = await serve(browser);
 const wait = (ms) => page.waitForTimeout(ms);
 const run = (f, arg) => page.evaluate(f, arg);
 const pane = place === "pane";
-await page.goto(`http://window.invalid/notices.html?${pane ? "stop=line&program=diff" : "stop=hand&waiting=0"}`);
+await page.goto(`http://window.invalid/one.html?bar=off&${pane ? "stop=line&program=diff" : "stop=hand&waiting=0"}`);
 await page.waitForFunction(() => document.querySelector(".w-window") && globalThis.notices, undefined, { timeout: 25_000 });
 await run(() => { window.typed = ""; const heard = new Set(); setInterval(() => { for (const one of notices.terms.values()) if (!heard.has(one)) { heard.add(one); one.onData((data) => { window.typed += data; }); } }, 50); });
 await wait(500);

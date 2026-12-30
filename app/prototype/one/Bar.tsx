@@ -68,13 +68,15 @@ export function Bar(props: Props) {
 }
 function Questions({ choices, onChoice }: Props) {
   const [at, setAt] = useState(0);
-  const { key, asks } = QUESTIONS[at];
+  const open = QUESTIONS.filter((one) => answersTo(one.key).length > 0);
+  if (open.length === 0) return <span>No question is open.</span>;
+  const { key, asks } = open[at % open.length];
   const answers = answersTo(key);
   return (
     <>
-      <button type="button" title="The next question" onClick={() => setAt((at + 1) % QUESTIONS.length)}>Question {at + 1} of {QUESTIONS.length} ›</button>
+      {open.length > 1 ? <button type="button" title="The next question" onClick={() => setAt((at + 1) % open.length)}>Question {(at % open.length) + 1} of {open.length} ›</button> : <span>To decide:</span>}
       <span><b>{asks}</b></span>
-      {answers.length === 0 ? <span>Its three versions are being drawn.</span> : answers.map(([value, says]) => (
+      {answers.map(([value, says]) => (
         <button key={value} type="button" aria-pressed={choices[key as keyof Choices] === value} onClick={() => onChoice(key as keyof Choices, value)}>{says}</button>
       ))}
     </>
@@ -95,7 +97,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
     if (!tab) return;
     const id = panesOf(tab.tree).at(-1)!;
     add(make("stopped", id));
-    set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "failed", doing: "Its session host went away" } } }));
+    set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], doing: "Its session host went away" } } }));
   });
   return (
     <div className="one-panel one-try" role="group" aria-label="Try">

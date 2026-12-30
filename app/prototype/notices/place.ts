@@ -66,6 +66,12 @@ const WORK = ".n-term, .n-settings, .w-tabs, [aria-label='Navigation']";
 let last: HTMLElement | null = null;
 addEventListener("focusin", (event) => { if ((event.target as Element).closest?.(WORK)) last = event.target as HTMLElement; }, true);
 
+/** The terminal the person typed in last: only there does an answer hand the keyboard back. */
+let typedIn: Element | null = null;
+addEventListener("keydown", (event) => {
+  const on = event.target as Element;
+  if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && on.closest?.(".n-term")) typedIn = on;
+}, true);
 let mine = 0;
 addEventListener("keydown", () => { mine += 1; }, true);
 addEventListener("pointerdown", () => { mine += 1; }, true);
@@ -83,6 +89,9 @@ const FRONT = ".w-pane[data-front] .n-term textarea";
 /** `answered`: a press ended an ask, and the keyboard goes back by itself. */
 export function goBack(answered = false) {
   fresh = answered ? performance.now() + 1000 : 0;
+  // They typed in no terminal: then what is typed next is meant for none. The keyboard rests on the list.
+  const terminal = last?.isConnected ? last.closest(".n-term") !== null : true;
+  if (answered && terminal && !(typedIn?.isConnected && (typedIn === last || !last?.isConnected))) return keyTo(() => document.querySelector<HTMLElement>('[data-view="asks"] .n-asks') ?? document.querySelector<HTMLElement>(".w-pane[data-front]"));
   if (last?.isConnected && last.closest("[inert]") === null) return keyTo(() => (last?.isConnected ? last : null));
   if (last?.isConnected) { const to = last; return keyTo(() => (to.closest("[inert]") ? null : to)); }
   // At once where it can be: what is typed right after an answer is the terminal's.

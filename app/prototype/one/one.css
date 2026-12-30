@@ -29,3 +29,33 @@
 .one-small { position: fixed; inset: 0; z-index: 70; display: grid; place-content: center; gap: 6px; background: #111c; font: 12px/18px system-ui, sans-serif; }
 .one-small > div { display: flex; gap: 6px; }
 .one-small iframe { border: 2px solid #ffd84d; background: #000; }
+
+/* The pane in front has the selected row's own edge, so the two are seen to belong together. One pane
+   alone has the frame's. */
+.w-window[data-frame="shared"] .w-panes:has(.w-pane:not([data-front])) .w-pane[data-front]::after { content: ""; position: absolute; z-index: 3; inset: 0; box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line); pointer-events: none; }
+
+/* ---- Mended after the first attack -------------------------------------------------------------------- */
+/* A list ends in a fade while there is more of it, never in half a row. */
+.w-window .w-scroll[data-more] { mask-image: linear-gradient(to top, transparent, #000 36px); }
+.w-window .n-asks:focus { outline: none; }
+.w-window .w-pane:focus { outline: none; }
+/* Todos grow with their words. */
+.w-window .w-todos > * { block-size: auto; min-block-size: 28px; flex: none; align-items: flex-start; white-space: normal; line-height: 18px; }
+/* A row keeps its marks under the pointer, and the three dots stand after them. */
+.w-window [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) :is(.calm-beside, .calm-fact) { opacity: 1; }
+.w-window [data-scope="tree"][data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) [data-part="trail"]:has(.calm-beside, .calm-fact) { margin-inline-end: calc(var(--more-at) + 22px); }
+.w-window [data-scope="tree"][data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more):has(.calm-beside, .calm-fact) [data-part="label"] { mask-image: none; text-overflow: ellipsis; }
+/* A folded parent: the hand and how long. */
+.w-window .calm-asked[data-scope="button"][data-part="root"] { flex: none; inline-size: auto; block-size: 22px; min-inline-size: 24px; padding-inline: 4px; column-gap: 4px; color: var(--text-secondary); font-size: 12px; }
+.w-window [data-part="root"]:has(.calm-asked) { --more-at: 74px; --under: 48px; }
+/* Asked in the pane's head: whose it is stays. */
+.n-asked-head > .w-pane-name { flex: 0 2 auto; min-inline-size: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window .n-asked-head > .n-line-what { flex: 0 1 auto; }
+.w-window .n-asked-head > [data-scope="button"] { margin-inline-end: auto; }
+.w-window .w-stop-some > [data-scope="button"] { margin-inline-start: -8px; color: var(--text-secondary); }
+.w-window .w-stop-some svg { inline-size: 14px !important; block-size: 14px !important; stroke-width: 1.5; }
+.w-view-icon { position: relative; }
+/* Settings: the page stands beside its list. */
+.w-window .r2-in { grid-template-columns: minmax(0, 16px) minmax(0, var(--sheet)) minmax(0, 1fr); }
+.w-window .calm-asked > .calm-shape { inline-size: 12px !important; block-size: 12px !important; margin-inline-end: 4px; }
+.w-window .calm-asked { margin-inline-start: 4px; }

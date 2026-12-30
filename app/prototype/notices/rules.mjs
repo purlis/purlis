@@ -15,7 +15,7 @@ const open = async (query, size = { width: 1440, height: 900 }) => {
   page.troubles.length = 0;
   await page.setViewportSize(size);
   await page.mouse.move(1, 1);
-  await page.goto(`http://window.invalid/notices.html?${query}`);
+  await page.goto(`http://window.invalid/one.html?bar=off&${query}`);
   await page.waitForFunction(() => document.querySelector(".w-window") && globalThis.notices, undefined, { timeout: 25_000 });
   await wait(400);
 };
@@ -86,7 +86,7 @@ const parts = {
     await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
     await wait(600);
     await page.mouse.dblclick(...(await middle(page.locator(".n-over [data-yes]").first())));
-    await wait(500);
+    await wait(1600);
     said("1 a double click on Allow answers one ask", (await ids()).length === 1, `${(await ids()).length} left of 2`);
   },
   async 2() {
@@ -240,8 +240,9 @@ const parts = {
     said("5 ⌘K opens the palette from the terminal", await run(() => !!document.querySelector(".w-palette")), await where());
   },
   async 6() {
-    await open("stop=asks&card=ci6");
-    const card = await page.locator(".n-bench article.n-ask").innerText();
+    await open("stop=hand&waiting=0");
+    await only_([["ci6", "hidden"]]);
+    const card = await page.locator("article.n-ask").first().innerText();
     const names = await run(() => notices.q().asks[0].files.map((one) => one.path));
     const ends = names.map((one) => one.split("/").at(-1).slice(-9));
     said("6 the card has a row for each of the six CI files", ends.every((one) => card.includes(one)), `${ends.filter((one) => card.includes(one)).length} of ${ends.length}`);

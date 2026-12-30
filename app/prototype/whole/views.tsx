@@ -2,7 +2,7 @@
 import { Shape } from "../calm/Shape";
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  Archive, ArrowLeft, Bell, Brain, FileText, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText,
+  Archive, ArrowLeft, Bell, Brain, Check, FileText, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText,
   Plus, Search, Sparkles, TriangleAlert, Users,
 } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
@@ -15,6 +15,7 @@ import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
+import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
 
@@ -224,6 +225,7 @@ function Updates({ groups }: Props) {
   const { choices } = useLook();
   const [last, setLast] = useState<string | null>(null);
   const rows = useMemo(() => updatesIn(s.project, s.size), [s.project, s.size]);
+  const answers = useQ().ended.filter((one) => one.how === "answered" && one.ask.project === s.project).sort((a, b) => b.at - a.at);
   // A record waits for nobody: nothing in it is unread.
   const log = choices.signs !== "was";
   return (
@@ -233,8 +235,15 @@ function Updates({ groups }: Props) {
         { id: "gone", says: "Dismiss all", act: () => setGone(true) },
       ] }, ...groups]} />
       <div className="w-scroll">
-        {gone || rows.length === 0 ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
-          <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)!.chat); }}>
+        {gone || (rows.length === 0 && answers.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
+          <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? ""); }}>
+            {answers.map(({ ask, says, at }) => (
+              <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
+                <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
+                <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />
+                <RowTrail>{new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</RowTrail>
+              </ListRow>
+            ))}
             {rows.map((one) => {
               const news = !one.read && !read.has(one.id);
               return (
@@ -255,7 +264,7 @@ function Notices({ groups }: Props) {
   const s = useAll();
   const [gone, setGone] = useState<string[]>([]);
   const { two } = useLook();
-  const [open, setOpen] = useState<string | null>(two ? "n0" : "n1");
+  const [open, setOpen] = useState<string | null>(two ? "doctor" : "n1");
   // The refused save is an ask in the second round, so it is not said here too.
   const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
   const away = (id: string) => {
@@ -272,7 +281,7 @@ function Notices({ groups }: Props) {
             <h3>{one.subject}</h3>
             <p>{one.detail}</p>
             <div className="w-answers">
-              <Button onPress={() => { away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
+              <Button onPress={() => { if (one.id === "doctor") return say("Doctor would open in a tab. Not drawn here."); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
               <Button variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
             </div>
           </article>

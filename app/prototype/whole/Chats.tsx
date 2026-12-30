@@ -9,11 +9,12 @@ import { Button } from "../../src/ui/button/Button";
 import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { besideIn } from "./pick";
+import { openAsks } from "../notices/Hand";
+import { q, waited } from "../notices/queue";
 import { detailsOfRow } from "./quiet";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
 type Only = "needs" | "working" | null;
-const NEEDS = ["needs", "stuck", "failed"];
 const ONLY = { needs: "Needs you", working: "Working" } as const;
 
 export function Chats({ groups }: { groups: Group[] }) {
@@ -36,7 +37,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (words !== "" || only !== null) {
       // Found rows stand flat, in the tree's order.
       return mine
-        .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "needs" ? NEEDS.includes(one.state) : one.state === "working")))
+        .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || one.state === only))
         .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
     }
     const here = new Set(mine.map((one) => one.id));
@@ -208,7 +209,12 @@ export function Chats({ groups }: { groups: Group[] }) {
               if (chats[id] !== undefined) return openChat(id);
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
-            hand={two} acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            hand={two}
+            waitsFor={(ids) => {
+              const first = q().asks.filter((one) => one.chat !== null && ids.includes(one.chat)).sort((a, b) => a.since - b.since)[0];
+              return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
+            }}
+            acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
             actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) ? [...(asking ? ["Details"] : []), "Open beside", "Stop", "Stop with everything under it", "Hibernate", "Close"] : undefined : undefined}
           />
         )}
@@ -227,6 +233,6 @@ export function Chats({ groups }: { groups: Group[] }) {
 function waitingBelow(box: HTMLElement): HTMLElement[] {
   const edge = box.getBoundingClientRect().bottom - 32;
   return [...box.querySelectorAll<HTMLElement>('[role="row"]')].filter(
-    (row) => row.getBoundingClientRect().top > edge && row.dataset.row?.startsWith("finished") !== true && row.querySelector('.calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"])') !== null,
+    (row) => row.getBoundingClientRect().top > edge && row.dataset.row?.startsWith("finished") !== true && row.dataset.waits !== undefined && row.dataset.waits !== "0",
   );
 }

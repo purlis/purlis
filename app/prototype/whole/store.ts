@@ -25,6 +25,8 @@ export type S = {
   /** The views whose icon is at the foot, the columns put away, and a lower part folded (false) or opened (true) by hand. */
   lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
+  /** Which project was stopped; none said, every one. */
+  stoppedHere: number | null;
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
   /** A page lies over the work (#10906): no view of the rail is the one in front. */
   covered: boolean;
@@ -70,7 +72,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -141,15 +143,18 @@ export const toTerminal = () => keyTo(...FRONT);
 export const back = () => { if (isTwo) toTerminal(); };
 const toAsk = () => keyTo('[data-view="asks"] .w-ask :is(.w-answers button, .w-reply input)', '[data-view="asks"] .w-rest', ...FRONT);
 /** While everything is stopped no chat starts, as in the app (ADR 0071). */
+export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || s.stoppedHere === s.project);
+/** Who a new chat starts as: the project's default persona. */
+export const starts = { who: () => "steward" };
 const halted = () => {
-  if (!isTwo || state.stopped === null) return false;
-  say("Everything is stopped. Start again first, at the foot of the window");
+  if (!isTwo || !isStopped(state)) return false;
+  say("This project is stopped. Start again first, at the foot of the window");
   return true;
 };
 let made = 0;
 function newChat(name = "New chat"): Chat {
   made += 1;
-  return { id: `${state.project}:new${made}`, project: state.project, name, who: "steward", ws: wsOf(state), state: "idle", news: false, doing: "Idle", context: 2 };
+  return { id: `${state.project}:new${made}`, project: state.project, name, who: starts.who(), ws: wsOf(state), state: "idle", news: false, doing: "Idle", context: 2 };
 }
 export function startChat() {
   if (halted()) return;
@@ -227,16 +232,18 @@ export function stopTree(id: string) {
   back();
 }
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));
-export function stopAll() {
+/** The chats a press would stop: this project's, or every one. */
+export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
+export function stopAll(here = false) {
   if (state.stopped !== null) {
     const chats = { ...state.chats };
     for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking" };
     return set({ chats, stopped: null });
   }
-  const ids = Object.values(state.chats).filter((one) => one.state === "working").map((one) => one.id);
+  const ids = running(state, here).map((one) => one.id);
   const chats = { ...state.chats };
   for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
-  set({ chats, stopped: ids });
+  set({ chats, stopped: ids, stoppedHere: here ? state.project : null });
 }
 /** For a moment after an answer nothing is answered: the next ask stands where the last one did,
  *  so the second press of two would answer a question nobody has read. */

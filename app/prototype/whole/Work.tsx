@@ -10,7 +10,7 @@ import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  closePane, closeTab, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
+  closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
@@ -132,6 +132,22 @@ function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean
   );
 }
 
+/** A split says first what goes beside: the chats that are open, then a new one. No room: a press says why. */
+function SplitTo({ id, dir, tab }: { id: string; dir: "row" | "column"; tab?: false }) {
+  const s = useAll();
+  const says = dir === "row" ? "Split to the right" : "Split below";
+  const icon = dir === "row" ? <Columns2 aria-hidden="true" /> : <Rows2 aria-hidden="true" />;
+  const no = splitRefused(s, id, dir);
+  if (no) return <Icon aria-label={says} tooltip={no.why} data-no-room="" excludeFromTabOrder={tab === false} icon={icon} onPress={() => split(id, dir)} />;
+  const here = panesOf(tabOf(s)!.tree);
+  const open = [...new Set(tabsOf(s).flatMap((one) => panesOf(one.tree)))].filter((one) => !here.includes(one)).slice(0, 9);
+  return (
+    <More label={says} tab={tab} icon={icon} groups={[
+      { title: "Open chats", rows: open.map((one) => ({ id: one, says: s.chats[one].name, act: () => split(id, dir, one) })) },
+      { rows: [{ id: "new", says: "New chat", act: () => split(id, dir) }] },
+    ]} />
+  );
+}
 /** Stop, the splits, ⋯ and close, for one pane. */
 export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
@@ -144,8 +160,8 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
       {chat.state === "working"
         ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
         : null}
-      <Icon aria-label="Split to the right" tooltip={splitRefused(s, id, "row")?.why} data-no-room={splitRefused(s, id, "row") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
-      <Icon aria-label="Split below" tooltip={splitRefused(s, id, "column")?.why} data-no-room={splitRefused(s, id, "column") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
+      <SplitTo id={id} dir="row" tab={tab} />
+      <SplitTo id={id} dir="column" tab={tab} />
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={[

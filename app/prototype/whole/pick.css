@@ -121,7 +121,7 @@
 
 /* ---- A name that is cut ------------------------------------------------------------------------------- */
 /* After a rest: whole, on its own line, in the piece's own line. */
-.w-over { position: fixed; z-index: 9; block-size: 22px; padding-inline: 4px 8px; border-radius: min(6px, var(--radius-md)); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--tree-guide); color: var(--text-primary); font: 13px/22px var(--font-ui); white-space: nowrap; pointer-events: none; }
+.w-over { position: fixed; z-index: 9; box-sizing: border-box; padding: 1px 6px 1px 4px; border-radius: min(6px, var(--radius-md)); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--tree-guide); color: var(--text-primary); font: 13px/20px var(--font-ui); overflow-wrap: anywhere; pointer-events: none; }
 .w-live { display: contents; }
 .w-window .w-who { flex: none; display: block; border-radius: min(6px, var(--radius-md)); }
 .w-window .w-who:hover .calm-who { filter: brightness(1.15); }
