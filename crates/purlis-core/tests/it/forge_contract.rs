@@ -33,7 +33,7 @@ use std::sync::Arc;
 use purlis_core::forge::backend::{
     About, BranchRules, Issues, NewWorkItem, PushProtection, Visibility,
 };
-use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
+use purlis_core::forge::checks::{Annotation, Checks, Ci, EachCheck, FailedCheck};
 use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
     AutoMerge, Closed, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
@@ -1244,15 +1244,30 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
+        let mut read =
             over.backend
-                .checks_at(&over.caller, &scene.path("api"), &scene.head, scene.open),
+                .checks_at(&over.caller, &scene.path("api"), &scene.head, scene.open);
+        // The app's id is the forge's to number, so it is not pinned.
+        for check in &mut read.each {
+            check.app = None;
+        }
+        // GitHub's check is listed by name; GitLab's pipelines list none.
+        let each = match kind {
+            "github" => vec![EachCheck {
+                name: "check".into(),
+                app: None,
+                ci: Ci::Passed,
+            }],
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            read,
             Checks {
                 total: Some(1),
                 ci: Ci::Passed,
                 why: None,
                 failed: Vec::new(),
-                each: Vec::new(),
+                each,
             }
         );
         spent(&over);

@@ -924,12 +924,24 @@ use crate::view::{Limits, Views};
 /// answers is the one it asked before the start. A host before 1.135 refuses both
 /// `unknown_command`.
 ///
-/// 1.136 has a runner's host make room before it takes a send of code or starts a chat (#10752,
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
+/// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
+/// window carries each stop out itself, as before; a window before it presses none here.
+///
+/// 1.137 has a runner's host make room before it takes a send of code or starts a chat (#10752,
 /// D-DISK-8): it says so to the link that asked while it does ([`Pushed::MakingRoom`],
 /// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
-/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.136 reads
+/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.137 reads
 /// that refusal as before and is pushed no word of it.
 pub const VERSION: Version = Version {
+    major: 1,
+    minor: 137,
+};
+
+/// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
+pub const HOME_STOPS: Version = Version {
     major: 1,
     minor: 136,
 };
@@ -938,7 +950,7 @@ pub const VERSION: Version = Version {
 /// link before is pushed no word of it.
 pub const MAKES_ROOM: Version = Version {
     major: 1,
-    minor: 136,
+    minor: 137,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -1569,7 +1581,7 @@ pub const NOT_ANSWERED: &str = "not_answered";
 /// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
 /// taken, and sending it again finds no more room.
 ///
-/// From 1.136 a chat's start may be refused it too, with nothing started, and the runner has made
+/// From 1.137 a chat's start may be refused it too, with nothing started, and the runner has made
 /// what room it could first (#10752): its data then names what holds the disk
 /// ([`RefusalData::holders`]).
 pub const NO_ROOM: &str = "no_room";
@@ -4442,7 +4454,7 @@ pub struct RefusalData {
     /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_held: Option<u64>,
-    /// **What holds the disk** ([`NO_ROOM`], 1.136, #10752): the largest first, at most
+    /// **What holds the disk** ([`NO_ROOM`], 1.137, #10752): the largest first, at most
     /// [`MOST_HOLDERS`], by kind and size alone. One that was not measured is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holders: Vec<Holder>,
@@ -4451,7 +4463,7 @@ pub struct RefusalData {
 /// How many holders of a disk a refusal names ([`RefusalData::holders`]).
 pub const MOST_HOLDERS: usize = 3;
 
-/// **One kind of what holds a runner's disk, and how much** (1.136, #10752): never a path, a
+/// **One kind of what holds a runner's disk, and how much** (1.137, #10752): never a path, a
 /// folder, a branch or a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holder {
@@ -4612,6 +4624,14 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
+    /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
+    HomeMoved {
+        project: String,
+    },
     /// The link a relaying host reaches the other host over is down, and why (1.17, #2496):
     /// what the client has there, its chats and browsers among them, is on that other host,
     /// which this host is linking to again. Until [`Pushed::LinkBack`] every command it would
@@ -4675,7 +4695,7 @@ pub enum Pushed {
         phase: FetchPhase,
     },
     /// **The runner is making room** for what this link asked, a send of code or a start, or has
-    /// stopped (1.136, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
+    /// stopped (1.137, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
     /// by a relaying host to the window alone.
     MakingRoom {
         going: bool,
@@ -5133,6 +5153,7 @@ impl Pushed {
             Pushed::Heard { .. } => Some(Power::Heard),
             Pushed::NotHeld { .. } => Some(Power::Hold),
             Pushed::Saving { .. } | Pushed::WhoIsMidTurn { .. } => Some(Power::Save),
+            Pushed::HomeMoved { .. } => Some(Power::Board),
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
@@ -5228,6 +5249,7 @@ wire_words!(Pushed {
     Sandbox => "sandbox",
     Saving => "saving",
     WhoIsMidTurn => "who_is_mid_turn",
+    HomeMoved => "home_moved",
     LinkDown => "link_down",
     LinkBack => "link_back",
     NotHeld => "not_held",
@@ -7634,6 +7656,7 @@ impl Subscribed {
                 | Pushed::Sandbox { .. }
                 | Pushed::Saving { .. }
                 | Pushed::WhoIsMidTurn { .. }
+                | Pushed::HomeMoved { .. }
                 | Pushed::LinkDown { .. }
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }

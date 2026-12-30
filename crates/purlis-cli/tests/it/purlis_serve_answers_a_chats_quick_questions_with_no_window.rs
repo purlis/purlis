@@ -23,7 +23,7 @@ use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use purlis_core::attendance::{Begun, Fact};
-use purlis_core::decider::{ChatFacts, HomeHolds, ProjectFacts, Telling};
+use purlis_core::decider::{ChatFacts, HomeHolds, ProjectFacts, StopsHere, Telling};
 use purlis_core::harness::Harness;
 use purlis_session_protocol::auth::{Credential, Scope};
 use purlis_session_protocol::link;
@@ -297,7 +297,19 @@ fn a_chat_whose_window_went_is_answered_by_its_host() {
             attended(number, "ship it"),
             attended(number + 1, "the deploy fix"),
         ];
-        assert_eq!(told(&window, chats).await, HomeHolds::default());
+        let holds = told(&window, chats).await;
+        // It can carry a stop out (#2226), and has none under way.
+        let stops = holds.stops.as_ref().expect("it carries stops out");
+        assert!(!stops.home.is_empty());
+        let stops = StopsHere {
+            home: stops.home.clone(),
+            ..StopsHere::default()
+        };
+        let nothing_else = HomeHolds {
+            stops: Some(stops),
+            ..HomeHolds::default()
+        };
+        assert_eq!(holds, nothing_else);
         number
     });
     // The link's tasks end with their runtime, and with them the link.

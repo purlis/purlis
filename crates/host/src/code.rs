@@ -897,7 +897,7 @@ impl Hosting {
             let made = tokio::select! {
                 biased;
                 () = told_to_end(waiting.clone()) => return Err(stopped()),
-                made = self.makes_room(needs, peer) => made,
+                made = self.makes_room(needs, Some(peer)) => made,
             };
             if let Err(refused) = made {
                 if let (Some(named), Some(partials)) = (resumable, &partials) {

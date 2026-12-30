@@ -6,7 +6,7 @@
 //! for the pool.
 //!
 //! - **It names what holds the disk by kind and size**, as the runner measured it
-//!   ([`RefusalData::holders`]). A runner before 1.136, or one that measured nothing in time, says
+//!   ([`RefusalData::holders`]). A runner before 1.137, or one that measured nothing in time, says
 //!   only how much is free.
 //! - **One for each pool**: a later refusal takes the earlier one's place, and it goes once a send
 //!   or a start there had room, or the pool is removed. Kept in memory alone.

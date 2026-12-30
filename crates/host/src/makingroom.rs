@@ -136,12 +136,11 @@ struct Says<'a> {
 }
 
 impl<'a> Says<'a> {
-    fn to(host: &'a Hosting, peer: &Peer) -> Option<Says<'a>> {
-        (peer.version() >= session::MAKES_ROOM).then(|| {
-            let link = peer.link();
-            host.tell_one_link(link, Pushed::MakingRoom { going: true });
-            Says { host, link }
-        })
+    fn to(host: &'a Hosting, asked: Option<&Peer>) -> Option<Says<'a>> {
+        let peer = asked.filter(|peer| peer.version() >= session::MAKES_ROOM)?;
+        let link = peer.link();
+        host.tell_one_link(link, Pushed::MakingRoom { going: true });
+        Some(Says { host, link })
     }
 }
 
@@ -156,18 +155,19 @@ impl Hosting {
     /// **Room for `start`, or why it is refused**: a chat's, in a project this host keeps for its
     /// desktop. Asked before anything of the start is made. A link before [`session::MAKES_ROOM`]
     /// is told [`session::NOT_STARTED`] in the same words: its window does not count `no_room`
-    /// among the refusals of a start that made nothing.
+    /// among the refusals of a start that made nothing. A start of this host's own accord, which no
+    /// link `asked` for, is refused in full.
     pub(crate) async fn makes_room_for_a_start(
         &self,
         start: &StartProgram,
         project: Option<&Path>,
-        peer: &Peer,
+        asked: Option<&Peer>,
     ) -> Result<(), Refusal> {
         if start.kind != ProgramKind::Harness || !project.is_some_and(|at| self.keeps(at)) {
             return Ok(());
         }
-        self.makes_room(None, peer).await.map_err(|refused| {
-            if peer.version() >= session::MAKES_ROOM {
+        self.makes_room(None, asked).await.map_err(|refused| {
+            if asked.is_none_or(|peer| peer.version() >= session::MAKES_ROOM) {
                 return refused;
             }
             Refusal {
@@ -179,8 +179,12 @@ impl Hosting {
     }
 
     /// **Room for `needs` bytes on this host's disk, made where there is none**, or the refusal
-    /// `peer` is told. A host that clears nothing refuses nothing here.
-    pub(crate) async fn makes_room(&self, needs: Option<u64>, peer: &Peer) -> Result<(), Refusal> {
+    /// whoever `asked` is told. A host that clears nothing refuses nothing here.
+    pub(crate) async fn makes_room(
+        &self,
+        needs: Option<u64>,
+        asked: Option<&Peer>,
+    ) -> Result<(), Refusal> {
         let (Some(clears), Some(projects)) = (self.clears(), self.projects()) else {
             return Ok(());
         };
@@ -188,7 +192,7 @@ impl Hosting {
         if clears.short(&projects, bytes).is_none() {
             return Ok(());
         }
-        let _says = Says::to(self, peer);
+        let _says = Says::to(self, asked);
         let until = Instant::now() + self.making_room_within();
         let mut ran: Option<Run> = None;
         let short = loop {

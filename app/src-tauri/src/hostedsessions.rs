@@ -2679,7 +2679,7 @@ struct Shared {
     /// Whether it says it will not link to it again.
     runner_gave_up: std::sync::atomic::AtomicBool,
     /// Whether the runner says it makes room on its disk for a send or a start of this link
-    /// (1.136, #10752). Two at once share the one word.
+    /// (1.137, #10752). Two at once share the one word.
     runner_makes_room: std::sync::atomic::AtomicBool,
     /// Who is told what this link hears of the runner its host relays it to (#2496).
     reconnects: Mutex<Vec<Reconnects>>,
@@ -5988,6 +5988,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
+            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
+            // so there is nothing to ask it for.
+            Told::Pushed(Pushed::HomeMoved { .. }) => {}
             Told::Pushed(Pushed::MakingRoom { going }) => {
                 shared.runner_makes_room.store(going, Ordering::SeqCst);
             }
@@ -6721,6 +6724,7 @@ impl HostedSessions {
 
     /// The next number the host deals in this project.
     fn dealt_by_the_host(&self) -> Result<u32, String> {
+        self.hears_what_its_home_dealt();
         let (link, project) = self.link()?;
         let deal = || {
             link.call_of_a_start(Command::Deal {
@@ -6750,6 +6754,15 @@ impl HostedSessions {
             }
             other => Err(format!("the session host answered a deal with {other:?}")),
         }
+    }
+
+    /// Never deals a number the project's home dealt since the window opened it (#10618): the
+    /// host asked here may not be that home.
+    fn hears_what_its_home_dealt(&self) {
+        self.opened.fetch_max(
+            purlis_core::homenumbers::at_home(&self.root),
+            Ordering::Relaxed,
+        );
     }
 
     /// The link, and the host's id of chat `id`.
@@ -8154,7 +8167,7 @@ const NOTHING_STARTED: &[&str] = &[
     // A relay's link to the runner that is down or stopped (1.109, #9345): nothing was sent on.
     session::NOT_LINKED,
     session::LINK_STOPPED,
-    // Refused before anything of it was made (1.136, #10752).
+    // Refused before anything of it was made (1.137, #10752).
     session::NO_ROOM,
 ];
 
@@ -8954,6 +8967,7 @@ impl SessionHost for HostedSessions {
             self.held.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)
         ) {
+            self.hears_what_its_home_dealt();
             return self
                 .opened
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))

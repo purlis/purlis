@@ -159,6 +159,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homenumbers;
 #[cfg(unix)]
 pub mod homeprojects;
 #[cfg(unix)]

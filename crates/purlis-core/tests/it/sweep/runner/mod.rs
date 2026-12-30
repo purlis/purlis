@@ -22,9 +22,9 @@ use purlis_core::hookchannel::EventLog;
 use purlis_core::measure::{Measure, Mount, Volume};
 use purlis_core::sweep::clearing::Consent;
 use purlis_core::sweep::removed::Removed;
-use purlis_core::sweep::runner::{OnARunner, With};
+use purlis_core::sweep::runner::{Looked, OnARunner, With};
 use purlis_core::sweep::{CLEARED_KIND, Limits, RemovedWhy};
-use purlis_host::{ChatsHere, Clears, KnownChat, OpenHere};
+use purlis_host::{ChatsHere, Clears, KnownChat, NobodyHere, OpenHere};
 
 use super::cut;
 use crate::support::git;
@@ -38,6 +38,8 @@ mod a_folder_claimed_by_a_chat_this_host_never_knew_keeps_its_build_outputs;
 mod a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_threshold;
 mod a_runner_clears_a_low_disk_with_no_yes_given;
 mod a_runner_still_building_in_the_background_keeps_the_outputs;
+mod a_stopped_home_is_cleared_in_one_look_that_says_what_it_left;
+mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
 mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
 mod nothing_is_cleared_without_asking_whether_it_may_be;
@@ -274,12 +276,12 @@ impl Bench {
 
     /// A look `minutes` after the last of the outputs was used, and after every turn there was.
     pub fn look(&self, minutes: u64) -> Duration {
-        self.look_at(self.after_the_last_use(minutes))
+        self.look_at(self.used() + minutes * 60_000)
     }
 
     /// Room made for `needs` GB, `minutes` after the last of the outputs was used.
     pub fn makes_room(&self, needs: u64, minutes: u64) {
-        self.clock.set_wall(self.after_the_last_use(minutes));
+        self.clock.set_wall(self.used() + minutes * 60_000);
         self.runner
             .make_room(&self.host, needs * GB, Duration::from_secs(20));
         assert_eq!(self.host.held.lock().unwrap().0, 0, "every hold is let go");
@@ -293,8 +295,32 @@ impl Bench {
             .map(|short| (short.free / GB, short.below_floor))
     }
 
-    /// The moment `minutes` after the last of the outputs was used.
-    fn after_the_last_use(&self, minutes: u64) -> u64 {
+    /// The one look of a home whose host is stopped, `minutes` after the last of the outputs was
+    /// used, of what that home's own records say: its chats as its host kept them in `chats`.
+    pub fn look_once(&self, minutes: u64, chats: &str) -> Looked {
+        self.clock.set_wall(self.used() + minutes * 60_000);
+        let host = self.root.join("config").join("purlisd");
+        std::fs::create_dir_all(&host).unwrap();
+        purlis_same_user::PrivateDirectory::open(&host)
+            .unwrap()
+            .replace_file("chats.jsonl", chats.as_bytes())
+            .unwrap();
+        let nobody = NobodyHere::in_a_home(Some(self.host.projects.clone()), Some(&[host]));
+        self.runner.look_once(&nobody)
+    }
+
+    /// The chats a test says this runner knew, as its host keeps them.
+    pub fn chats_kept(&self) -> String {
+        self.host
+            .known
+            .borrow()
+            .iter()
+            .map(|chat| format!("{}\n", serde_json::to_string(chat).unwrap()))
+            .collect()
+    }
+
+    /// When the last of the outputs still there was used, in milliseconds since the epoch.
+    pub fn used(&self) -> u64 {
         let latest = self
             .disk
             .outputs
@@ -316,7 +342,7 @@ impl Bench {
             })
             .max()
             .expect("an output is there");
-        u64::try_from(latest).unwrap() + minutes * 60_000
+        u64::try_from(latest).unwrap()
     }
 
     /// A look at `wall`, in milliseconds since the epoch.
