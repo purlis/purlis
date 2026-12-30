@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use purlis_core::poolroom::{NoRoom, found_now};
-use purlis_host::{ChatsHere, Clears, Short};
+use purlis_host::{ChatsHere, Clears, Compose, Short, ToCompose};
 use purlis_session_protocol::session::{CodeRef, Holder, HolderKind, Refusal};
 use purlis_session_protocol::steps::{StartId, starting, under_way_for};
 
