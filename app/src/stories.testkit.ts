@@ -106,6 +106,28 @@ export async function keysOnTheEnginesKeyboard(keys: string): Promise<boolean> {
   return true;
 }
 
+/** The global the story tests put the engine's wheel on (`.storybook/at-rest.setup.ts`). */
+export const ENGINE_WHEEL_GLOBAL = "__PURLIS_STORY_ENGINE_WHEEL__";
+
+/** How far a wheel turns, in px: down or to the right when more than 0. */
+export type WheelTurn = { x: number; y?: number } | { x?: number; y: number };
+
+/**
+ * **The engine's own wheel, turned over `element`** (#10940), at its centre: a `WheelEvent` a
+ * script dispatches scrolls nothing, so only this one says which box takes it. Says whether it
+ * turned: only a story test can, never Storybook's own page, where the wheel is the person's.
+ */
+export async function turnTheEnginesWheel(element: Element, by: WheelTurn): Promise<boolean> {
+  const turn = (globalThis as Record<string, unknown>)[ENGINE_WHEEL_GLOBAL];
+  if (typeof turn !== "function") {
+    if (cellInTest() !== undefined)
+      throw new Error("a story test has no engine's wheel (.storybook/at-rest.setup.ts)");
+    return false;
+  }
+  await (turn as (element: Element, by: WheelTurn) => Promise<void>)(element, by);
+  return true;
+}
+
 /** The short window the operator's complaint was of (#3389): about 500 px tall. */
 export const SHORT_WINDOW = { width: 800, height: 500 } as const;
 
