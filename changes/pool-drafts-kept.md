@@ -1,0 +1,6 @@
+### Changed
+
+- **A pool being set up is kept in a file of its own**, apart from what your pools have proved, so a
+  file that can't be read costs that setup alone. The setup you have under way is moved the first
+  time this version reads it. Go back to an older purlis and it shows no setup under way; your pools
+  stay as they are.

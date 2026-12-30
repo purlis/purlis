@@ -801,6 +801,12 @@ quota or config.
 _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm pool (that is one
 setting of it), runner provider (that is the code)
 
+**Pool draft**:
+A **pool** being set up: the answers the person gave so far, kept on their machine until the pool is
+made or the draft is discarded. No chat runs on it. Discarding it clears all it owns, and never a
+pool already made. A part of **Pool** (ADR 0144).
+_Avoid_: unfinished pool, pending pool, setup (for the draft)
+
 **Machine driver**:
 The code that gives chats their **places** on one kind of machine: Docker, a cluster, or a **native
 SSH host**. Each kind makes the machine ready, says how a place is reached and moves it to a new

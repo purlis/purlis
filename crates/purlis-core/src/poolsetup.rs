@@ -41,6 +41,7 @@ pub mod codesize;
 pub mod connecting;
 pub mod declined;
 pub mod doctoring;
+pub mod drafts;
 pub mod help;
 pub mod install;
 pub mod native;
