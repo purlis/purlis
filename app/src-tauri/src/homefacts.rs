@@ -608,10 +608,11 @@ impl HomeTold {
 
     /// **Whether a stop may be left to the home of now** (#2226): it carries stops out, or it has not
     /// answered this window yet. That one may be stopping the chat already, and one that carries out
-    /// none gives the stop back as it answers.
+    /// none gives the stop back as it answers. No stop where the host that holds the project is no home:
+    /// what the last home was asked before stays that one's.
     pub(crate) fn may_stop_chats(&self) -> bool {
         let state = self.state();
-        state.stops_there().is_some() || state.is_not_heard_from()
+        !state.has_none && (state.stops_there().is_some() || state.is_not_heard_from())
     }
 
     /// Whether there is a home that this window has not heard from yet.

@@ -382,7 +382,7 @@ pub enum Power {
     /// A start's `launch` that names a harness (#2217): a chat the window composed with the
     /// sandbox it compiled for its own machine, taken by the window's own host alone.
     LaunchAHarness,
-    /// `board_moved` and `board` (1.10), `tell_home` (1.130) and `home_masks` (1.141): what a held
+    /// `board_moved` and `board` (1.10), `tell_home` (1.130) and `home_masks` (1.139): what a held
     /// project's kept board holds, what its chats are answered from in the home, what that home alone
     /// masks, and the window's moves of the board.
     Board,

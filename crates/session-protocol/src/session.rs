@@ -941,13 +941,13 @@ use crate::view::{Limits, Views};
 /// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
 /// and types nothing.
 ///
-/// 1.141 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// 1.139 has the home give a window what it masks alone (#10619): what its chats read while no window
 /// was there. The home's answer names the list, and the window takes it part by part
 /// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
 /// repeat what it does not know, as it did.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 141,
+    minor: 139,
 };
 
 /// The version that first says whether a chat's prompt is empty (#10601).
@@ -965,7 +965,7 @@ pub const HOME_STOPS: Version = Version {
 /// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
 pub const GIVES_MASKS: Version = Version {
     major: 1,
-    minor: 141,
+    minor: 139,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -2014,7 +2014,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         masks: Option<GivenMasks>,
     },
-    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.141, #10619), which
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.139, #10619), which
     /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
     /// alone, and refused to one that has not given the home its own.
     HomeMasks {
@@ -3910,7 +3910,7 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
-    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.141).
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.139).
     HomeMasks(GivenMasks),
     /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
     AtHome(AtHome),

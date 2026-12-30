@@ -199,6 +199,45 @@ fn a_stop_pressed_while_the_link_to_the_home_is_down_is_told_to_the_next_one() {
     assert!(is_open(&held, task));
 }
 
+/// #10619: there is no home to wait for.
+#[test]
+fn a_stop_pressed_where_the_host_is_no_home_is_this_window_s_at_once() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+    home.is_none();
+
+    ends(&held, task, Way::Report);
+
+    assert!(!crate::stopping::is_at_home_in_a_test(&held, task));
+    let line = crate::stopping::sent_as(true).into_bytes();
+    assert_eq!(host.typed(task), vec![line]);
+    assert_eq!(before.presses(), vec![]);
+}
+
+/// #10619: the home it was left to may be stopping the chat still.
+#[test]
+fn a_stop_left_to_a_home_stays_that_one_s_where_the_next_host_is_none() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    ends(&held, task, Way::Report);
+    until("the home is told", || before.presses().len() == 1);
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+
+    home.is_none();
+
+    assert!(crate::stopping::is_at_home_in_a_test(&held, task));
+    assert!(held.stopping().is_stopping(task));
+    assert!(host.typed(task).is_empty());
+    // The person's second press ends it now.
+    ends(&held, task, Way::Report);
+    until("its run is ended", || !host.programs_ended().is_empty());
+}
+
 #[test]
 fn a_home_that_carries_out_no_stop_is_told_of_none() {
     let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();

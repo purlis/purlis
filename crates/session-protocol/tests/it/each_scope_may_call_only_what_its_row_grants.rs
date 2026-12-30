@@ -317,7 +317,7 @@ fn every_command() -> Vec<Command> {
                 "a part".into(),
             )),
         },
-        // And what that home alone masks, to the window alone (1.141).
+        // And what that home alone masks, to the window alone (1.139).
         Command::HomeMasks {
             project: "01J9PRJCT00000000000000000".into(),
             list: "a list".into(),
