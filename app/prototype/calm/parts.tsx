@@ -8,7 +8,6 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Tree, TreeRow, type Key } from "../../src/ui/tree/Tree";
 import { initialsOf } from "../../src/PersonaMark";
-import { PERSONAS } from "../world";
 import { tintVariables, type Theme } from "../../src/theme/theme";
 import { isQuiet, SAID, Shape, type State } from "./Shape";
 import { lineStyle, linesOf } from "./lines";
@@ -18,9 +17,6 @@ import { lineStyle, linesOf } from "./lines";
 const OWN = ["purple", "blue", "teal", "green"];
 const colourOf = (who: string) => OWN[[...who].reduce((sum, one) => sum + one.charCodeAt(0), 0) % OWN.length];
 
-/** At 16 px: one letter, or two where another persona begins with it too. */
-const isPair = (who: string) => PERSONAS.filter((one) => initialsOf(one)[0] === initialsOf(who)[0]).length > 1;
-
 /** A persona's mark, lit or outlined, with its chat's state in the cut corner. */
 export function Mark({ who, state, theme, colour }: { who: string; state?: State; theme: Theme; colour?: string }) {
   return (
@@ -28,8 +24,7 @@ export function Mark({ who, state, theme, colour }: { who: string; state?: State
       <span
         className="calm-who"
         data-initials={initialsOf(who)}
-        data-short={isPair(who) ? initialsOf(who) : initialsOf(who)[0]}
-        data-pair={isPair(who) || undefined}
+        data-short={initialsOf(who)[0]}
         style={tintVariables(theme, colour ?? colourOf(who), ["accent.base"]) as CSSProperties}
         aria-hidden="true"
       />

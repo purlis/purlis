@@ -36,7 +36,7 @@ export function PanePicture({ tree, id }: { tree: Pane; id: string }) {
   const draw = (one: Pane, x: number, y: number, w: number, h: number) => {
     if (one.kind === "chat") {
       const on = one.id === id;
-      out.push(<rect key={one.id} x={x + (on ? 0 : 0.5)} y={y + (on ? 0 : 0.5)} width={w - (on ? 0 : 1)} height={h - (on ? 0 : 1)} rx={1.25} fill={on ? "currentColor" : "none"} stroke={on ? "none" : "currentColor"} opacity={on ? 1 : 0.55} />);
+      out.push(<rect key={one.id} x={x + (on ? 0 : 0.5)} y={y + (on ? 0 : 0.5)} width={Math.max(0, w - (on ? 0 : 1))} height={Math.max(0, h - (on ? 0 : 1))} rx={1.25} fill={on ? "currentColor" : "none"} stroke={on ? "none" : "currentColor"} opacity={on ? 1 : 0.55} />);
       return;
     }
     if (one.dir === "row") { const at = Math.round((w - 1) / 2); draw(one.a, x, y, at, h); draw(one.b, x + at + 1, y, w - at - 1, h); }

@@ -140,6 +140,7 @@ export function Signs() {
   return (
     <div className="w-sheet"><div className="w-signs" role="main">
       <p className="w-signs-row">{SIGNS.map(([name, , [[, Drawn]]]) => <Drawn key={name} aria-label={name} />)}</p>
+      <p className="w-signs-row">{SIGNS.map(([name, , all]) => { const Drawn = (all.find(([says]) => ["GraduationCap", "Brain"].includes(says)) ?? all[0])[1]; return <Drawn key={name} aria-label={name} />; })}</p>
       {SIGNS.map(([name, guess, all]) => (
         <div key={name}><b>{name}</b><span>{guess}</span>{all.map(([says, Drawn], at) => <span key={says} data-first={at === 0 || undefined}><Drawn aria-hidden="true" />{says}</span>)}</div>
       ))}

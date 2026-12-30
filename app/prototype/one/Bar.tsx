@@ -17,7 +17,7 @@ declare const __ONE_BUILD__: { n: number; at: string };
  *  recommend. Until its versions come from the chat that draws them, a question says so. */
 const QUESTIONS: { key: string; asks: string }[] = [
   { key: "work", asks: "Which sign says a chat is working?" },
-  { key: "join", asks: "How does a tab join its content?" },
+  { key: "tabs", asks: "How does a tab join its content?" },
   { key: "shape", asks: "Which shape has the ask card?" },
 ];
 const answersTo = (key: string): [string, string][] => {

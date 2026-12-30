@@ -8,6 +8,8 @@ import "../whole/whole.css";
 import "../whole/two.css";
 import "../whole/pick.css";
 import "../whole/tips.css";
+import "../whole/joints.css";
+import "../whole/tabs.css";
 import "../calm/working.css";
 import "../calm/letters.css";
 import "../notices/notices.css";
@@ -36,6 +38,7 @@ import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
 import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
+import { furnish } from "../whole/Tabs";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -59,6 +62,7 @@ switches.count = "nine";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
 joined();
+furnish(asked);
 if (asked.has("settings")) openSettings(asked.get("settings")!);
 
 function lay(look: Drawn) {

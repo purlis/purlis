@@ -5,7 +5,7 @@ import { get, say, toTerminal } from "../whole/store";
 
 /** The last press was a key's, so the keyboard goes on to the next ask; else it goes back. */
 export let byKey = false;
-addEventListener("keydown", () => { byKey = true; }, true);
+addEventListener("keydown", () => { byKey = true; document.documentElement.dataset.keys = ""; }, true);
 
 // ---- A quiet word ------------------------------------------------------------------------------
 let word: HTMLElement | null = null;
@@ -47,6 +47,7 @@ addEventListener("keydown", () => { held = []; }, true);
 let eats = false;
 addEventListener("pointerdown", (event) => {
   byKey = false;
+  delete document.documentElement.dataset.keys;
   pointer = pressed = { x: event.clientX, y: event.clientY };
   const one = held.find((two) => near(two, pointer) && two.until > performance.now());
   // On anything else than a button nothing would have come of it, and that is said too.

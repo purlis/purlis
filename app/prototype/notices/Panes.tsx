@@ -13,6 +13,8 @@ import { Held, HeldLines, NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
+import { Working } from "../calm/Working";
+import { PageIn, pageOf, useTabs } from "../whole/Tabs";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
@@ -54,7 +56,11 @@ function wordsUnder(id: string, body: HTMLElement, top: number, bottom: number, 
 export function Pane({ id, program }: { id: string; program: Program }) {
   const s = useAll();
   const { theme, choices } = useLook();
-  const [holding, setHolding] = useState(false);
+  // In the store, since a pane whose tab is its head has its bell up there.
+  const holding = s.bell === id;
+  const setHolding = (to: boolean) => set({ bell: to ? id : null });
+  const { head: says } = useTabs(tabOf(s));
+  const page = pageOf(s.chats[id]);
   const all = useQ();
   const chat = s.chats[id];
   const front = frontOf(s) === id;
@@ -130,32 +136,32 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const work = first && all.works[first.id];
   const trouble = first && (all.troubles[first.id] ?? all.stops[first.id]?.says);
   const result = front ? s.result : null;
-  const come = (on: EventTarget) => { if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
+  const come = (on: EventTarget) => { if (!(on as Element).closest?.(`[data-pane="${id}"]`)) return; if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
   return (
-    <section className="w-pane" tabIndex={-1} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
-      <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
-        {choices.card === "ask"
+    <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+      {(says !== "none" || head) && <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
+        {says !== "full" ? null : choices.card === "ask"
           ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip>
           : <Mark who={chat.who} state={chat.state} theme={theme} />}
         {head ? (
           <span className="n-asked-head" role="group" aria-label={`Asked in ${chat.name}`}>
-            <span className="w-pane-name">{chat.name}</span>
+            {says === "full" && <span className="w-pane-name">{chat.name}</span>}
             {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
             {first && <Count ask={first} work={work} more={told.length - 1} />}
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{chat.doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>}
         {!head && front && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
           <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Hand aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
         )}
-        {tabOf(s) && <PaneButtons id={id} always={front} />}
-      </header>
+        {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
+      </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box"><Term id={id} name={chat.name} program={program} theme={theme} front={front} /></div>
+      <div ref={body} className="n-term-box">{page ? <PageIn page={page} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}</div>
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (

@@ -33,8 +33,9 @@ export function WorkingSheet() {
             ))}
             <div className="w-line-of" data-scope="tree" data-part="root"><Paused who="writer" /><span>Paused, on trial</span></div>
           </div>
-          <div className="w-line-of"><Mark who="builder" state="working" theme={theme} /><span>In a tab and a pane's head</span></div>
-          <div className="w-line-of"><Working alone /><span>Running npm test</span></div>
+          <div className="w-line-of"><Mark who="builder" state="working" theme={theme} /><span>In a tab</span></div>
+          <div className="w-line-of w-sheet-turns"><Mark who="builder" state="working" theme={theme} /><span>In the front pane's head</span></div>
+          <div className="w-line-of w-sheet-turns"><Working alone /><span>Running npm test</span></div>
           <div className="w-line-of"><Button pending pendingSays="Saving…" onPress={() => undefined}>Save again</Button></div>
         </section>
       ))}
