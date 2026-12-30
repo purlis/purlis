@@ -25,8 +25,8 @@ use serde_json::Value as Json;
 use super::Kind;
 use super::policy::Refusal;
 use crate::forge::requestvouch::comment::{
-    Comment, Fault, MOST_SUMMARY, NotPostable, OwnFolders, Undecodable, may_hold_an_absolute_path,
-    names_a_private_path, undisguised,
+    Comment, Fault, MOST_SUMMARY, MOST_TURNS, NotPostable, OwnFolders, Undecodable,
+    may_hold_an_absolute_path, names_a_private_path, undisguised,
 };
 
 /// The largest body read. A write over it is refused, never scanned in part.
@@ -414,9 +414,6 @@ fn opens_with_a_slash_word(text: &str) -> bool {
 fn is_a_bots_words(text: &str) -> bool {
     has_merge_command(text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
-
-/// How many turns of [`undisguised`] a text is read for.
-const MOST_TURNS: usize = 8;
 
 /// What keeps `text` out of a comment on either forge, whoever wrote it: as it is written, then as
 /// a reader or a web address's opener may take it ([`undisguised`]), who may read an escape of no

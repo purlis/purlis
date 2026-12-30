@@ -191,6 +191,22 @@ pub(crate) fn undisguised(text: &str, undecodable: Undecodable) -> String {
     plain
 }
 
+/// How many turns of [`undisguised`] a text is read for.
+pub(crate) const MOST_TURNS: usize = 8;
+
+/// `path` with every turn of its disguises undone, as far as a text is read.
+fn wholly_undisguised(path: &str) -> String {
+    let mut plain = path.to_owned();
+    for _ in 0..MOST_TURNS {
+        let next = undisguised(&plain, Undecodable::Kept);
+        if next == plain {
+            break;
+        }
+        plain = next;
+    }
+    plain
+}
+
 /// The slash or `~` that `c` is drawn as, by Unicode's table of confusables. A letter or a number
 /// is what it is wherever ordinary words may hold it, so it is read as one only where it `joins`
 /// parts that make no such word.
@@ -273,8 +289,8 @@ struct Own {
 }
 
 impl Own {
-    fn of(folder: &Path) -> Self {
-        let path = folded(&folder.display().to_string());
+    fn of(path: &str) -> Self {
+        let path = folded(path);
         let plain = with_one_separator(&path);
         let bare = plain
             .trim_start_matches(|c| c != '/')
@@ -303,7 +319,8 @@ impl Own {
 /// The folders whose paths are never posted, resolved once for every text read against them.
 #[derive(Debug)]
 pub(crate) struct OwnFolders {
-    /// The project's folder, as it was opened and as the disk spells it, and the home folder.
+    /// The project's folder, as it was opened and as the disk spells it, and the home folder: each
+    /// as it is spelled, and as a text that holds it reads once [undisguised](wholly_undisguised).
     folders: Vec<Own>,
     /// The project's folder, both ways, as a report's scrubber knows it.
     known: Vec<crate::report::Known>,
@@ -319,7 +336,13 @@ impl OwnFolders {
                 .into_iter()
                 .chain([home.as_deref()])
                 .flatten()
-                .map(Own::of)
+                .flat_map(|folder| {
+                    let spelled = folder.display().to_string();
+                    let plain = wholly_undisguised(&spelled);
+                    let changed = plain != spelled;
+                    std::iter::once(spelled).chain(changed.then_some(plain))
+                })
+                .map(|path| Own::of(&path))
                 .collect(),
             known: projects
                 .into_iter()

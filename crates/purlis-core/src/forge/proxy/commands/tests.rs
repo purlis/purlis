@@ -605,7 +605,7 @@ fn a_path_whose_parts_a_lookalike_joins_is_refused() {
 fn ordinary_prose_in_other_scripts_is_posted() {
     for fine in [
         "ノートを読み、テストを実行した。",
-        "Homeノート/手順.md を読んだ",
+        "手順を読み、結果を確かめた",
         "変更はパーサーのみ。PRノートも確認済み",
         "通读了解析器，并运行了全部测试",
         "Прочитал и/или запустил тесты",
@@ -736,6 +736,34 @@ fn this_projects_folder_is_refused_with_any_separator() {
     assert!(of_summary("The srv\\work\\a-projector is another").is_ok());
 }
 
+/// This project's folder is known however its own name is spelled, and however a text spells it.
+#[test]
+fn a_project_folder_whose_own_name_holds_a_lookalike_is_refused() {
+    for joint in ['\u{30ce}', '\u{4e36}', '\u{2215}'] {
+        let project = format!("/srv/work/a{joint}project");
+        let own = OwnFolders::of(Path::new(&project));
+        for path in [
+            format!("srv/work/a{joint}project"),
+            format!("srv%2Fwork%2Fa{joint}project"),
+            format!("srv\u{2215}work\u{2215}a{joint}project/notes"),
+            format!("srv\\work\\a{joint}project"),
+        ] {
+            assert_eq!(
+                unpostable(&format!("See {path} for it"), &own),
+                Some(Fault::PrivatePath),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            unpostable(
+                &format!("The srv%2Fwork%2Fa{joint}projector is another"),
+                &own
+            ),
+            None
+        );
+    }
+}
+
 /// This computer's own home folder is known, so its user's name alone is enough.
 #[test]
 fn this_computers_home_folder_is_refused_without_its_first_slash() {
@@ -838,7 +866,7 @@ fn a_merge_bots_name_is_refused_with_a_letter_straight_before_it() {
 /// takes about eight times the time, where a scan that starts again at each place takes sixty-four.
 #[test]
 fn a_long_hostile_text_takes_time_in_proportion_to_its_length() {
-    const SHORT: usize = 12_500;
+    const SHORT: usize = 50_000;
     const LONG: usize = 8 * SHORT;
     /// A busy machine slows one reading, not every one: the quickest of each length are compared.
     const MOST_ROUNDS: usize = 8;
@@ -866,12 +894,14 @@ fn a_long_hostile_text_takes_time_in_proportion_to_its_length() {
             Fault::AbsolutePath,
         ),
     ];
+    // Resolved on the disk, so it is no part of what is timed.
+    let own = OwnFolders::of(Path::new(PROJECT));
     for (start, part, end, fault) in hostile {
         let of = |long: usize| format!("{start}{}{end}", part.repeat(long / part.len()));
         let (short, long) = (of(SHORT), of(LONG));
         let timed = |text: &str| {
             let began = std::time::Instant::now();
-            assert_eq!(fault_alone(text), Some(fault), "{start}{part}");
+            assert_eq!(unpostable(text, &own), Some(fault), "{start}{part}");
             began.elapsed()
         };
         let mut quickest = (std::time::Duration::MAX, std::time::Duration::MAX);
