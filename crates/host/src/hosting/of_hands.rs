@@ -70,7 +70,7 @@ impl Hands for OnItsChats {
             .map_err(|why| why.why)
     }
 
-    fn ends(&self, program: &str) -> Result<(), String> {
+    fn ends(&self, program: &str, told: bool) -> Result<(), String> {
         let hosting = self.host_of(program)?;
         let running = {
             let state = hosting.state();
@@ -78,7 +78,12 @@ impl Hands for OnItsChats {
                 .programs
                 .get(program)
                 .ok_or("that chat's program is not here any more")?;
-            stopping_by(&hosted.stopping, Stopped::Operator);
+            let by = if told {
+                Stopped::Operator
+            } else {
+                Stopped::Untold
+            };
+            stopping_by(&hosted.stopping, by);
             Arc::clone(&hosted.running)
         };
         running.stop();

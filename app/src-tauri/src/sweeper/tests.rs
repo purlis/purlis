@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::{self, Carried, Tally};
-use purlis_core::sweep::sweeper::{Accepted, WhoIsOpen};
-use purlis_core::sweep::{Folder, Freshness, Kept, Limits, Pending, Scope, Trigger};
+use purlis_core::sweep::sweeper::{Accepted, Limiter, Steps, WhoIsOpen};
+use purlis_core::sweep::{Folder, Freshness, Heard, Kept, Limits, Pending, Scope, Swept, Trigger};
 
 use tauri::Manager;
 
@@ -695,6 +695,115 @@ fn a_brokered_prune_reads_who_is_open_through_a_reader_of_its_own() {
         "the sweeper's own reader"
     );
     assert_ne!(first, second, "one prune's reader is the next one's");
+    drop(project.dir);
+}
+
+/// The real steps, but for the clearing: each is told to the test, with whether the project's
+/// closed chats named the folder by then.
+struct Clearings {
+    inner: Box<dyn Steps>,
+    root: PathBuf,
+    told: std::sync::mpsc::SyncSender<(Trigger, Scope, bool)>,
+}
+
+impl Steps for Clearings {
+    fn sweep(
+        &self,
+        pending: &Pending,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        self.inner.sweep(pending, limiter, stopped, heard)
+    }
+
+    fn clear(
+        &self,
+        pending: &Pending,
+        _: &Swept,
+        _: bool,
+        _: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, purlis_core::sweep::sweeper::Again)> {
+        if pending.trigger == Trigger::ChatClosed {
+            let named = purlis_core::sweep::ended::OnAComputer::read(&self.root)
+                .is_some_and(|left| left.names(&on_base()));
+            let _ = self
+                .told
+                .send((pending.trigger, pending.scope.clone(), named));
+        }
+        Vec::new()
+    }
+}
+
+/// **D-DISK-4** (#10749): a chat the person closes has its branch folder read an hour later, alone,
+/// with no window shown: the sweeper's clock is all that moves here.
+#[cfg(unix)]
+#[test]
+fn a_closed_chats_folder_is_read_an_hour_after_it_closed() {
+    use purlis_core::forge::budget::Time as _;
+
+    const HOUR: u64 = 60 * 60 * 1_000;
+    let project = a_project();
+    let (clock, scope) = (a_clock(), a_scope());
+    let (told, clearings) = std::sync::mpsc::sync_channel(8);
+    let root = project.root.canonicalize().unwrap();
+    let planes = a_registry().telling_sweeper(crate::sweeper::counted_wrapping(
+        Arc::clone(&clock) as _,
+        scope.clone(),
+        project.state.clone(),
+        None,
+        Arc::new(move |inner| {
+            Box::new(Clearings {
+                inner,
+                root: root.clone(),
+                told: told.clone(),
+            })
+        }),
+    ));
+    let plane = planes.open(&project.root);
+    let held = planes.held(&plane).expect("held");
+    clock.until_waiting(1);
+    let session = held
+        .chats()
+        .start(
+            &purlis_core::reopen::Chat {
+                program: "/bin/cat".to_owned(),
+                name: "steward 1".to_owned(),
+                cwd: Some(held.root().join("workspaces/alpha/.worktrees/api/on-base")),
+                identity: purlis_core::reopen::Identity {
+                    id: Some("01K6CHATS0000000000000000C".to_owned()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            purlis_core::engine::Size {
+                columns: 80,
+                rows: 24,
+            },
+        )
+        .expect("the chat starts");
+    let closed_at = clock.monotonic();
+    held.close_chat(session).expect("it closes");
+
+    // The half-hour timer wakes the sweeper at each step, whatever else does.
+    let mut read = None;
+    for _ in 0..8 {
+        let begun = clock.waits_begun();
+        clock.advance(HOUR / 2);
+        clock.until_waiting(begun + 1);
+        read = clearings.try_recv().ok();
+        if read.is_some() {
+            break;
+        }
+    }
+
+    assert_eq!(
+        read,
+        Some((Trigger::ChatClosed, Scope::Folders(vec![on_base()]), true))
+    );
+    assert!(clock.monotonic() >= closed_at + HOUR, "not before the hour");
+    drop(held);
+    planes.close(&plane).expect("it closes");
     drop(project.dir);
 }
 

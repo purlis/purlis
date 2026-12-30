@@ -82,8 +82,8 @@ use purlis_session_protocol::browsing::{Driver, Input};
 use purlis_session_protocol::grants::Power;
 use purlis_session_protocol::local::Chats;
 use purlis_session_protocol::session::{
-    self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind, Pushed,
-    Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
+    self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind,
+    PromptHolds, Pushed, Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
 };
 use purlis_session_protocol::version::{Build, Speaks, Version};
 use purlis_session_protocol::view::{Attachment, Source, ViewId};
@@ -1366,6 +1366,14 @@ fn link_of(peer: &Peer) -> u64 {
     peer.link()
 }
 
+/// Where a line is typed only at an empty prompt ([`Hosting::type_if_empty`]).
+struct OnlyIfEmpty {
+    /// The place its chat is to be in: the one the asking link holds.
+    at: HeldAt,
+    /// Whether the window knows of nothing there, having followed the chat from its start.
+    known_empty: bool,
+}
+
 struct Hosted {
     kind: ProgramKind,
     /// The project it is in, at the place it was started there.
@@ -1460,6 +1468,20 @@ struct Ending {
 enum OpenedBy {
     ThisHost,
     Relayed(Option<String>),
+}
+
+/// Whether chat `asker` may start a chat, by what its project's channel knows of it
+/// ([`Channel::starts_nothing`]), asked off the runtime as it may wait.
+async fn may_start(channel: Option<Arc<dyn Channel>>, asker: u32) -> Result<(), Refusal> {
+    let refuses = tokio::task::spawn_blocking(move || match channel {
+        Some(channel) => channel.starts_nothing(asker),
+        None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
+    });
+    match refuses.await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(not_started(why)),
+        Err(why) => Err(not_started(why.to_string())),
+    }
 }
 
 /// Says the host's act `by` is ending a program, keeping the highest where another is already.
@@ -2931,11 +2953,25 @@ impl Hosting {
         bytes: &[u8],
         whose: Option<session::Whose>,
     ) -> Result<(), Refusal> {
+        self.write_where(program, bytes, whose, None).map(|_| ())
+    }
+
+    /// [`Self::write`], only as `only_if` says: into a program of the place it names, whose prompt
+    /// is empty. Answers whether it was typed. **The prompt is asked of under the hold the bytes are
+    /// typed under**, so none of another link's come between.
+    fn write_where(
+        &self,
+        program: &str,
+        bytes: &[u8],
+        whose: Option<session::Whose>,
+        only_if: Option<&OnlyIfEmpty>,
+    ) -> Result<bool, Refusal> {
         let (running, typing, follows) = {
             let state = self.state();
             let hosted = state
                 .programs
                 .get(program)
+                .filter(|hosted| only_if.is_none_or(|only_if| hosted.at == only_if.at))
                 .ok_or_else(|| no_such_program(program))?;
             let channel = (hosted.kind == ProgramKind::Harness)
                 .then(|| state.projects.get(&hosted.at)?.channel.clone())
@@ -2949,10 +2985,25 @@ impl Hosting {
         let _typing = typing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(only_if) = only_if {
+            let holds = follows
+                .as_ref()
+                .map_or(PromptHolds::NotKnown, |(channel, number)| {
+                    channel.prompt_holds(*number)
+                });
+            let may = match holds {
+                PromptHolds::Nothing => true,
+                PromptHolds::Something => false,
+                PromptHolds::NotKnown => only_if.known_empty,
+            };
+            if !may {
+                return Ok(false);
+            }
+        }
         if let Some((channel, number)) = &follows {
             channel.typed(*number, whose, bytes);
         }
-        running.write(bytes).map_err(|why| {
+        running.write(bytes).map(|()| true).map_err(|why| {
             if let Some((channel, number)) = &follows
                 && whose != Some(session::Whose::Terminal)
             {
@@ -2960,6 +3011,47 @@ impl Hosting {
             }
             not_started(why)
         })
+    }
+
+    /// What the prompt of chat `program` of `project` holds (1.138, #10601), for a link that holds
+    /// the project.
+    fn prompt_of(&self, project: &str, program: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let (channel, number) = {
+            let state = self.state();
+            let at =
+                held_by(&state, project, link_of(peer)).ok_or_else(|| no_such_project(project))?;
+            let hosted = state
+                .programs
+                .get(program)
+                .filter(|hosted| hosted.at == *at)
+                .ok_or_else(|| no_such_program(program))?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(at)?.channel.clone())
+                .flatten();
+            (channel, hosted.number)
+        };
+        let holds = channel.map_or(PromptHolds::NotKnown, |channel| {
+            channel.prompt_holds(number)
+        });
+        Ok(Answer::Prompt { holds })
+    }
+
+    /// Types purlis's line `bytes` into chat `program` of `project` only where its prompt is empty
+    /// (1.138, #10601), for a link that holds the project. `known_empty` is what the window knows.
+    fn type_if_empty(
+        &self,
+        project: &str,
+        program: &str,
+        bytes: &[u8],
+        known_empty: bool,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = held_by(&self.state(), project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let only_if = OnlyIfEmpty { at, known_empty };
+        self.write_where(program, bytes, Some(session::Whose::Purlis), Some(&only_if))
+            .map(|typed| Answer::TypedIfEmpty { typed })
     }
 
     /// The programs it holds, as `version` lists them: a browser only from 1.6 on, so a client
@@ -3300,9 +3392,29 @@ impl Hosting {
     }
 
     /// **Starts a chat of this host's own accord** (#2226), in a project it is the home of, with
-    /// no device linked: under every check a device's start is under, and by names alone.
-    pub async fn start_as_home(&self, chat: NamedChat) -> Result<Answer, Refusal> {
-        self.start(chat.start(), None).await
+    /// no device linked: under every check a device's start is under, and by names alone. `asker` is
+    /// the number of the chat that asks for it, none where no chat does.
+    pub async fn start_as_home(
+        &self,
+        chat: NamedChat,
+        asker: Option<u32>,
+    ) -> Result<Answer, Refusal> {
+        let Some(asker) = asker else {
+            return self.start(chat.start(), None).await;
+        };
+        let at = at_home::place_for(&self.state(), &chat.project, None)?;
+        let channel = self.channel(&at);
+        may_start(channel.clone(), asker).await?;
+        let started = self.start(chat.start(), None).await?;
+        // A stop of it that began while this one started: what it started does not outlive it. One that
+        // begins from here on finds this one listed.
+        if let Err(why) = may_start(channel, asker).await {
+            if let Answer::ProgramStarted { program, .. } = &started {
+                self.close(program)?;
+            }
+            return Err(why);
+        }
+        Ok(started)
     }
 
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
@@ -6172,6 +6284,13 @@ impl session::Host for Hosting {
                 self.write(&chat, &bytes, whose)?;
                 Ok(Answer::Done)
             }
+            Command::PromptOf { project, chat } => self.prompt_of(&project, &chat, peer),
+            Command::TypeIfEmpty {
+                project,
+                chat,
+                bytes,
+                known_empty,
+            } => self.type_if_empty(&project, &chat, &bytes, known_empty, peer),
             Command::Resize { chat, cols, rows } => self.resize(
                 &chat,
                 Size {
@@ -6234,6 +6353,7 @@ impl session::Host for Hosting {
             } => match self.held_channel(&project, peer)? {
                 Some(channel) => {
                     let link = link_of(peer);
+                    channel.home_notes(link, &facts);
                     // Off the runtime: the home may be writing what it settles, which this waits for
                     // (#2226).
                     let told = tokio::task::spawn_blocking(move || {

@@ -12,25 +12,15 @@
 //!   ended chats, then open chats idle for [`Limits::unused_after`], and only until free space is
 //!   one step past the threshold ([`Room::is_short`]).
 //! - Within each, the longest unused goes first, then the largest.
-//! - **On a person's computer** ([`Whose::Computer`], D4.2, #8207) a folder whose commits reached
-//!   its base goes with room on the disk too, and before the first yes clearing stops sooner,
-//!   where a waiting task resumes ([`super::DiskLimits::resume`]): the floor is then the only
-//!   reason to clear. A runner needs no yes, so [`Whose::Runner`] knows of none.
+//! - **A person's computer and a runner have this one rule**, and none of it asks for a yes
+//!   (D-DISK-5): clearing build outputs loses no work. That a folder's commits reached their base
+//!   is its place in the order and no reason of its own: D4.2's clearing of it with room on the
+//!   disk was behind the first yes, and is #8194's to bring back or not (#10749).
 
 use jiff::Timestamp;
 
 use super::{ClearedBecause, Folder, Limits};
 use crate::reposmodel::Pressure;
-
-/// **Whose disk it is**: what of the one rule a person's computer alone has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Whose {
-    Runner,
-    Computer {
-        /// Whether the person said yes to purlis clearing by itself.
-        yes: bool,
-    },
-}
 
 /// **A folder with build outputs**, as whoever asks read it. A folder of which one of these could
 /// not be read is not given: it is kept.
@@ -56,19 +46,13 @@ pub struct Due {
     /// It goes before its outputs were unused for [`Limits::unused_after`]: an ended chat's, at
     /// the floor.
     pub early: bool,
-    /// Why it goes all the same once the disk has room again; `None` where it then stays.
-    with_room: Option<ClearedBecause>,
 }
 
 impl Due {
     /// **Why it goes now**, `None` where it stays. `short` is [`Room::is_short`], asked only
     /// where the answer turns on it.
     pub fn reason(&self, short: impl FnOnce() -> bool) -> Option<ClearedBecause> {
-        if !self.only_while_short() || short() {
-            Some(self.because)
-        } else {
-            self.with_room
-        }
+        (!self.only_while_short() || short()).then_some(self.because)
     }
 
     /// Whether [`Self::because`] is the disk's sake alone, so only while [`Room::is_short`].
@@ -88,14 +72,10 @@ pub struct Room {
 
 impl Room {
     /// **Whether more must go**: free space, with what is coming, has not reached the threshold
-    /// plus a step. On a computer whose person has not said yes, where a waiting task resumes.
-    pub fn is_short(&self, whose: Whose, limits: &Limits) -> bool {
+    /// plus a step.
+    pub fn is_short(&self, limits: &Limits) -> bool {
         let on = limits.on_disk(self.size);
-        let stop = match whose {
-            Whose::Computer { yes: false } => on.resume(),
-            Whose::Runner | Whose::Computer { yes: true } => on.low.saturating_add(on.step),
-        };
-        self.free.saturating_add(self.coming) < stop
+        self.free.saturating_add(self.coming) < on.low.saturating_add(on.step)
     }
 }
 
@@ -103,14 +83,13 @@ impl Room {
 /// the module).
 pub fn order(
     candidates: &[Candidate],
-    whose: Whose,
     pressure: &Pressure,
     limits: &Limits,
     now: Timestamp,
 ) -> Vec<Due> {
     let mut each: Vec<(&Candidate, Due)> = candidates
         .iter()
-        .filter_map(|one| Some((one, due(one, whose, pressure, limits, now)?)))
+        .filter_map(|one| Some((one, due(one, pressure, limits, now)?)))
         .collect();
     each.sort_by(|(a, _), (b, _)| {
         rank(a)
@@ -130,32 +109,22 @@ fn rank(one: &Candidate) -> u8 {
     }
 }
 
-fn due(
-    one: &Candidate,
-    whose: Whose,
-    pressure: &Pressure,
-    limits: &Limits,
-    now: Timestamp,
-) -> Option<Due> {
+fn due(one: &Candidate, pressure: &Pressure, limits: &Limits, now: Timestamp) -> Option<Due> {
     let for_long = u128::try_from(
         now.as_nanosecond()
             .saturating_sub(one.unused_since.as_nanosecond()),
     )
     .is_ok_and(|unused| unused >= limits.unused_after.as_nanos());
-    let with_room = (one.reached_base && matches!(whose, Whose::Computer { .. }))
-        .then_some(ClearedBecause::ReachedBase);
     let (because, early) = match (one.ended, for_long) {
         (true, true) => (ClearedBecause::ChatEnded, false),
         (true, false) if *pressure == Pressure::Floor => (ClearedBecause::ChatEnded, true),
         (false, true) if pressure.is_on() => (ClearedBecause::Pressure, false),
-        (false, true) => (with_room?, false),
         _ => return None,
     };
     Some(Due {
         folder: one.folder.clone(),
         because,
         early,
-        with_room: with_room.filter(|_| for_long),
     })
 }
 

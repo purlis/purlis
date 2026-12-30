@@ -803,8 +803,6 @@ pub const MOST_WAITING_PER_LINEAGE: usize = 16;
 /// sentence its asking chat is told where [`MOST_WAITING_PER_LINEAGE`] others of its lineage
 /// ([`root_of`]) already wait, asleep or awake, and `None` where there is room. A lineage whose
 /// root is not known is counted with every other such one.
-///
-/// Nothing calls it yet: the report path does once a report starts the wait.
 pub fn no_room_to_wait(task: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<String> {
     let its = record(task, open)?;
     let root = its.lineage_root();

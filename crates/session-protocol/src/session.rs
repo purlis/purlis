@@ -929,9 +929,26 @@ use crate::view::{Limits, Views};
 /// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
+///
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
+/// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
+/// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
+/// and types nothing.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 136,
+    minor: 138,
+};
+
+/// The version that first says whether a chat's prompt is empty (#10601).
+pub const KNOWS_PROMPTS: Version = Version {
+    major: 1,
+    minor: 138,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
@@ -1690,6 +1707,20 @@ pub enum Whose {
     Unknown,
 }
 
+/// **What a chat's prompt holds, as the host that types into it knows** (1.138, #10601): never the
+/// words, nor who typed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptHolds {
+    /// Nothing: the host followed every key since the chat's program started.
+    Nothing,
+    /// Something that was not sent, for certain.
+    Something,
+    /// The host can't say. So is a word of a later minor.
+    #[serde(other)]
+    NotKnown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1711,6 +1742,23 @@ pub enum Command {
         /// Whose they are, where the client says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whose: Option<Whose>,
+    },
+    /// **Whether chat `chat`'s prompt is empty** (1.138, #10601), as the host followed the keys
+    /// typed into it. Answered [`Answer::Prompt`]. The window's alone, of a chat in a project its
+    /// link holds ([`crate::grants::Power::Board`]), and never relayed.
+    PromptOf { project: String, chat: String },
+    /// **`bytes`, a line of purlis's, typed into chat `chat` only where its prompt is empty**
+    /// (1.138, #10601): asked and typed in one step, so no other link's key comes between.
+    /// `known_empty` says the window followed the chat's keys from its start and knows of nothing
+    /// there: the line is then kept out only where the host knows that something is
+    /// ([`PromptHolds::Something`]). Without it, it is typed only where the host knows that nothing
+    /// is. Answered [`Answer::TypedIfEmpty`]. The window's alone, as [`Command::PromptOf`] is.
+    TypeIfEmpty {
+        project: String,
+        chat: String,
+        #[serde(with = "base64_bytes")]
+        bytes: Vec<u8>,
+        known_empty: bool,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -3848,6 +3896,10 @@ pub enum Answer {
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// What a chat's prompt holds: [`Command::PromptOf`] (1.138).
+    Prompt { holds: PromptHolds },
+    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.138).
+    TypedIfEmpty { typed: bool },
     /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
     ThisHost { host: String },
     /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
@@ -4851,6 +4903,8 @@ wire_words!(Command {
     Attach => "attach",
     Detach => "detach",
     Write => "write",
+    PromptOf => "prompt_of",
+    TypeIfEmpty => "type_if_empty",
     Resize => "resize",
     Answer => "answer",
     HoldAsks => "hold_asks",
@@ -5001,9 +5055,11 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
-                Power::Board
-            }
+            Command::BoardMoved { .. }
+            | Command::Board { .. }
+            | Command::PromptOf { .. }
+            | Command::TypeIfEmpty { .. }
+            | Command::TellHome { .. } => Power::Board,
             Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
                 Power::Home
             }
@@ -5137,6 +5193,8 @@ wire_words!(Answer {
     AtHome => "at_home",
     HomeProjects => "home_projects",
     Programs => "programs",
+    Prompt => "prompt",
+    TypedIfEmpty => "typed_if_empty",
     ThisHost => "this_host",
     StartCameTo => "start_came_to",
     OpenChats => "open_chats",
@@ -5715,6 +5773,9 @@ impl Lane {
             | Command::AttachView { program, .. }
             | Command::DetachView { program, .. }
             | Command::Write { chat: program, .. }
+            // In the order it was asked among what is typed.
+            | Command::PromptOf { chat: program, .. }
+            | Command::TypeIfEmpty { chat: program, .. }
             | Command::Resize { chat: program, .. }
             | Command::Answer { chat: program, .. }
             | Command::Stop { chat: program }

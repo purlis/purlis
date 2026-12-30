@@ -972,6 +972,16 @@ pub fn person_will_drive(projects: &[Arc<crate::planes::Held>], program: &str) {
     }
 }
 
+/// **The person took browser `program` over**, in whichever project its chat is, for Usage data
+/// (#10711). Not told by [`person_drove`], which a window that comes back calls too.
+pub fn person_took_over(projects: &[Arc<crate::planes::Held>], program: &str) {
+    for held in projects {
+        if held.browsers().chat_of(program).is_some() {
+            held.person_browsed(program);
+        }
+    }
+}
+
 /// The window's line for ending `browser` because of `why` (#2745).
 pub fn ending_said(browser: &ChatBrowser, why: EndWhy) -> String {
     format!(
@@ -4668,6 +4678,12 @@ pub fn answered(held: &crate::planes::Held, browse: &BrowseAsk, connection: u64)
         held.login_grants()
             .answered(browse.chat, chat.as_deref(), persona.as_deref(), login, ran);
     }
+    // A browser this chat used today, for Usage data (#10711): not a call that was refused.
+    if let Answer::Browsed { browser, .. } = &answer
+        && let Some((_, program)) = held.browsers().which(browse.chat, Some(browser))
+    {
+        held.a_chat_browsed(browse.chat, &program);
+    }
     // The sites the browser held back wait in the registry (#2018).
     if let Answer::Browsed { browsed, .. } = &answer
         && !browsed.asked.is_empty()
@@ -6676,4 +6692,4 @@ pub(crate) use takenback::{Back, Left, TakenBack, take_back_from};
 pub use takenback::{Note, Owner, take_back};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

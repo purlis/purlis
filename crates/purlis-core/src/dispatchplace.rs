@@ -1526,33 +1526,72 @@ pub enum InFolder {
 /// is, which git then removes. A folder of another case only on a file system that does not
 /// fold it is held too: a guard that fails closed holds a little more, never less.
 pub fn held_in_folder(root: &Path, workspace: &str, repo: &str, piece: &str) -> Option<InFolder> {
-    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
-    if let Some(record) = dispatchrecord::list(root).into_iter().find(|record| {
-        record
-            .place
-            .workspace
-            .as_deref()
-            .is_some_and(|ws| same(ws, workspace))
-            && record
-                .place
-                .worktree
-                .as_ref()
-                .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
-    }) {
+    if let Some(record) = dispatchrecord::list(root)
+        .into_iter()
+        .find(|record| holds_folder(record, workspace, repo, piece))
+    {
         return Some(InFolder::Task(Box::new(record)));
     }
-    let names = |text: &str| {
-        let text = text.to_ascii_lowercase();
-        let named = |name: &str| {
-            serde_json::to_string(&name.to_ascii_lowercase())
-                .is_ok_and(|quoted| text.contains(quoted.as_str()))
-        };
-        named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
-    };
     dispatchrecord::unread(root)
         .into_iter()
-        .find(|(_, text)| names(text))
+        .find(|(_, text)| text_names_folder(text, workspace, repo, piece))
         .map(|(id, _)| InFolder::Unread(id))
+}
+
+/// [`names_folder`], without regard to ASCII case ([`held_in_folder`]).
+fn holds_folder(record: &Record, workspace: &str, repo: &str, piece: &str) -> bool {
+    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
+    record
+        .place
+        .workspace
+        .as_deref()
+        .is_some_and(|ws| same(ws, workspace))
+        && record
+            .place
+            .worktree
+            .as_ref()
+            .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
+}
+
+/// Whether `text`, a file that does not read as a record, may be of a task in the folder
+/// ([`held_in_folder`]).
+fn text_names_folder(text: &str, workspace: &str, repo: &str, piece: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let named = |name: &str| {
+        serde_json::to_string(&name.to_ascii_lowercase())
+            .is_ok_and(|quoted| text.contains(quoted.as_str()))
+    };
+    named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
+}
+
+/// **The tasks of a project that have not ended**, from one read of its dispatch store: what
+/// keeps a folder's build outputs ([`crate::sweep::ended`]). [`held_in_folder`] answers for one
+/// folder, and with the newest task there alone; an older one may still run.
+#[derive(Debug, Default)]
+pub struct TasksAtWork {
+    running: Vec<Record>,
+    /// What does not read as a record: it may be a running task's.
+    unread: Vec<String>,
+}
+
+impl TasksAtWork {
+    /// Those of the project at `root`; `None` where its store could not be read whole.
+    pub fn read(root: &Path) -> Option<Self> {
+        let (mut running, unread) = dispatchrecord::all_or_none(root)?;
+        running.retain(Record::running);
+        Some(Self { running, unread })
+    }
+
+    /// Whether one of them is in the branch folder, or may be.
+    pub fn may_be_in(&self, workspace: &str, repo: &str, piece: &str) -> bool {
+        self.running
+            .iter()
+            .any(|record| holds_folder(record, workspace, repo, piece))
+            || self
+                .unread
+                .iter()
+                .any(|text| text_names_folder(text, workspace, repo, piece))
+    }
 }
 
 /// Whether `text`, a record file that does not read, **was cut off before it names its

@@ -95,6 +95,43 @@ fn it_survives_a_new_store_on_the_same_data_home_as_a_relaunch_does() {
     assert_eq!(keys(&again.read(&root, NOW + HOUR)), ["resumed:4"]);
 }
 
+/// #10664: a head that left the queue may be merged again, and that merge has Updates of its own.
+#[test]
+fn a_commit_merged_again_has_an_update_again_and_one_said_twice_is_kept_once() {
+    let (_dir, root, store) = project();
+    let key = |rest: &str| format!("merge-carried:acme/app:7:{}{rest}", "1".repeat(40));
+    let kept = |rest: &str, says: &str, at: u64| {
+        let one = Update {
+            says: says.to_owned(),
+            ..update(&key(rest), Kind::MergeCarried, at)
+        };
+        store.note(&root, vec![one], at).expect("kept").len()
+    };
+    assert_eq!(kept("", "queued", NOW), 1);
+    assert_eq!(kept("", "queued", NOW + 1), 1, "said again");
+    assert_eq!(kept(":ended", "left", NOW + 2), 2);
+    assert_eq!(kept(":ended", "left", NOW + 3), 2, "said again");
+    assert_eq!(kept("", "queued", NOW + 4), 3, "queued again");
+    assert_eq!(kept(":ended", "left", NOW + 5), 4, "left again");
+    let all = store.read(&root, NOW + 5);
+    let mut keys: Vec<_> = all.iter().map(|one| one.key.clone()).collect();
+    keys.sort();
+    assert_eq!(keys, [key(""), key(":2"), key(":ended"), key(":ended:2")]);
+}
+
+/// #10664: asked before every merge that goes without the person, so it writes over nothing.
+#[test]
+fn asking_whether_an_update_can_be_kept_leaves_what_cannot_be_read_as_it_is() {
+    let (_dir, root, store) = project();
+    let file = store.file(&root);
+    for unread in ["not JSON".to_owned(), "x".repeat(MOST_BYTES as usize + 1)] {
+        std::fs::create_dir_all(file.parent().expect("its folder")).expect("its folder");
+        std::fs::write(&file, &unread).expect("a file");
+        let _ = store.can_note(&root);
+        assert!(std::fs::read_to_string(&file).expect("the file") == unread);
+    }
+}
+
 #[test]
 fn an_update_is_kept_for_a_day_and_no_longer() {
     let (_dir, root, store) = project();

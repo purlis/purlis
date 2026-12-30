@@ -3,7 +3,7 @@
 
 //! **`pressure_holds_tasks_and_never_the_person`** (R-542, design §12), with the cases phase 2
 //! holds (D3, #8163): 50 GB / 10% on two filesystems, the 5 GB hysteresis, the floor reading,
-//! and, before the first yes, no build output cleared at all (nothing clears in phase 2).
+//! and no build output cleared by the reading itself: clearing is the sweeper's.
 //! D5 (#8208) adds the task hold and the resume, by the disk's own numbers: 15 and 20 GB on 1 TB, 2
 //! and 3 GB on 20 GB. Start anyway, the one start per reading and the person's New branch are the
 //! app's (`handoff/tests/waits_for_disk.rs`). D4 adds the clearing above and at the floor.
@@ -79,7 +79,7 @@ fn pressure_holds_tasks_and_never_the_person() {
         assert_eq!(pressure(&worker), is, "{why}");
     }
 
-    // At the floor, before the first yes: no build output was cleared.
+    // At the floor, the reading by itself clears nothing: that is the sweeper's to do.
     disks.volumes.set_free(&disks.alpha, GB);
     advance_to_its_due(&clock, MINUTE);
     assert_eq!(pressure(&worker)[0], Pressure::Floor);

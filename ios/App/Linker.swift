@@ -421,40 +421,50 @@ final class Linker {
         took(client.keyGone(key: gone))
     }
 
-    private func changeApprovals(of id: String, _ change: (inout ApprovalKeys) -> Void) {
+    /// Whether the change is kept: a key it lets go of is deleted only then.
+    @discardableResult
+    private func changeApprovals(
+        of id: String, _ change: (inout ApprovalKeys) -> Void
+    ) -> Bool {
         guard let kept = try? keys.changeApprovals(of: id, change), pinned?.keys == id else {
-            return
+            return false
         }
         pinned = kept
+        return true
     }
 
     /// **Goes over to the key the computer uses, and lets go of one it takes no more**, as Rust
-    /// says from what the computer holds. What is pinned moves first: a key left behind signs
-    /// nothing, and is made anew in its place.
+    /// says from what the computer holds. What is pinned moves first, and a key is deleted only once
+    /// that is kept: a key left behind signs nothing, and is made anew in its place.
     private func settleKeys() {
         guard !trying, let client, let pinned else { return }
         settle(client.keys(held: keys.approvals(pinned).held))
     }
 
-    /// Does with the keys what Rust says to do `now`.
+    /// Does with the keys what Rust says to do `now`. Until the computer has said, on the link open
+    /// now, that the first key is over, the new one may sign and both stay as they are.
     func settle(_ now: KeysNow) {
         guard let pinned else { return }
         let approvals = keys.approvals(pinned)
         if now.signs == .next, let next = approvals.next {
-            changeApprovals(of: pinned.keys) { $0 = ApprovalKeys(signing: next) }
+            guard now.forgetSigning || approvals.signing == nil,
+                changeApprovals(of: pinned.keys, { $0 = ApprovalKeys(signing: next) })
+            else { return }
             if let old = approvals.signing { keys.forgetKey(old.slot, of: pinned.keys) }
             return
         }
-        if now.forgetSigning, let old = approvals.signing {
-            changeApprovals(of: pinned.keys) { $0.signing = nil }
+        if now.forgetSigning, let old = approvals.signing,
+            changeApprovals(of: pinned.keys, { $0.signing = nil })
+        {
             keys.forgetKey(old.slot, of: pinned.keys)
         }
         if now.forgetNext { forgetTheNext(of: pinned.keys) }
     }
 
     private func forgetTheNext(of id: String) {
-        guard let pinned, pinned.keys == id, let next = keys.approvals(pinned).next else { return }
-        changeApprovals(of: id) { $0.next = nil }
+        guard let pinned, pinned.keys == id, let next = keys.approvals(pinned).next,
+            changeApprovals(of: id, { $0.next = nil })
+        else { return }
         keys.forgetKey(next.slot, of: id)
     }
 
@@ -470,9 +480,12 @@ final class Linker {
     private func approvalNow() -> String? {
         guard !trying, let client, let pinned else { return nil }
         let approvals = keys.approvals(pinned)
+        // iOS deletes every key that approves as the passcode is turned off.
+        let outlasts =
+            found.hasPasscode && approvals.signing.map { $0.madeUnder == nil } ?? false
         return client.approval(
             held: approvals.held, biometry: found.biometry, stands: found.stands,
-            gone: approvals.gone != nil)
+            gone: approvals.gone != nil, outlasts: outlasts)
     }
 
     /// **Changes the old key for an approval key** (ADR 0136 as amended 2026-12-26, §4), as the

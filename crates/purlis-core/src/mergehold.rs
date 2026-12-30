@@ -64,7 +64,7 @@ pub mod recorded;
 mod shown;
 pub use looked::{Ahead, HeadMoved, Look, OnHost, PRESSES, Pushes, Viewed, Watched, approves};
 pub use recorded::{Recorded, Vouch};
-pub use shown::{Asking, Unread};
+pub use shown::{Asking, NamedChecks, Unread};
 
 /// The source a merge ask is listed under, and the one a rule made from an answer may never
 /// name ([`crate::askrules::Store::make`]).
@@ -1799,15 +1799,15 @@ impl Waits {
         let (judged, act) = (self.facts.judged(), self.act);
         // One that failed is said first: no wait brings the press back, only a re-run or a fix.
         if !judged.failed.is_empty() {
-            let checks = shown::named_all(&judged.failed);
+            let checks = NamedChecks::of(&judged.failed);
             return Some(NotMerged::ChecksFailed { checks, act });
         }
         if !judged.waiting.is_empty() {
-            let checks = shown::named_all(&judged.waiting);
+            let checks = NamedChecks::of(&judged.waiting);
             return Some(NotMerged::WaitsForChecks { checks, act });
         }
         if !judged.unknown.is_empty() {
-            let checks = shown::named_all(&judged.unknown);
+            let checks = NamedChecks::of(&judged.unknown);
             return Some(NotMerged::ChecksUnknown { checks, act });
         }
         let alone = self.facts.status_alone();
@@ -1941,27 +1941,34 @@ pub enum NotMerged {
     /// Its base requires checks that have not passed yet (#10785): the forge would refuse it. The
     /// ask waits, and the press is offered again once they pass.
     #[error(
-        "waiting for required checks ({checks}), so nothing was done. {} is offered once they \
-         pass",
-        .act.button()
+        "waiting for {} ({checks}), so nothing was done. {} is offered once {}",
+        .checks.required(),
+        .act.button(),
+        .checks.they_pass()
     )]
-    WaitsForChecks { checks: String, act: LandAs },
+    WaitsForChecks { checks: NamedChecks, act: LandAs },
     /// Checks its base requires failed (#10798): the forge would refuse it. The ask waits, and the
     /// press is offered again once they pass at the same head.
     #[error(
-        "required checks failed ({checks}), so nothing was done. Re-run them on the forge, or have \
-         the chat push a fix. {} is offered once they pass",
-        .act.button()
+        "{} failed ({checks}), so nothing was done. Re-run {} on the forge, or have the chat push \
+         a fix. {} is offered once {}",
+        .checks.required(),
+        .checks.them(),
+        .act.button(),
+        .checks.they_pass()
     )]
-    ChecksFailed { checks: String, act: LandAs },
+    ChecksFailed { checks: NamedChecks, act: LandAs },
     /// **The state of checks its base requires is not known** (#10798): never taken for passed. The
-    /// watch reads the checks each round.
+    /// watch reads the checks each round. Where the forge gave a state purlis does not know,
+    /// asking again gives the same, so the forge itself is the way out it names (#11058).
     #[error(
-        "purlis can't tell whether these required checks passed ({checks}), so nothing was done. \
-         It asks the forge again by itself, and offers {} once they pass",
-        .act.button()
+        "purlis can't tell whether {} passed ({checks}), so nothing was done. It asks the forge \
+         again by itself, and offers {} once {}. You can also merge the request on the forge",
+        .checks.these(),
+        .act.button(),
+        .checks.they_pass()
     )]
-    ChecksUnknown { checks: String, act: LandAs },
+    ChecksUnknown { checks: NamedChecks, act: LandAs },
     /// **Which checks its base requires could not be read** (#10785): no press is offered until
     /// they are, and the watch asks the forge for them each round.
     #[error(

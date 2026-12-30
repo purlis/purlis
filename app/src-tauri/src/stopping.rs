@@ -115,14 +115,27 @@
 //!
 //! The person's stop is the later word (D-T59-j3): it takes a cancelled task over, whose cancel
 //! stands down, and the stop runs as for any task ([`cancels_give_way`]).
+//!
+//! **The project's home carries a stop out, where it can** (#2226, ADR 0134's record of
+//! 2026-12-29), so it goes on when this window goes: [`begin`] leaves the press to it, and this
+//! window draws what it says ([`the_home_said`]). A chat left to the home is in its stop here as any
+//! other is, until the home says that it is over. A cancel, a runner's chat and what the home says it
+//! does not take are this window's, as above.
+//!
+//! [`LAST_TURN`]: purlis_core::stops::LAST_TURN
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use purlis_core::decider::StopsHere;
 use purlis_core::dispatched;
 use purlis_core::state::State;
-use purlis_core::stops::{Act, Facts, LAST_TURN, Stops, subtree};
+use purlis_core::stops::asked::{Asked, Next};
+use purlis_core::stops::below_one_of;
+use purlis_core::stops::carries::{self, Carries, Clock};
+use purlis_core::stops::presses::{Press, Pressed, Whose};
+use purlis_core::stops::{Act, Facts, Known, Stops, subtree};
 pub use purlis_core::stops::{NOT_STARTED_AGAIN, STARTS_NOTHING, Way, sent_as, sent_at_a_limit};
 
 use crate::planes::{Held, PlaneId, Planes};
@@ -148,6 +161,9 @@ pub enum StopPhase {
     Stopped,
     /// Its program ended and it waits on its request: it is stopping no more, and its tab stays.
     StillWaiting,
+    /// The session host has not answered for its stop for some time, so it may be running still: it
+    /// is drawn as stopping no more, until the host says so. Stopped again, it ends now.
+    Unanswered,
 }
 
 /// Told each step of every plane's stops.
@@ -187,9 +203,32 @@ pub struct Stopping {
     /// each is stopping until it sleeps, and its program's end is read as its hibernation until
     /// its stop has let go of it.
     resting: Mutex<HashSet<u32>>,
+    /// What the project's home was asked to stop (#2226). Each chat of it is in `stops` too, as
+    /// one left to the home. Never locked with `stops`.
+    asked: Mutex<Asked>,
+    /// Whether a clock looks at `asked` ([`watches`]).
+    watched: Mutex<bool>,
 }
 
 impl Stopping {
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn watched(&self) -> MutexGuard<'_, bool> {
+        self.watched.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The presses to tell the project's home now ([`Asked::tells`]).
+    pub(crate) fn tells_the_home(&self, home: Option<&str>) -> Vec<Press> {
+        self.asked().tells(home, Instant::now())
+    }
+
+    /// When the project's home is to be asked of its stops next ([`Asked::asks_in`]).
+    pub(crate) fn asks_the_home_in(&self) -> Option<Duration> {
+        self.asked().asks_in(Instant::now())
+    }
+
     fn closing(&self) -> MutexGuard<'_, HashSet<u32>> {
         self.closing.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -261,11 +300,13 @@ impl Stopping {
         self.cancelled().contains_key(&session)
     }
 
-    /// Every chat being stopped by the person or at a limit: a cancel is not drawn as a stop.
+    /// Every chat drawn as being stopped, by the person or at a limit: not one being cancelled, nor
+    /// one the person was told the home has not answered for.
     pub fn now(&self) -> Vec<u32> {
         let now = self.stops().now();
         now.into_iter()
             .filter(|session| !self.is_cancelling(*session))
+            .filter(|session| !self.asked().said_unanswered(*session))
             .collect()
     }
 
@@ -438,54 +479,20 @@ fn facts_of(held: &Held, session: u32) -> Facts {
         .into_iter()
         .find(|open| open.session == session);
     let board = held.board().glance(session);
-    match open {
-        Some(open) => {
-            let task = open
-                .from
-                .as_ref()
-                .is_some_and(|from| from.mode == purlis_core::dispatchdecision::Mode::Task);
-            // A task whose report is settled has nothing left to write: it sent it, or purlis
-            // said in its place that it went without one. **But a cancel of one that reported
-            // while its program still runs** (#3899) asks it for its one more report, which it
-            // may send (`Owed::Again`), so it is given the cancel's turn.
-            let cancelling = held.stopping().is_cancelling(session);
-            let ended = matches!(board.state, State::Done | State::Failed);
-            let settled = task
-                && open.from.as_ref().is_some_and(|from| {
-                    from.report != purlis_core::reopen::Owed::Due
-                        && !(cancelling
-                            && dispatched::still_running_after_report(from.report, ended))
-                });
-            let harness = held.chats().harness(session);
-            let measured = dispatched::told_by_a_line(harness);
-            Facts {
-                state: board.state,
-                asking: board.asking,
-                ask_open: held.asks_open_for(session),
-                turns: board.turns,
-                shell: open.harness.is_none() && open.profile.is_none(),
-                dispatched: open.from.is_some() && !settled,
-                task,
-                types: measured && !held.tasks().ledger().keyed(session),
-                measured,
-                interrupts: dispatched::interrupted_by_escape(harness),
-                cancelled: cancelling,
-            }
-        }
-        None => Facts {
-            state: State::Done,
-            asking: false,
-            ask_open: false,
-            turns: board.turns,
-            shell: false,
-            dispatched: false,
-            task: false,
-            types: false,
-            measured: false,
-            interrupts: false,
-            cancelled: false,
-        },
-    }
+    let Some(open) = open else {
+        return Facts::gone(board.turns);
+    };
+    Facts::of(Known {
+        state: board.state,
+        asking: board.asking,
+        ask_open: held.asks_open_for(session),
+        turns: board.turns,
+        shell: open.harness.is_none() && open.profile.is_none(),
+        harness: held.chats().harness(session),
+        from: open.from.as_ref(),
+        keyed: held.tasks().ledger().keyed(session),
+        cancelling: held.stopping().is_cancelling(session),
+    })
 }
 
 /// Every open chat with the chat it is **below**, as `held` records them: the chat that
@@ -594,7 +601,10 @@ fn record(
         }
         // **A task being stopped is not stopped a second time**: it has its one short turn,
         // and asking again for its report must not be what cuts that turn. Close now is the
-        // way to end it without waiting.
+        // way to end it without waiting. But where the person was told that its home did not answer,
+        // they were told that stopping it again ends it now (#2226).
+        let unanswered = held.stopping().asked().said_unanswered(session);
+        let way = if a_task && unanswered { Way::Now } else { way };
         if a_task && way == Way::Report && held.stopping().is_stopping(session) {
             return Ok(Vec::new());
         }
@@ -625,12 +635,7 @@ fn record(
         if way == Way::Now {
             held.stopping().closing().extend(&order);
         }
-        let acts = held.stopping().stops().press(
-            &order,
-            way,
-            |chat| started_in(&started, chat),
-            |chat| facts_of(held, chat),
-        );
+        let acts = begin(held, &order, &started, way, Whose::Person);
         cancels_stand_down(held, &order);
         while_held();
         acts
@@ -655,15 +660,349 @@ pub(crate) fn press_below(held: &Held, order: &[u32], _deciding: &crate::handoff
     }
     let started = started_of(held);
     cancels_give_way(held, order);
-    let acts = held.stopping().stops().press(
-        order,
-        Way::Report,
-        |chat| started_in(&started, chat),
-        |chat| facts_of(held, chat),
-    );
+    let acts = begin(held, order, &started, Way::Report, Whose::Person);
     cancels_stand_down(held, order);
     held.hooks().home().changed();
     held.stopping().pend(acts);
+}
+
+/// How long the home has to end a chat the person ends now once it answered, before this window asks the
+/// host to end that run itself. The home says the word to the chat that asked, so it is given a moment to.
+const ENDED_BEHIND: Duration = Duration::from_millis(100);
+
+/// How long such an end waits for the home's answer.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(2);
+
+/// How often what the home was asked is looked at ([`Asked::looks`]).
+const LOOKED_AT: Duration = Duration::from_secs(1);
+
+/// **Begins the stop a press asks for of `order`**, deepest first, under the caller's hold of the lock
+/// a stop is recorded under: left to the project's home where it can carry out the stop of every
+/// chat of it, and this window's where not. Answers what this window is to do itself.
+///
+/// **A press on chats that are all stopping already ends them now**, whoever stops them.
+fn begin(
+    held: &Held,
+    order: &[u32],
+    started: &[(u32, Option<u32>)],
+    way: Way,
+    whose: Whose,
+) -> Vec<Act> {
+    let stopping = held.stopping();
+    let (at_home, own, fresh) = {
+        let stops = stopping.stops();
+        let (at_home, own): (Vec<u32>, Vec<u32>) = order
+            .iter()
+            .copied()
+            .partition(|chat| stops.is_at_home(*chat));
+        let fresh: Vec<u32> = own
+            .iter()
+            .copied()
+            .filter(|chat| !stops.stopping(*chat))
+            .collect();
+        (at_home, own, fresh)
+    };
+    let way = if fresh.is_empty() { Way::Now } else { way };
+    if own.len() == fresh.len()
+        && (fresh.is_empty() || the_home_can_stop(held, &fresh))
+        && let Some(press) = press_of(held, order, way, &whose)
+    {
+        stopping.stops().leaves_to_the_home(
+            &fresh,
+            |chat| started_in(started, chat),
+            |chat| facts_of(held, chat),
+        );
+        asks_the_home(held, press);
+        return Vec::new();
+    }
+    // Some are this window's. Those the home is stopping already stay the home's, which is told only
+    // where they are to end now.
+    let here = if way == Way::Now {
+        if let Some(press) = press_of(held, &at_home, way, &whose) {
+            asks_the_home(held, press);
+        }
+        own
+    } else {
+        order.to_vec()
+    };
+    stopping.stops().press(
+        &here,
+        way,
+        |chat| started_in(started, chat),
+        |chat| facts_of(held, chat),
+    )
+}
+
+/// Whether the project's home may carry the stop of each of `chats` to its end: it stops chats, or has
+/// not said yet whether it does, it runs their programs, and each is one it finishes
+/// ([`purlis_core::decider::home_can_stop`]). The home says again of each, and may still leave it to
+/// this window.
+fn the_home_can_stop(held: &Held, chats: &[u32]) -> bool {
+    if !held.hooks().home().may_stop_chats() {
+        return false;
+    }
+    let known = crate::homefacts::every(held);
+    chats.iter().all(|chat| {
+        let known = known.iter().find(|one| one.chat == *chat);
+        known.is_some_and(purlis_core::decider::home_can_stop)
+            && held.chats().sessions().program_of(*chat).is_some()
+    })
+}
+
+/// The press of `chats` as the home is told it; none where there is none, or one runs no program the
+/// home could know it by.
+fn press_of(held: &Held, chats: &[u32], way: Way, whose: &Whose) -> Option<Press> {
+    let named = |chat: &u32| {
+        // The run that is stopped already, whatever became of its program since.
+        let before = held.stopping().asked().named(*chat).cloned();
+        before.or_else(|| {
+            Some(Pressed {
+                chat: *chat,
+                id: held.chats().id_of(*chat),
+                program: held.chats().sessions().program_of(*chat)?,
+            })
+        })
+    };
+    let chats: Vec<Pressed> = chats.iter().map(named).collect::<Option<_>>()?;
+    (!chats.is_empty()).then(|| Press {
+        id: purlis_core::dispatchrecord::mint(),
+        chats,
+        way,
+        whose: whose.clone(),
+        home: None,
+    })
+}
+
+/// Has the project's home told `press`, now, and again until it answers. The page draws each chat as
+/// stopping from now, so what the person presses next is asked of a chat that is being stopped.
+fn asks_the_home(held: &Held, press: Press) {
+    for one in &press.chats {
+        held.tell_stop(one.chat, StopPhase::Stopping);
+    }
+    let ends = (press.way == Way::Now).then(|| {
+        // A home that left the last press unanswered is not waited for again.
+        let silent = {
+            let asked = held.stopping().asked();
+            let mut chats = press.chats.iter();
+            chats.any(|one| asked.said_unanswered(one.chat))
+        };
+        let waits = if silent {
+            Duration::ZERO
+        } else {
+            ANSWERED_WITHIN
+        };
+        (press.id.clone(), press.chats.clone(), waits)
+    });
+    held.stopping().asked().asks(press, Instant::now());
+    watches(held);
+    held.hooks().home().pressed();
+    if let Some((press, chats, waits)) = ends {
+        ends_behind(held, press, chats, waits);
+    }
+}
+
+/// **Ends each run of `chats` itself a moment after `press` is answered, where the home has not**, or
+/// once it `waits` no longer for that answer. By the id of its program, so a run that has started since
+/// is not ended.
+fn ends_behind(held: &Held, press: String, chats: Vec<Pressed>, waits: Duration) {
+    let weak = held.weak();
+    let spawned = std::thread::Builder::new()
+        .name("purlis-chat-stop".into())
+        .spawn(move || {
+            let by = Instant::now() + waits;
+            let unanswered = || {
+                let Some(held) = weak.upgrade() else {
+                    return false;
+                };
+                held.stopping().asked().waits_for(&press)
+            };
+            while Instant::now() < by && unanswered() {
+                std::thread::sleep(ENDED_BEHIND / 4);
+            }
+            std::thread::sleep(ENDED_BEHIND);
+            let Some(held) = weak.upgrade() else { return };
+            for one in chats {
+                if held.stopping().asked().holds(one.chat) {
+                    held.chats().sessions().ends_program(&one.program);
+                }
+            }
+        });
+    if let Err(why) = spawned {
+        tracing::warn!("purlis: the end of a chat is left to its session host ({why})");
+    }
+}
+
+/// Looks at what the home was asked until nothing is, on a thread of its own: one for a project.
+fn watches(held: &Held) {
+    if std::mem::replace(&mut *held.stopping().watched(), true) {
+        return;
+    }
+    let weak = held.weak();
+    let spawned = std::thread::Builder::new()
+        .name("purlis-stops-at-home".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(LOOKED_AT);
+                let Some(held) = weak.upgrade() else { return };
+                let heard = !held.hooks().home().is_not_heard_from();
+                let next = held.stopping().asked().looks(Instant::now(), heard);
+                carries_on(&held, next, None);
+                let mut watched = held.stopping().watched();
+                if held.stopping().asked().is_empty() {
+                    *watched = false;
+                    return;
+                }
+            }
+        });
+    if let Err(why) = spawned {
+        *held.stopping().watched() = false;
+        tracing::warn!("purlis: a stop left to the session host is not looked at ({why})");
+    }
+}
+
+/// **What the project's home said of the stops it carries out**, as it was told `told`: `said` is none
+/// from a home that carries out none. Holds nothing of this window's on the way in.
+pub(crate) fn the_home_said(held: &Held, told: &[Press], said: Option<&StopsHere>) {
+    let next = held.stopping().asked().answered(told, said, Instant::now());
+    carries_on(held, next, said.map(|said| said.home.as_str()));
+}
+
+/// Does what each of `next` leaves to this window; `home` is the one that said it.
+fn carries_on(held: &Held, next: Vec<Next>, home: Option<&str>) {
+    let stopping = held.stopping();
+    let mut asks = false;
+    for one in next {
+        match one {
+            Next::Taken { chat } => held.tell_stop(chat, StopPhase::Stopping),
+            Next::ToTheWindow { chats, way } => {
+                // Recorded under the lock a report is taken under, as a press is.
+                let _deciding = held.chats().deciding();
+                let chats = given_back(held, chats);
+                if way == Way::Report {
+                    // The person may have been told that nobody had answered for them.
+                    chats
+                        .iter()
+                        .for_each(|chat| held.tell_stop(*chat, StopPhase::Stopping));
+                }
+                let started = started_of(held);
+                let acts = stopping.stops().takes_back(
+                    &chats,
+                    way,
+                    |chat| started_in(&started, chat),
+                    |chat| facts_of(held, chat),
+                );
+                stopping.pend(acts);
+                asks = true;
+            }
+            Next::GoesOn { chat, left } => {
+                let _deciding = held.chats().deciding();
+                if given_back(held, vec![chat]).is_empty() {
+                    continue;
+                }
+                let number = stopping.stops().goes_on_here(chat);
+                if let (Some(number), Some(held)) = (number, held.weak().upgrade()) {
+                    // As above.
+                    held.tell_stop(chat, StopPhase::Stopping);
+                    look_later(&held, chat, number, left, Clock::LastTurn);
+                }
+            }
+            Next::Over { chat } => {
+                let acts = stopping
+                    .stops()
+                    .over_at_home(chat, |chat| facts_of(held, chat));
+                stopping.pend(acts);
+                asks = true;
+            }
+            Next::Refused { chat } => {
+                let acts = stopping.stops().forget(chat, |chat| facts_of(held, chat));
+                stopping.pend(acts);
+                asks = true;
+                held.tell_stop(chat, StopPhase::StillWaiting);
+            }
+            Next::Found(found) => {
+                if let Some(home) = home {
+                    goes_on_with(held, found, home);
+                }
+            }
+            Next::Unanswered { chat } => held.tell_stop(chat, StopPhase::Unanswered),
+        }
+    }
+    if !asks {
+        return;
+    }
+    // Ending a chat waits for its program: not on the thread that tells the home.
+    let weak = held.weak();
+    let spawned = std::thread::Builder::new()
+        .name("purlis-chat-stop".into())
+        .spawn(move || {
+            if let Some(held) = weak.upgrade() {
+                held.stops_carry_on();
+            }
+        });
+    if let Err(why) = spawned {
+        tracing::warn!("purlis: a stop goes on where the next one does ({why})");
+    }
+}
+
+/// Those of `chats`, which the home was found to leave to this window, that it was not asked to stop
+/// again since, and that it has not said since that it is stopping. Under the caller's hold of the lock
+/// a stop is recorded under.
+fn given_back(held: &Held, chats: Vec<u32>) -> Vec<u32> {
+    let asked = held.stopping().asked();
+    chats
+        .into_iter()
+        .filter(|chat| !asked.holds(*chat))
+        .collect()
+}
+
+/// `home` is stopping `found`, which this window did not ask it to: a stop from before this window
+/// held the project. It is drawn, and is over when the home says so. Nothing for a chat that runs
+/// another program here, or whose end this window has decided.
+///
+/// **A stop or a cancel of it that began here gives way**: the home has typed its line, or will, and
+/// ends it, so this window does neither.
+fn goes_on_with(held: &Held, found: purlis_core::decider::StopUnderWay, home: &str) {
+    let chat = found.chat;
+    if held.chats().sessions().program_of(chat).as_deref() != Some(found.program.as_str()) {
+        return;
+    }
+    // Under the lock a stop is recorded under, so no press of it begins meanwhile.
+    let _deciding = held.chats().deciding();
+    // Asked of the home again since it said so: that press says how it stands.
+    if held.stopping().asked().holds(chat) {
+        return;
+    }
+    cancels_give_way(held, &[chat]);
+    cancels_stand_down(held, &[chat]);
+    let started = started_of(held);
+    {
+        let mut stops = held.stopping().stops();
+        // One left to the home still is the home's, though it was about to be this window's: it had
+        // not answered for so long, and has now.
+        if !stops.is_at_home(chat) && !stops.gives_way_to_the_home(chat) {
+            if stops.stopping(chat) {
+                return;
+            }
+            stops.leaves_to_the_home(
+                &[chat],
+                |chat| started_in(&started, chat),
+                |chat| facts_of(held, chat),
+            );
+        }
+    }
+    let named = Pressed {
+        chat,
+        id: held.chats().id_of(chat),
+        program: found.program,
+    };
+    held.stopping()
+        .asked()
+        .found(named, found.limit, home.to_owned(), Instant::now());
+    if let Some(limit) = found.limit {
+        held.stopping().limited().insert(chat, limit);
+    }
+    held.tell_stop(chat, StopPhase::Stopping);
+    watches(held);
 }
 
 /// [`press`], for a test in another file that holds a plane open. Not in the app.
@@ -681,6 +1020,34 @@ pub(crate) fn end_task_in_a_test(
     below: bool,
 ) -> Result<(), String> {
     end_a_task(held, session, way, below)
+}
+
+/// The home of `held` has left `chats` unanswered for so long that they are this window's, and before
+/// they are, `meanwhile` happens.
+#[cfg(test)]
+pub(crate) fn given_back_late_in_a_test(held: &Held, chats: Vec<u32>, meanwhile: impl FnOnce()) {
+    for chat in &chats {
+        held.stopping().asked().leaves(*chat);
+    }
+    meanwhile();
+    let goes_on = |chat: &u32| Next::GoesOn {
+        chat: *chat,
+        left: Duration::ZERO,
+    };
+    let mut next: Vec<Next> = chats.iter().map(goes_on).collect();
+    next.push(Next::ToTheWindow {
+        chats,
+        way: Way::Report,
+    });
+    carries_on(held, next, None);
+}
+
+/// The person was told that no home answered for the stop of any chat pressed until now.
+#[cfg(test)]
+pub(crate) fn said_unanswered_in_a_test(held: &Held) {
+    let later = Instant::now() + purlis_core::stops::asked::SAID_UNANSWERED_AFTER;
+    let next = held.stopping().asked().looks(later, true);
+    carries_on(held, next, None);
 }
 
 /// Records the person's end of task `session` and carries nothing out: the moment between a
@@ -722,6 +1089,12 @@ pub(crate) fn clock_ran_out_in_a_test(held: &Arc<Held>, session: u32, unheard: b
     carry_out(held, acts);
 }
 
+/// Whether chat `session`'s stop is left to the project's home, for a test.
+#[cfg(test)]
+pub(crate) fn is_at_home_in_a_test(held: &Held, session: u32) -> bool {
+    held.stopping().stops().is_at_home(session)
+}
+
 /// The moment an interrupted turn is given has passed for chat `session`, in a test that does
 /// not wait for it.
 #[cfg(test)]
@@ -750,8 +1123,11 @@ pub(crate) fn refuses_a_start(held: &Held, chat: u32) -> bool {
     if held.tasks().ledger().cancelled_and_ending(chat) {
         return true;
     }
+    // What the home said it is stopping, though this window has not drawn that stop yet or does not
+    // hold that chat (#2226). Asked before the stops are locked.
+    let at_home = stopped_at_home(held);
     let stops = held.stopping().stops();
-    if stops.idle() {
+    if stops.idle() && at_home.is_empty() {
         return false;
     }
     let lineage = lineage_of(held);
@@ -760,7 +1136,28 @@ pub(crate) fn refuses_a_start(held: &Held, chat: u32) -> bool {
         chat,
         |one| started_in(&lineage, one),
         |one| held.stopping().is_cancelling(one),
+    ) || below_one_of(
+        chat,
+        |one| at_home.contains(&one),
+        |one| started_in(&lineage, one),
     )
+}
+
+/// The chats the project's home last said it is stopping, but for one that runs another program here:
+/// that run of it is over.
+fn stopped_at_home(held: &Held) -> HashSet<u32> {
+    let sessions = held.chats().sessions();
+    let same = |one: &purlis_core::decider::StopUnderWay| {
+        sessions
+            .program_of(one.chat)
+            .is_none_or(|program| program == one.program)
+    };
+    let there = held.hooks().home().stopping_there();
+    there
+        .iter()
+        .filter(|one| same(one))
+        .map(|one| one.chat)
+        .collect()
 }
 
 /// **Chat `started` has just opened for chat `asker`**: when `asker` came under a stop while it
@@ -790,6 +1187,11 @@ pub fn reported(held: &Arc<Held>, chat: u32) {
 /// Chat `session`'s program ended on its own while it was being stopped: it is ended as a stop
 /// ends it, and the chat that asked is told.
 pub fn exited(held: &Arc<Held>, session: u32) {
+    // One left to the home is the home's to end, which says so, or this window's in a moment.
+    if held.stopping().asked().holds(session) {
+        held.stopping().asked().ended(session, Instant::now());
+        held.hooks().home().changed();
+    }
     let acts = held
         .stopping()
         .stops()
@@ -811,6 +1213,7 @@ pub fn closed(held: &Held, session: u32) {
     // Closing until it is off the board: its program's end meanwhile is the close's (#10641).
     held.stopping().closing().insert(session);
     held.stopping().cancelled().remove(&session);
+    held.stopping().asked().leaves(session);
     let acts = held
         .stopping()
         .stops()
@@ -820,94 +1223,75 @@ pub fn closed(held: &Held, session: u32) {
 
 /// Carries `acts` out in order, and whatever each one leads to.
 fn carry_out(held: &Arc<Held>, acts: Vec<Act>) {
-    let mut acts = std::collections::VecDeque::from(acts);
-    while let Some(act) = acts.pop_front() {
-        match act {
-            Act::Begun {
-                session,
-                number,
-                send,
-            } => {
-                // A cancel is the asking chat's, and is not drawn as the person's stop.
-                if !held.stopping().is_cancelling(session) {
-                    held.tell_stop(session, StopPhase::Stopping);
-                }
-                end_later(held, session, number);
-                if send {
-                    acts.push_front(Act::Send { session });
-                }
-            }
-            Act::Send { session } => {
-                // The command it is told is the one its report is taken by.
-                let task = held
-                    .chats()
-                    .handed_from(session)
-                    .is_some_and(|from| from.mode == purlis_core::dispatchdecision::Mode::Task);
-                // A cancelled task is marked asked: what is written for it, if it sends no
-                // report, says it was.
-                let cancelled = {
-                    let mut marks = held.stopping().cancelled();
-                    marks
-                        .get_mut(&session)
-                        .map(|asked| std::mem::replace(asked, true))
-                };
-                let line = match held.stopping().limit_of(session).filter(|_| task) {
-                    // A cancel's own line: the chat that asked cancelled it (#1459).
-                    _ if cancelled.is_some() => {
-                        format!(
-                            "{}\r",
-                            crate::curation::bracketed(dispatched::CANCEL_PROMPT)
-                        )
-                    }
-                    Some(reached) => sent_at_a_limit(reached),
-                    None => sent_as(task),
-                };
-                let sent = held.type_in_turn(session, line.as_bytes());
-                if sent.is_err() {
-                    // Nothing to write to: it is ended as it stands.
-                    let more = held
-                        .stopping()
-                        .stops()
-                        .give_up(session, |chat| facts_of(held, chat));
-                    for act in more.into_iter().rev() {
-                        acts.push_front(act);
-                    }
-                } else if task {
-                    // The line starts a turn, and the task is working again from now: said
-                    // to the ledger as any line purlis types is. And a line that starts no
-                    // turn purlis hears ends the stop, by the bound a cancel's line has.
-                    held.tasks().ledger().line_typed(session);
-                    let number = held.stopping().stops().number(session);
-                    if let Some(number) = number {
-                        look_later(
-                            held,
-                            session,
-                            number,
-                            dispatched::A_PROMPT_IS_HEARD_WITHIN,
-                            Clock::Unheard,
-                        );
-                    }
-                }
-            }
-            Act::Interrupt { session, number } => {
-                if let Err(why) = held.type_in_turn(session, dispatched::INTERRUPT) {
-                    tracing::warn!("purlis: chat {session}'s turn could not be ended ({why})");
-                }
-                look_later(
-                    held,
-                    session,
-                    number,
-                    dispatched::A_TURN_STOPS_WITHIN,
-                    Clock::Settled,
-                );
-            }
-            Act::End {
-                session,
-                wrote,
-                tell,
-            } => end(held, session, wrote, tell),
-            Act::Clock { session, number } => end_later(held, session, number),
+    carries::carry_out(&InTheWindow(held), acts);
+}
+
+/// **This window, as what carries a stop out** (`purlis_core::stops::carries`).
+struct InTheWindow<'a>(&'a Arc<Held>);
+
+impl Carries for InTheWindow<'_> {
+    fn stops(&self) -> MutexGuard<'_, Stops> {
+        self.0.stopping().stops()
+    }
+
+    fn facts(&self, session: u32) -> Facts {
+        facts_of(self.0, session)
+    }
+
+    fn begun(&self, session: u32) {
+        // A cancel is the asking chat's, and is not drawn as the person's stop.
+        if !self.0.stopping().is_cancelling(session) {
+            self.0.tell_stop(session, StopPhase::Stopping);
         }
+    }
+
+    /// The command it is told is the one its report is taken by.
+    fn line(&self, session: u32) -> String {
+        let held = self.0;
+        let task = self.is_a_task(session);
+        // A cancelled task is marked asked: what is written for it, if it sends no report, says
+        // it was.
+        let cancelled = {
+            let mut marks = held.stopping().cancelled();
+            marks
+                .get_mut(&session)
+                .map(|asked| std::mem::replace(asked, true))
+        };
+        match held.stopping().limit_of(session).filter(|_| task) {
+            // A cancel's own line: the chat that asked cancelled it (#1459).
+            _ if cancelled.is_some() => {
+                format!(
+                    "{}\r",
+                    crate::curation::bracketed(dispatched::CANCEL_PROMPT)
+                )
+            }
+            Some(reached) => sent_at_a_limit(reached),
+            None => sent_as(task),
+        }
+    }
+
+    fn is_a_task(&self, session: u32) -> bool {
+        self.0
+            .chats()
+            .handed_from(session)
+            .is_some_and(|from| from.mode == purlis_core::dispatchdecision::Mode::Task)
+    }
+
+    fn types(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
+        self.0.type_in_turn(session, bytes)
+    }
+
+    /// Said to the ledger as any line purlis types is.
+    fn typed_its_line(&self, session: u32) {
+        self.0.tasks().ledger().line_typed(session);
+    }
+
+    fn later(&self, session: u32, number: u64, after: Duration, clock: Clock) {
+        look_later(self.0, session, number, after, clock);
+    }
+
+    fn ends(&self, session: u32, wrote: bool, tell: bool) {
+        end(self.0, session, wrote, tell);
     }
 }
 
@@ -952,19 +1336,7 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         tracing::warn!("purlis: chat {session}, stopped, did not end cleanly ({why})");
     }
     // Let go of whatever the close found nothing of: a chat that had gone already.
-    held.stopping().stops().forget(session, |_| Facts {
-        state: State::Done,
-        asking: false,
-        ask_open: false,
-        turns: 0,
-        shell: false,
-        dispatched: false,
-        task: false,
-        types: false,
-        measured: false,
-        interrupts: false,
-        cancelled: false,
-    });
+    held.stopping().stops().forget(session, |_| Facts::gone(0));
     held.stops_carry_on();
     // The chat that asked is woken as for any report, the lock let go (V100-6).
     if let Some(asker) = asker {
@@ -1143,59 +1515,20 @@ pub(crate) fn cancel_followed(held: &Held, old: u32, new: u32) {
     press_a_cancel(held, new);
 }
 
-/// Ends stop `number` of chat `session` when its last turn has taken too long. On a thread of
-/// its own, holding the plane only weakly: a closed project is not kept open by it.
-fn end_later(held: &Arc<Held>, session: u32, number: u64) {
-    let weak = Arc::downgrade(held);
-    let clock = std::thread::Builder::new()
-        .name("purlis-chat-stop".into())
-        .spawn(move || {
-            std::thread::sleep(LAST_TURN);
-            let Some(held) = weak.upgrade() else { return };
-            let acts = held
-                .stopping()
-                .stops()
-                .timed_out(session, number, |chat| facts_of(&held, chat));
-            carry_out(&held, acts);
-        });
-    if let Err(why) = clock {
-        // Its last turn is then bounded by nothing but the person's second press.
-        tracing::warn!(
-            "purlis: the clock for chat {session}'s last turn could not be started ({why}), so \
-             it ends when that turn does, or when Stop is pressed on it again"
-        );
-    }
-}
-
-/// Which of a task's stop's two short clocks ran out ([`look_later`]).
-#[derive(Clone, Copy)]
-enum Clock {
-    /// Its interrupted turn has had its moment to stop.
-    Settled,
-    /// Its line has had as long as a line is given to start a turn purlis hears.
-    Unheard,
-}
-
-/// Looks at stop `number` of chat `session` again in `after`. On a thread of its own, holding
-/// the plane only weakly, as [`end_later`] does.
+/// Looks at stop `number` of chat `session` again in `after`, as `clock` runs out. On a thread of its
+/// own, holding the plane only weakly: a closed project is not kept open by it.
 fn look_later(held: &Arc<Held>, session: u32, number: u64, after: Duration, clock: Clock) {
     let weak = Arc::downgrade(held);
     let spawned = std::thread::Builder::new()
-        .name("purlis-task-stop".into())
+        .name("purlis-chat-stop".into())
         .spawn(move || {
             std::thread::sleep(after);
-            let Some(held) = weak.upgrade() else { return };
-            let acts = {
-                let mut stops = held.stopping().stops();
-                match clock {
-                    Clock::Settled => stops.settled(session, number, |chat| facts_of(&held, chat)),
-                    Clock::Unheard => stops.unheard(session, number, |chat| facts_of(&held, chat)),
-                }
-            };
-            carry_out(&held, acts);
+            if let Some(held) = weak.upgrade() {
+                carries::ran_out(&InTheWindow(&held), session, number, clock);
+            }
         });
     if let Err(why) = spawned {
-        // Its stop is still bounded by its last turn's own clock, and by a second press.
+        // Its stop is then bounded by its other clocks, by its turn's end and by a second press.
         tracing::warn!("purlis: a clock for chat {session}'s stop could not be started ({why})");
     }
 }
@@ -1288,12 +1621,7 @@ fn stop_all_tasks_of(held: &Arc<Held>, session: u32, asked: &[u32]) -> Result<u3
         }
         let started = started_of(held);
         cancels_give_way(held, &order);
-        let acts = held.stopping().stops().press(
-            &order,
-            Way::Report,
-            |chat| started_in(&started, chat),
-            |chat| facts_of(held, chat),
-        );
+        let acts = begin(held, &order, &started, Way::Report, Whose::Person);
         cancels_stand_down(held, &order);
         // After the press, so every task of it reads as stopping when the gate is asked.
         held.stopping()
@@ -1391,11 +1719,12 @@ pub(crate) fn stop_at_a_limit(
         }
         let started = started_of(held);
         cancels_give_way(held, &order);
-        let acts = held.stopping().stops().press(
+        let acts = begin(
+            held,
             &order,
+            &started,
             Way::Report,
-            |chat| started_in(&started, chat),
-            |chat| facts_of(held, chat),
+            Whose::Limit { reached },
         );
         cancels_stand_down(held, &order);
         (acts, u32::try_from(order.len()).unwrap_or(u32::MAX))
@@ -1421,6 +1750,10 @@ pub struct TaskEnding {
     pub below: Vec<String>,
     /// It is being stopped already.
     pub stopping: bool,
+    /// The session host has not answered for that stop, as the person was told: ending it ends it now
+    /// (#2226). Absent where it has, or where it is not being stopped.
+    #[specta(optional)]
+    pub unanswered: Option<bool>,
     /// Its report is settled: it reported, or purlis said in its place that it went without
     /// one. Ending it then tells the chat that asked nothing more.
     pub reported: bool,
@@ -1466,6 +1799,7 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
     };
     let keyed = held.tasks().ledger().keyed(session);
     let settled = from.report != purlis_core::reopen::Owed::Due;
+    let unanswered = held.stopping().asked().said_unanswered(session);
     let request = from.report.request();
     let waits = request.is_some();
     let can_merge = waits
@@ -1482,6 +1816,7 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
             .map(|why| why.say(&name)),
         below: crate::handoff::running_below(held, session),
         stopping: held.stopping().is_stopping(session),
+        unanswered: unanswered.then_some(true),
         reported: settled,
         name,
     })

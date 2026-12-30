@@ -51,6 +51,7 @@ import {
   type AwayRefusal,
   type ByHand,
   type ChatSkills,
+  type ChatStop,
   type HarnessKind,
   type ChatWorktree,
   type HarnessGlance,
@@ -657,12 +658,14 @@ import {
   type ListedChat,
 } from "./chatsTree";
 import {
+  notAnswered,
   stopAllAnswer,
   stopAllSays,
   stopAllTitle,
   stopAnswer,
   stopSays,
   stopTitle,
+  stopUnanswered,
   useStopping,
   type StopAllAsked,
   type StopAsked,
@@ -3083,11 +3086,22 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, isPinned, stoppedFor],
   );
-  /** The chats being stopped, as the core tells it. */
-  const stopping = useStopping(plane, chatStopped);
   /** Every chat the Chats section lists, as of the last render: what a stop is asked about. A
    *  ref, so a read of the list does not make a new catalogue of the rows holding the ask. */
   const chatsListed = useRef<readonly ListedChat[]>([]);
+  /** The chats whose stop the session host did not answer for: a stop of one ends it now. */
+  const [stopsNotAnswered, setStopsNotAnswered] = useState<ReadonlySet<number>>(() => new Set());
+  /** **The session host has not answered for a stop** (#2226): said, as the next press ends it. */
+  const stopMoved = useCallback((step: ChatStop) => {
+    setStopsNotAnswered((was) => notAnswered(was, step));
+    if (step.phase !== "unanswered") return;
+    const { session } = step;
+    const name = chatsListed.current.find((one) => one.session === session)?.name;
+    const words = stopUnanswered(name ?? `chat ${session}`);
+    setReport({ from: `stop-unanswered:${session}`, refused: true, words });
+  }, []);
+  /** The chats being stopped, as the core tells it. */
+  const stopping = useStopping(plane, chatStopped, stopMoved);
   /** Each chat's finished rows as last read, for a press that asks for one (#1491). */
   const finishedNow = useRef<ReadonlyMap<number, readonly FinishedTask[]>>(new Map());
   /**
@@ -3106,12 +3120,13 @@ export const PlaneView = memo(function PlaneView({
         below: below && under.length > 0,
         under: under.length,
         dispatched: chat.parent !== null,
-        already: stopping.has(session),
+        already: stopping.has(session) || stopsNotAnswered.has(session),
+        unanswered: stopsNotAnswered.has(session),
         waitingOn: under.filter((one) => stopping.has(one)).length,
         busy: false,
       });
     },
-    [stopping],
+    [stopping, stopsNotAnswered],
   );
   /** The person answered: the core stops the chat, or says why not, in the question. */
   const stopAsked = useCallback(async () => {
@@ -3218,8 +3233,9 @@ export const PlaneView = memo(function PlaneView({
       const ending = read.data;
       // No answer is no leave to end anything: nothing is guessed about a task.
       if (ending === null || typeof ending !== "object") return;
-      // Being stopped already: it has its one short turn, and is not asked a second time.
-      if (ending.stopping && way === "report") return;
+      // Being stopped already: it has its one short turn, and is not asked a second time. But one
+      // whose stop nobody answered for is asked about, as stopping it again ends it now (#2226).
+      if (ending.stopping && !ending.unanswered && way === "report") return;
       // On screen: a pane of the tab in front draws a breadcrumb that ends in it, which is
       // where the second step is drawn. A tab behind draws none, and neither does a task's own
       // tab with no path to say (its asker is not listed), nor a task's pane switched to a
@@ -11701,6 +11717,7 @@ export const PlaneView = memo(function PlaneView({
           }),
         ),
         asks: waiting ?? [],
+        unanswered: stopsNotAnswered,
       });
       const fleetSaid = JSON.stringify(fleet);
       // **What a paired phone's Chats tab is told of each chat** (#10130): the state this
@@ -11777,6 +11794,7 @@ export const PlaneView = memo(function PlaneView({
     chats,
     chatClock,
     chatRows,
+    stopsNotAnswered,
     filedChats,
     quitting,
     mine,

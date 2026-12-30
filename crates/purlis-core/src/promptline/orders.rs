@@ -58,6 +58,8 @@ struct Chat {
     order: Vec<&'static str>,
     /// How many characters are put aside, to come back once a line is sent.
     aside: usize,
+    /// How many of those come back only as a turn ends, and how many turns are to end first.
+    comes_back: Option<(usize, usize)>,
     /// Whether a hook stopped the turn from ending, with no tool since, and whether one did at all.
     goes_on: bool,
     went_on: bool,
@@ -84,6 +86,7 @@ impl Chat {
             kept: 0,
             order: Vec::new(),
             aside: 0,
+            comes_back: None,
             goes_on: false,
             went_on: false,
             idle_since: at,
@@ -120,6 +123,10 @@ impl Chat {
         self.waits = 0;
         self.purlis_waits = 0;
         self.wake_waits = false;
+        // The turn that took the line words put aside wait for is the one that runs.
+        if let Some((_, turns)) = &mut self.comes_back {
+            *turns = (*turns).min(1);
+        }
         for _ in 0..prompts {
             self.prompt_hook();
         }
@@ -129,6 +136,18 @@ impl Chat {
     fn next_turn(&mut self) {
         self.goes_on = false;
         self.went_on = false;
+        self.comes_back = match self.comes_back.take() {
+            // They never go into a prompt that holds others, and wait for the line after it.
+            Some((words, 0 | 1)) if self.holds > 0 => {
+                self.aside += words;
+                None
+            }
+            Some((words, 0 | 1)) => {
+                self.holds += words;
+                None
+            }
+            waits => waits.map(|(words, turns)| (words, turns - 1)),
+        };
         self.idle_since = self.at;
         self.runs = self.waiting() > 0;
         self.takes_what_waits();
@@ -226,8 +245,16 @@ impl Chat {
         if self.holds == 0 {
             return;
         }
-        self.holds = std::mem::take(&mut self.aside);
+        self.holds = 0;
         let what = self.draw.below(8);
+        // Words put aside come back at once, or as the turn of this line ends.
+        let aside = std::mem::take(&mut self.aside);
+        if what < 2 || aside == 0 || self.draw.one_in(2) {
+            self.holds = aside;
+        } else {
+            let (words, _) = self.comes_back.unwrap_or_default();
+            self.comes_back = Some((words + aside, if self.runs { 2 } else { 1 }));
+        }
         if what == 0 {
             self.order.push("it was a command");
         } else if self.runs {

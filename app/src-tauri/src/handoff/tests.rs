@@ -1876,7 +1876,7 @@ fn dispatch_records(held: &Held) -> Vec<purlis_core::dispatchrecord::Record> {
 /// #10710: Usage data is told of a task once its chat has started, and not of a handoff.
 #[test]
 fn a_task_is_told_as_dispatched_once_its_chat_starts_and_a_handoff_is_not() {
-    use purlis_core::usagedata::{Fact, Milestone};
+    use purlis_core::usagedata::{Agent, Fact, Feature, Milestone, Used};
     let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
     let plane = Plane::new();
     let telling = Arc::clone(&told);
@@ -1888,12 +1888,24 @@ fn a_task_is_told_as_dispatched_once_its_chat_starts_and_a_handoff_is_not() {
     let asking = a_chat_on_work(&held, &plane.root);
     let tickets = Tickets::default();
     let dispatched = Fact::milestone(Milestone::FirstTaskDispatched);
+    let is_a_task = |fact: &Fact| matches!(fact, Fact::Used(Used::Feature(Feature::Tasks, _)));
+    let is_a_chat = |fact: &Fact| matches!(fact, Fact::Used(Used::Feature(Feature::Chats, _)));
 
     hand_off(&held, &id, &tickets, asking, Some("drop commons")).expect("opened");
-    assert!(!told.lock().expect("told").contains(&dispatched));
+    {
+        let mut told = told.lock().expect("told");
+        assert!(!told.contains(&dispatched) && !told.iter().any(is_a_task));
+        told.clear();
+    }
 
     a_task_of_alpha(&held, &id, &tickets, asking, Some("check prod")).expect("opened");
-    assert_eq!(told.lock().expect("told").last(), Some(&dispatched));
+    let told = told.lock().expect("told");
+    assert!(told.contains(&dispatched), "{told:?}");
+    // Today's use of tasks (#10711): one task and its agent, no chat, and no act of the person's.
+    assert_eq!(told.iter().filter(|fact| is_a_task(fact)).count(), 1);
+    assert!(told.contains(&Fact::Used(Used::Agent(Agent::ClaudeCode))));
+    assert!(!told.iter().any(is_a_chat), "{told:?}");
+    assert!(!told.contains(&Fact::PersonActed), "{told:?}");
 }
 
 #[test]
@@ -14083,6 +14095,9 @@ mod person_ends;
 
 /// The chat that dispatched a task cancels it, on the person's stop machine (#1459).
 mod cancels;
+
+/// A stop the project's home carries out (#2226).
+mod stops_at_home;
 
 /// A task whose turns end without a report is asked once, then reported for from its last
 /// message (#1981).

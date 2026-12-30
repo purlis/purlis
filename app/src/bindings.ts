@@ -728,6 +728,13 @@ export const commands = {
 	 *  answers them also where the sent list would not go, and says so. The window's alone.
 	 */
 	answerUsageData: (yes: boolean) => typedError<UsageDataDeleted, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	/**
+	 *  **The person looks at changes**: a comparison's tab came in front of them.
+	 *  `what` names the branch, for telling one from another today: a digest of it is all
+	 *  that is kept, on this machine alone. The window tells it, since the tab also reads again by
+	 *  itself as the branch moves. The window's alone.
+	 */
+	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -1622,6 +1629,19 @@ export const commands = {
 	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
 	 */
 	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
+	/**
+	 *  **The open chats from before what purlis knows of their secrets**, in every project open here
+	 *  (#10585, ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from
+	 *  the records of those it goes on from.
+	 */
+	chatsFromBefore: () => typedError<ChatFromBefore[], string>(__TAURI_INVOKE("chats_from_before")),
+	/**
+	 *  **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
+	 *  before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
+	 *  what is known now. Or, where not `whole`, the press that takes it back. It names the chat by its own
+	 *  id `chat`. The window's alone.
+	 */
+	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -8948,7 +8968,9 @@ export type CarriedEnding =
 /**  The forge refused it, for this reason: its own words, as data. */
 { is: "refused"; reason: string } | 
 /**  The forge did not answer. It may have merged. */
-{ is: "no-answer" };
+{ is: "no-answer" } | 
+/**  The forge queued it, and its merge queue let it go without merging it. */
+{ is: "left-queue" };
 
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
@@ -9356,6 +9378,21 @@ export type ChatEvent =
 export type ChatEvents = {
 	plane: PlaneId,
 	events: ChatEvent[],
+};
+
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
 };
 
 /**  **What the window shows for a chat link opened.** */
@@ -14597,6 +14634,11 @@ export type MergeShown = {
 	 *  sentence names it.
 	 */
 	owner: string | null,
+	/**
+	 *  The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+	 *  pushed the head is not known then.
+	 */
+	pushes_unread: string | null,
 	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
 	vouch: VouchShown | null,
 };
@@ -23863,7 +23905,12 @@ export type StopPhase =
 /**  It has ended, and its tab goes. */
 "stopped" | 
 /**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
-"still_waiting";
+"still_waiting" | 
+/**
+ *  The session host has not answered for its stop for some time, so it may be running still: it
+ *  is drawn as stopping no more, until the host says so. Stopped again, it ends now.
+ */
+"unanswered";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -24466,6 +24513,11 @@ export type TaskEnding = {
 	below: string[],
 	/**  It is being stopped already. */
 	stopping: boolean,
+	/**
+	 *  The session host has not answered for that stop, as the person was told: ending it ends it now
+	 *  (#2226). Absent where it has, or where it is not being stopped.
+	 */
+	unanswered?: boolean | null,
 	/**
 	 *  Its report is settled: it reported, or purlis said in its place that it went without
 	 *  one. Ending it then tells the chat that asked nothing more.

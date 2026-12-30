@@ -364,6 +364,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "A_PROMPT_IS_SAID_WITHIN",
+        Internal,
+        "purlis's own tuning: it keeps the questions of a prompt within the time a phone is \
+         answered in, and no runner is asked them (#10601)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "MOST_UNCLAIMED_ENDS",
         Internal,
         "purlis's own tuning",

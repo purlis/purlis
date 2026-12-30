@@ -956,6 +956,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "under the switch and beside the network and port that change it; and that a phone's new " +
       "key changed before the press (ADR 0136), beside the buttons to press again",
   },
+  "settings/olderChats.tsx": {
+    count: 1,
+    why: "what a press on an older chat just did (#10585), a polite line under the list it is in",
+  },
   "settings/HostForge.tsx": {
     count: 2,
     why:

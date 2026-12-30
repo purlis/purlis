@@ -404,7 +404,7 @@ fn a_not_ready_refuses_every_merge_of_that_head_whatever_another_chat_said() {
     world.closes(ANOTHER, false);
     assert_eq!(
         world.merges(STEWARD),
-        says("a chat purlis has no name for"),
+        says("a chat purlis does not know"),
         "its chat is gone"
     );
     // What a copy of the project recorded, or any chat purlis does not know.
@@ -412,7 +412,7 @@ fn a_not_ready_refuses_every_merge_of_that_head_whatever_another_chat_said() {
     world.line(GONE, &head_sha(), Verdict::NotReady);
     assert_eq!(
         world.merges(STEWARD),
-        says("a chat purlis has no name for"),
+        says("a chat purlis does not know"),
         "a chat this project never had"
     );
     let moved = "cd".repeat(20);

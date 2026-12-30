@@ -53,17 +53,19 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
   sends a line in any other.
 - **Built, for Claude Code and Codex:** the host also knows the prompt is empty when the harness
   reports that it took exactly the line the host typed. For that it holds the line being typed, in
-  memory alone, until Enter, and never while the harness may show a question. There, one key the
+  memory alone, until Enter, and not once a hook tells of a question. There, one key the
   host did not see leaves the prompt *not known* for the rest of the chat's run
   ([ADR 0139, as amended](adr/0139/2026-12-29-a-prompt-is-known-to-be-empty-by-proof.md)).
-- **Not built: nothing reads the host's value yet.** Whether a phone's message is typed is still
-  decided by the window, from its own copy.
+- **Built: the window asks the host** as it types a phone's message. The window's own copy still
+  decides, and the host's is added to it: it lets a message through where the window did not follow
+  the chat from its start and the host knows the prompt to be empty, and it keeps one out where the
+  host knows that something is there
+  ([ADR 0139, as amended](adr/0139/2026-12-30-the-window-asks-its-session-host-whether-a-prompt-is-empty.md)).
 - **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while
   the chats run on. It does not stay when purlis quits, which ends every chat, nor when the session
   host itself restarts: a chat the next host takes back is *not known* for the rest of its run.
-- **Planned:** the window asks the host after a crash, and the home keeps the value across its own
-  restart. The change that writes it to disk gives it a tier line in
-  [`plane-format.md`](plane-format.md) first.
+- **Planned:** the home keeps the value across its own restart. The change that writes it to disk
+  gives it a tier line in [`plane-format.md`](plane-format.md) first.
 
 ## How a client reaches it
 

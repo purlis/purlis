@@ -217,7 +217,8 @@ impl purlis_host::Record for EventLog {
         let by = ended.stopped.and_then(stop_by);
         let (state, cause) = how_its_run_ended_after(by, &exit, session_ended);
         its_run_ends(&log, root, number, state, cause);
-        if ended.watched || ended.stopped.is_some() {
+        let told = !matches!(ended.stopped, None | Some(purlis_host::Stopped::Untold));
+        if ended.watched || told {
             return;
         }
         let chat = log
@@ -268,7 +269,7 @@ fn stop_by(stopped: purlis_host::Stopped) -> Option<StopBy> {
         // Not a stop of the run: a hibernation's end is handled before it gets here.
         purlis_host::Stopped::Hibernated => return None,
         purlis_host::Stopped::Closed => StopBy::Closed,
-        purlis_host::Stopped::Operator => StopBy::Operator,
+        purlis_host::Stopped::Operator | purlis_host::Stopped::Untold => StopBy::Operator,
         purlis_host::Stopped::Quit => StopBy::Quit,
         purlis_host::Stopped::Killed => StopBy::Killed,
     })

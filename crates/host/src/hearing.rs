@@ -25,7 +25,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting, Whose};
+use purlis_session_protocol::session::{Answer, Exit, PromptHolds, Refusal, Reporting, Whose};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
@@ -154,6 +154,11 @@ pub trait Channel: Send + Sync + 'static {
     fn typed(&self, _number: u32, _whose: Option<Whose>, _bytes: &[u8]) {}
     /// What [`Self::typed`] told of chat `number` last did not reach its program.
     fn not_typed(&self, _number: u32) {}
+    /// What chat `number`'s prompt holds, by what [`Self::typed`] told of it (#10601). A channel
+    /// that follows no prompt can't say.
+    fn prompt_holds(&self, _number: u32) -> PromptHolds {
+        PromptHolds::NotKnown
+    }
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
@@ -192,6 +197,13 @@ pub trait Channel: Send + Sync + 'static {
     /// a window is. Given once, as the channel is opened. A channel given none, or that asks
     /// none, hands every question to the window.
     fn decides_with(&self, _decider: Arc<dyn crate::Decider>) {}
+    /// Why chat `_number` may start no chat ([`crate::Decider::starts_nothing`]). A channel that knows
+    /// nothing of its chats lets none start one.
+    fn starts_nothing(&self, _number: u32) -> Option<String> {
+        Some(crate::NOT_KNOWN_TO_START.to_owned())
+    }
+    /// The window on `link` is about to tell `_facts` ([`crate::Decider::notes_presses`]).
+    fn home_notes(&self, _link: u64, _facts: &serde_json::Value) {}
     /// The window on `link` told `facts` of this project's chats, for its decider (1.130):
     /// answers what the home holds that the window should too, `null` where nothing decides here, or why
     /// nothing was kept, in a sentence.

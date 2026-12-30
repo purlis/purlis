@@ -78,6 +78,7 @@ const FACE: Phone = Phone {
     biometry: Biometry::Face,
     stands: BiometryStands::Ready,
     gone: false,
+    outlasts: false,
 };
 
 // ---- Pairing ----
@@ -577,6 +578,36 @@ fn each_reason_to_read_only_is_told_apart() {
     assert_eq!(said(&nothing(None), &held, ready, false), Some(ReadsOnly::NoKey));
     let waits = nothing(Some(name(&next_key())));
     assert_eq!(said(&waits, &both(), ready, false), Some(ReadsOnly::Waiting));
+}
+
+#[test]
+fn a_phone_with_no_face_id_set_up_pairs_again_only_where_no_key_of_its_is_left() {
+    let pairs_again = |approves: Option<&Approves>, held: &HeldKeys, stands, gone, outlasts| {
+        let phone = Phone {
+            stands,
+            gone,
+            outlasts,
+            ..FACE
+        };
+        approval::shown(approves, held, phone, REACHED).pairs_again
+    };
+    let (held, none) = (only_the_first(), HeldKeys::default());
+    let (old, ours) = (old_key(None), by_key(&signing_key()));
+    let over = nothing(None);
+    let unset = BiometryStands::NotSetUp;
+    // A key from before approval keys signs again once Face ID is set up.
+    assert!(!pairs_again(Some(&old), &held, unset, false, true));
+    assert!(!pairs_again(None, &held, unset, false, true), "an older home");
+    // One made under a face went with it, whatever the home calls it.
+    assert!(pairs_again(Some(&ours), &held, unset, false, false));
+    assert!(pairs_again(Some(&old), &held, unset, false, false));
+    // The home takes no key of the phone's, or the phone has none.
+    assert!(pairs_again(Some(&over), &held, unset, false, true));
+    assert!(pairs_again(Some(&over), &none, unset, false, false));
+    assert!(pairs_again(Some(&ours), &none, unset, true, false));
+    for stands in [BiometryStands::Ready, BiometryStands::Locked, BiometryStands::OffForPurlis] {
+        assert!(!pairs_again(Some(&ours), &held, stands, false, false), "{stands:?}");
+    }
 }
 
 #[test]

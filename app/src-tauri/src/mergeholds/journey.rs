@@ -1156,7 +1156,8 @@ fn enqueue_waits_for_a_required_check_and_then_takes_two_presses() {
         .pressed_as_the_window(number, &head)
         .expect_err("the required check still runs");
     assert!(
-        said.to_lowercase().contains("waiting for required checks"),
+        said.to_lowercase()
+            .contains("waiting for a required check (gate)"),
         "{said}"
     );
 
@@ -1196,8 +1197,8 @@ fn a_required_check_that_failed_offers_no_enqueue_until_a_re_run_passes() {
     let said = journey
         .pressed_as_the_window(number, &head)
         .expect_err("the required check failed");
-    assert!(said.contains("required checks failed (gate)"), "{said}");
-    assert!(said.contains("Re-run"), "{said}");
+    assert!(said.contains("a required check failed (gate)"), "{said}");
+    assert!(said.contains("Re-run it"), "{said}");
     assert!(journey.queued().is_empty(), "nothing was queued");
 
     let runs = "https://api.github.com/repos/acme/app/actions/runs";
