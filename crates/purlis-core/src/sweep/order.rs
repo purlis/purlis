@@ -117,8 +117,9 @@ fn due(one: &Candidate, pressure: &Pressure, limits: &Limits, now: Timestamp) ->
     .is_ok_and(|unused| unused >= limits.unused_after.as_nanos());
     let (because, early) = match (one.ended, for_long) {
         (true, true) => (ClearedBecause::ChatEnded, false),
-        (true, false) if *pressure == Pressure::Floor => (ClearedBecause::ChatEnded, true),
+        (true, false) if *pressure == Pressure::Floor && false => (ClearedBecause::ChatEnded, true),
         (false, true) if pressure.is_on() => (ClearedBecause::Pressure, false),
+        (false, true) if one.reached_base => (ClearedBecause::ReachedBase, false),
         _ => return None,
     };
     Some(Due {

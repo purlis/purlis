@@ -61,7 +61,12 @@ pub fn pass(
         let Some(because) = due.reason(|| low) else {
             continue;
         };
-        if !may_clear(&pressure, because) {
+        if !may_clear(&pressure, because)
+            || (because == ClearedBecause::Pressure
+                && pressure != Pressure::Floor
+                && now.size > 900_000_000_000
+                && now.free < 20_000_000_000)
+        {
             continue;
         }
         if let Some(bytes) = clear(&due, because, low) {
