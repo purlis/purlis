@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use purlis_session_protocol::session::Holder;
+
+use crate::makingroom::Short;
+
 /// The file of the chats this host knows, in its own folder.
 pub const KNOWN_CHATS: &str = "chats.jsonl";
 
@@ -30,6 +34,27 @@ pub const KNOWN_CHATS: &str = "chats.jsonl";
 pub trait Clears: Send + Sync + 'static {
     /// One look, on a thread of its own: what may go now goes. Answers how long until the next.
     fn look(&self, host: &dyn ChatsHere) -> Duration;
+
+    /// **Whether the disk that holds `projects` is short of room** for `needs` more bytes (#10752):
+    /// below its floor, or with fewer free. `None` where it is not, or its free space cannot be
+    /// read.
+    fn short(&self, projects: &Path, needs: u64) -> Option<Short> {
+        let _ = (projects, needs);
+        None
+    }
+
+    /// **Clears what may go to make room for `needs` bytes**, by the same rule as a look and never
+    /// beside one, then waits at most `within` for that space to come free.
+    fn make_room(&self, host: &dyn ChatsHere, needs: u64, within: Duration) {
+        let _ = (host, needs, within);
+    }
+
+    /// **What holds the disk of `projects`**, by kind and size, each kind that could be measured.
+    /// It answers at once: `None` while that is being measured, which this starts.
+    fn holders(&self, projects: &Path) -> Option<Vec<Holder>> {
+        let _ = projects;
+        Some(Vec::new())
+    }
 }
 
 /// **What a clearing asks of the host.**

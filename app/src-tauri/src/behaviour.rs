@@ -368,6 +368,7 @@ mod fresh_runner;
 mod on_a_cluster_pool;
 mod pool_existing_branch;
 mod pool_journey;
+mod pool_makes_room;
 mod pool_setup;
 mod pool_setup_try;
 mod pool_task_branch;

@@ -17,6 +17,9 @@
 //! **Every doubt keeps the outputs**: a folder, a claim, a link or an event log that cannot be
 //! read, a chat with no folder known, a project another version's host still runs a chat in. Free
 //! space that cannot be read is not low.
+//!
+//! **A look also makes room for one send of code or one start** (#10752, [`room`]): the same look,
+//! which then counts what is free without the bytes that send needs.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -47,6 +50,9 @@ use crate::piececlaim::{self, Live};
 use crate::reposmodel::Pressure;
 use crate::worktree::{self, Located, git, standing};
 
+mod holders;
+mod room;
+
 /// The real `du`, in the background class.
 struct Du;
 
@@ -66,6 +72,8 @@ pub struct OnARunner {
     seen: Mutex<Seen>,
     /// Where the chats' turns stand, as the event log said it last.
     turns: Mutex<Turns>,
+    /// What holds the disk, as it was measured last (#10752).
+    holders: holders::Holders,
 }
 
 /// What an [`OnARunner`] reads and writes through.
@@ -77,8 +85,8 @@ pub struct With {
     /// What [`super::may_clear`] is given: a runner's own yes.
     pub consent: Option<Consent>,
     pub time: Arc<dyn Time>,
-    pub volume: Box<dyn Volume>,
-    pub measure: Box<dyn Measure>,
+    pub volume: Arc<dyn Volume>,
+    pub measure: Arc<dyn Measure>,
     pub state_of: Box<StateOf>,
 }
 
@@ -137,8 +145,8 @@ impl OnARunner {
             log,
             consent: Some(Consent::of_a_runner()),
             time: Arc::new(SystemClock::new()),
-            volume: Box::new(measure::volume::ThisMachine),
-            measure: Box::new(Du),
+            volume: Arc::new(measure::volume::ThisMachine),
+            measure: Arc::new(Du),
             state_of: Box::new(crate::appstate::made),
         })
     }
@@ -153,6 +161,7 @@ impl OnARunner {
                 projects: HashMap::new(),
             }),
             turns: Mutex::default(),
+            holders: holders::Holders::default(),
         }
     }
 
@@ -162,13 +171,29 @@ impl OnARunner {
             .and_then(|ms| Timestamp::from_millisecond(ms).ok())
     }
 
-    /// One look at every project copy in `root`.
-    fn look_in(&self, host: &dyn ChatsHere, root: &Path, now: Timestamp) {
+    /// One look at every project copy in `root`. One `making` room for so many bytes looks only
+    /// while the disk is short of it, and leaves that much free as well. Answers where what it
+    /// cleared is still to be deleted.
+    fn look_in(
+        &self,
+        host: &dyn ChatsHere,
+        root: &Path,
+        now: Timestamp,
+        making: Option<u64>,
+    ) -> room::Coming {
         let planes = project_copies(root);
         if planes.is_empty() {
-            return;
+            return Vec::new();
         }
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        // The look it waited for may have made the room, and nothing makes room for what is
+        // larger than the disk.
+        if let Some(needs) = making
+            && (self.short_of(root, needs).is_none() || !self.could_hold(root, needs))
+        {
+            return Vec::new();
+        }
+        let needs = making.unwrap_or(0);
         let Seen { pressure, projects } = &mut *seen;
         projects.retain(|plane, _| planes.contains(plane));
         for plane in &planes {
@@ -188,16 +213,25 @@ impl OnARunner {
         }
         let free = self.with.volume.free(root);
         let was = std::mem::replace(pressure, Pressure::Off);
+        // What this look goes by; what it leaves the next is the disk's own.
+        let mut judged = Pressure::Off;
         match &free {
-            Ok((free, size)) => *pressure = Pressure::next(*free, *size, &was, &self.limits),
+            Ok((free, size)) => {
+                *pressure = Pressure::next(*free, *size, &was, &self.limits);
+                judged = Pressure::next(free.saturating_sub(needs), *size, &was, &self.limits);
+            }
             Err(why) => tracing::warn!("purlis: this runner's free space is not known: {why}"),
         }
-        if *pressure != was {
+        // Whoever waits for room is told by what is there now, not by what the last look put off.
+        if *pressure != was || making.is_some() {
             for project in projects.values_mut() {
                 project.again.clear();
             }
         }
 
+        let at_the_floor = *pressure == Pressure::Floor;
+        let pressure = &judged;
+        let mut cleared_some = false;
         let mut each: Vec<(PathBuf, Read)> = Vec::new();
         for (plane, project) in projects.iter_mut() {
             if self.runs_elsewhere(plane) {
@@ -218,7 +252,7 @@ impl OnARunner {
             .collect();
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
         for due in order(&candidates, Whose::Runner, pressure, &self.limits, now) {
-            let Some(because) = due.reason(|| self.is_short(root, projects, now)) else {
+            let Some(because) = due.reason(|| self.is_short(root, projects, now, needs)) else {
                 continue;
             };
             if !super::may_clear(self.with.consent.as_ref(), pressure, because) {
@@ -238,6 +272,7 @@ impl OnARunner {
                 .or_insert_with(|| links_of(plane, &read.folder.ws));
             let at = At { host, plane, now };
             let cleared = self.clear(&at, project, read, &due, links);
+            cleared_some |= !cleared.entries.is_empty();
             // What stayed is tried again after a while, not at every look.
             let wait = if cleared.refused.is_empty() {
                 self.limits.unused_after
@@ -250,14 +285,38 @@ impl OnARunner {
             );
             project.measured.remove(&read.folder);
         }
+        if cleared_some {
+            self.holders.forget();
+        } else if at_the_floor {
+            // Known by the time a send or a start is refused for it.
+            self.held_by(root);
+        }
+        self.coming_in(projects, now)
     }
 
-    /// **Whether more must go**, asked before each clearing the disk alone asks for.
-    fn is_short(&self, root: &Path, projects: &HashMap<PathBuf, Project>, now: Timestamp) -> bool {
+    /// **Whether more must go**, asked before each clearing the disk alone asks for, with `needs`
+    /// bytes to spare.
+    fn is_short(
+        &self,
+        root: &Path,
+        projects: &HashMap<PathBuf, Project>,
+        now: Timestamp,
+        needs: u64,
+    ) -> bool {
         let Ok((free, size)) = self.with.volume.free(root) else {
             return false;
         };
-        let coming = projects
+        let room = Room {
+            free: free.saturating_sub(needs),
+            coming: room::bytes_of(&self.coming_in(projects, now)),
+            size,
+        };
+        room.is_short(Whose::Runner, &self.limits)
+    }
+
+    /// Where what was cleared is still to be deleted.
+    fn coming_in(&self, projects: &HashMap<PathBuf, Project>, now: Timestamp) -> room::Coming {
+        projects
             .iter()
             .map(|(plane, project)| {
                 // What this host took up or cleared a while ago and is still there is not coming.
@@ -267,10 +326,9 @@ impl OnARunner {
                 } else {
                     lately
                 };
-                coming(&records(plane, &project.state), from)
+                (plane.clone(), project.state.clone(), from)
             })
-            .sum();
-        Room { free, coming, size }.is_short(Whose::Runner, &self.limits)
+            .collect()
     }
 
     /// **The project at `plane`, first seen by this host**: the clearings the last host left half
@@ -704,11 +762,10 @@ impl OnARunner {
 
 impl purlis_host::Clears for OnARunner {
     fn look(&self, host: &dyn ChatsHere) -> Duration {
-        let root = host
-            .projects()
-            .and_then(|root| std::fs::canonicalize(root).ok());
-        match (root, self.now()) {
-            (Some(root), Some(now)) => self.look_in(host, &root, now),
+        match (root_of(host), self.now()) {
+            (Some(root), Some(now)) => {
+                self.look_in(host, &root, now, None);
+            }
             (None, _) => {}
             (_, None) => tracing::warn!("purlis: this machine's clock reads no time"),
         }
@@ -719,6 +776,27 @@ impl purlis_host::Clears for OnARunner {
             self.limits.free_space_every
         }
     }
+
+    fn short(&self, projects: &Path, needs: u64) -> Option<purlis_host::Short> {
+        self.short_of(projects, needs)
+    }
+
+    fn make_room(&self, host: &dyn ChatsHere, needs: u64, within: Duration) {
+        self.makes_room(host, needs, within);
+    }
+
+    fn holders(&self, projects: &Path) -> Option<Vec<purlis_session_protocol::session::Holder>> {
+        match std::fs::canonicalize(projects) {
+            Ok(projects) => self.held_by(&projects),
+            Err(_) => Some(Vec::new()),
+        }
+    }
+}
+
+/// Where `host` keeps its project copies.
+fn root_of(host: &dyn ChatsHere) -> Option<PathBuf> {
+    host.projects()
+        .and_then(|root| std::fs::canonicalize(root).ok())
 }
 
 /// **The project copies in `root`**: each real folder there named by a project's id, never a

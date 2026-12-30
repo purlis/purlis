@@ -35,8 +35,34 @@ impl Hosting {
         }))
     }
 
+    /// What clears its chats' build outputs, where something does.
+    pub(crate) fn clears(&self) -> Option<Arc<dyn Clears>> {
+        self.inner.clears.get().cloned()
+    }
+
+    /// The clearing that runs for a send or a start (#10752).
+    pub(crate) fn making(&self) -> &Arc<crate::makingroom::Making> {
+        &self.inner.making
+    }
+
+    /// How long a send or a start waits for room.
+    pub(crate) fn making_room_within(&self) -> std::time::Duration {
+        self.inner
+            .making_room_within
+            .get()
+            .copied()
+            .unwrap_or(crate::makingroom::MAKING_ROOM_WITHIN)
+    }
+
+    /// A host that waits `within` for room: a test's, which cannot wait as long.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_room_at_most(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.making_room_within.set(within);
+        self
+    }
+
     /// Whether the project at `path` is one this host keeps for its desktop.
-    fn keeps(&self, path: &Path) -> bool {
+    pub(crate) fn keeps(&self, path: &Path) -> bool {
         self.inner.projects.get().is_some_and(|projects| {
             std::fs::canonicalize(projects).is_ok_and(|projects| path.starts_with(projects))
         })

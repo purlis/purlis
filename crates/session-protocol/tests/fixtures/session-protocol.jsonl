@@ -488,3 +488,5 @@
 {"reply":{"re":310,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"nothing":{}}}}}}
 {"call":{"id":311,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
 {"reply":{"re":311,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"not_known":{}}}}}}
+{"reply":{"re":229,"refused":{"code":"no_room","why":"there is no room for the bundle: it needs 432013312 bytes and 94371840 are free","data":{"needs":432013312,"free":94371840,"holders":[{"kind":"branch_folders","bytes":310000000000},{"kind":"caches","bytes":12000000000},{"kind":"repositories","bytes":4000000000}]}}}}
+{"pushed":{"making_room":{"going":true}}}

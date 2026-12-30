@@ -856,17 +856,29 @@ impl Hosting {
             .as_ref()
             .filter(|_| resumable.is_some())
             .map_or(kept_in.as_path(), |partials| partials.folder());
+        if let (Some(named), Some(partials)) = (resumable, &partials)
+            && named.bytes > most
+        {
+            partials.drop_send(named.id).await;
+            return Err(Refusal {
+                code: session::TOO_LARGE.into(),
+                why: code::Unread::TooLarge { most }.to_string(),
+                data: None,
+            });
+        }
+        // Room is made for it first, before anything of it is kept (#10752).
+        if matches!(way, Way::In { .. }) {
+            let needs = Room::needed_by(held, None).needs;
+            if let Err(refused) = self.makes_room(needs, peer).await {
+                if let (Some(named), Some(partials)) = (resumable, &partials) {
+                    partials.drop_send(named.id).await;
+                }
+                return Err(refused);
+            }
+        }
         let room = Room::needed_by(held, self.free_at(free_in));
         match (resumable, &partials) {
             (Some(named), Some(partials)) => {
-                if named.bytes > most {
-                    partials.drop_send(named.id).await;
-                    return Err(Refusal {
-                        code: session::TOO_LARGE.into(),
-                        why: code::Unread::TooLarge { most }.to_string(),
-                        data: None,
-                    });
-                }
                 let began = partials
                     .receiving(named.id, &at.join(&repo), named.from)
                     .await

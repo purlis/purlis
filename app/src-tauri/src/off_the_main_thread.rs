@@ -990,6 +990,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_sign_in_start",
             "pool_sign_in_type",
             "pool_sign_out",
+            "pools_no_room",
             "pools_pin_changed",
             "project_extensions",
             "project_icons_drawn",

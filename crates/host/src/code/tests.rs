@@ -24,6 +24,7 @@ use crate::standin::StandIns;
 use crate::{Compose, Dial, Relay, ToCompose};
 
 mod resume;
+mod room;
 
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 const PATIENCE: Duration = Duration::from_secs(5);

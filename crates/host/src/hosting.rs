@@ -831,6 +831,10 @@ struct Inner {
     holds: Arc<crate::clearing::Holds>,
     /// What clears its chats' build outputs (#10748): the binary's, or nothing.
     clears: OnceLock<Arc<dyn crate::Clears>>,
+    /// The clearing that runs for a send of code or a start (#10752).
+    making: Arc<crate::makingroom::Making>,
+    /// How long one waits for room: a test's, else [`crate::MAKING_ROOM_WITHIN`].
+    making_room_within: OnceLock<std::time::Duration>,
     state: Mutex<State>,
     /// Held while a saver is started, so two windows asking at once start one.
     starting_a_saver: Mutex<()>,
@@ -1661,6 +1665,8 @@ impl Hosting {
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
+                making: Arc::default(),
+                making_room_within: OnceLock::new(),
                 drains: OnceLock::new(),
                 runs_again: OnceLock::new(),
                 link_down_wait: OnceLock::new(),
@@ -3237,6 +3243,12 @@ impl Hosting {
                     .into(),
             ));
         };
+        // Room on its disk, before anything of it is made (#10752).
+        let project = held_at(&self.state(), &start.project, link_of(peer)).ok();
+        self.makes_room_for_a_start(&start, project.as_ref().map(|at| at.path.as_path()), peer)
+            .await?;
+        // A stop thrown while room was made starts nothing.
+        self.let_through(&start, peer)?;
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
         // so this line in the runner's log joins the window's.

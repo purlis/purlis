@@ -9,7 +9,8 @@
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Host, Peer, Refusal, RefusalData, RefusalReason,
+    self, Answer, Client, Command, Holder, HolderKind, Host, Peer, Refusal, RefusalData,
+    RefusalReason,
 };
 use purlis_session_protocol::version::{Speaks, Version};
 use serde::{Deserialize, Serialize};
@@ -72,6 +73,38 @@ fn an_older_window_ignores_a_refusals_data_and_shows_why_and_an_older_relay_drop
     );
     let passed_on = serde_json::to_value(&read).unwrap();
     assert!(passed_on.get("data").is_none(), "{passed_on}");
+}
+
+/// **What holds the disk is said by kind and size alone** (1.136, #10752): an older window reads the
+/// refusal as before, and a kind of a later minor reads as one this build does not know.
+#[test]
+fn what_holds_the_disk_is_kinds_and_sizes_and_an_older_window_still_reads_the_refusal() {
+    let mut full = no_room();
+    full.data.as_mut().unwrap().holders = vec![Holder {
+        kind: HolderKind::BranchFolders,
+        bytes: 310,
+    }];
+    let said = serde_json::to_value(&full).unwrap();
+    assert_eq!(
+        said["data"],
+        serde_json::json!({
+            "needs": 9, "free": 5, "holders": [{"kind": "branch_folders", "bytes": 310}]
+        })
+    );
+    let older: RefusalBefore = serde_json::from_value(said).expect("an older build reads it");
+    assert_eq!(older.code, session::NO_ROOM);
+    assert_eq!(older.why, full.why);
+
+    let later: Refusal = serde_json::from_value(serde_json::json!({
+        "code": "no_room", "why": "full", "data": {"holders": [{"kind": "museums", "bytes": 1}]}
+    }))
+    .unwrap();
+    assert_eq!(later.data().holders[0].kind, HolderKind::Unknown);
+    let before: Refusal = serde_json::from_value(serde_json::json!({
+        "code": "no_room", "why": "full", "data": {"free": 5}
+    }))
+    .unwrap();
+    assert!(before.data().holders.is_empty());
 }
 
 #[test]
