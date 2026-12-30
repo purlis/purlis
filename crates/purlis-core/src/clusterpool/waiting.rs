@@ -153,8 +153,11 @@ pub(super) fn vouched_within(
 
 /// How the Claim `held` says its runner stands.
 fn standing_of(held: &serde_json::Value) -> Standing {
-    if refusal_of(held).is_some() {
-        return Standing::Refused;
+    match no_key_of(held) {
+        Some((_, true)) => return Standing::Refused,
+        // Its `Ready` is what it said before, so it is on no way now.
+        Some((_, false)) => return Standing::Counted,
+        None => {}
     }
     match condition_of(held, "Ready") {
         Some(("False", "Scheduling", _)) => Standing::OnItsWay,
@@ -166,11 +169,17 @@ fn standing_of(held: &serde_json::Value) -> Standing {
     }
 }
 
-/// Why the operator vouches for no key of the Claim `held`'s runner, where it refuses it
-/// (`operator/src/vouch.rs`, `NOT_VOUCHED`), in its words.
-fn refusal_of(held: &serde_json::Value) -> Option<&str> {
+/// What the operator says where it could not apply what a claim asks for. It tries that again
+/// every few seconds, so it is no refusal of the runner.
+const NOT_APPLIED: &str = "what its claim asks for could not be applied";
+
+/// Why the operator vouches for no key of the Claim `held`'s runner now, in its words, and
+/// whether that is a refusal of the runner (`operator/src/vouch.rs`, `NOT_VOUCHED`) or something it
+/// tries again (`NOT_APPLIED`, which an operator from before that reason gives as a refusal).
+fn no_key_of(held: &serde_json::Value) -> Option<(&str, bool)> {
     match condition_of(held, "KeyPublished") {
-        Some(("False", "NotVouched", message)) => Some(message),
+        Some(("False", "NotVouched", message)) => Some((message, !message.contains(NOT_APPLIED))),
+        Some(("False", "NotApplied", message)) => Some((message, false)),
         _ => None,
     }
 }
@@ -185,8 +194,8 @@ pub(super) fn said_of(held: &serde_json::Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join(": ")
     });
-    let said: Vec<String> = refusal_of(held)
-        .map(str::to_owned)
+    let said: Vec<String> = no_key_of(held)
+        .map(|(why, _)| why.to_owned())
         .into_iter()
         .chain(ready)
         .map(|said| crate::shown::one_line(said.trim_end_matches('.'), MOST_REPEATED))

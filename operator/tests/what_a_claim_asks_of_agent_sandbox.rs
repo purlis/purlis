@@ -551,13 +551,11 @@ fn a_statement_goes_when_what_its_claim_asks_for_cannot_be_applied() {
         .expect("KeyPublished");
     assert_eq!(
         (key.status.as_str(), key.reason.as_str()),
-        ("False", "NotVouched")
+        ("False", "NotApplied")
     );
-    assert!(
-        key.message.contains("upstream refused it"),
-        "{}",
-        key.message
-    );
+    // The words a desktop tells it by from an operator that gave it `NotVouched`.
+    let said = "what its claim asks for could not be applied (upstream refused it)";
+    assert!(key.message.contains(said), "{}", key.message);
     assert!(withdrawn.conditions.iter().any(|c| c.type_ == "Ready"));
     assert_eq!(withdrawn.conditions.len(), 2);
     let patch = status_patch(Some(&vouched), withdrawn, LinkKeyIs::Said).expect("a change");

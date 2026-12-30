@@ -184,6 +184,36 @@ fn a_refused_runner_ends_the_wait_with_the_operators_reason() {
     assert!(why.to_string().contains("it differs in hostUsers"), "{why}");
 }
 
+/// **What the operator could not apply is tried again**, so it is given the pool's own wait and is
+/// no refusal, in the words of an operator from before it had a reason of its own too.
+#[test]
+fn a_claim_that_could_not_be_applied_is_given_the_pools_own_wait() {
+    for reason in ["NotApplied", "NotVouched"] {
+        let not_applied = serde_json::json!({"status": {"conditions": [
+            {"type": "Ready", "status": "False", "reason": "Scheduling", "message": "waits"},
+            {"type": "KeyPublished", "status": "False", "reason": reason, "message":
+                "The cluster operator vouches for no key of this claim's runner: what its claim \
+                 asks for could not be applied (etcdserver: request timed out)."},
+        ]}});
+        let cluster = FakeCluster::new();
+        cluster.vouch("ada", "team-1", "team-1", cluster.runner.key);
+        for at in 1..=3 {
+            cluster.nth_read(at, &not_applied);
+        }
+        assert!(waited(&cluster, &waits(Duration::ZERO)).is_ok(), "{reason}");
+
+        let never = FakeCluster::new();
+        never.write("claim.json", &not_applied.to_string());
+        let given = Waits {
+            patience: Duration::from_millis(30),
+            ..waits(Duration::ZERO)
+        };
+        let why = waited(&never, &given).unwrap_err();
+        assert!(matches!(why, Refused::WaitRanOut(_)), "{why:?}");
+        assert!(why.to_string().contains("request timed out"), "{why}");
+    }
+}
+
 /// The operator looks again at a runner it refused, and may take it back: a refusal ends the wait
 /// only once it has stood past that look.
 #[test]
