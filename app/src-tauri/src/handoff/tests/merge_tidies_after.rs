@@ -156,6 +156,7 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     };
     let cut = purlis_core::dispatchplace::cut(
         held.root(),

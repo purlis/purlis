@@ -7,6 +7,7 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
+import { DialogEdge } from "./DialogEdges";
 import { DrawingBroke } from "./DrawingBoundary";
 import { expectFocusInSight, untilFocused } from "./stories.testkit";
 import { Button } from "./ui/button/Button";
@@ -77,3 +78,35 @@ export const TheSplit: Story = { args: { what: "split" }, play: pressedAlone };
 
 /** **The window**: the last resort, for an error in no pane and no split. */
 export const TheWindow: Story = { args: { what: "window" }, play: pressedAlone };
+
+/** **A side view**, in a column as narrow as it may be. */
+export const ASideView: Story = {
+  args: { what: "view" },
+  render: (args) => (
+    <div style={{ inlineSize: 220, blockSize: 360, display: "grid" }}>
+      <DrawingBroke {...args} />
+    </div>
+  ),
+  play: pressedAlone,
+};
+
+function Fails(): never {
+  throw new Error("the list of branches has no first row");
+}
+
+/** **A dialog**: one that says so in its place, on its Close. */
+export const ADialog: Story = {
+  parameters: { screenshot: "page" },
+  render: () => (
+    <DialogEdge>
+      <Fails />
+    </DialogEdge>
+  ),
+  play: async () => {
+    await untilFocused(
+      () => document.querySelector('[data-dialog-action="cancel"]'),
+      "the dialog opens on Close",
+    );
+    expectFocusInSight();
+  },
+};

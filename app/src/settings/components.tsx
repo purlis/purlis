@@ -633,7 +633,7 @@ export function SettingRow({
           onPress={() => {
             reset.onReset();
             // The button goes once the value is gone; the focus goes back to the control.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -645,7 +645,7 @@ export function SettingRow({
           onPress={() => {
             undo();
             // The button goes once it is pressed; the focus goes back to what it undid.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -690,7 +690,7 @@ export function SettingRow({
               reset={reset}
               moves={moves}
               copyKey={copyKey}
-              onReset={() => document.getElementById(id)?.focus()}
+              onReset={() => focusSetting(id)}
             />
           </div>
         </div>
@@ -828,6 +828,23 @@ function OriginBadge({ badge }: { badge: Badge }) {
       <Badge variant="accent">{badge.label}</Badge>
     </Tooltip>
   );
+}
+
+/**
+ * **Puts the keyboard on a setting** whose button goes away as it is pressed (its Undo, an Allow,
+ * Turn the sandbox on), so it never falls to the page's body and Tab goes on from here (#10942).
+ * `id` is the control's own ({@link RowIds}). A group of controls takes no focus itself, so it
+ * goes to the one inside that Tab would reach: the picked radio, else the first control.
+ */
+export function focusSetting(id: string): void {
+  const setting = document.getElementById(id);
+  if (setting === null) return;
+  setting.focus();
+  if (setting.contains(document.activeElement)) return;
+  const inside =
+    setting.querySelector<HTMLElement>('input[type="radio"]:checked:not(:disabled)') ??
+    setting.querySelector<HTMLElement>(":is(input, textarea, button):not(:disabled)");
+  inside?.focus();
 }
 
 /** What every field and choice is handed: the row's ids. */

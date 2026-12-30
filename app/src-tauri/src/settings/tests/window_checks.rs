@@ -1498,6 +1498,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["folders_apply"],
     ),
     (
+        "startanyway.rs",
+        "starts a task that waits for disk",
+        &["task_start_anyway"],
+    ),
+    (
         "settings.rs",
         "a settings read",
         &[

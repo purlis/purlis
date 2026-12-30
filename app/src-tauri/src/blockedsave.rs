@@ -33,7 +33,7 @@ use crate::planes::{PlaneId, Planes};
 pub struct SecretAt {
     /// From the top of the project.
     pub path: String,
-    /// `value`, `allowlist`, `link`, `outside` or `unreadable`: which way out it has.
+    /// `value`, `allowlist`, `link`, `outside`, `unreadable` or `large`: which way out it has.
     pub reason: String,
     /// The reason, as a clause.
     pub why: String,
@@ -89,7 +89,7 @@ pub fn shown(
             .map(|one| SecretAt {
                 path: one.path.clone(),
                 reason: one.reason.word().to_owned(),
-                why: one.reason.said().to_owned(),
+                why: one.reason.said(),
                 was: one.was.clone(),
                 since: since.get(&one.path).map(|at| seconds(*at)),
                 findings: one

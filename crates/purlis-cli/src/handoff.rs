@@ -730,6 +730,7 @@ fn in_the_app(
             | Answer::Starting { .. }
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }
+            | Answer::WaitingForDisk { .. }
             | Answer::Task(_),
         )
         | Err(_) => Host::None,
@@ -808,6 +809,7 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
+            | Answer::WaitingForDisk { .. }
             | Answer::Task(_),
         )
         | Err(_) => Ticketed::NoApp,

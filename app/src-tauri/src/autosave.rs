@@ -507,7 +507,7 @@ impl State {
                 .then_some(Trigger::Launch)
         } else if poke == Some(Poke::SessionEnded) {
             (autosave::on(&plane)
-                && standing.stage != Stage::Blocked
+                && standing.saves_by_itself()
                 && autosave::worth_saving(&standing))
             .then_some(Trigger::SessionEnd)
         } else {

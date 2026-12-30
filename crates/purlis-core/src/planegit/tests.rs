@@ -463,6 +463,7 @@ fn a_scoped_stage_from_a_linked_worktree_is_still_allowed() {
         &crate::planesave::Settings::read(&fixture.root).plane,
         super::Staging::Add(&["add", "--", "personas/steward/memory/m.md"]),
         Trigger::Cli,
+        super::Pulls::No,
         &mut Attempt::default(),
         &mut say,
     );
@@ -906,8 +907,8 @@ fn an_ordinary_file_is_saved_and_one_deleted_is_never_asked_about() {
 
 #[test]
 fn a_binary_or_oversized_file_outside_memory_is_not_scanned_and_is_said_to_be_so() {
-    // The stated rule: a file git itself calls binary (a NUL in its first 8000 bytes) or one
-    // over the size cap is committed unscanned, and the save names it.
+    // The stated rule: a file git itself calls binary (a NUL in its first 8000 bytes), or one the
+    // project has that is over the size cap, is committed unscanned, and the save names it.
     let fixture = Fixture::plane();
     let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
     let mut binary = b"\x89PNG\0\0".to_vec();
@@ -919,6 +920,7 @@ fn a_binary_or_oversized_file_outside_memory_is_not_scanned_and_is_said_to_be_so
         "{said}"
     );
 
+    assert_eq!(fixture.save_with("docs/export.txt", b"small\n").0, 0);
     let mut big = "x\n".repeat(SCAN_LIMIT / 2 + 1).into_bytes();
     big.extend_from_slice(token.as_bytes());
     let (code, said) = fixture.save_with("docs/export.txt", &big);
@@ -4999,10 +5001,9 @@ fn incoming_commits_wait_while_another_git_holds_the_index() {
 }
 
 #[test]
-fn a_fast_forward_git_itself_refuses_is_said_in_its_words_and_nothing_is_called_moved() {
+fn a_file_git_ignores_in_the_way_of_a_fast_forward_is_named_and_nothing_is_called_moved() {
     // Their commit adds a file this clone ignores (its own `info/exclude`) and has a copy of:
-    // `status` does not list an ignored file, so nothing holds the fast-forward off, and
-    // `merge --no-overwrite-ignore` then refuses to put their file over it.
+    // `status` does not list an ignored file, so it is looked for by name before anything moves.
     let fixture = Fixture::plane();
     let bare = fixture.with_a_remote();
     run(
@@ -5039,7 +5040,7 @@ fn a_fast_forward_git_itself_refuses_is_said_in_its_words_and_nothing_is_called_
 
     assert_eq!(got.behind, 1, "{got:?}");
     assert!(!got.moved, "{got:?}");
-    assert!(matches!(got.held, Some(Held::Refused(_))), "{got:?}");
+    assert_eq!(got.held, Some(Held::InTheWay(vec!["local.txt".to_owned()])));
     assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), before);
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("local.txt")).unwrap(),
@@ -5490,7 +5491,7 @@ mod held_back {
                 "what is not held is committed here: {said}"
             );
             let last = journal(&scene.fixture.root).pop().expect("journalled");
-            assert_eq!(last["outcome"], "failed", "it met the remote: {last}");
+            assert_eq!(last["outcome"], "blocked", "it met the remote: {last}");
             assert!(said.contains("held.md"), "{said}");
         }
     }
@@ -8758,6 +8759,316 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
     assert_eq!(tally.started, paths.len());
 }
 
+/// A new file too large to read, and what the person may do about it (ADR 0141, #10577).
+mod large {
+    use super::marking::{committing, told};
+    use super::*;
+    use crate::planegit::heldacts::{IgnoreAnswer, ignore, include, include_refused};
+
+    const ELEVEN_MIB: u64 = 11 << 20;
+
+    /// A file of `size` bytes, all zero, at `path`: its blocks are never written.
+    fn large(fixture: &Fixture, path: &str, size: u64) {
+        let file = fixture.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::File::create(file).unwrap().set_len(size).unwrap();
+    }
+
+    fn acting(act: impl FnOnce(Sink) -> u8) -> (u8, String) {
+        let mut said = String::new();
+        let code = act(&mut |line: Say| said.push_str(&format!("{line}\n")));
+        (code, said)
+    }
+
+    fn held(fixture: &Fixture) -> Vec<(String, HeldFor)> {
+        standing(&fixture.root)
+            .held
+            .into_iter()
+            .map(|one| (one.path, one.reason))
+            .collect()
+    }
+
+    fn in_the_last_commit(fixture: &Fixture) -> String {
+        ask(&fixture.root, &["show", "--name-only", "--format=", "HEAD"])
+            .trim()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_new_large_file_is_held_with_its_size_and_everything_else_is_saved() {
+        let fixture = Fixture::plane();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        let expected = vec![("dump.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))];
+        assert_eq!(held(&fixture), expected);
+
+        let (code, said) = fixture.save_with("other.md", b"more\n");
+
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("dump.bin  (it is new and 11.0 MB"), "{said}");
+        assert_eq!(ask(&fixture.root, &["ls-files", "dump.bin"]), "");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:other.md"]), "more\n");
+        let last = journal(&fixture.root).pop().expect("journalled");
+        assert_eq!(last["held"][0]["reason"], "large", "{last}");
+        assert_eq!(last["held"][0]["size"], ELEVEN_MIB, "{last}");
+        // Nothing else is left to save, so the next save makes no commit.
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+        fixture.just_save();
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(held(&fixture), expected);
+    }
+
+    #[test]
+    fn one_staged_by_hand_is_taken_out_of_the_index() {
+        let fixture = Fixture::plane();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        run(&fixture.root, &["add", "dump.bin"]);
+
+        let (_, said) = fixture.save_with("other.md", b"more\n");
+
+        assert_eq!(ask(&fixture.root, &["ls-files", "dump.bin"]), "", "{said}");
+        assert_eq!(in_the_last_commit(&fixture), "other.md", "{said}");
+    }
+
+    #[test]
+    fn a_file_the_project_has_still_saves_when_it_grows_and_is_named() {
+        let fixture = Fixture::plane();
+        assert_eq!(fixture.save_with("log.txt", b"small\n").0, 0);
+        large(&fixture, "log.txt", ELEVEN_MIB);
+        assert_eq!(held(&fixture), Vec::new());
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("log.txt (over 10 MiB)"), "{said}");
+        assert_eq!(
+            ask(&fixture.root, &["cat-file", "-s", "HEAD:log.txt"]).trim(),
+            ELEVEN_MIB.to_string()
+        );
+    }
+
+    #[test]
+    fn include_saves_that_file_alone_and_it_is_a_file_the_project_has_from_then_on() {
+        let fixture = committing();
+        for name in ["in.bin", "other.bin"] {
+            large(&fixture, name, ELEVEN_MIB);
+        }
+        std::fs::write(fixture.root.join("draft.md"), "a draft\n").unwrap();
+
+        let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(in_the_last_commit(&fixture), "in.bin");
+        let other = vec![("other.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))];
+        assert_eq!(held(&fixture), other);
+        large(&fixture, "in.bin", ELEVEN_MIB + 1);
+        assert_eq!(held(&fixture), other, "it was included once");
+    }
+
+    /// Including one file looks at no other, so a held one made in the second git's untracked
+    /// cache was written is still named after it.
+    #[test]
+    fn including_a_file_leaves_another_held_file_named() {
+        let fixture = committing();
+        twoclones::write(&fixture.root, "notes/kept.md", "kept\n");
+        assert_eq!(fixture.just_save().0, 0);
+        twoclones::made_in_the_indexs_second(
+            &fixture.root,
+            "notes/held.md",
+            "password: hunter2is\n",
+        );
+        large(&fixture, "in.bin", ELEVEN_MIB);
+
+        let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+        assert_eq!(code, 0, "{said}");
+        let seen = standing(&fixture.root);
+        assert_eq!(seen.held.len(), 1, "{seen:?}");
+        assert_eq!(seen.held[0].path, "notes/held.md");
+    }
+
+    #[test]
+    fn a_file_github_would_refuse_is_not_included_and_the_reason_is_said() {
+        let fixture = committing();
+        large(&fixture, "huge.bin", (100 << 20) + 1);
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+        run(
+            &fixture.root,
+            &["remote", "add", "origin", "git@github.com:acme/plane.git"],
+        );
+
+        let (code, said) = acting(|say| include(&fixture.root, "huge.bin", say));
+
+        assert_eq!(code, 1, "{said}");
+        // The window is told the same before it offers the act.
+        let why = include_refused(&fixture.root, (100 << 20) + 1).expect("too large for GitHub");
+        assert!(why.contains("GitHub takes no file over 100 MB"), "{why}");
+        assert!(said.contains(&why) && said.contains("huge.bin"), "{said}");
+        assert_eq!(include_refused(&fixture.root, 100 << 20), None);
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(ask(&fixture.root, &["ls-files", "huge.bin"]), "");
+
+        run(
+            &fixture.root,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@gitlab.com:acme/plane.git",
+            ],
+        );
+        assert_eq!(include_refused(&fixture.root, 1 << 30), None, "not GitHub");
+    }
+
+    fn ignoring(fixture: &Fixture, path: &str) -> (IgnoreAnswer, String) {
+        let mut said = String::new();
+        let answer = ignore(&fixture.root, path, &mut |line: Say| {
+            said.push_str(&format!("{line}\n"));
+        });
+        (answer, said)
+    }
+
+    /// Something staged by hand would go into the commit with it.
+    #[test]
+    fn a_file_that_could_not_be_committed_alone_is_not_included() {
+        let staged = committing();
+        std::fs::write(staged.root.join("draft.md"), "a draft\n").unwrap();
+        run(&staged.root, &["add", "draft.md"]);
+        let off = committing();
+        told(&off, "off");
+        for (fixture, why) in [(staged, "staged"), (off, "saving is off")] {
+            large(&fixture, "in.bin", ELEVEN_MIB);
+            let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+            let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+            assert_eq!(code, 1, "{said}");
+            assert!(said.contains(why), "{said}");
+            assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        }
+    }
+
+    #[test]
+    fn ignore_saves_its_line_at_once_and_nothing_else() {
+        let fixture = committing();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        std::fs::write(fixture.root.join("draft.md"), "a draft\n").unwrap();
+
+        let (answer, said) = ignoring(&fixture, "dump.bin");
+
+        assert_eq!(answer, IgnoreAnswer::Saved, "{said}");
+        assert!(said.contains(".gitignore, and saved that."), "{said}");
+        assert_eq!(in_the_last_commit(&fixture), ".gitignore");
+        assert!(ask(&fixture.root, &["show", "HEAD:.gitignore"]).ends_with("/dump.bin\n"));
+        assert_eq!(standing(&fixture.root).changed, ["draft.md"]);
+        assert_eq!(held(&fixture), Vec::new());
+    }
+
+    /// Each leaves the line written for the next save, commits nothing, and answers so.
+    #[test]
+    fn ignore_leaves_its_line_for_the_next_save_where_it_could_not_be_saved_alone() {
+        let edited = committing();
+        let list = std::fs::read_to_string(edited.root.join(".gitignore")).unwrap();
+        std::fs::write(edited.root.join(".gitignore"), format!("{list}*.tmp\n")).unwrap();
+        let staged = committing();
+        std::fs::write(staged.root.join("draft.md"), "a draft\n").unwrap();
+        run(&staged.root, &["add", "draft.md"]);
+        let off = committing();
+        told(&off, "off");
+        for (fixture, why) in [
+            (edited, "other changes that are not saved"),
+            (staged, "staged"),
+            (off, "saving is off"),
+        ] {
+            large(&fixture, "dump.bin", ELEVEN_MIB);
+            let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+            let (answer, said) = ignoring(&fixture, "dump.bin");
+
+            assert_eq!(answer, IgnoreAnswer::Unsaved, "{said}");
+            assert!(said.contains(why), "{said}");
+            assert!(!said.contains("and saved that"), "{said}");
+            assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+            let now = std::fs::read_to_string(fixture.root.join(".gitignore")).unwrap();
+            assert!(now.ends_with("/dump.bin\n"), "{now}");
+            assert_eq!(held(&fixture), Vec::new());
+        }
+    }
+
+    #[test]
+    fn ignore_names_that_one_file_in_the_projects_list_and_says_so() {
+        let fixture = committing();
+        // A list whose last line has no end: the new line goes on one of its own.
+        let list = fixture.root.join(".gitignore");
+        let before = std::fs::read_to_string(&list).unwrap() + "*.tmp";
+        std::fs::write(&list, &before).unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "a list"]);
+        // Read as a pattern, the first name is the second's too.
+        for name in ["data/out [1]*.bin", "data/out 1x.bin", "ends in a blank "] {
+            large(&fixture, name, ELEVEN_MIB);
+        }
+
+        for name in ["data/out [1]*.bin", "ends in a blank "] {
+            let (answer, said) = ignoring(&fixture, name);
+            assert_eq!(answer, IgnoreAnswer::Saved, "{said}");
+            assert!(said.contains(".gitignore"), "{said}");
+            assert!(fixture.root.join(name).exists());
+        }
+
+        assert_eq!(
+            held(&fixture),
+            [("data/out 1x.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))]
+        );
+        let after = std::fs::read_to_string(&list).unwrap();
+        assert!(after.starts_with(&format!("{before}\n/data/")), "{after}");
+        assert_eq!(standing(&fixture.root).changed, Vec::<String>::new());
+    }
+
+    #[test]
+    fn include_and_ignore_take_no_file_but_one_held_for_its_size() {
+        let fixture = committing();
+        let secret = ["pass", "word: hunter", "2is\n"].concat();
+        std::fs::write(fixture.root.join("held.md"), secret).unwrap();
+        std::fs::write(fixture.root.join("other.md"), "more\n").unwrap();
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+        for path in ["held.md", "other.md", "gone.md", "../outside.bin"] {
+            let (code, said) = acting(|say| include(&fixture.root, path, say));
+            assert_eq!(code, 1, "{path}: {said}");
+            let (answer, said) = ignoring(&fixture, path);
+            assert_eq!(answer, IgnoreAnswer::Refused, "{path}: {said}");
+        }
+
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            ask(&fixture.root, &["status", "--porcelain", ".gitignore"]),
+            ""
+        );
+    }
+
+    /// Growing past what purlis reads is no way out for a file held back for a value.
+    #[test]
+    fn a_file_held_for_a_value_is_not_included_once_it_is_too_large_to_read() {
+        let fixture = committing();
+        let secret = ["pass", "word: hunter", "2is\n"].concat();
+        std::fs::write(fixture.root.join("held.md"), secret).unwrap();
+        fixture.just_save();
+        std::fs::File::options()
+            .write(true)
+            .open(fixture.root.join("held.md"))
+            .unwrap()
+            .set_len(ELEVEN_MIB)
+            .unwrap();
+
+        assert_eq!(
+            held(&fixture),
+            [("held.md".to_owned(), HeldFor::Unreadable)]
+        );
+        let (code, said) = acting(|say| include(&fixture.root, "held.md", say));
+        assert_eq!(code, 1, "{said}");
+    }
+}
+
 /// The person's own acts on the allowlist (ADR 0141, #10575).
 mod marking {
     use super::*;
@@ -8766,14 +9077,14 @@ mod marking {
     const NAME: &str = crate::scanallow::NEW_FILE;
 
     /// `fixture`, told to save as `mode` says: an act that commits asks that first.
-    fn told(fixture: &Fixture, mode: &str) {
+    pub(super) fn told(fixture: &Fixture, mode: &str) {
         let settings = format!("[plane]\nname = \"fixture\"\nmode = \"{mode}\"\n");
         std::fs::write(fixture.root.join("charter.toml"), settings).unwrap();
         run(&fixture.root, &["add", "-A"]);
         run(&fixture.root, &["commit", "-q", "-m", "how it saves"]);
     }
 
-    fn committing() -> Fixture {
+    pub(super) fn committing() -> Fixture {
         let fixture = Fixture::plane();
         told(&fixture, "commit");
         fixture
@@ -9029,5 +9340,380 @@ mod marking {
             assert!(!names.contains(NAME), "{names}");
             assert!(names.contains(old), "{names}");
         }
+    }
+}
+
+/// #10578 (ADR 0141): a save that brings the remote in commits first, then brings in, then
+/// pushes, in one run.
+mod one_run {
+    use super::*;
+
+    const SECRET: &str = "# the deploy\n\npassword: hunter2is\n";
+
+    fn request(root: &Path) -> Request<'_> {
+        Request {
+            root,
+            message: Some("mine"),
+            sign: false,
+            no_push: false,
+            cwd: root,
+            provenance: None,
+            for_a_chat: false,
+        }
+    }
+
+    /// `purlis save --pull`, and what it said.
+    fn pulling(scene: &Scene) -> (u8, String) {
+        let mut said = String::new();
+        let code = super::super::save_and_pull(&request(&scene.fixture.root), &mut |line| {
+            said.push_str(&format!("{line}\n"));
+        });
+        (code, said)
+    }
+
+    /// The window's Save button, and what it said.
+    fn button(scene: &Scene) -> (u8, String) {
+        let mut said = String::new();
+        let code = super::super::save_as(
+            &request(&scene.fixture.root),
+            Trigger::Manual,
+            &mut |line| said.push_str(&format!("{line}\n")),
+        );
+        (code, said)
+    }
+
+    fn on_the_remote(scene: &Scene) -> String {
+        run(&scene.theirs, &["fetch", "-q", "origin"]);
+        ask(
+            &scene.theirs,
+            &["ls-tree", "-r", "--name-only", "origin/main"],
+        )
+    }
+
+    #[test]
+    fn unsaved_work_and_incoming_commits_both_end_on_the_remote() {
+        for save in [pulling, button] {
+            let scene = Scene::new(&[("a.md", b"one\n")]);
+            scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+            write(&scene.fixture.root, "mine.md", b"mine\n");
+
+            let (code, said) = save(&scene);
+
+            assert_eq!(code, 0, "{said}");
+            assert!(said.contains("Brought in 1 incoming commit."), "{said}");
+            let there = on_the_remote(&scene);
+            assert!(
+                there.contains("mine.md") && there.contains("theirs.md"),
+                "{there}\n{said}"
+            );
+            assert_eq!(scene.at("theirs.md"), b"theirs\n");
+            assert_eq!(ask(&scene.fixture.root, &["status", "--porcelain"]), "");
+            let last = journal(&scene.fixture.root).pop().expect("a line");
+            assert_eq!(last["outcome"], "saved", "{last}");
+        }
+    }
+
+    #[test]
+    fn on_a_conflict_the_commit_stays_the_folder_is_untouched_and_resolve_is_offered() {
+        for save in [pulling, button] {
+            let scene = Scene::new(&[("a.md", b"one\n")]);
+            scene.theirs("theirs", |dir| write(dir, "a.md", b"theirs\n"));
+            write(&scene.fixture.root, "a.md", b"mine\n");
+
+            let (_, said) = save(&scene);
+
+            assert!(said.contains("Resolve"), "{said}");
+            assert_eq!(scene.at("a.md"), b"mine\n");
+            assert_eq!(scene.fixture.head_subject(), "mine");
+            assert_eq!(ask(&scene.fixture.root, &["status", "--porcelain"]), "");
+            assert!(gitstate::stopped(&scene.fixture.root).is_none());
+            assert_eq!(standing(&scene.fixture.root).conflicts, ["a.md"], "{said}");
+        }
+    }
+
+    #[test]
+    fn incoming_commits_that_change_a_held_file_wait_and_name_it() {
+        for save in [pulling, button] {
+            // With work of its own to save, and with none.
+            for own in [true, false] {
+                let scene = Scene::new(&[("held.md", b"before\n")]);
+                scene.theirs("theirs", |dir| {
+                    write(dir, "held.md", b"theirs\n");
+                    write(dir, "theirs.md", b"theirs\n");
+                });
+                write(&scene.fixture.root, "held.md", SECRET.as_bytes());
+                if own {
+                    write(&scene.fixture.root, "mine.md", b"mine\n");
+                }
+
+                let (_, said) = save(&scene);
+
+                assert!(
+                    said.contains("the remote's commits change `held.md`"),
+                    "own {own}: {said}"
+                );
+                let now = standing(&scene.fixture.root);
+                assert_eq!(now.stage, Stage::Blocked, "own {own}: {said}");
+                assert_eq!(now.waits_on, ["held.md"]);
+                let why = now.blocked.expect("why");
+                assert!(why.contains("`held.md`") && why.contains("push"), "{why}");
+                assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "own {own}: {said}");
+                assert!(!scene.fixture.root.join("theirs.md").exists(), "{said}");
+                assert_eq!(scene.fixture.head_subject() == "mine", own, "{said}");
+            }
+        }
+    }
+
+    /// Three commits of theirs, the middle one changing the file held back here.
+    fn held_in_the_middle() -> Scene {
+        let scene = Scene::new(&[("held.md", b"before\n")]);
+        for name in ["first.md", "held.md", "last.md"] {
+            scene.theirs(name, |dir| write(dir, name, b"theirs\n"));
+        }
+        write(&scene.fixture.root, "held.md", SECRET.as_bytes());
+        scene
+    }
+
+    fn only_the_first_came_in(scene: &Scene, said: &str) {
+        assert_eq!(scene.at("first.md"), b"theirs\n", "{said}");
+        assert!(!scene.fixture.root.join("last.md").exists(), "{said}");
+        assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "{said}");
+    }
+
+    #[test]
+    fn the_commits_before_the_first_that_changes_a_held_file_come_in_and_the_rest_wait() {
+        for save in [pulling, button] {
+            let scene = held_in_the_middle();
+            write(&scene.fixture.root, "mine.md", b"mine\n");
+
+            let (_, said) = save(&scene);
+
+            only_the_first_came_in(&scene, &said);
+            assert!(said.contains("Brought in 1 incoming commit."), "{said}");
+            assert!(said.contains("2 incoming commits not brought in"), "{said}");
+            assert_eq!(scene.fixture.head_subject(), "mine", "saved here: {said}");
+            assert!(!on_the_remote(&scene).contains("mine.md"), "{said}");
+            let last = journal(&scene.fixture.root).pop().expect("a line");
+            assert_eq!(last["outcome"], "blocked", "{last}");
+
+            // Settled, the block is gone at once, and one save finishes both sides.
+            run(&scene.fixture.root, &["checkout", "-q", "--", "held.md"]);
+            assert_eq!(standing(&scene.fixture.root).blocked, None);
+            let (code, said) = save(&scene);
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(scene.at("last.md"), b"theirs\n", "{said}");
+            assert!(on_the_remote(&scene).contains("mine.md"), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_regular_fetch_brings_in_the_same_commits_where_every_changed_file_is_held() {
+        let scene = held_in_the_middle();
+
+        let came = super::super::fetch(&scene.fixture.root, true).expect("fetched");
+
+        assert_eq!((came.behind, came.brought, came.moved), (3, 1, true));
+        assert_eq!(came.held, Some(Held::HeldBack(vec!["held.md".to_owned()])));
+        only_the_first_came_in(&scene, "the fetch");
+        assert_eq!(standing(&scene.fixture.root).stage, Stage::Blocked);
+
+        // Again: nothing more comes in, and nothing is written.
+        let again = super::super::fetch(&scene.fixture.root, true).expect("fetched");
+        assert_eq!((again.behind, again.brought, again.moved), (2, 0, false));
+
+        // A file that is not held still holds a fetch up, as a pull never moves unsaved work.
+        write(&scene.fixture.root, "mine.md", b"mine\n");
+        let unsaved = super::super::fetch(&scene.fixture.root, true).expect("fetched");
+        assert_eq!(unsaved.held, Some(Held::Unsaved));
+    }
+
+    /// A held file made in the second git's untracked cache was written is still named once a
+    /// fetch has brought commits in beside it.
+    #[test]
+    fn a_held_file_made_in_the_second_the_index_was_written_is_named_after_a_fetch() {
+        let scene = Scene::new(&[("notes/kept.md", b"kept\n")]);
+        scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+        twoclones::made_in_the_indexs_second(&scene.fixture.root, "notes/held.md", SECRET);
+
+        let came = super::super::fetch(&scene.fixture.root, true).expect("fetched");
+
+        assert_eq!((came.brought, came.moved), (1, true));
+        let seen = standing(&scene.fixture.root);
+        assert_eq!(seen.held.len(), 1, "{seen:?}");
+        assert_eq!(seen.held[0].path, "notes/held.md");
+    }
+
+    /// Auto-save goes on committing while pushes wait, and has nothing to do once it has.
+    #[test]
+    fn auto_save_still_commits_while_pushes_wait_on_a_held_file_and_does_not_loop() {
+        let scene = held_in_the_middle();
+        super::super::fetch(&scene.fixture.root, true).expect("fetched");
+        write(&scene.fixture.root, "mine.md", b"mine\n");
+        let before = standing(&scene.fixture.root);
+        assert!(before.saves_by_itself() && crate::autosave::worth_saving(&before));
+
+        let mut said = String::new();
+        super::super::save_as(&request(&scene.fixture.root), Trigger::Quiet, &mut |line| {
+            said.push_str(&format!("{line}\n"));
+        });
+
+        assert_eq!(scene.fixture.head_subject(), "mine", "{said}");
+        only_the_first_came_in(&scene, &said);
+        let after = standing(&scene.fixture.root);
+        assert_eq!(after.stage, Stage::Blocked);
+        assert!(!crate::autosave::worth_saving(&after), "{after:?}");
+    }
+
+    #[test]
+    fn incoming_commits_that_touch_no_held_file_come_in_beside_it() {
+        for save in [pulling, button] {
+            let scene = Scene::new(&[("held.md", b"before\n")]);
+            scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+            write(&scene.fixture.root, "held.md", SECRET.as_bytes());
+
+            let (code, said) = save(&scene);
+
+            assert_eq!(code, 1, "every changed file is held: {said}");
+            assert_eq!(scene.at("theirs.md"), b"theirs\n", "{said}");
+            assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_file_the_incoming_commits_add_is_never_written_over_one_git_ignores_here() {
+        let scene = Scene::new(&[("sub/.gitignore", b"local.md\n")]);
+        scene.theirs("theirs", |dir| {
+            write(dir, "sub/local.md", b"theirs\n");
+            run(dir, &["add", "-f", "sub/local.md"]);
+        });
+        write(&scene.fixture.root, "sub/local.md", b"mine alone\n");
+        write(&scene.fixture.root, "mine.md", b"mine\n");
+
+        let (_, said) = pulling(&scene);
+
+        assert!(said.contains("`sub/local.md`"), "{said}");
+        assert_eq!(scene.at("sub/local.md"), b"mine alone\n");
+        assert_eq!(scene.fixture.head_subject(), "mine");
+        // Not held back, so nothing blocks: the push that did not land says why.
+        let now = standing(&scene.fixture.root);
+        assert_eq!(now.blocked, None, "{said}");
+        let why = now.push_failed.expect("the push is recorded");
+        assert!(why.contains("`sub/local.md`"), "{why}");
+    }
+
+    /// Whether the save under test has made its commit, `mine`: from then on, status fails.
+    fn once_committed(root: &Path) -> bool {
+        ask(root, &["log", "-1", "--format=%s"]).trim() == "mine"
+    }
+
+    /// By the save that brings the remote in first, and by the push's own retry in one that does
+    /// not.
+    #[test]
+    fn where_git_cannot_say_what_is_unsaved_a_save_commits_and_brings_nothing_in() {
+        fn plain(scene: &Scene) -> (u8, String) {
+            let mut said = String::new();
+            let code = super::super::save(&request(&scene.fixture.root), &mut |line| {
+                said.push_str(&format!("{line}\n"));
+            });
+            (code, said)
+        }
+        let saves: [(fn(&Scene) -> (u8, String), bool); 3] =
+            [(pulling, true), (button, true), (plain, false)];
+        for (save, first) in saves {
+            let scene = Scene::new(&[("a.md", b"one\n")]);
+            scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+            write(&scene.fixture.root, "mine.md", b"mine\n");
+
+            let (_, said) = with_status(once_committed, || save(&scene));
+
+            assert_eq!(scene.fixture.head_subject(), "mine", "{said}");
+            assert_eq!(
+                said.contains("1 incoming commit not brought in: git could not say"),
+                first,
+                "{said}"
+            );
+            assert!(
+                said.contains("the remote's commits were not brought in: git could not say"),
+                "the push's retry stops too: {said}"
+            );
+            assert!(!scene.fixture.root.join("theirs.md").exists(), "{said}");
+            assert!(!on_the_remote(&scene).contains("mine.md"), "{said}");
+            let why = standing(&scene.fixture.root).push_failed.expect("recorded");
+            assert!(why.contains("git could not say"), "{why}");
+        }
+    }
+
+    #[test]
+    fn where_git_cannot_say_what_is_unsaved_a_fetch_moves_nothing() {
+        let scene = Scene::new(&[("a.md", b"one\n")]);
+        scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+
+        let came = with_status(
+            |_| true,
+            || super::super::fetch(&scene.fixture.root, true).expect("fetched"),
+        );
+
+        assert_eq!((came.behind, came.brought, came.moved), (1, 0, false));
+        assert!(matches!(came.held, Some(Held::Unread(_))), "{came:?}");
+        assert!(!scene.fixture.root.join("theirs.md").exists());
+    }
+
+    #[test]
+    fn a_failed_move_puts_nothing_back_over_a_file_that_was_not_saved() {
+        let scene = Scene::new(&[("held.md", b"before\n")]);
+        scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+        // A commit of this machine's own touched the file, so the two sides differ in it.
+        scene.mine("mine", |dir| write(dir, "held.md", b"mine\n"));
+        run(&scene.fixture.root, &["fetch", "-q", "origin"]);
+        write(&scene.fixture.root, "held.md", SECRET.as_bytes());
+        let head = ask(&scene.fixture.root, &["rev-parse", "HEAD"]);
+
+        let put = super::super::update::put_back(
+            &scene.fixture.root,
+            head.trim(),
+            "refs/remotes/origin/main",
+            &["held.md".to_owned()],
+        );
+
+        assert!(put.is_ok(), "{put:?}");
+        assert_eq!(scene.at("held.md"), SECRET.as_bytes());
+    }
+
+    #[test]
+    fn a_project_whose_mode_is_off_commits_nothing_and_still_takes_what_came_in() {
+        let settings: &[u8] = b"[plane]\nname = \"fixture\"\nmode = \"off\"\n";
+        let scene = Scene::new(&[("charter.toml", settings)]);
+        scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+
+        let (code, said) = pulling(&scene);
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(scene.at("theirs.md"), b"theirs\n", "{said}");
+        assert_eq!(scene.fixture.head_subject(), "theirs");
+
+        // With work in the tree it waits, and the work is left alone.
+        scene.theirs("more", |dir| write(dir, "more.md", b"more\n"));
+        write(&scene.fixture.root, "mine.md", b"mine\n");
+        let (_, said) = pulling(&scene);
+        assert!(!scene.fixture.root.join("more.md").exists(), "{said}");
+        assert_eq!(scene.fixture.head_subject(), "theirs");
+    }
+
+    #[test]
+    fn a_save_for_a_chat_brings_nothing_in() {
+        let scene = Scene::new(&[("a.md", b"one\n")]);
+        scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
+        write(&scene.fixture.root, "mine.md", b"mine\n");
+        let mut said = String::new();
+        super::super::save_as(
+            &Request {
+                for_a_chat: true,
+                ..request(&scene.fixture.root)
+            },
+            Trigger::Manual,
+            &mut |line| said.push_str(&format!("{line}\n")),
+        );
+        assert!(!scene.fixture.root.join("theirs.md").exists(), "{said}");
+        assert_eq!(scene.fixture.head_subject(), "mine", "{said}");
     }
 }

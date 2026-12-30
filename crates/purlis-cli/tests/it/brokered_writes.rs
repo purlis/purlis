@@ -990,6 +990,46 @@ fn the_persona_remember_tool_outside_any_chat_the_app_started_writes_the_persona
     );
 }
 
+/// #10579: a value that is certainly a secret is refused before anything is written, and one that
+/// only looks like it is written with a warning. Neither answer holds the value.
+#[test]
+fn the_persona_remember_tool_refuses_a_certain_secret_and_warns_of_a_guess() {
+    let tmp = a_project();
+    let env = [("PURLIS_PERSONA".to_owned(), "steward".to_owned())];
+    let said = |result: &serde_json::Value| {
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // Built here, so no scan of this repo reads one in it.
+    let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
+
+    let refused = persona_remember_over_mcp(
+        &tmp,
+        &env,
+        serde_json::json!({ "text": format!("The deploy\nuses {token}") }),
+    );
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(said(&refused).contains("nothing was written"), "{refused}");
+    assert!(said(&refused).contains("line 2"), "{refused}");
+    assert!(!said(&refused).contains(&token), "{refused}");
+    assert!(!root(&tmp).join("personas/steward/memory").exists());
+
+    let warned = persona_remember_over_mcp(
+        &tmp,
+        &env,
+        serde_json::json!({ "text": "The deploy\npassword: hunter2is" }),
+    );
+    assert_ne!(warned["isError"], true, "{warned}");
+    assert!(said(&warned).contains("credential assignment"), "{warned}");
+    assert!(!said(&warned).contains("hunter2is"), "{warned}");
+    assert_eq!(
+        files(&root(&tmp).join("personas/steward/memory")),
+        ["the-deploy.md"]
+    );
+}
+
 #[test]
 fn the_persona_remember_tool_in_a_chat_whose_harness_gave_it_no_connection_writes_nothing() {
     // Codex hands the server the chat's number and never its socket: the server runs outside

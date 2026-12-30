@@ -343,6 +343,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`sessions/<sid>.gate` — "a ceiling was taken for this session"](#sessionssidgate--a-ceiling-was-taken-for-this-session)
   - [`sessions/<sid>.usage` — token/cache trend ring buffer](#sessionssidusage--tokencache-trend-ring-buffer)
   - [`sessions/<sid>.memnudge`](#sessionssidmemnudge)
+  - [`sessions/<sid>.secretwarn`](#sessionssidsecretwarn)
   - [`sessions/<sid>.configver`](#sessionssidconfigver)
   - [`sessions/<sid>.<tool_use_id>.<kind>.ask-pending`](#sessionssidtool_use_idkindask-pending)
   - [`sessions/<sid>.route-pending`](#sessionssidroute-pending)
@@ -878,7 +879,7 @@ Paths derived from the root (all in `derive`, `charter/config.py:661`) that land
 | `[plane].branch` | str | optional; default the branch the plane has checked out | **purlis only.** The *target* branch the plane is saved into. A save whose plane has another branch checked out commits and does not push: pushing would rebase that branch onto this one (ADR 0051). | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/planegit.rs` |
 | `[plane].save_branch` | str | optional; default `purlis/save/<host>-<clone>` (`charter/save/<host>-<clone>` before the rename, which a clone whose PR is still open from it keeps using until a save sees that PR merged or closed, V93j): `<host>` is the machine's short hostname, by the rule the dispatch log used before FD-25 (`dispatch::host`); a branch name is something the operator reads, so it stays a name (ADR 0066), `<clone>` the first six hex digits of the SHA-256 of the plane's absolute path, so two clones, or two machines with one name, never share one | **charter-app only.** The one rolling branch per clone that `pr`/`pr-merge` push to; one PR from it is kept open and updated by every save. Replaces the per-push `purlis/<sha>` branch (`charter/<sha>` before the rename, still advanced while its request waits) for the request modes. Only this branch is ever force-pushed, with `--force-with-lease` against the commit this clone last pushed there (`save-branch.json`); with none kept it is leased as absent, and an existing branch is pushed over only when its tip is already in HEAD's history — otherwise the plane is blocked. Must not be the target branch (a config error, and the plane is blocked). A value shared in `charter.toml` is one branch for every clone, and the lease then blocks all but the first. | stable | ADR 0051; `crates/purlis-core/src/planegit/prsave.rs` (charter-app#298) |
 | `[plane].sign` | bool | optional; default `false` | **purlis only.** Sign save commits. (ADR 0051 also has a push refused for an unsigned commit tell the operator to set this; that hint is not built.) | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/planegit.rs` |
-| `[plane].autosave` | bool | optional; default `true` | **purlis only.** Save by itself: after `autosave_after` of quiet, when a session ends, and when the app quits (the push gets about five seconds; the next launch pushes what was left). Also fast-forwards a clean tree from the remote every five minutes and on window focus; with `false`, incoming commits are shown, not pulled. | stable | ADR 0051; `crates/purlis-core/src/autosave.rs`, `app/src-tauri/src/autosave.rs` |
+| `[plane].autosave` | bool | optional; default `true` | **purlis only.** Save by itself: after `autosave_after` of quiet, when a session ends, and when the app quits (the push gets about five seconds; the next launch pushes what was left). Also fast-forwards a tree with nothing unsaved but files held back (ADR 0141) from the remote every five minutes and on window focus, up to the first commit that changes one of those; with `false`, incoming commits are shown, not pulled. | stable | ADR 0051; `crates/purlis-core/src/autosave.rs`, `app/src-tauri/src/autosave.rs` |
 | `[plane].autosave_after` | str | optional; default `"30s"`; a whole number followed by `s` or `m` | **purlis only.** The quiet period after the last change before an auto-save. | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/autosave.rs` |
 | `[plane].assisted_by` | str | optional; default `"full"`; one of `full`, `llm`, in any case; a `[repos.<name>]` that does not set it follows this one | How a commit an agent run made spells its `Assisted-by` trailer: `full` is `<harness>:<model>`, `llm` is the kernel's bare `LLM`. See *Provenance trailers* below. | stable | V67; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/provenance.rs` |
 | `[repos.<name>]` | table | optional, one per repo | **charter-app only.** How a workspace repo is saved. `<name>` is the repo's `name` in `inventory/repos.json`, so one table governs every workspace's clone of it. Takes the same keys as `[plane]` (`mode`, `branch`, `sign`, `autosave`, `autosave_after`, `assisted_by`) except `save_branch`, with the defaults `mode = "off"` (charter never commits, pushes or opens a PR for a repo until its mode says how — ADR 0051, amended 2026-09-25) and `autosave = false`. A save commits on the branch the clone is on and `pr` opens its PR from that branch into `branch` (default: the repo's `default_branch`); on that default branch, a request mode first creates `purlis/<workspace>/<short-sha>`, or carries on a `charter/<workspace>/…` branch an earlier save made, while HEAD descends from it. It never runs while a session in that workspace is mid-turn. | stable | ADR 0051; `crates/purlis-core/src/reposave.rs` |
@@ -7158,6 +7159,15 @@ under [Every store has a tier](#every-store-has-a-tier)).
 - **Read by:** `charter/hooks.py:7680`
 - **Git:** gitignored
 
+### `sessions/<sid>.secretwarn`
+- **Format:** plain text, one line of 6 hex digits for each value a chat was warned of: the end of
+  a SHA-256 over the session id, the file's path, the rule and the value's fingerprint
+- **Status:** **internal**, purlis only: what keeps one value from being warned of twice in a chat.
+  Too short to say what the value was. Deleted ⇒ the chat is warned of it once more.
+- **Tier:** Clone state, transient
+- **Written and read by:** `crates/purlis-core/src/toolhooks.rs` (`first_told`)
+- **Git:** gitignored
+
 ### `sessions/<sid>.configver`
 - **Format:** plain text, a 40-char git sha + `\n`
 - **Status:** **internal**, Python only — hooks-only baseline for the "control plane updated"
@@ -8171,6 +8181,7 @@ unread.
 | `views[].split` | number | absent | where the view's divider was, as its first side's share of the tab in percent: the file tab's tree beside its preview (FM-2). Written only once the divider was moved. **Read only between 1 and 99** (rounded to a whole percent); any other number is forgotten and the tab still comes back. The window holds the tree between 10% and 70% |
 | `focus` | object | absent | the branch the window's explorer was focused on, its cockpit (FM-5, #1108): `{"workspace": "<name>", "repo": "<name>", "piece": "<name>"}`, with `piece` empty for the repo's own folder. Kept with `views`, and written only while a branch is focused, so a window that never focused one writes the record it always wrote. Held on the way in: a name purlis would not mint, or a value that is not such an object, reads as absent. Not something a launch asks about: a record holding only a focus puts nothing back to ask about. **Since N1 it is the front workspace's entry of `focuses`**, still written for a build that reads only it (the dev and stable builds share one state) |
 | `focuses` | object | absent | **each workspace's narrowing** (R-377, N1, #8178): `{"<workspace>": <a focus, as `focus` is written>}`, the branch folder or repo's own folder Files is narrowed to in each workspace of the window, which also says where its next chat starts. A workspace on its whole has no entry, and the key is absent while none is narrowed, so such a window writes the record it always wrote. **A record with only `focus` reads as that workspace's entry, and where both name a workspace and disagree, `focuses` wins.** Held on the way in: an entry that does not read as `focus` does, or names another workspace than its key, is dropped, and a value that is not an object reads as absent. **A key naming a workspace the plane no longer has is pruned as the record is written** (a listing of `workspaces/` that fails prunes nothing), and `purlis workspace rename` re-keys it (`wscmd::rename::Move::focuses`). Not a format change, for `chats[].pinned`'s reason: an older build ignores it. **Tier:** Clone state, device-bound in content (ADR 0069; R-486): a copy of the project, a backup restore among them, is written back with no workspace's entry but the front one's, whose `focus` is kept as it always was (`reopen::arrival`); a moved project keeps it whole |
+| `waiting_for_disk[]` | list | absent | **the tasks waiting for disk** (R-263, D5, #8208), oldest first: each a chat's task that was let through, dealt its number and not cut yet, with what its start needs: among it who let it through (`let_by`: `standing`, `chat` or `once`), the persona that asked (`asking_as`), the branch it is cut from where the asking chat's folder goes meanwhile (`repo.branch`), and the pool the asking chat ran on (`pool`), whose task only the person starts after a launch. Written as a task joins and as it leaves, and absent while none waits, so such a window writes the record it always wrote. One that is starting stays until its dispatch has a record, so an app that ends at any moment neither loses it nor starts it twice: a launch puts each back waiting, but for one whose dispatch has a record or whose number a recorded chat has. The brief is written once: `stamp` is what the first message has before it (`message`, the whole of it, only where it does not end with the brief). The tasks take at most half of what a launch reads of this file (`diskwait::MOST_BYTES_KEPT`, 512 KiB): past it a dispatch that would wait is refused, and no task or chat is dropped. An entry purlis would not write is dropped, and a value that is not a list reads as absent. `purlis workspace rename` re-keys it. Not a format change, for `chats[].pinned`'s reason: an older build ignores it. **Tier:** Clone state, device-bound in content (ADR 0069; R-486): a copy of the project, a backup restore among them, drops it (`reopen::arrival`), since the disk and the chat that asked are the original's; a moved project keeps it |
 | `tabs[]` | list | absent | **every tab as a binary tree of panes** (#4751, ruled on #4587), in each strip's order from the left, so a split, its sizes, its views and its empty panes come back after a restart. **Absent in every record written before tabs were recorded, which is how such a record is told apart and read the old way, once, into a layout** (`reopen::upgrade`, #4758, as ruled on #4587: from each chat's `beside`, `shows` and `pinned`, and `views[]`, the tab in front at quit stays, a tab with a split, a view or a pin stays, a plain one-chat tab closes into the sidebar, the plane root's strip and every strip left with no tab get one, showing its first chat in the old strip order, pinned first, or an empty pane; the next write stores `tabs`); present, even as `[]`, once the window has reported a layout. Written by the window's `window_layout` whenever its tabs change, a press included, in the same call, so a task the person presses onto is held from that moment. The app refuses a layout that names a chat in two panes across the project's windows, or a chat that is not open, and says why. **What is on screen is derived from it**: every chat in a pane of the front tab of `strip` in the project window, and of the front tab of each tab window; empty panes and views count as nothing. That is what holds a reported task's end and a notification about a chat on screen (with the window in front). The stored layout stands from a launch until the window reports. A chat in a pane is only drawn where the record also brings that chat back: nothing here starts anything. At most 256 tabs are read; a tab of more than 64 panes is dropped whole. A value that is not a list reads as absent |
 | `tabs[].workspace` | str | default `""` | the strip the tab is on: a workspace's name, or empty for the strip outside every workspace (ADR 0036 as amended by #4587). A name that is not a workspace's reads as empty. A chat is still filed by where it works, never by the tab it sits in |
 | `tabs[].pinned` | bool | default `false`; written only when `true` | whether the tab is pinned: the one pin a tab has (#4762; ADR 0039, amended 2026-11-02), exempt from the strip's collapse |
@@ -8434,7 +8445,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     a launch could not start again **that the person then ended** (End task on its row). Absent for every
     other dispatch. Its `report` is then `{"outcome": "failed", "text": "it did not start:
     <reason>"}`, where the text is purlis's own sentence around the reason the start gave, on
-    one line, cut at a character with `…` past 3600 bytes.
+    one line, cut at a character with `…` past 3600 bytes. **A task cancelled while it waited for
+    disk** (#8208: by its asking chat, by the person's stop of that chat, or by "Start fresh") has
+    the key too, and its `report` is `{"outcome": "cancelled", "text": <why>}`: it reads as
+    cancelled, never as failed.
   - `attempts` — how many starts of the task were refused, where the asking chat tried again
     and it was more than one: an integer of 2 or more. Absent for one. Each try writes a
     record; the newest counts the earlier ones of the same asking chat and task name that did
@@ -10142,12 +10156,13 @@ rewritten.
   - `detail`: git's or the forge's own words. `every changed file is held back` where a plane's
     save was `held`: it had nothing else to commit, and nothing failed
   - `held`: for the plane, the files the save held back (ADR 0141), one object each: `path`,
-    `reason` (`value`, `allowlist`, `link`, `outside` or `unreadable`), `was` (the name it is still
-    committed under, where it was moved, or null) and `found`, every value in it that looks like a
-    secret, each with its `line` (a number, or null), `kind` (the scan's words) and `certainty`
-    (`definite` or `guess`). Never the value. A save of named files
-    alone carries on the entries of the files it did not look at. Null on a line whose save stopped
-    before it looked. An empty list when none; absent on a line an older build wrote
+    `reason` (`value`, `allowlist`, `link`, `outside`, `unreadable` or `large`), `was` (the name it
+    is still committed under, where it was moved, or null) and `found`, every value in it that looks
+    like a secret, each with its `line` (a number, or null), `kind` (the scan's words) and
+    `certainty` (`definite` or `guess`). Never the value. A `large` one, a new file over 10 MiB, has
+    its `size` in bytes too. A save of named files alone carries on the entries of the files it did
+    not look at. Null on a line whose save stopped before it looked. An empty list when none; absent
+    on a line an older build wrote
 
 ### `held-files.json`
 
@@ -11113,8 +11128,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   line's shape is `sweep::RemovedLine`. A line carries `v`, `id` (the removal's mark, a ULID),
   `ts`, `repo`, `title`, `branch_name`, `piece`, `base`, `last_commit` (`sha`, `subject`, `at`),
   `checkout_bytes`, `why` (with its `kind`), `trigger`, `branch` (`kept`, `deleted` or `gone`) and
-  `bytes_freed`. `trigger` is always one of eight words: `pr_merge_seen`, `chat_closed`,
-  `project_opened`, `timer`, `you`, `prune`, `first_sweep` or `setting_changed`. A `pr_merge_seen`
+  `bytes_freed`. `trigger` is always one of nine words: `pr_merge_seen`, `chat_closed`,
+  `project_opened`, `timer`, `you`, `prune`, `first_sweep`, `setting_changed` or `disk_wait` (a task
+  began to wait for disk, #8208). A `pr_merge_seen`
   line also carries `trigger_request`, the number of the pull request seen merged; no other line
   has it (D26.10). A line whose `trigger` is another word, a `pr_merge_seen` line without its
   `trigger_request`, or a line of another trigger with one does not parse. `title` and

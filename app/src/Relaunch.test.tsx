@@ -25,9 +25,21 @@ vi.mock("./SessionPane", () => ({
   ),
 }));
 
+/** Whether the question cannot be drawn. */
+const fault = vi.hoisted(() => ({ asking: false }));
+vi.mock("./RelaunchAsk", async (original) => {
+  const real = await original<typeof import("./RelaunchAsk")>();
+  function RelaunchAsk(props: Parameters<typeof real.RelaunchAsk>[0]) {
+    if (fault.asking) throw new Error("the question broke");
+    return <real.RelaunchAsk {...props} />;
+  }
+  return { ...real, RelaunchAsk };
+});
+
 const render = (ui: React.ReactElement) => renderBare(<StrictMode>{ui}</StrictMode>);
 
 afterEach(() => {
+  fault.asking = false;
   cleanup();
   clearMocks();
 });
@@ -193,6 +205,23 @@ describe("a launch with something to put back", () => {
 
     await waitFor(() => expect(calls.sent("relaunch")).toHaveLength(1));
     expect(calls.sent("relaunch")[0].args).toEqual({ choice: "ReopenAll" });
+  });
+});
+
+describe("a question that could not be drawn (#11011)", () => {
+  it("is answered with reopen-all by its Close, so the launch goes on and nothing is lost", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fault.asking = true;
+    const calls = core(TWO_PROJECTS);
+    render(<App />);
+    await screen.findByRole("dialog", { name: "This dialog hit an error" });
+    expect(calls.sent("relaunch")).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    await waitFor(() => expect(calls.sent("open_plane")).toHaveLength(1));
+    expect(calls.sent("relaunch")).toEqual([{ cmd: "relaunch", args: { choice: "ReopenAll" } }]);
+    vi.restoreAllMocks();
   });
 });
 

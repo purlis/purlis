@@ -1660,9 +1660,13 @@ fn run(
             {
                 return Err(crate::workspaces::RecordRefused::AlreadyListed(dup).to_string());
             }
+            let warned = secret_in(root, ws, "todos", text)?;
             let header = crate::workspaces::TODOS_HEADER.replace("{name}", ws);
             let file = write_entry(&todos, &header, text, now)?;
-            Ok(format!("Todo recorded in '{ws}': {}", stem(&file)))
+            Ok(crate::writecheck::with(
+                format!("Todo recorded in '{ws}': {}", stem(&file)),
+                warned,
+            ))
         }
         "todo_done" => {
             let ws = workspace_name(place)?;
@@ -1683,14 +1687,19 @@ fn run(
             let title = crate::workspaces::parse_entry(&stem(&file), &text).title;
             // The trace first, then the todo: a failure leaves the todo open rather than closed
             // with nothing recorded, as `Workspace::close_todo` does.
+            let trace = format!("Closed todo: {title}");
+            let warned = secret_in(root, ws, "memory", &trace)?;
             let memory = must_open(root, place, "memory")?;
             let header = crate::workspaces::ws_memory_header(root, ws);
-            write_entry(&memory, &header, &format!("Closed todo: {title}"), now)?;
+            write_entry(&memory, &header, &trace, now)?;
             file_as_done(&todos, &file)?;
-            Ok(format!(
-                "Closed todo {} in '{ws}'; its memory has the trace. It stays as done: \
-                 todo_reopen opens it again.",
-                stem(&file)
+            Ok(crate::writecheck::with(
+                format!(
+                    "Closed todo {} in '{ws}'; its memory has the trace. It stays as done: \
+                     todo_reopen opens it again.",
+                    stem(&file)
+                ),
+                warned,
             ))
         }
         "todo_reopen" => {
@@ -1740,9 +1749,13 @@ fn run(
             let ws = workspace_name(place)?;
             let text = string(args, "text")?;
             let memory = must_open(root, place, "memory")?;
+            let warned = secret_in(root, ws, "memory", text)?;
             let header = crate::workspaces::ws_memory_header(root, ws);
             let file = write_entry(&memory, &header, text, now)?;
-            Ok(format!("Remembered in '{ws}': {}", stem(&file)))
+            Ok(crate::writecheck::with(
+                format!("Remembered in '{ws}': {}", stem(&file)),
+                warned,
+            ))
         }
         "session_record_list" => {
             let listed = session_records(root, place)?;
@@ -2297,6 +2310,17 @@ fn ended(header: &str) -> String {
     } else {
         format!("{header}\n")
     }
+}
+
+/// [`crate::writecheck::before_a_tool_writes`], for an entry of workspace `ws`'s `store`.
+#[cfg(unix)]
+fn secret_in(root: &Path, ws: &str, store: &str, text: &str) -> Result<Option<String>, String> {
+    crate::writecheck::before_a_tool_writes(
+        root,
+        crate::enforcement::this_chat().as_deref(),
+        &format!("workspaces/{ws}/{store}"),
+        text,
+    )
 }
 
 /// Write one entry and its index line, as `memstore::write` does for a workspace's memory and

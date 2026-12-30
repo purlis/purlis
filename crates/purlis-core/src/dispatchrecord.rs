@@ -1810,6 +1810,32 @@ pub fn did_not_start(
     })
 }
 
+/// **Records a task cancelled while it waited to start** (#8208): its record is opened as `opening`
+/// says, under `id`, and ended at once as cancelled, saying `why`. No chat ever was it, so it is
+/// marked as one that did not start ([`never_a_chat`]), and its outcome says it did not fail.
+pub fn cancelled_before_its_start(
+    root: &Path,
+    id: String,
+    opening: Opening,
+    why: &str,
+    now: jiff::Timestamp,
+) -> io::Result<()> {
+    let opened = open_as(root, id, opening, now)?;
+    let report = capped_report(&Report {
+        outcome: Outcome::Cancelled,
+        text: why.to_owned(),
+        changed: Changed::default(),
+        rest: Default::default(),
+    });
+    change(root, &opened.id, |record| {
+        record.ended = Some(crate::dispatch::stamp(now));
+        record.report = Some(report);
+        record.did_not_start = true;
+        true
+    })?;
+    Ok(())
+}
+
 /// How a finished task ended, as its row says it (#1485, V100-9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finished {

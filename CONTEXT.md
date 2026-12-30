@@ -2062,8 +2062,8 @@ _Avoid_: sync (that word is `purlis sync`'s), commit (a save may be more than on
 **Held back**:
 Of a changed file: left on disk as it is and out of the save, which commits the rest (ADR 0141).
 A file is held back for a value that looks like a secret, for being a link in memory or leading out
-of the project, for being unreadable, or for being a change to the **Allowlist**, which no save
-takes. The window names each one with its reason and its way out. In code, a file
+of the project, for being unreadable, for being new and over 10 MB, or for being a change to the
+**Allowlist**, which no save takes. The window names each one with its reason and its way out. In code, a file
 held back is a `HeldFile`, and what is changed and held is the standing's; _the standing_ is a word
 of the code and never of the window.
 _Avoid_: hold, on hold (a hold is a chat's sandbox's), blocked (that is a save that cannot go on),
@@ -2078,6 +2078,12 @@ _Avoid_: certain, probable, high or low confidence, severity
 The person's answer to a held value: it is let through in that one file, by an entry in the
 **Allowlist** that purlis commits as the person's own act. Never a chat's.
 _Avoid_: ignore, dismiss, false positive, whitelist
+
+**Include / Ignore**:
+The person's two answers to a new file held back for its size, never a chat's. _Include_ saves that
+one file as it is, unread. _Ignore_ names it in the project's `.gitignore`, so no save takes it, and
+saves that change alone.
+_Avoid_: allow, force, skip, exclude
 
 **Sync**:
 Fetching every clone in a workspace and fast-forwarding the ones that hold no work:
