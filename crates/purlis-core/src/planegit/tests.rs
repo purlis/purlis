@@ -9688,7 +9688,9 @@ mod one_run {
         scene.theirs("theirs", |dir| write(dir, "theirs.md", b"theirs\n"));
         // A commit of this machine's own touched the file, so the two sides differ in it.
         scene.mine("mine", |dir| write(dir, "held.md", b"mine\n"));
-        run(&scene.fixture.root, &["fetch", "-q", "origin"]);
+        let theirs = scene.theirs.display().to_string();
+        let as_origin = "+refs/heads/main:refs/remotes/origin/main";
+        run(&scene.fixture.root, &["fetch", "-q", &theirs, as_origin]);
         write(&scene.fixture.root, "held.md", SECRET.as_bytes());
         let head = ask(&scene.fixture.root, &["rev-parse", "HEAD"]);
 
