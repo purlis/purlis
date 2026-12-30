@@ -208,7 +208,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
                   if (event.key === "Escape") { event.stopPropagation(); write(false); }
                 }} />
               <Answers ask={ask}>
-                <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
+                <AskAct ask={ask} name="send" data-typed="" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
                 <Button onPress={() => write(false)}>Back to the choices</Button>
               </Answers>
             </form>

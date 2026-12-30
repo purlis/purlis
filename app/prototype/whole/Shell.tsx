@@ -7,7 +7,8 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S } from "./store";
+import { asksOf, ends, panesOf, pressView, tabOf, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S } from "./store";
+import { UndoIt } from "../notices/Panes";
 import { Palette } from "./Palette";
 import { TypedIn } from "../one/homes";
 import { ViewIn } from "./views";
@@ -277,6 +278,8 @@ function StatusBar() {
             ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => stopAll() }] : []),
           ] }]} />
         )}
+        {/* A tab of one pane has no room for both, so what can be undone stands here with its Undo, side by side (143). */}
+        {s.result?.undo && (tabOf(s) === undefined || panesOf(tabOf(s)!.tree).length === 1) && <span className="w-result"><span>{s.result.says}</span><UndoIt /></span>}
         <span className="w-space" />
       </footer>
     );

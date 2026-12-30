@@ -87,7 +87,7 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
           if (event.key === "Escape") { event.stopPropagation(); back(); }
         }} />
       <Answers ask={ask}>
-        <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
+        <AskAct ask={ask} name="send" data-typed="" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
         <Button data-reads="" onPress={back}>Back to the choices</Button>
       </Answers>
     </form>

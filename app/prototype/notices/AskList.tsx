@@ -150,13 +150,16 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       if (at.top > view.bottom - 20) below += 1;
       if (at.top >= view.top - 12 && Math.min(at.bottom, view.bottom) - at.top > Math.min(at.height, view.height) * 0.6) seen.push(idOf(one));
     }
+    // The row that says how many wait elsewhere is under the edge too.
+    const others = el.querySelector(".w-rest");
+    if (rest > 0 && others && others.getBoundingClientRect().top > view.bottom - 20) below += rest;
     const soon = mine.filter((one) => urgent(one.ask)).sort((a, b) => a.ask.until! - b.ask.until!)[0];
     const now = { below, soon: soon && !seen.includes(idOf(soon)) ? idOf(soon) : null };
     setOut((had) => (had.below === now.below && had.soon === now.soon ? had : now));
     if (from === "asks" && q().inSight.join() !== seen.join()) put({ inSight: seen });
     came.current = came.current.filter((id) => !seen.includes(id) && mine.some((one) => idOf(one) === id));
     if (from === "asks" && q().came.join() !== came.current.join()) put({ came: [...came.current] });
-  }, [from]);
+  }, [from, rest]);
   useLayoutEffect(look);
   useEffect(() => {
     const el = box.current!;

@@ -135,7 +135,7 @@ export function AskAct({ ask, name, says, working = says, done, job, press, unav
   const phase = now === "rest" && work === undefined && sign === name ? "tail" : now;
   return (
     <Drawn
-      {...rest} data-work={work?.act === name || undefined} phase={phase} says={says} working={working}
+      {...("data-no" in rest || "data-reads" in rest ? {} : { "data-grants": "" })} {...rest} data-work={work?.act === name || undefined} phase={phase} says={says} working={working}
       unavailable={unavailable || (work !== undefined && phase === "rest")}
       onPress={() => void (work === undefined && (press ? press() : act(ask, name, working, done ?? says, job ?? (() => wait(90)))))}
     />

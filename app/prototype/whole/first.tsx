@@ -61,12 +61,10 @@ function Reopen() {
   const go = () => { set({ way: null }); toTerminal(); };
   return (
     // It starts programs, so Escape does nothing here, and it starts on its title.
-    <div>
-      <Step title={of.title} says={of.lines.join(" ")}>
-        <Goes {...of.lists[0]} />
-        <footer><Button onPress={go}>Reopen all sessions</Button><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button></footer>
-      </Step>
-    </div>
+    <Step title={of.title} says={of.lines.join(" ")}>
+      <Goes {...of.lists[0]} />
+      <footer data-apart=""><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button><Button variant="primary" onPress={go}>Reopen 7 chats</Button></footer>
+    </Step>
   );
 }
 

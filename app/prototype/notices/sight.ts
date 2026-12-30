@@ -5,7 +5,7 @@ import { put, q, readKey, type Ask, type FileChange } from "./queue";
 
 export const inWindow = () => !document.hidden && document.visibilityState === "visible";
 /** What of `el` its scrollers leave to be seen. */
-function viewOf(el: Element) {
+export function viewOf(el: Element) {
   let top = 0, bottom = innerHeight;
   for (let at = el.parentElement; at; at = at.parentElement) {
     if (!/auto|scroll|hidden|clip/.test(getComputedStyle(at).overflowY)) continue;

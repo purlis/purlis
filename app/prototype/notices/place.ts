@@ -10,16 +10,28 @@ addEventListener("keydown", () => { byKey = true; document.documentElement.datas
 // ---- A quiet word ------------------------------------------------------------------------------
 let word: HTMLElement | null = null;
 let hush = 0;
+/** What is read before an answer in it: the note never lies on one of these (143). */
+const READ = '[data-ask], .n-view, [role="dialog"], [role="alertdialog"], [role="menu"], .wi-step, [data-setting], .pg-hunk';
 /** Said beside what was pressed, over everything and moving nothing: why a press did nothing. */
-export function tell(says: string, x: number, y: number) {
+export function tell(says: string, x: number, y: number, on?: Element) {
   if (!word) { word = document.createElement("p"); word.className = "n-told"; word.setAttribute("role", "status"); document.body.append(word); }
   word.textContent = says;
-  word.style.insetInlineStart = `${Math.max(8, Math.min(innerWidth - word.offsetWidth - 8, x - word.offsetWidth / 2))}px`;
-  word.style.insetBlockStart = `${y - 34 < 8 ? y + 18 : y - 34}px`;
+  const about = on?.closest(READ)?.getBoundingClientRect();
+  word.toggleAttribute("data-beside", about !== undefined);
+  const { offsetWidth: w, offsetHeight: h } = word;
+  let at = [Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)), y - 34 < 8 ? y + 18 : y - 34];
+  if (about) {
+    const level = Math.max(8, Math.min(innerHeight - h - 8, y - h / 2)), start = Math.max(8, Math.min(innerWidth - w - 8, about.left));
+    const free = ([left, top]: number[]) => left >= 8 && top >= 8 && left + w <= innerWidth - 8 && top + h <= innerHeight - 8
+      && [0, 0.5, 1].every((a) => [0, 0.5, 1].every((b) => !document.elementFromPoint(left + a * w, top + b * h)?.closest(READ)));
+    at = [[about.left - w - 8, level], [about.right + 8, level], [start, about.bottom + 8], [start, about.top - h - 8]].find(free) ?? [(innerWidth - w) / 2, innerHeight - h - 8];
+  }
+  word.style.insetInlineStart = `${at[0]}px`;
+  word.style.insetBlockStart = `${at[1]}px`;
   clearTimeout(hush);
   hush = window.setTimeout(() => { word!.textContent = ""; }, 2500);
 }
-const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientRect(); tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8)); };
+const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientRect(); tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8), el); };
 
 // ---- The place that was pressed ----------------------------------------------------------------
 type Zone = { left: number; top: number; right: number; bottom: number };
@@ -38,10 +50,10 @@ const zoneOf = (on: Element, x: number, y: number): Zone => {
 };
 const inside = ({ zone }: At, at: { x: number; y: number }) => at.x >= zone.left && at.x <= zone.right && at.y >= zone.top && at.y <= zone.bottom;
 /** Whether what this answer says was seen where it stands, and what it says: `one/settled.tsx`. */
-let rule: { may: (on: Element) => boolean; words: (on: Element) => string | undefined } = { may: () => true, words: () => undefined };
+let rule: { may: (on: Element) => boolean; words: (on: Element) => string | undefined; /** Why it does not count. */ why: (on: Element) => string; /** The yes a Return in this field presses. */ sends: (field: Element) => Element | null } = { may: () => true, words: () => undefined, why: () => JUST, sends: () => null };
 export const watchPlaces = (says: typeof rule) => { rule = says; };
 const settled = (on: Element) => rule.may(on);
-const JUST = "Not counted. It came, moved or changed just now. Read it and press again";
+export const JUST = "Not counted. It came, moved or changed just now. Read it and press again";
 /** What was pressed, and what it said then: at the release it has to say the same. */
 let down: { on: Element; words: string | undefined } | null = null;
 const changed = (on: Element) => (down?.words !== undefined && (!down.on.isConnected || rule.words(down.on) !== down.words)) || !settled(on);
@@ -71,11 +83,11 @@ addEventListener("pointerdown", (event) => {
   pressed = { ...pointer, zone: zoneOf(on, event.clientX, event.clientY) };
   const now = performance.now();
   if (on.closest(".w-answers, .one-often")) fresh = now + 1500;
-  const why = settled(on) ? undefined : JUST;
+  const why = settled(on) ? undefined : rule.why(on);
   const one = held.find((two) => inside(two, pointer) && two.until > now) ?? (why && { says: why });
   // On anything else than a button nothing would have come of it, and that is said too.
   eats = one !== undefined && ofTheWindow(on) && on.closest("button, [role='menuitem'], a") !== null;
-  if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY);
+  if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY, on);
   down = eats ? null : { on, words: rule.words(on) };
 }, true);
 addEventListener("pointerup", (event) => {
@@ -84,7 +96,7 @@ addEventListener("pointerup", (event) => {
   // The button lets go of the press, and what follows it (`click`) is eaten below.
   down.on.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: event.pointerId, pointerType: event.pointerType }));
   eats = true;
-  tell(JUST, event.clientX, event.clientY);
+  tell(rule.why(on), event.clientX, event.clientY, on);
 }, true);
 for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {
   // A click a key or a script makes has no place.
@@ -93,36 +105,51 @@ for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]
   event.stopImmediatePropagation();
   if (kind === "click") eats = false;
 }, true);
-// By key it is the same rule, in the press itself; and for a press an aid makes, which has no pointer and no key.
-let keyed = false, keyAt = 0;
+// By key it is the same rule, in the press itself. A key that was refused stays refused until it is let go: a repeat is no new
+// press, and nor is one that goes on over something else than it began on (143).
+const refused = new Set<string>();
+let began: { key: string; on: EventTarget | null } | null = null;
+/** The click that a counted key makes by itself. */
+let own: { on: Element; until: number } | null = null;
+const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
 addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  keyAt = event.timeStamp;
-  const on = event.target as Element;
-  keyed = !on.matches("textarea, input") && !settled(on);
-  if (!event.repeat) down = keyed ? null : { on, words: rule.words(on) };
-  if (!keyed) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if (!event.repeat) tellAt(JUST, on);
+  const { key } = event, at = event.target as Element;
+  if (key !== "Enter" && key !== " ") return;
+  const field = at.matches("textarea, input:not([type=checkbox], [type=radio])");
+  if (field && (key === " " || event.shiftKey || event.isComposing || at.closest(".n-term"))) { refused.delete(key); return; }
+  // Return in a field of an ask is a press on its yes.
+  const on = field ? rule.sends(at) : at;
+  if (event.repeat) { if (began?.key === key && began.on !== at) refused.add(key); }
+  else {
+    began = { key, on: at };
+    const no = on !== null && !settled(on);
+    if (no) refused.add(key); else refused.delete(key);
+    down = no || field ? null : { on: at, words: rule.words(at) };
+    if (no) tellAt(rule.why(on), on);
+  }
+  if (refused.has(key)) return stop(event);
+  own = { on: at, until: event.timeStamp + 500 };
 }, true);
 addEventListener("keyup", (event) => {
-  if (!event.isTrusted || keyed || !down || (event.key !== "Enter" && event.key !== " ") || !changed(event.target as Element)) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  tellAt(JUST, event.target as Element);
+  if (!event.isTrusted || (event.key !== "Enter" && event.key !== " ")) return;
+  const on = event.target as Element;
+  if (refused.delete(event.key)) return stop(event);
+  if (down && changed(on)) {
+    stop(event);
+    tellAt(rule.why(on), on);
+    // Let go beside the button: that ends its press and does nothing.
+    document.body.dispatchEvent(new KeyboardEvent("keyup", { key: event.key, code: event.code, bubbles: true }));
+  } else own = { on, until: event.timeStamp + 500 };
   down = null;
-  // Let go beside the button: that ends its press and does nothing.
-  document.body.dispatchEvent(new KeyboardEvent("keyup", { key: event.key, code: event.code, bubbles: true }));
 }, true);
-for (const kind of ["keyup", "click"] as const) addEventListener(kind, (event) => {
-  const aid = kind === "click" && (event as MouseEvent).detail === 0 && event.timeStamp - keyAt > 500 && !settled(event.target as Element);
-  if (!keyed && !aid) return;
-  if (kind === "click" && (event as MouseEvent).detail !== 0) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if (kind === "keyup") keyed = false;
-  if (aid) tellAt(JUST, event.target as Element);
+// A press an aid makes has no pointer and no key, and obeys the same time.
+addEventListener("click", (event) => {
+  if (event.detail !== 0) return;
+  const on = event.target as Element;
+  if (own && event.timeStamp < own.until && (own.on.contains(on) || on.contains(own.on))) { own = null; return; }
+  if (settled(on)) return;
+  stop(event);
+  tellAt(rule.why(on), on);
 }, true);
 
 // ---- Back to where the keyboard was --------------------------------------------------------------

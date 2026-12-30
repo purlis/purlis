@@ -9,7 +9,7 @@ import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../../src/ui/table/Table";
 import { branchNamed, branchOf, type Chat } from "./data";
-import { frontOf, get, openChat, say, set, split, startChat, tabOf, panesOf, wsOf } from "./store";
+import { closeTab, frontOf, get, openChat, say, set, split, startChat, tabOf, panesOf, wsOf } from "./store";
 import { SaveNow, Saving, Studio } from "./listpage";
 import { askFor } from "./dialogs";
 import { Nothing } from "./rests";
@@ -85,7 +85,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer) => say(`${answer}: done`)} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }

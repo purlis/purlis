@@ -140,7 +140,7 @@ function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   return (
     <span className="w-tab-fact">
       {place && <span className="w-in-place" title={`Go to ${place}`}><Dot ws={place} /><span>in {place}</span></span>}
-      <span className="w-tab-doing">{on && s.result && saidIn(s.result, chat.id) ? s.result.says : page ? factOf(chat.id, s) : chat.doing}</span>
+      <span className="w-tab-doing">{on && s.result && !s.result.undo && saidIn(s.result, chat.id) ? s.result.says : page ? factOf(chat.id, s) : chat.doing}</span>
       {!page && chat.open ? <span className="w-tab-open"><ShieldOff aria-hidden="true" />No sandbox</span> : null}
     </span>
   );

@@ -14,13 +14,12 @@ import { TabPicture } from "../../src/ui/tabs/Tabs";
 import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
-import { saidIn,
+import {
   closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
-import { UndoIt } from "../notices/Panes";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { Working } from "../calm/Working";
@@ -181,7 +180,7 @@ function OneAct({ id }: { id: string }) {
   return (
     <span className="w-one-act">
       <span className="sr-only" role="status">{result?.says}</span>
-      {result?.undo && saidIn(result, id) ? <UndoIt /> : toMove === id ? <Button size="sm" onPress={() => { set({ toMove: null }); rest(id, null); say("The move is cancelled. The chat stays here"); }}>Cancel move</Button> : id.startsWith("page:") ? <PageAct id={id} /> : <NewFiles id={id} front />}
+      {toMove === id ? <Button size="sm" onPress={() => { set({ toMove: null }); rest(id, null); say("The move is cancelled. The chat stays here"); }}>Cancel move</Button> : id.startsWith("page:") ? <PageAct id={id} /> : <NewFiles id={id} front />}
     </span>
   );
 }

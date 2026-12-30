@@ -33,7 +33,7 @@ const under = "Under Make the basket survive a reload";
 const TASKS = [{ text: "Write the failing test first", says: "working" }, { text: "Audit every call site of the old formatter", says: "working" }, { text: "Review the storefront change", says: "needs you" }];
 
 const FIXES: Record<number, Fix> = {
-  1: (one) => ({ title: "Reopen 7 chats from last time?", lines: more(one, `Start fresh forgets this list. ${NONE}`), lists: one.lists.map((list) => ({ ...list, rows: list.rows.map((row) => (row.text === "tidepool" ? { ...row, says: `${row.says}. This project has changed, so it asks first` } : row)) })), startsOn: "the title", escape: "Nothing" }),
+  1: (one) => ({ title: "Reopen 7 chats from last time?", answers: [{ words: "Start fresh", kind: "red" }, { words: "Reopen 7 chats", kind: "main" }], returnAnswers: false, lines: more(one, `Start fresh forgets this list. ${NONE}`), lists: one.lists.map((list) => ({ ...list, rows: list.rows.map((row) => (row.text === "tidepool" ? { ...row, says: `${row.says}. This project has changed, so it asks first` } : row)) })), startsOn: "the title", escape: "Nothing" }),
   2: quits("Quit purlis and end 4 chats?", "You can reopen them at the next start. A turn cut off is lost."),
   3: { title: "Restart now and end 4 chats?" },
   4: quits("Restart now and end 4 chats?", "purlis starts again with the full desktop integration."),
@@ -41,21 +41,22 @@ const FIXES: Record<number, Fix> = {
   11: (one) => ({ title: "Open lantern?", after: one.lines, lines: [], startsOn: "the title" }),
   12: (one) => ({ title: "lantern has changed. Open it anyway?", after: one.lines, lines: [], startsOn: "the title" }),
   13: (one) => ({ title: "Allow 1 new font file in lantern?", after: one.lines.slice(2), lines: one.lines.slice(0, 2) }),
-  14: (one) => ({ title: "Loosen 3 rules in lantern?", lines: [one.lines[0]], lists: [{ label: "Loosens 3 rules", rows: one.lists[0].rows }], after: one.lines.slice(2), answers: last(one, "Loosen 3 rules"), startsOn: "the title" }),
+  14: (one) => ({ title: "Loosen 3 rules in lantern?", lines: [one.lines[0].replace("Until you accept it", "Until you say yes")], lists: [{ label: "Loosens 3 rules", rows: one.lists[0].rows }], after: one.lines.slice(2), answers: last(one, "Loosen 3 rules"), startsOn: "the title" }),
   15: { turn: (chosen) => (chosen.Protection === "No sandbox" ? { answers: [{ words: "Cancel", kind: "way out" }, { words: "Open without a sandbox", kind: "grant" }] } : undefined) },
   16: (one) => {
     const said = (forge: string, open: boolean): Partial<Face> => ({
-      title: `Publish lantern's whole history to ${forge}?`, answers: last(one, open ? "Publish to everyone" : "Publish privately", "leaves"),
-      facts: [["What goes", "Every commit of this project, from the first"], ["Where to", `A new repo on ${forge}, made with your own account. It becomes this project's remote`], ["Who can read it", open ? `Everyone on ${forge}` : "Only you and those you invite"], ["Can it come back", open ? "No. Anyone can copy it at once, and Cancel cannot take that back" : "Cancel takes back everything it made"]],
+      title: `Publish lantern's whole history to ${forge}?`, answers: last(one, open ? "Publish to everyone" : "Publish privately", "leaves").map((each) => (each.kind === "way out" ? { ...each, words: "Cancel" } : each)),
+      // Where it goes and who can read it are the choices above these, so they are not said again (145).
+      facts: [["What goes", "Every commit of this project, from the first"], ["What it does", "Makes the repo with your own account, and makes it this project's remote"], ["Can it come back", open ? "No. Anyone can copy it at once, and Cancel cannot take that back" : "Cancel takes back everything it made"]],
     });
-    return { shape: LEAVES, ...said("GitHub", false), lines: [], returnAnswers: false, turn: (chosen) => said(chosen["Where it goes"], chosen["Who can see it"] === "Public") };
+    return { shape: LEAVES, ...said("GitHub", false), lines: [], returnAnswers: false, startsOn: "Cancel", escape: "Cancel", turn: (chosen) => said(chosen["Where it goes"], chosen["Who can see it"] === "Public") };
   },
   18: (one) => ({ lines: [one.lines[0], one.lines[1].replace("What is sent: ", ""), "Nothing is sent before you choose."], startsOn: "the title", needsAll: true }),
   20: end(undefined, "grant"),
   23: end(undefined, "grant", "It is for every chat on this Mac, until the command changes."),
   24: end(undefined, "grant", "It is for every chat on this Mac, until the command changes."),
   34: (one) => ({
-    lines: one.lines.map((line) => line.replace("Smart close first asks the chat to write its session record, and closes it once the record is saved.", "Save a record, then end first asks the chat to write its session record, and ends it once the record is saved.")),
+    lines: one.lines.map((line) => line.replace("Smart close first asks the chat to write its session record, and closes it once the record is saved.", "Saving a record first lets the chat write what it did.")),
     answers: one.answers.map((each) => (each.kind === "red" ? { ...each, words: "End now" } : each.kind === "main" ? { ...each, words: "Save a record, then end" } : each)), startsOn: "Save a record, then end",
   }),
   35: end("End now"),

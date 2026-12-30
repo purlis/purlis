@@ -5,21 +5,22 @@
 import { useLayoutEffect, useRef } from "react";
 import { SETTLE_MS } from "../../src/noticeSettle";
 import { useWayPlaces } from "../../src/wayPlaces";
-import { inWindow } from "../notices/sight";
-import { watchPlaces } from "../notices/place";
+import { inWindow, viewOf } from "../notices/sight";
+import { JUST, watchPlaces } from "../notices/place";
 
-/** Every answer that lets something run: in the list, a pane's card, the changes, menus and Settings. */
+/** Every answer that lets something run, by what its button says of itself: the one part that draws a yes writes `grants`,
+ *  `danger` or `data-grants` (an ask's answer, what leaves this Mac), wherever it stands. No place is named, so none is left out. */
 export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
   '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", '[data-variant="danger"]',
-].map((one) => `.w-window ${one}, body > :not(#root) ${one}`).join(", ");
+].join(", ");
 const SCROLLED = 300;
 /** Nobody looked for this long (the timers slept, the machine was asleep): what stood there counts as not seen. */
 const APART = 1200;
 
 const off = (el: Element) => el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled === true;
 /** What a yes is about: its card, the changes, its menu or dialog, its row of Settings. */
-const surfaceOf = (way: Element) => way.closest('[data-ask], .n-view, [role="menu"], [role="dialog"], [role="alertdialog"], .pg-hunk, [data-setting]') ?? way.parentElement ?? way;
+const surfaceOf = (way: Element) => way.closest('[data-ask], .n-view, [role="menu"], [role="dialog"], [role="alertdialog"], .pg-hunk, [data-setting], .wi-step') ?? way.parentElement ?? way;
 /** What goes on by itself says nothing new: the time, how far a slow one is. */
 const LIVE = ".n-left, .n-asker-time, .n-far, .n-trouble, .n-stopped";
 function wordsOf(way: Element): string {
@@ -29,16 +30,52 @@ function wordsOf(way: Element): string {
   return all;
 }
 const hits = (el: Element, x: number, y: number) => { const at = document.elementFromPoint(x, y); return at !== null && (el.contains(at) || at.contains(el)); };
-/** The whole of it, with nothing over it, and its question with it where both have room. */
-function inSight(way: Element): boolean {
+/** Since when each line of a card is in sight, by its words, so new words are new lines. In a card taller than its list a line
+ *  that was in sight for 300 ms is read: long enough to be no flick, short enough for somebody who reads as they scroll. */
+const lines = new WeakMap<Element, Map<string, number>>();
+const READ = -1, UNSEEN = Infinity;
+const cuts = new WeakMap<Element, Element[]>();
+/** What inside the card cuts this text off: a long name ends in "…", and that much of it is what can be read. */
+const cutBy = (el: Element, card: Element) => {
+  const had = cuts.get(el);
+  if (had) return had;
+  const all: Element[] = [];
+  for (let at: Element | null = el; at && at !== card; at = at.parentElement) if (getComputedStyle(at).overflow !== "visible") all.push(at);
+  cuts.set(el, all);
+  return all;
+};
+const NOT_READ = `${LIVE}, .sr-only, [aria-hidden="true"], .w-answers, [data-read-part], textarea`;
+/** Every line of the card is in sight with nothing over it; in one taller than its list, every line was. */
+function readable(card: Element, at: number): boolean {
+  const view = viewOf(card), tall = card.getBoundingClientRect().height > view.bottom - view.top;
+  const had = lines.get(card), now = new Map<string, number>();
+  const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let one = walk.nextNode(); one; one = walk.nextNode()) {
+    const el = one.parentElement!;
+    if (!one.nodeValue!.trim() || el.closest(NOT_READ) || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    range.selectNodeContents(one);
+    [...range.getClientRects()].forEach((line, nth) => {
+      let { left, right } = line;
+      const middle = (line.top + line.bottom) / 2;
+      for (const box of cutBy(el, card)) { const at = box.getBoundingClientRect(); left = Math.max(left, at.left); right = Math.min(right, at.right); if (middle < at.top || middle > at.bottom) right = left; }
+      if (right - left < 6) return;
+      let key = `${one.nodeValue}\u0000${nth}`;
+      while (now.has(key)) key += "+";
+      const was = had?.get(key) ?? UNSEEN;
+      const seen = [left + 2, right - 3].every((x) => { const on = document.elementFromPoint(x, middle); return on !== null && card.contains(on); });
+      now.set(key, tall && (was === READ || (seen && at - was >= 300)) ? READ : !seen ? UNSEEN : was === UNSEEN || was === READ ? at : was);
+    });
+  }
+  lines.set(card, now);
+  return [...now.values()].every((one) => (tall ? one === READ : one !== UNSEEN));
+}
+/** The whole of it, with nothing over it, and all the words it answers. */
+function inSight(way: Element, now: number): boolean {
   if (!inWindow()) return false;
+  const card = way.closest("[data-ask]"), read = card === null || readable(card, now);
   const at = way.getBoundingClientRect();
-  if (at.width === 0 || ![[at.left + 3, at.top + at.height / 2], [at.right - 3, at.top + at.height / 2], [at.left + at.width / 2, at.top + 3], [at.left + at.width / 2, at.bottom - 3]].every(([x, y]) => hits(way, x, y))) return false;
-  const card = way.closest(".n-asks [data-ask]");
-  const list = card?.closest(".n-asks"), says = card?.querySelector("h3");
-  if (!card || !list || !says || card.clientHeight > list.clientHeight) return true;
-  const its = says.getBoundingClientRect();
-  return hits(card, its.left + 4, its.top + 6);
+  if (!read || at.width === 0 || ![[at.left + 3, at.top + at.height / 2], [at.right - 3, at.top + at.height / 2], [at.left + at.width / 2, at.top + 3], [at.left + at.width / 2, at.bottom - 3]].every(([x, y]) => hits(way, x, y))) return false;
+  return true;
 }
 
 type Seen = { words: string; since: number };
@@ -51,7 +88,7 @@ export function Settled() {
     const all = [...root.querySelectorAll(GRANTS)].filter(near);
     for (const one of all) {
       const was = could.current.get(one), now = off(one);
-      if (!was || was.off !== now) could.current.set(one, { off: now, at: was && !now ? performance.now() : -Infinity });
+      if (!was || was.off !== now) could.current.set(one, { off: now, /* An answer the person types makes its own Send. */ at: was && !now && !one.hasAttribute("data-typed") ? performance.now() : -Infinity });
     }
     return all;
   };
@@ -64,7 +101,7 @@ export function Settled() {
     let scrolled: { at: number; box: Node }[] = [];
     const see = (way: Element, now: number): Seen => {
       const words = wordsOf(way), was = seen.get(way);
-      const since = !inSight(way) ? Infinity : was === undefined || was.words !== words || was.since === Infinity ? now : was.since;
+      const since = !inSight(way, now) ? Infinity : was === undefined || was.words !== words || was.since === Infinity ? now : was.since;
       const is = { words, since };
       seen.set(way, is);
       return is;
@@ -80,7 +117,8 @@ export function Settled() {
       if (!inWindow()) return;
       scrolled = scrolled.filter((one) => now - one.at < SCROLLED);
       // It is drawn quieter while it does not count, and comes up as it starts to.
-      for (const way of ways(document.body)) way.toggleAttribute("data-early", !off(way) && !counts(way, now));
+      // One that is off is looked at too: what is read while it is off is read.
+      for (const way of ways(document.body)) { const is = counts(way, now); way.toggleAttribute("data-early", !off(way) && !is); }
     };
     let asked = 0;
     const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; look(); }); };
@@ -102,6 +140,8 @@ export function Settled() {
         if (now - looked > APART) seen = new WeakMap();
         return counts(way, now);
       },
+      why: (on) => { const card = on.closest(GRANTS)?.closest("[data-ask]"); return card && [...lines.get(card)?.values() ?? []].includes(UNSEEN) ? "Not counted. Not all of it was in sight. Read it whole and press again" : JUST; },
+      sends: (field) => { const way = (field.closest("form") ?? field.closest("[data-ask], .n-view"))?.querySelector(GRANTS); return way && way.closest("[data-ask], .n-view") ? way : null; },
       words: (on) => { const way = on.closest(GRANTS); return way === null || off(way) ? undefined : wordsOf(way); },
     });
     return () => { clearInterval(timer); cancelAnimationFrame(asked); words.disconnect(); removeEventListener("scroll", scroll, true); removeEventListener("wheel", wheel, true); document.removeEventListener("visibilitychange", shown); };

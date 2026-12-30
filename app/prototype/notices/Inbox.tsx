@@ -11,7 +11,7 @@ import { openChat, set, wsOf, type Scope } from "../whole/store";
 import { More, Parts, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
 import { keyTo } from "./place";
-import { belongs, inScope, put, q, urgent, useQ } from "./queue";
+import { belongs, grave, inScope, put, q, urgent, useQ } from "./queue";
 
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
 export function Asks({ groups = [] }: { groups?: Group[] }) {
@@ -43,12 +43,12 @@ function Came() {
   const mine = all.came.flatMap((id) => all.asks.find((one) => one.id === id) ?? []);
   if (mine.length === 0) return null;
   const now = mine.filter((one) => urgent(one));
-  const [first] = now.length ? now : mine;
+  const [first] = now.length ? now : [...mine].sort((a, b) => Number(grave(b)) - Number(grave(a)));
   return (
     <button type="button" className="one-came" onClick={() => {
       put((was) => ({ turned: { ...was.turned, [first.id]: true } }));
       keyTo(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${first.id}"]`); card?.scrollIntoView({ block: "nearest" }); return card; });
-    }}>{now.length ? `${now.length} urgent` : `${mine.length} new`}, <b>show</b></button>
+    }}>{[now.length && `${now.length} urgent`, mine.length > now.length && `${mine.length - now.length} new`].filter(Boolean).join(", ")}, <b>show</b></button>
   );
 }
 

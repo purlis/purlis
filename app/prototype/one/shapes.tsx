@@ -13,7 +13,7 @@ import { Switch } from "../../src/ui/choice/Switch";
 import { List, ListRow } from "../../src/ui/list/List";
 import { RowLabel, RowTrail } from "../../src/ui/list/Row";
 import { MODALS, type Answer, type Face, type Field, type Listed, type Modal, type Shape } from "./mends";
-import { Upload } from "lucide-react";
+import { ChevronRight, Upload } from "lucide-react";
 
 /** The words were written for one name each; from its real place a modal has the name of what was pressed. */
 const NAMED: Record<number, string> = { 14: "lantern", 16: "lantern", 66: "checkout-flow", 42: "Make the basket survive a reload", 67: "search-rewrite" };
@@ -26,13 +26,13 @@ export const modalOf = (row: number, name?: string): Modal | undefined => {
 const IN_SIGHT = 7;
 
 /** What goes, or what is meant: its name, then its rows. */
-export function Goes({ label, rows }: Listed) {
+export function Goes({ label, rows, fix, fixed = [] }: Listed & { fix?: (row: string) => void; fixed?: string[] }) {
   const box = useRef<HTMLUListElement>(null), [below, setBelow] = useState(0);
   const look = () => { const one = box.current; if (one) setBelow([...one.children].filter((row) => row.getBoundingClientRect().top > one.getBoundingClientRect().bottom - 8).length); };
   useEffect(look, [rows]);
   return (
     <section className="sh-list"><h3>{label}{rows.length > IN_SIGHT && <small> {rows.length} in all{below > 0 && `, ${below} below`}</small>}</h3>
-      {rows.length > 0 && <ul ref={box} className="sh-rows" onScroll={look} tabIndex={rows.length > IN_SIGHT ? 0 : undefined} aria-label={label}>{rows.map((one) => <li key={one.text}><span>{one.text}</span>{one.says && <small>{one.says}</small>}{one.files && one.files.length > 0 && <details><summary>{one.files.length} files</summary><ul>{one.files.map((file) => <li key={file}>{file}</li>)}</ul></details>}</li>)}</ul>}
+      {rows.length > 0 && <ul ref={box} className="sh-rows" onScroll={look} tabIndex={rows.length > IN_SIGHT ? 0 : undefined} aria-label={label}>{rows.map((one) => <li key={one.text}><span>{one.text}</span>{fix && one.says === "Fix" ? fixed.includes(one.text) ? <small>Fixed</small> : <Button size="sm" aria-label={`Fix: ${one.text}`} onPress={() => fix(one.text)}>Fix</Button> : one.says && <small>{one.says}</small>}{one.files && one.files.length > 0 && <details><summary>{one.files.length} files</summary><ul>{one.files.map((file) => <li key={file}>{file}</li>)}</ul></details>}</li>)}</ul>}
     </section>
   );
 }
@@ -76,8 +76,9 @@ function OneField({ of, value, to, held, refused }: { of: Field; value: string; 
 const LOOK: Record<Answer["kind"], "secondary" | "primary" | "danger" | "grants"> = { leaves: "secondary", "way out": "secondary", plain: "secondary", main: "primary", red: "danger", grant: "grants" };
 const START: Record<Shape, boolean> = { "Question, two answers": true, "Destructive, with what is lost": true, "Trust page": true, "It leaves this Mac": true, Form: false, "Steps and sign-ins": false, "Pick from a list": false, "Read only": false };
 /** Over the window it holds everything; in its place it is a picture that can be pressed. */
-export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false }: { of: Modal; onDone: (answer: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
+export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false }: { of: Modal; onDone: (answer: string, says?: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
   const [at, setAt] = useState(step), [works, setWorks] = useState(false), [more, setMore] = useState(false);
+  const [fixed, setFixed] = useState<string[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const read: Face = at > 0 && of.secondStep ? of.secondStep : of;
   const turned = read.turn?.(Object.fromEntries(read.fields.map((one) => [one.label, values[one.label] ?? one.sample])));
@@ -95,13 +96,19 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   const main = rest.at(-1), between = rest.slice(0, -1);
   const act = (one: Answer) => {
     if (held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind))) return;
-    const then = () => { setWorks(false); if (of.secondStep && at === 0 && one === main) setAt(1); else onDone(one.words); };
+    const then = () => {
+      setWorks(false);
+      if (page && at === 1) { setAt(0); if (one === main) { setFixed([...fixed, of.lists.flatMap((list) => list.rows).find((row) => row.says === "Fix")?.text ?? ""]); onDone(one.words, `${face.title} is set`); } return; }
+      if (page && one.kind === "plain") return onDone(one.words);
+      if (of.secondStep && at === 0 && one === main) setAt(1); else onDone(one.words);
+    };
     if (!one.busy) return then();
     setWorks(true);
     timer.current = window.setTimeout(then, 900);
   };
-  const button = (one: Answer): DialogAction => ({ children: held && one.busy ? one.busy : one.words, reserve: one.busy ? [one.words, one.busy] : undefined, variant: LOOK[one.kind], unavailable: held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind)), ...(one.kind === "leaves" ? { "data-grants": "", "data-leaves": "", icon: <Upload aria-hidden="true" /> } : {}), "aria-busy": (held && one === main) || undefined, onPress: () => act(one) }) as DialogAction;
-  const trust = of.shape === "Trust page", pick = of.shape === "Pick from a list";
+  const button = (one: Answer): DialogAction => ({ children: held && one.busy ? one.busy : one.kind === "leaves" ? <span className="sh-up"><Upload aria-hidden="true" />{one.words}</span> : one.words, reserve: one.busy ? [one.words, one.busy] : undefined, variant: LOOK[one.kind], unavailable: held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind)), ...(one.kind === "leaves" ? { "data-grants": "", "data-leaves": "" } : {}), "aria-busy": (held && one === main) || undefined, onPress: () => act(one) }) as DialogAction;
+  const trust = of.shape === "Trust page", // Doctor's rows are read and mended, not picked.
+    pick = of.shape === "Pick from a list" && !of.lists.some((list) => list.rows.some((row) => row.says === "Fix"));
   const named = trust && face.lists.length > 1;
   const first = more ? face.fields : face.fields.slice(0, 5);
   const field = refused && face.fields.find((one) => one.kind === "text" || one.kind === "secret" || one.kind === "long text");
@@ -109,12 +116,13 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   const nth = face.lines.find((one) => /^Step \d+ of \d+$/.test(one)), lines = face.lines.filter((one) => one !== nth);
   const body: ReactNode = (
     <div className="sh-body" data-shape={of.shape} ref={inside}>
-      {face.facts && <Allows lists={face.facts.map(([label, text]) => ({ label, rows: [{ text }] }))} />}
+      {face.facts && face.fields.length === 0 && <Allows lists={face.facts.map(([label, text]) => ({ label, rows: [{ text }] }))} />}
       {lines.length > 0 && <div className="sh-lines">{lines.map((one) => <p key={one}>{one}</p>)}</div>}
       {first.length > 0 && <div className="dg-form">{first.map((one) => <OneField key={one.label} of={one} held={held} value={values[one.label] ?? one.sample} refused={field === one ? of.refusal : undefined} to={(value) => setValues({ ...values, [one.label]: value })} />)}
-        {face.fields.length > 5 && <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}>{more ? "Fewer choices" : `${face.fields.length - 5} more ${face.fields.length === 6 ? "choice" : "choices"}`}</Button>}</div>}
+        {face.fields.length > 5 && <Button variant="ghost" className="sh-more" icon={<ChevronRight aria-hidden="true" />} aria-expanded={more} onPress={() => setMore(!more)}>{more ? "Fewer choices" : `${face.fields.length - 5} more ${face.fields.length === 6 ? "choice" : "choices"}`}</Button>}</div>}
       {pick ? face.lists.map((list) => <section key={list.label} className="sh-list">{face.lists.length > 1 && <h3 aria-hidden="true">{list.label}</h3>}<List aria-label={list.label} className="sh-pick" onAction={(id) => onDone(String(id))}>{list.rows.map((one) => <ListRow key={one.text} id={one.text} textValue={one.text}><RowLabel>{one.text}</RowLabel>{one.says && <RowTrail>{one.says}</RowTrail>}</ListRow>)}</List></section>)
-        : named ? <Allows lists={face.lists} /> : face.lists.map((one) => <Goes key={one.label} {...one} />)}
+        : named ? <Allows lists={face.lists} /> : face.lists.map((one) => <Goes key={one.label} {...one} fixed={fixed} fix={page ? (row) => (row === of.lists.flatMap((list) => list.rows).find((two) => two.says === "Fix")?.text && of.secondStep ? setAt(1) : onDone("Fix", "Could not read what would move. Nothing was moved")) : undefined} />)}
+      {face.facts && face.fields.length > 0 && <Allows lists={face.facts.map(([label, text]) => ({ label, rows: [{ text }] }))} />}
       {face.after && <div className="sh-lines">{face.after.map((one) => <p key={one}>{one}</p>)}</div>}
       {refused && !field && of.refusal && <p className="sh-refused" role="alert">{of.refusal}</p>}
       {!page && between.length > 1 && <div className="sh-between">{between.slice(0, -1).map((one) => <Button key={one.words} variant={LOOK[one.kind] as "secondary"} onPress={() => act(one)}>{one.words}</Button>)}</div>}
@@ -129,8 +137,8 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
     main: main ? { ...button(main), byReturn: main.kind === "main" && face.returnAnswers } as DialogAction : undefined,
     children: body, summary: seen ? nth : TO_END,
   };
-  // A page is left by its tab, so its way out is no button.
-  if (page) return <div className="sh-page">{body}{rest.length > 0 && <footer>{[...rest].reverse().map((one) => { const { children, variant, onPress } = button(one) as { children: ReactNode; variant: "secondary"; onPress: () => void }; return <Button key={one.words} variant={variant} onPress={onPress}>{children}</Button>; })}</footer>}</div>;
+  // A page that is only read is left by its tab. One that is filled in has its way out beside the main answer.
+  if (page) return <div className="sh-page">{at === 1 && <h2>{face.title}</h2>}{body}{rest.length > 0 && <footer>{[...rest].reverse().map((one) => { const { children, variant, onPress } = button(one) as { children: ReactNode; variant: "secondary"; onPress: () => void }; return <Button key={one.words} variant={variant} onPress={onPress}>{children}</Button>; })}{out && out.words !== "Close" && <Button unavailable={held} onPress={() => (at === 1 ? setAt(0) : onDone(out.words))}>{out.words}</Button>}</footer>}</div>;
   const alert = START[of.shape];
   return place ? <DialogInPlace key={at} alert={alert} {...props} /> : alert ? <AlertDialog key={at} {...props} /> : <Dialog key={at} {...props} />;
 }

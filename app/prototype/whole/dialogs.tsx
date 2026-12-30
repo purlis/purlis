@@ -153,8 +153,9 @@ function End({ id }: { id: string }) {
   const chat = s.chats[id];
   // Its chats of this workspace stop with it; those in another one work on, and stand there under its name.
   const all = [id, ...under(s, id)].map((one) => s.chats[one]).filter((one) => LIVE.includes(one.state));
-  const live = all.filter((one) => one.ws === chat.ws), on = byPlace(all.filter((one) => one.ws !== chat.ws).map((one) => one.id));
-  const others = live.filter((one) => one.id !== id);
+  const live = all.filter((one) => one.ws === chat.ws), away = all.filter((one) => one.ws !== chat.ws);
+  // One list and one count: one in another workspace stands in it with its workspace, and goes on whatever is chosen (145).
+  const others = [...live.filter((one) => one.id !== id), ...away];
   const [theirs, setTheirs] = useState("keep");
   const end = (smart = false) => {
     close();
@@ -166,17 +167,17 @@ function End({ id }: { id: string }) {
   };
   return (
     <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus="main"
-      description={<p>Ends the program it runs. There is no undo. Save a record, then end first asks the chat to write its session record, and ends it once the record is saved.{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
+      description={<p>Ends the program it runs. There is no undo. Saving a record first lets the chat write what it did.</p>}
       alternative={{ children: "End now", variant: "danger", onPress: () => end() }}
       main={{ children: "Save a record, then end", onPress: () => end(true) }}>
       {others.length > 0 && <>
         <RadioGroup aria-label="Chats it started" value={theirs} onChange={setTheirs} className="dg-radios dg-theirs">
           <span className="dg-label" aria-hidden="true">{others.length === 1 ? "1 chat it started is still at work" : `${others.length} chats it started are still at work`}</span>
           <Radio value="keep" description="They go on working. A task's report goes to this chat's workspace, where the next chat to start reads it.">Keep them running</Radio>
-          <Radio value="stop" description="They are stopped now, and so are the chats they started: each gets one short turn to write what it did, then ends. There is no undo.">Stop them</Radio>
+          <Radio value="stop" description={`They are stopped now, and so are the chats they started: each gets one short turn to write what it did, then ends. There is no undo.${away.length === 0 ? "" : ` ${away.length === 1 ? "The one" : `The ${away.length}`} in another workspace ${away.length === 1 ? "goes" : "go"} on.`}`}>Stop them</Radio>
         </RadioGroup>
         <ul className="dg-list" data-work={choices.work} aria-label="Chats it started" tabIndex={others.length > 6 ? 0 : undefined}>
-          {others.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{SAID[one.state]}</small></li>)}
+          {others.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{one.ws === chat.ws ? SAID[one.state] : `in ${one.ws}, goes on`}</small></li>)}
         </ul>
       </>}
     </AlertDialog>

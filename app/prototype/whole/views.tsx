@@ -229,7 +229,8 @@ function Updates({ groups }: Props) {
   const { choices } = useLook();
   const [last, setLast] = useState<string | null>(null);
   const rows = useMemo(() => updatesIn(s.project, s.size), [s.project, s.size]);
-  const answers = useQ().ended.filter((one) => one.how === "answered" && one.ask.project === s.project).sort((a, b) => b.at - a.at);
+  const known = useQ();
+  const answers = [...known.ended.filter((one) => one.how === "answered"), ...known.ranOut].filter((one) => one.ask.project === s.project).sort((a, b) => b.at - a.at);
   // A record waits for nobody: nothing in it is unread.
   const log = choices.signs !== "was";
   return (
@@ -242,10 +243,10 @@ function Updates({ groups }: Props) {
         {log && <Away />}
         {gone || (rows.length === 0 && answers.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
           <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? ""); }}>
-            {answers.map(({ ask, says, at, result }) => (
+            {answers.map(({ ask, says, how, at, result }) => (
               <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
                 <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
-                {ask.kind === "permission" && /^Allow/.test(says)
+                {how === "over" ? <Two first={`Ran out: ${ask.short}`} second={`The chat was told no, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} /> : ask.kind === "permission" && /^Allow/.test(says)
                   ? <Two first={`You allowed ${ask.command ?? ask.short}`} second={`${result?.says ?? "It runs"}, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} />
                   : <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />}
                 <RowTrail>

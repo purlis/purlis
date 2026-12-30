@@ -263,7 +263,12 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-drop > span { padding: var(--d4) var(--d8); border-radius: var(--r6); background: var(--surface-overlay); font-size: var(--t12); line-height: var(--l16); }
 
 /* ---- Forms: in a dialog, and in an ask ------------------------------------------------------------------------ */
-.dg-form, .n-secret { display: grid; gap: var(--d16); }
+.n-secret { display: grid; gap: var(--d16); }
+/* 24 between fields, whichever they are. A field keeps a line for its refusal, and that line stands in the 24 (143). */
+.dg-form { display: grid; gap: var(--d24); }
+.dg-form > :has(> [data-error-room]) { margin-block-end: calc(-1 * (var(--font-size-xs) * var(--line-height-body) + var(--space-1))); }
+.w-window .sh-more { justify-self: start; margin-inline-start: calc(-1 * var(--d8)); }
+.sh-more svg { transition: rotate var(--ms100) ease-out; } .sh-more[aria-expanded="true"] svg { rotate: 90deg; }
 .dg-field { display: grid; gap: var(--d4); min-inline-size: 0; }
 .dg-field > span, .dg-label { font-size: var(--t13); line-height: var(--l18); font-weight: var(--w4); color: var(--text-primary); }
 .dg-field [data-scope="select"]:is([data-part="field"], [data-part="root"]) { inline-size: 100%; }
@@ -701,7 +706,20 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* A red answer stands 24 px from the main one, and answers that do not fit stand under each other (142). */
 [data-scope="dialog"][data-part="actions"] > [data-scope="button-row"] { flex-wrap: wrap; }
 [data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:last-child) { margin-inline-end: 18px; }
+[data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:first-child, :last-child) { margin-inline-start: 18px; }
+.wi-step > footer[data-apart] { gap: var(--d24); }
+.sh-up { display: inline-flex; align-items: center; gap: var(--d8); }
+.sh-up > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 .sh-list > h3 > small { color: var(--text-muted); font-weight: var(--w4); font-size: var(--t12); }
 .sh-rows details { color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
 .sh-rows details > summary { inline-size: fit-content; padding-block: var(--d4); cursor: default; }
 .sh-rows details > ul { margin: 0; padding: 0 0 0 var(--d16); list-style: none; }
+
+/* What was done and its Undo, side by side at the foot (143). */
+.w-window .w-status > .w-result { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--d8); margin-inline-start: var(--d16); }
+.w-window .w-status > .w-result, .w-window .w-status > .w-result :is(span, button) { color: var(--text-primary); }
+.w-window .w-status > .w-result > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window .w-status > .w-result [data-scope="button"] { block-size: 24px; }
+.n-told[data-beside] { max-inline-size: 240px; white-space: normal; }
+.sh-page > h2 { margin: 0; font-size: var(--t16, 16px); font-weight: var(--w6); }
+.sh-rows > li:has(> [data-scope="button"]) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }

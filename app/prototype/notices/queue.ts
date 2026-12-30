@@ -38,6 +38,8 @@ export type Q = {
   /** Lines that are new since the person read them, and whether they still have to be in view. */
   fresh: Record<string, { path: string; lines: string[]; waits: boolean }>;
   ended: Ended[];
+  /** What ran out, for the Log: neither a dismissal nor a new ask of its chat takes it away. */
+  ranOut: Ended[];
   /** The busy mark of a press that is over: it stays a second once it was shown. */
   signs: Record<string, { act: string; until: number }>;
   /** What is half written, by ask, and whose field is open. Closing the field keeps the words. */
@@ -55,7 +57,7 @@ export type Q = {
   came: string[];
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
-const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
+const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], ranOut: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
 let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], came: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
@@ -124,9 +126,11 @@ export const useQ = () => useSyncExternalStore(listen, q);
 
 /** Under five minutes: it stands on top, whatever scope is open. */
 export const urgent = (ask: Ask, now = Date.now()) => ask.until !== undefined && ask.until - now < 5 * min;
-/** What runs out first, then what holds the most, then the longest wait. */
+/** It carries a heavy word, or loosens rules: before what does not, and after what runs out within five minutes (143). */
+export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy";
+/** What is grave, then what runs out first, then what holds the most, then the longest wait. */
 const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
-export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
+export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
@@ -321,6 +325,7 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
   put((was) => ({
     asks: was.asks.filter((one) => one.id !== id), shows: was.shows?.ask === id ? null : was.shows,
     ended: [...was.ended, { ask, says, how, at: Date.now() }].slice(-40), said: how === "over" ? `${ask.short}: its time ran out` : says.replaceAll("`", "") + who,
+    ...(how === "over" ? { ranOut: [...was.ranOut, { ask, says, how, at: Date.now() }].slice(-40) } : {}),
     drafts: without(was.drafts, id), troubles: without(was.troubles, id), stops: without(was.stops, id), works: without(was.works, id),
   }));
   marked(ask.chat);
