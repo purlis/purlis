@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798634535549,
+  "lastUpdate": 1798636692623,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93450,6 +93450,48 @@ window.BENCHMARK_DATA = {
             "value": 100.960597,
             "unit": "ms",
             "extra": "median of 5 runs: 100.642, 100.652, 100.961, 101.077, 101.900 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "96ef6f6cef3f396ec1f99e5d4bcbd689baa443c3",
+          "message": "B-11: a task whose done report names an open request waits on it (#10659) (#11066)\n\n* Tests: a task whose done report names an open request starts waiting on it (#10659)\n\nFailing on purpose: nothing starts the wait yet. The fix follows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1ANHJG8P3CEC754MAVCMEH\nPurlis-Persona: steward\n\n* A task whose done report names an open request waits on it (#10659)\n\nIts first done report reads the newest request of its branch from the forge,\nbefore the lock a report is taken under, and starts the wait where the request\nis open, an open chat may send a fix, the lineage has room and the task can\nsleep. Where it can't sleep or the lineage is full it ends, and the chat that\nasked is told why.\n\nA tell, a stop or a restart that overlaps the end of the request loses no\nmessage and says no untrue thing.\n\nThe start's tests run on Claude Code chats: a harness that hides its own work\nnever waits (R-203).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1ANHJG8P3CEC754MAVCMEH\nPurlis-Persona: steward\n\n* Docs: waiting on a request is in force (#10659)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1ANHJG8P3CEC754MAVCMEH\nPurlis-Persona: steward\n\n* Tests of the start run on Claude Code chats, and #11028's test counts each end once\n\nA Claude Code report that names no process is not heard, so the tests' own\nreports name one. The test of #11028 counted one exact line, though both ends\nmay be said in one line or two.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1ANHJG8P3CEC754MAVCMEH\nPurlis-Persona: steward\n\n* J6 merges with both of the person's presses, and the virtual clock reads no real time\n\nThe journey pressed once, and sent less than the row showed. The clock's\ntwo-minute limit read the real clock, which no file of the effort may.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1ANHJG8P3CEC754MAVCMEH\nPurlis-Persona: steward\n\n* The settled-at-home test names who ended the task, as main's record now asks\n\nmain's #11012 added `by` and `way` to `AtHome`. The report in this test is the\ntask's own, so both are `None`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2P06TKJWRF42QEM9VAZNVY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T11:06:45Z",
+          "tree_id": "51378df87a96dc9686fbe3657011d2c777d01a62",
+          "url": "https://github.com/purlis/purlis/commit/96ef6f6cef3f396ec1f99e5d4bcbd689baa443c3"
+        },
+        "date": 1798636669372,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563123,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.561, 0.563, 0.567, 0.572 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.248035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.225, 16.242, 16.248, 16.250, 16.331 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3560675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.360, 101.057, 101.356, 101.487, 102.127 ms"
           }
         ]
       }
