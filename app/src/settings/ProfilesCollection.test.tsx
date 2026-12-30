@@ -17,6 +17,7 @@ import {
   type SettingsActionAsk,
 } from "./links";
 import { profileCommand, profilePage } from "./profileAddress";
+import { setSkillStudioOn } from "../skillStudio";
 import type {
   EntryReferrer,
   EntryWritten,
@@ -183,6 +184,8 @@ function core({
           return { shared, local: now() };
         case "project_extensions":
           return { extensions: [], local_left_out: null };
+        case "set_skill_studio_on":
+          return given.on;
         case "opened_chats":
           return chats.map((profile, at) => ({ session: at + 1, name: `chat ${at + 1}`, profile }));
         case "sandbox_state":
@@ -330,6 +333,26 @@ describe("a page per harness profile", () => {
     expect(within(nav()).getByRole("button", { name: "Harness & profiles" })).not.toHaveAttribute(
       "data-sub",
     );
+  });
+
+  // #10939: the Skill studio's groups stood between Harness & profiles and its pages, so the last
+  // of them, Recorded skill acts, took the profiles as pages of its own.
+  it("is under Harness & profiles with the Skill studio on too, before the studio's groups", async () => {
+    core();
+    await setSkillStudioOn(true);
+    try {
+      await atProject();
+
+      await waitFor(() => expect(pages()).toContain("work"));
+      expect(pages()).toContain("Recorded skill acts");
+      const at = pages().indexOf("Harness & profiles");
+      expect(pages().slice(at, at + 3)).toEqual(["Harness & profiles", "work", "alt"]);
+      expect(pages().indexOf("Recorded skill acts")).toBeGreaterThan(at + 2);
+    } finally {
+      await act(async () => {
+        await setSkillStudioOn(false);
+      });
+    }
   });
 
   it("holds the profile's kind, command and environment, with Rename and Remove and no Add", async () => {
