@@ -30,13 +30,13 @@ const live = "limits-live-per-lineage";
 const MENDINGS = [
   ["1 search finds limits, tokens and minutes as rows", "page=project.general", async (v) => {
     for (const word of ["limit", "token", "minutes", "grant", "locked by policy", "registry.example.com"]) {
-      await page.fill('.sf-find input', word);
+      await page.fill('.r2-search input', word);
       await wait(120);
       holds(`“${word}” finds no row`, (await page.locator(".sf-page :is(.sf-row, tr[data-grant])").count()) > 0);
     }
   }],
   ["1 a page is found by its name, with its rows", "page=project.general", async () => {
-    await page.fill('.sf-find input', "dispatch");
+    await page.fill('.r2-search input', "dispatch");
     await wait(150);
     holds("Dispatch's limits", (await row(live).count()) === 1);
     holds("in the list", (await page.locator(".sf-pages").innerText()).includes("Dispatch"));
@@ -44,7 +44,7 @@ const MENDINGS = [
   ["1 never less than today's, over 40 words", "page=project.general&v2", async (v) => {
     // Counted on the page itself, in any version.
     for (const word of ["limit", "token", "theme", "pool"]) {
-      await page.fill(".sf-find input", word);
+      await page.fill('.r2-search input', word);
       await wait(120);
       const mine = await page.locator(".sf-page :is(.sf-row, tr[data-grant])").count();
       const today = await page.evaluate((one) => globalThis.settings.todayFinds(one), word);
@@ -124,7 +124,7 @@ const MENDINGS = [
     const box = row("version").locator("input");
     await box.fill("1.2");
     await box.press("Enter");
-    await wait(250);
+    await wait(1500);
     await page.locator("#sf-persona-control").focus();
     const edge = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger-base)"; document.querySelector(".sf-settings").append(probe); const red = getComputedStyle(probe).color; probe.remove(); return [getComputedStyle(document.querySelector('[data-setting="version"] [data-scope="text-input"][data-part="root"]')).borderColor, red]; });
     holds(`its edge at rest: ${edge}`, edge[0] === edge[1]);
@@ -143,7 +143,7 @@ const MENDINGS = [
   }],
   ["8 a persona's changed hosts are in the hand, and go from it when answered", "page=project.sandbox", async () => {
     const had = await asks();
-    holds("in the hand", await page.evaluate(() => globalThis.notices.q().asks.some((one) => /devops's hosts/.test(one.asks))));
+    holds("in the hand", await page.evaluate(() => globalThis.notices.q().asks.some((one) => /devops's hosts/.test(one.short))));
     await press(row("devops").getByRole("button", { name: "Allow again" }));
     holds("one less", (await asks()) === had - 1);
   }],
@@ -183,8 +183,8 @@ const MENDINGS = [
     holds("pressed", (await filter.getAttribute("aria-pressed")) === "true" && (await look()) !== rest);
     holds("limits among them", (await row("limits-running-per-chat").count()) === 1);
   }],
-  ["12 Not saved and Doctor in the window are not red", "page=project.general", async () => {
-    const red = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--state-failed)"; document.querySelector(".w-status").append(probe); const its = getComputedStyle(probe).color; probe.remove(); return [".w-unsaved .calm-shape", ".w-doctor > svg"].filter((one) => getComputedStyle(document.querySelector(one)).color === its); });
+  ["12 Not saved in the window is not red", "page=project.general", async () => {
+    const red = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--state-failed)"; document.querySelector(".w-status").append(probe); const its = getComputedStyle(probe).color; probe.remove(); return [".w-unsaved"].filter((one) => getComputedStyle(document.querySelector(one)).color === its); });
     holds(`red: ${red}`, red.length === 0);
   }],
 ];

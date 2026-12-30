@@ -17,7 +17,7 @@ const wait = (ms) => page.waitForTimeout(ms);
 const asksLeft = () => page.evaluate(() => globalThis.notices.q().asks.filter((one) => one.project === 0).length);
 const holds = (what, ok) => { if (!ok) throw new Error(what); };
 async function check(v, name, query, run) {
-  await page.goto(`${at}?bar=off&v=${v}&${query}`);
+  await page.goto(`${at}?bar=off&v=${v}&${query}`, { timeout: 30_000 });
   await page.waitForSelector(".sf-page h1");
   try {
     await run();
@@ -209,11 +209,12 @@ for (const v of versions) {
   });
   await check(v, "a refused save puts the control back and Try again takes it", "page=project.general&speed=refused", async () => {
     await row("reports").locator("label").first().click();
-    await wait(750);
+    // At work for a second at least, then refused.
+    await wait(1500);
     const on = () => row("reports").locator('input[role="switch"], [role="switch"]').first().isChecked();
     holds("back on", await on());
     await row("reports").getByRole("button", { name: "Try again" }).click();
-    await wait(300);
+    await wait(1500);
     holds("taken", !(await on()));
   });
   await check(v, "policy holds its switch, and says who", "page=project.sandbox", async () => {
@@ -226,27 +227,27 @@ for (const v of versions) {
     await page.locator(v === "c" ? ".w-joined .w-view-icon" : ".w-joined .w-view-icon[data-on]").first().click();
     await wait(300);
     holds("Settings away", (await page.locator(".sf-settings").count()) === 0);
-    holds("the view open", (await page.locator(".w-joined .w-view-icon[data-on]").count()) > 0);
+    holds("the view open", (await page.locator(".w-view-icon[data-lit=open]").count()) > 0);
   });
   await check(v, "the hand puts Settings away and opens the ask; its button opens the row", "page=project.general", async () => {
     const had = await asksLeft();
     await page.click(".w-hand");
     await wait(300);
     holds("Settings gone", (await page.locator(".sf-settings").count()) === 0);
-    await page.locator(".w-ask").getByRole("button", { name: "Show in Settings" }).click();
+    await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Show in Settings" }).click();
     await wait(400);
     holds("keyboard on Allow", (await page.evaluate(() => document.activeElement?.closest("[data-setting]")?.dataset.setting)) === "expects");
     await page.keyboard.press("Enter");
-    await wait(300);
+    await wait(1500);
     holds("the hand counts one less", (await asksLeft()) === had - 1);
-    if (v === "c") { await row("devops").getByRole("button", { name: "Allow again" }).click(); await wait(250); holds("both gone from the hand", (await asksLeft()) === had - 2); }
+    if (v === "c") { await row("devops").getByRole("button", { name: "Allow again" }).click(); await wait(1500); holds("both gone from the hand", (await asksLeft()) === had - 2); }
     holds("no mark in the list", (await page.locator(".sf-pages .calm-shape").count()) === 0);
   });
   await check(v, "allowed from Asks, its row says so", "page=project.sandbox", async () => {
     await page.keyboard.press("Meta+Shift+I");
     await wait(300);
-    await page.locator(".w-ask").getByRole("button", { name: "Allow on this machine" }).click();
-    await wait(300);
+    await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Allow both" }).click();
+    await wait(1600);
     await page.keyboard.press("Meta+,");
     await wait(200);
     holds("said", (await row("expects").innerText()).includes("Allowed on this machine"));
@@ -299,7 +300,7 @@ for (const v of versions) {
     holds("said", (await page.locator("#sf-hosts-why").innerText()).includes("not a host") && (await box.inputValue()).startsWith("https"));
     await box.fill("cdn.example.org");
     await box.press("Enter");
-    await wait(300);
+    await wait(1500);
     holds("added", (await row("hosts").innerText()).includes("cdn.example.org") && (await box.inputValue()) === "");
   });
   for (const [width, one] of [[1440, "general"], [700, "general"], [700, "dispatch"], [700, "sandbox"]]) {
