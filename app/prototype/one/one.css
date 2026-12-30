@@ -513,7 +513,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window[data-tabs="head"] .w-strip .w-rest-tabs > [data-scope="button"]:not([data-hovered], [data-pressed], [aria-expanded="true"]), .w-window[data-tabs="head"] .w-strip > [data-scope="button"]:not([data-hovered], [data-pressed]) { background: none !important; box-shadow: none !important; }
 .w-window[data-tabs="head"] .w-strip .w-rest-tabs > [data-scope="button"] { block-size: 28px !important; min-block-size: 0 !important; }
 /* 2. While the shape goes it lies under every name. */
-.w-window[data-tabs] .w-tab[data-on][data-glides] { z-index: 0 !important; }
 /* 4. Equal parts over the whole line. */
 .w-parts { flex: 1 1 0; min-inline-size: 0; display: flex; box-sizing: border-box; padding: 2px; border-radius: var(--radius-control); background: var(--step-1); }
 .w-window .w-seg { display: grid; place-items: center; flex: 1 1 0; min-inline-size: 0; block-size: 24px; padding-inline: var(--d4) !important; border-radius: calc(var(--radius-control) - 2px); color: var(--text-secondary); font-size: var(--t12); text-align: center; }
@@ -626,3 +625,26 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-view[data-view="chats"] [data-row][data-heading][data-two]:has([data-part="trail"]) [data-part="trail"] { inset-block-start: 26px; }
 .w-view[data-view="chats"] [data-row][data-heading][data-two] [data-part="twist"] { inset-block: 26px auto; }
 .w-view[data-view="chats"] [data-row][data-heading][data-two]:has([data-part="trail"]) .calm-line-1 { padding-inline-end: 0; }
+
+/* ---- A choice glides (136): `glide.ts`. Its plate is the `::before` of the chosen one, under every word of its list ------- */
+.w-window :is(.w-ws, .w-seg, .w-view-icon), .w-window .sf-levels [data-scope="segment"] { position: relative; isolation: isolate; }
+.w-window .w-ws[aria-current]:not([data-dashed]), .w-window .w-seg[aria-pressed="true"], .w-window .sf-levels [data-scope="segment"][data-selected],
+.w-window .w-end .w-view-icon[data-lit="open"] > [data-scope="button"], .w-window .w-end .w-view-icon[data-lit="open"] > span > [data-scope="button"] { background: none !important; box-shadow: none !important; }
+.w-window .w-ws[aria-current]:not([data-dashed])::before, .w-window .w-seg[aria-pressed="true"]::before, .w-window .sf-levels [data-scope="segment"][data-selected]::before, .w-window .w-end .w-view-icon[data-lit="open"]::before {
+  content: ""; position: absolute; z-index: -1; inset: 0; border-radius: var(--radius-control); background: var(--front); box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line); pointer-events: none;
+}
+.w-window :is(.w-seg, .sf-levels [data-scope="segment"])::before { border-radius: calc(var(--radius-control) - 2px) !important; }
+.w-window .w-ws[aria-current]:active::before, .w-window .w-seg[aria-pressed="true"]:active::before { background: var(--step-3); }
+[data-contrast="more"] .w-window .w-end .w-view-icon[data-lit="open"]::before { box-shadow: inset 0 0 0 2px var(--edge-front); }
+.w-window [data-glides]::before, .w-window [data-glides] > [role="gridcell"]::before { transform-origin: 0 0; }
+.w-window :is(.w-workspaces, .w-parts, .w-end, .sf-levels, .sf-pages, [data-part="body"])[data-gliding] { isolation: isolate; }
+.w-window [data-part="root"][data-glides] { position: relative; z-index: -1 !important; }
+.w-window .w-end[data-gliding] .w-view-icon { background-color: transparent; }
+.w-window :is(.w-ws-slot:has(> [data-glides]), .w-seg[data-glides], .w-view-icon[data-glides], [data-scope="segment"][data-glides]) { z-index: -1; }
+.w-window .w-ws-slot { z-index: 0; }
+.w-window[data-tabs] .w-tab[data-on][data-glides] { z-index: 0 !important; }
+
+/* ---- Text in a pane has no outline (136): the caret, the lit line and the pane's own sign say it -------------------------- */
+.w-window :is(.cm-content, .cm-editor, .cm-scroller, .pg, .n-term, .n-term *, .w-term), .w-window .cm-editor.cm-focused { outline: none !important; box-shadow: none !important; }
+[data-contrast="more"] .w-window .w-pane:has(:is(.cm-content, .pg):focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+@media (forced-colors: active) { .w-window .w-pane:has(:is(.cm-content, .pg):focus-visible) { outline: 3px solid CanvasText; outline-offset: -3px; } }

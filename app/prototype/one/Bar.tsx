@@ -17,7 +17,7 @@ import { harness, wayTo } from "../whole/first";
 import { findInPane } from "../notices/Term";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
-import { SCENES_ELSEWHERE } from "./elsewhere";
+import { MORE_ELSEWHERE, SCENES_ELSEWHERE } from "./elsewhere";
 import { useAll } from "../whole/ui";
 
 declare const __ONE_BUILD__: { n: number; at: string };
@@ -86,6 +86,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
     <div className="one-panel one-try" role="group" aria-label="Try">
       <h2>A chat that works in another workspace</h2>
       <div>{SCENES_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
+      <div>{MORE_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <h2>A pane that is no chat</h2>
       <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"], ["vault", "A vault", "Lantern staging"], ["browser", "A browser", "Your basket"], ["shell", "A shell", "web-shop"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}<button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file, not saved</button><button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, changed: true, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, result: null, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file that changed on disk</button><button type="button" onClick={after(() => { openPage("shell", "web-shop"); putIt({ byHand: true }); })}>An agent started by hand in a shell</button></div>
       <h2>The way in</h2>

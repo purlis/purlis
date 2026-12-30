@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
+import { fade } from "../one/glide";
 import { Ring } from "./gauge";
 import { placeRows } from "./place";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -54,8 +55,7 @@ export function Work() {
   useLayoutEffect(() => {
     if (came.current === place) return;
     came.current = place;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    for (const one of box.current!.children) one.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    fade(box.current!.children);
   }, [place]);
   const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
   return (

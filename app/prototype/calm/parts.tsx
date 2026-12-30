@@ -233,10 +233,10 @@ export function CalmTree({
   };
 
   return (
-    <div data-calm-own="" data-files={files ? "" : undefined} data-chevron={chevron} data-in-part={inPart || undefined} style={{ display: "contents" }}>
+    <div data-calm-own="" data-chevron={chevron} data-in-part={inPart || undefined} style={{ display: "contents" }}>
       <Tree
         aria-label={label}
-        twist={files ? "lead" : "trail"}
+        twist="trail"
         className={className}
         drawnInPart={inPart}
         expandedKeys={open}

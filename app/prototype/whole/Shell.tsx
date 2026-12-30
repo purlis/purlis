@@ -14,6 +14,7 @@ import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
 import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
+import { useGlide } from "../one/glide";
 import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
 import { Workspaces } from "./workspaces";
@@ -72,6 +73,7 @@ export function Shell() {
   useKeys();
   useWindowKeys();
   useStops();
+  useGlide();
   useRoom(wide);
   useAway();
   useNames(two && choices.card === "ask");

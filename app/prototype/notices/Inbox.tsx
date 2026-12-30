@@ -59,7 +59,9 @@ export function UpdatesWithSetup() {
   const [gone, setGone] = useState(false);
   const [mended, setMended] = useState<string[]>([]);
   const setup = noticesIn(s.size).filter((one) => one.id !== "n1" && !mended.includes(one.id));
-  const rows = updatesIn(s.project, s.size);
+  const over = Object.values(s.chats).filter((one) => one.project === s.project && one.news && one.from !== undefined && s.chats[one.from] && s.chats[one.from].ws !== one.ws)
+    .map((one) => ({ id: `over:${one.id}`, chat: one.id, name: one.name, says: `Finished in ${one.ws}, for ${s.chats[one.from!].name}`, when: "now", wrong: false, read: false }));
+  const rows = [...over, ...updatesIn(s.project, s.size)];
   return (
     <>
       <header className="w-head"><h2>Updates</h2><More label="More for Updates" groups={[{ rows: [{ id: "gone", says: "Dismiss all updates", act: () => setGone(true) }] }]} /></header>

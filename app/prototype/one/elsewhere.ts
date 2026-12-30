@@ -27,16 +27,24 @@ function place(all: Of[], more: Partial<Record<string, Chat>> = {}): string[] {
   });
   return ids;
 }
-const root = () => Object.values(get().chats).find((one) => one.project === 0 && one.ws === A && one.from === undefined && /basket survive/.test(one.name))!.id;
+const rootNow = () => Object.values(get().chats).find((one) => one.project === 0 && one.ws === A && one.from === undefined && /basket survive/.test(one.name))?.id;
+const root = () => rootNow()!;
 const seenFrom = (ws: string) => { goWs(ws); showEnd("left", "chats"); if (ws === A) openChat(root()); };
 
+/** One of them is there from the start (136). */
+export const oneElsewhere = () => { if (rootNow()) place([{ ws: B, from: root() }]); };
+/** In the order one meets them. */
 export const SCENES_ELSEWHERE: [string, () => void][] = [
-  ["One works in search-rewrite", () => { place([{ ws: B, from: root() }]); seenFrom(A); }],
-  ["The same, seen from there", () => { place([{ ws: B, from: root() }]); seenFrom(B); }],
-  ["Five in five workspaces", () => { place([B, "mobile-onboarding", "docs-site", C, "design-refresh"].map((ws) => ({ ws, from: root() }))); seenFrom(A); }],
+  ["1. Under the chat that asked", () => { place([{ ws: B, from: root() }]); seenFrom(A); }],
+  ["2. In its own workspace", () => { place([{ ws: B, from: root() }]); seenFrom(B); }],
+  ["3. What a press on it does (A or B, in the bar)", () => { const [id] = place([{ ws: B, from: root() }]); seenFrom(A); setTimeout(() => openChat(id), 700); }],
+  ["4. Its ask", () => { const [id] = place([{ ws: B, from: root(), state: "needs" }]); add(make("question", id)); seenFrom(A); openChat(id); setTimeout(() => openAsks("chat", id), 300); }],
+  ["5. Five at once, in five workspaces", () => { place([B, "mobile-onboarding", "docs-site", C, "design-refresh"].map((ws) => ({ ws, from: root() }))); seenFrom(A); }],
+  ["6. When it ends", () => { const [id] = place([{ ws: B, from: root() }]); seenFrom(A); showEnd("right", "updates"); setTimeout(() => set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "idle", news: true, doing: "Finished" } } })), 1200); }],
+];
+export const MORE_ELSEWHERE: [string, () => void][] = [
   ["Twenty in one, seen from there", () => { const ids = place(Array.from({ length: 20 }, (_, at) => ({ ws: B, from: root(), state: at === 12 ? "needs" as const : undefined }))); add(make("question", ids[12])); seenFrom(B); }],
   ["There, and back again", () => { place([{ ws: B, from: root() }, { ws: A, from: "0:9001", name: "Check the basket's side of it" }]); seenFrom(A); }],
-  ["One needs you", () => { const [id] = place([{ ws: B, from: root(), state: "needs" }]); add(make("question", id)); seenFrom(A); openChat(id); setTimeout(() => openAsks("chat", id), 300); }],
   ["Already open there", () => { const [id] = place([{ ws: B, from: root() }]); goWs(B); openChat(id); seenFrom(A); }],
   ["The one that asked has ended", () => {
     const asker: Chat = { id: "0:9900", project: 0, name: "Plan the new search", who: "steward", ws: A, state: "ended", news: false, doing: "Ended by you", context: 30, held: [] };

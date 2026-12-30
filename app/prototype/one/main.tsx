@@ -19,6 +19,7 @@ import "../settings/places.css";
 import "../settings/two/two.css";
 import "./one.css";
 import "./values.css";
+import { oneElsewhere } from "./elsewhere";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
@@ -70,6 +71,7 @@ switches.count = "nine";
 if (asked.get("motion") === "reduced") switches.motion = "reduced";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
+oneElsewhere();
 if (asked.get("bar") === "off") document.documentElement.style.setProperty("--bar", "0px");
 joined();
 furnish(asked);
@@ -168,7 +170,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { nameThem(); opened.clear(); start(size); setRun(run + 1); }}
+          onScene={(size) => { nameThem(); opened.clear(); start(size); oneElsewhere(); setRun(run + 1); }}
         />
       )}
     </Look.Provider>
