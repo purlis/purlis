@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798621375593,
+  "lastUpdate": 1798626238016,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93282,6 +93282,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4519055,
             "unit": "ms",
             "extra": "median of 5 runs: 100.981, 101.376, 101.452, 101.912, 102.001 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7bda790cc728343bbb5c3a6d17cf98e8f22da97e",
+          "message": "The dev build's signer job gets 60 minutes, not 30 (#11029)\n\n* The dev build's signer job gets 60 minutes, not 30\n\n* ci.yml says which Codex test fails on what Codex did (#10601)",
+          "timestamp": "2026-12-30T06:59:03Z",
+          "tree_id": "a81e03d3e7daf473a6c6185a5aa6369b086b61ed",
+          "url": "https://github.com/purlis/purlis/commit/7bda790cc728343bbb5c3a6d17cf98e8f22da97e"
+        },
+        "date": 1798626216607,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.420852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.416, 0.420, 0.421, 0.443, 0.452 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6124765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.572, 16.597, 16.612, 16.659, 16.700 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.60931,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.873, 102.260, 102.609, 102.653, 102.905 ms"
           }
         ]
       }
