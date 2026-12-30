@@ -25,7 +25,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting, Whose};
+use purlis_session_protocol::session::{Answer, Exit, PromptHolds, Refusal, Reporting, Whose};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
@@ -154,6 +154,11 @@ pub trait Channel: Send + Sync + 'static {
     fn typed(&self, _number: u32, _whose: Option<Whose>, _bytes: &[u8]) {}
     /// What [`Self::typed`] told of chat `number` last did not reach its program.
     fn not_typed(&self, _number: u32) {}
+    /// What chat `number`'s prompt holds, by what [`Self::typed`] told of it (#10601). A channel
+    /// that follows no prompt can't say.
+    fn prompt_holds(&self, _number: u32) -> PromptHolds {
+        PromptHolds::NotKnown
+    }
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps

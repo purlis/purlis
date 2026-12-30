@@ -1790,71 +1790,132 @@ impl Held {
         self.typed_in_turn(session, text, Whose::PurlisPutThere)
     }
 
+    /// What is left in chat `session`'s prompt and why that is not known, for a phone's message: as
+    /// the window followed it, or nothing where it did not follow the chat from its start and the
+    /// session host, which did, knows it to be empty (#10601).
+    pub fn left_in_prompt_for_a_phone(
+        &self,
+        session: u32,
+    ) -> (purlis_core::dispatched::InPrompt, crate::smartclose::Unsure) {
+        use purlis_core::dispatched::InPrompt;
+        let (left, cause) = self.closing.left_in_prompt_and_why(session);
+        let empty = left != InPrompt::Nothing
+            && self.closing.the_host_may_know(session)
+            && self.chats.sessions().prompt_is_empty(session);
+        (if empty { InPrompt::Nothing } else { left }, cause)
+    }
+
     /// [`Self::type_in_turn`], where chat `session`'s prompt is known to be empty as the turn comes
-    /// ([`crate::smartclose::Closing::prompt_is_empty`]). Where it is not, nothing is typed.
+    /// ([`crate::smartclose::Closing::prompt_is_empty`]), or the session host knows it to be where
+    /// the window did not follow the chat from its start. Where it is not, or the host knows of
+    /// something there, nothing is typed.
     pub fn type_at_an_empty_prompt(&self, session: u32, bytes: &[u8]) -> Result<(), NotTyped> {
         let mut asked = None;
         let typed = self.typed_in_turn_if(session, bytes, Whose::Purlis, || {
             let empty = self.closing.prompt_is_empty(session);
             asked = Some(empty);
-            empty.is_ok()
+            let known_empty = empty.is_ok();
+            (known_empty || self.closing.the_host_may_know(session))
+                .then_some(Typed::OnlyIfEmpty { known_empty })
         });
         match asked {
             // The turn never came, so nothing was typed for certain. Any other refusal may be a lost
             // answer to a line that was.
             None => Err(NotTyped::NotEmpty(crate::smartclose::NotEmpty::NotAsked)),
-            Some(Err(why)) => Err(NotTyped::NotEmpty(why)),
-            Some(Ok(())) => typed.map_err(NotTyped::Refused),
+            Some(empty) => match typed {
+                Ok(true) => Ok(()),
+                // Where the window knew of nothing there, the host did. The phone is told no more
+                // than that it could not be followed.
+                Ok(false) => Err(NotTyped::NotEmpty(empty.err().unwrap_or(
+                    crate::smartclose::NotEmpty::Holds(
+                        purlis_core::dispatched::InPrompt::NotKnown,
+                        crate::smartclose::Unsure::NotFollowed,
+                    ),
+                ))),
+                Err(why) => Err(NotTyped::Refused(why)),
+            },
         }
     }
 
     /// [`Self::type_in_turn`], where `whose` says whose the bytes are: a line that is not the
     /// person's begins a turn that takes no line of theirs.
     fn typed_in_turn(&self, session: u32, bytes: &[u8], whose: Whose) -> Result<(), String> {
-        self.typed_in_turn_if(session, bytes, whose, || true)
+        self.typed_in_turn_if(session, bytes, whose, || Some(Typed::AsItIs))
+            .map(|_| ())
     }
 
-    /// [`Self::typed_in_turn`], where `may` answers yes, asked as the turn comes.
+    /// [`Self::typed_in_turn`], as `may` answers, asked as the turn comes: not at all, for none.
+    /// Answers whether it was typed.
     fn typed_in_turn_if(
         &self,
         session: u32,
         bytes: &[u8],
         whose: Whose,
-        may: impl FnOnce() -> bool,
-    ) -> Result<(), String> {
+        may: impl FnOnce() -> Option<Typed>,
+    ) -> Result<bool, String> {
         let started = std::time::Instant::now();
         let mut host = None;
         let typed =
             self.lanes
                 .in_turn_within(session, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let sent = std::time::Instant::now();
-                    if !may() {
+                    let Some(how) = may() else {
                         host = Some(std::time::Duration::ZERO);
-                        return Ok(());
-                    }
+                        return Ok(false);
+                    };
+                    let mut made_it_unknown = false;
                     // A line begins a turn the board does not show yet: no hibernation, which
                     // takes its turn in this lane, ends the program under it (#7677).
                     if submits_a_line(bytes) {
                         // On the gate's clock, which arms for the line's bound (#8235).
                         self.lines_typed.typed(session, self.gate.now());
                         if !matches!(whose, Whose::Person | Whose::Terminal) {
-                            self.closing.purlis_sent(session, sent);
+                            made_it_unknown = self.closing.purlis_sent(session, sent);
                         }
                     } else if whose == Whose::Purlis && bytes == purlis_core::dispatched::INTERRUPT
                     {
                         self.closing.interrupted(session);
                     }
-                    let typed = self.chats.sessions().input_of(session, whose, bytes);
+                    let typed = self.typed_as(how, session, whose, bytes);
                     host = Some(sent.elapsed());
                     // Some of it may have reached the prompt. A terminal's own report puts
                     // nothing there.
                     if typed.is_err() && whose != Whose::Terminal {
                         self.closing.no_longer_known(session);
                     }
+                    // None of it was typed, so no turn comes of it.
+                    if typed == Ok(false) && submits_a_line(bytes) {
+                        self.closing.purlis_did_not_send(session, made_it_unknown);
+                        self.lines_typed.forget(session);
+                    }
                     typed
                 });
         typed_slowly(session, started.elapsed(), host);
         typed?
+    }
+
+    /// Has the session host type `bytes` into chat `session` as `how` says. Where it can't be asked
+    /// what the prompt holds, the window's own word stands alone.
+    fn typed_as(
+        &self,
+        how: Typed,
+        session: u32,
+        whose: Whose,
+        bytes: &[u8],
+    ) -> Result<bool, String> {
+        use crate::host::IfEmpty;
+        let sessions = self.chats.sessions();
+        let as_it_is = || sessions.input_of(session, whose, bytes).map(|()| true);
+        match how {
+            Typed::AsItIs => as_it_is(),
+            Typed::OnlyIfEmpty { known_empty } => {
+                match sessions.input_if_empty(session, bytes, known_empty)? {
+                    IfEmpty::Typed => Ok(true),
+                    IfEmpty::CannotAsk if known_empty => as_it_is(),
+                    IfEmpty::NotTyped | IfEmpty::CannotAsk => Ok(false),
+                }
+            }
+        }
     }
 
     /// Runs `work` as the holder of chat `session`'s lane.
@@ -1900,6 +1961,10 @@ impl Held {
         // smart-close pass is issued on** (#1332): the line read from their own keys, never
         // what the chat reports (#1361). Marked before the bytes are sent, so it is there
         // before the hook the prompt fires can be.
+        let harness = self.chats.harness(session);
+        if harness.is_some_and(|harness| !harness.says_when_idle()) {
+            self.closing.never_says_idle(session);
+        }
         let submitted =
             self.closing
                 .person_typed(session, bytes, std::time::Instant::now(), || {
@@ -9507,6 +9572,16 @@ impl Drop for Typing {
     fn drop(&mut self) {
         self.closing.keys_arrived(self.session, self.reached);
     }
+}
+
+/// How bytes are typed in their turn ([`Held::typed_in_turn_if`]).
+#[derive(Debug, Clone, Copy)]
+enum Typed {
+    AsItIs,
+    /// Only where the prompt is empty, and whether the window knows that it is.
+    OnlyIfEmpty {
+        known_empty: bool,
+    },
 }
 
 /// Why a line was not typed at an empty prompt ([`Held::type_at_an_empty_prompt`]).

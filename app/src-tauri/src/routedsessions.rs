@@ -2096,6 +2096,25 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        match self.host_of(id) {
+            Some(host) => host.prompt_is_empty(id),
+            None => self.here.prompt_is_empty(id),
+        }
+    }
+
+    fn input_if_empty(
+        &self,
+        id: u32,
+        bytes: &[u8],
+        known_empty: bool,
+    ) -> Result<crate::host::IfEmpty, String> {
+        match self.host_of(id) {
+            Some(host) => host.input_if_empty(id, bytes, known_empty),
+            None => self.here.input_if_empty(id, bytes, known_empty),
+        }
+    }
+
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {
         match self.host_of(id) {
             Some(host) => host.resize(id, size),

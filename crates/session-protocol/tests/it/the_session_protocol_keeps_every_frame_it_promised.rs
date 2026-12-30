@@ -112,6 +112,8 @@
 //! 1.135's word of which host this is and of what a start came to (#10845, ids 307 to 311).
 //! 1.136's stop pressed in a window and what its home makes of it, and the word that the home moved
 //! (#2226, id 312).
+//! 1.138's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 313
+//! to 315).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

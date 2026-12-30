@@ -1604,6 +1604,11 @@ impl purlis_host::Channel for HookChannel {
         self.prompts.not_typed(number);
     }
 
+    fn prompt_holds(&self, number: u32) -> session::PromptHolds {
+        let board_says = prompts::chat_is(&self.board.board(), number);
+        self.prompts.holds(number, board_says)
+    }
+
     fn ended(&self, number: u32, pid: u32) {
         // A token the operator minted for it goes as it ends, window or no window (#4207, #3808):
         // not where the chat has started again under this number since.

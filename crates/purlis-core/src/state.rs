@@ -2328,6 +2328,15 @@ impl Board {
             .is_some_and(|tracked| tracked.spoke(speaker))
     }
 
+    /// **Whether this board would take `report` as the word of chat `number`'s own run**, for who
+    /// hears it before the board does: the first one of a run is adopted, and one after a `/clear`
+    /// followed, only as the board takes it. Moves nothing.
+    pub fn would_take(&self, number: u32, report: &crate::hookwire::Report) -> bool {
+        self.chats
+            .get(&number)
+            .is_some_and(|tracked| tracked.clone().take(report))
+    }
+
     /// A tool hook of chat `number`'s own said `said` ([`Chat::tool_said`], #1601): it may have
     /// got past the prompt it was stopped on. Only where `speaker` is the harness run chat
     /// `number` adopted: a harness nested in the chat, or a job it started, holds the chat's

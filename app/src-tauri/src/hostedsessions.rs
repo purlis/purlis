@@ -6671,6 +6671,17 @@ impl HostedSessions {
         Ok((self.own_link(LINK_WITHIN)?, program))
     }
 
+    /// The link, project and program chat `id`'s prompt is asked of with (#10601): none on a runner,
+    /// or where the host is older than being asked ([`session::KNOWS_PROMPTS`]).
+    fn asks_of_prompts(&self, id: u32) -> Option<(Arc<HostLink>, String, String)> {
+        if self.on_a_runner {
+            return None;
+        }
+        let (link, program) = self.program(id).ok()?;
+        let project = lock(&self.held).as_ref()?.project.clone();
+        (link.version() >= session::KNOWS_PROMPTS).then_some((link, project, program))
+    }
+
     /// The number a chat opens under: `wanted` where it can still be had, else the next the
     /// host deals.
     fn number_for(&self, wanted: Option<u32>) -> Result<u32, String> {
@@ -8552,6 +8563,40 @@ impl SessionHost for HostedSessions {
             whose: Some(whose),
         })
         .map(|_| ())
+    }
+
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        self.asks_of_prompts(id)
+            .is_some_and(|(link, project, chat)| {
+                matches!(
+                    link.call(Command::PromptOf { project, chat }),
+                    Ok(Answer::Prompt {
+                        holds: session::PromptHolds::Nothing
+                    })
+                )
+            })
+    }
+
+    fn input_if_empty(
+        &self,
+        id: u32,
+        bytes: &[u8],
+        known_empty: bool,
+    ) -> Result<crate::host::IfEmpty, String> {
+        use crate::host::IfEmpty;
+        let Some((link, project, chat)) = self.asks_of_prompts(id) else {
+            return Ok(IfEmpty::CannotAsk);
+        };
+        match link.call(Command::TypeIfEmpty {
+            project,
+            chat,
+            bytes: bytes.to_vec(),
+            known_empty,
+        })? {
+            Answer::TypedIfEmpty { typed: true } => Ok(IfEmpty::Typed),
+            Answer::TypedIfEmpty { typed: false } => Ok(IfEmpty::NotTyped),
+            other => Err(format!("the session host answered a line with {other:?}")),
+        }
     }
 
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {

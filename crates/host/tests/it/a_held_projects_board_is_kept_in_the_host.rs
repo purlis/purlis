@@ -21,7 +21,8 @@ use purlis_host::{Channel, Compose, HandOn, Hear, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link::{self, Acceptor};
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram, Whose,
+    self, Answer, Client, Command, Events, Exit, ProgramKind, PromptHolds, Reporting, StartProgram,
+    Whose,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -44,6 +45,8 @@ struct Kept {
     /// Each time it was told a window holds the project, whether a line handed on then was
     /// taken.
     holds: Arc<Mutex<Vec<bool>>>,
+    /// What it says a chat's prompt holds.
+    prompt: Arc<Mutex<Option<PromptHolds>>>,
 }
 
 impl Kept {
@@ -101,6 +104,14 @@ impl Channel for KeepingChannel {
 
     fn not_typed(&self, number: u32) {
         self.0.say(format!("{number} was not typed"));
+    }
+
+    fn prompt_holds(&self, _number: u32) -> PromptHolds {
+        self.0
+            .prompt
+            .lock()
+            .unwrap()
+            .unwrap_or(PromptHolds::NotKnown)
     }
 
     fn replied(&self, _id: u64, _reply: Value) {}
@@ -322,6 +333,136 @@ async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
             "1 was not typed",
         ]
     );
+}
+
+impl Window {
+    /// What typing purlis's line into `chat` only at an empty prompt comes to.
+    async fn types_if_empty(
+        &self,
+        chat: &str,
+        known_empty: bool,
+    ) -> Result<bool, session::CallError> {
+        let command = Command::TypeIfEmpty {
+            project: PROJECT.into(),
+            chat: chat.into(),
+            bytes: b"a line\r".to_vec(),
+            known_empty,
+        };
+        match self.client.call(command).await? {
+            Answer::TypedIfEmpty { typed } => Ok(typed),
+            other => panic!("a line was answered with {other:?}"),
+        }
+    }
+
+    async fn prompt_of(&self, chat: &str) -> Result<PromptHolds, session::CallError> {
+        let command = Command::PromptOf {
+            project: PROJECT.into(),
+            chat: chat.into(),
+        };
+        match self.client.call(command).await? {
+            Answer::Prompt { holds } => Ok(holds),
+            other => panic!("a prompt was answered with {other:?}"),
+        }
+    }
+}
+
+/// A line is typed only where the prompt is empty (#10601): as the host knows it, or, where the
+/// host can't say, as the window does.
+#[tokio::test]
+async fn a_line_for_an_empty_prompt_is_kept_out_where_the_host_knows_of_something_there() {
+    for (holds, known_empty, is_typed) in [
+        (PromptHolds::Nothing, false, true),
+        (PromptHolds::Nothing, true, true),
+        (PromptHolds::NotKnown, false, false),
+        (PromptHolds::NotKnown, true, true),
+        (PromptHolds::Something, false, false),
+        (PromptHolds::Something, true, false),
+    ] {
+        let host = a_host();
+        let window = host.holding().await;
+        let chat = window.starts().await;
+        *host.kept.prompt.lock().unwrap() = Some(holds);
+        assert_eq!(window.prompt_of(&chat).await.expect("said"), holds);
+
+        let typed = window.types_if_empty(&chat, known_empty).await;
+
+        assert_eq!(
+            typed.expect("answered"),
+            is_typed,
+            "{holds:?}, {known_empty}"
+        );
+        let (reached, said): (&[u8], &[&str]) = if is_typed {
+            (b"a line\r", &["1 typed a line\r by Some(Purlis)"])
+        } else {
+            (b"", &[])
+        };
+        assert_eq!(host.runs.last().seen().typed, reached, "{holds:?}");
+        assert_eq!(host.kept.said()[1..], *said, "{holds:?}");
+    }
+}
+
+/// A window's link that does not hold the project neither asks nor types so.
+#[tokio::test]
+async fn only_the_link_that_holds_the_project_asks_of_a_prompt_or_types_where_it_is_empty() {
+    let host = a_host();
+    let window = host.holding().await;
+    let another = host.window().await;
+    let chat = window.starts().await;
+    *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Nothing);
+
+    let asked = another.prompt_of(&chat).await.expect_err("refused");
+    let typed = another.types_if_empty(&chat, true).await;
+
+    for refused in [asked, typed.expect_err("refused")] {
+        assert_eq!(
+            refused.refusal().map(|refusal| refusal.code.as_str()),
+            Some(session::NO_SUCH_PROJECT)
+        );
+    }
+    assert_eq!(host.runs.last().seen().typed, b"");
+}
+
+/// Another link's key that is being typed is in the prompt before the host asks what it holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_for_an_empty_prompt_waits_for_the_key_another_link_is_typing() {
+    let host = a_host();
+    let window = host.holding().await;
+    let other = host.window().await;
+    let chat = window.starts().await;
+    *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Nothing);
+    let gate = Latch::default();
+    host.runs.last().seen().keys_wait = Some(gate.clone());
+    let key = Command::Write {
+        chat: chat.clone(),
+        bytes: b"x".to_vec(),
+        whose: Some(Whose::Person),
+    };
+    let key_is_told = || async {
+        let deadline = Instant::now() + PATIENCE;
+        while host.kept.said().len() < 2 {
+            assert!(Instant::now() < deadline, "nothing was told");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+
+    let (key, line, ()) = tokio::join!(
+        other.client.call(key),
+        async {
+            key_is_told().await;
+            window.types_if_empty(&chat, true).await
+        },
+        async {
+            key_is_told().await;
+            // Long enough for the line to be typed too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Something);
+            gate.open();
+        }
+    );
+
+    key.expect("typed");
+    assert!(!line.expect("answered"), "the key is there");
+    assert_eq!(host.runs.last().seen().typed, b"x");
 }
 
 /// Bytes over one link wait for those another link is typing, so what the channel follows is what

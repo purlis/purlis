@@ -3100,17 +3100,21 @@ impl Ledger {
     /// by what is known to be there, whatever turn has begun or ended since, and anything else by
     /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
     pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
-        let for_a_phone = self
-            .landed
-            .get(&chat)
-            .is_some_and(|told| told.contains(&Landed::FromAPhone));
-        if !for_a_phone {
+        if !self.holds_a_line_for_a_phone(chat) {
             return self.nudge_step(chat, seen);
         }
         if prompt != InPrompt::Nothing {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// Whether a message from a phone waits for chat `chat`'s next line, which only a prompt known to
+    /// be empty takes.
+    pub fn holds_a_line_for_a_phone(&self, chat: u32) -> bool {
+        self.landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone))
     }
 
     /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for
