@@ -54,6 +54,8 @@ pub struct Seen {
     pub takes_no_keys: Option<String>,
     /// What it waits on before it takes anything typed to it, where it does.
     pub keys_wait: Option<Latch>,
+    /// What being stopped waits on before it ends, where it does.
+    pub stop_waits: Option<Latch>,
 }
 
 /// A process that does nothing for a stand-in: one this test started, or one it took over.
@@ -95,7 +97,8 @@ impl Latch {
         self.0.1.notify_all();
     }
 
-    fn wait(&self) {
+    /// Waits until it is opened.
+    pub fn wait(&self) {
         let mut open = self.0.0.lock().unwrap();
         while !*open {
             open = self.0.1.wait(open).unwrap();
@@ -229,11 +232,14 @@ impl Running for StandIn {
     }
 
     fn stop(&self) {
-        let holds_on = {
+        let (holds_on, waits) = {
             let mut seen = self.seen();
             seen.stopped = true;
-            seen.holds_on
+            (seen.holds_on, seen.stop_waits.clone())
         };
+        if let Some(gate) = waits {
+            gate.wait();
+        }
         if !holds_on {
             self.ends(Exit::Signal("Interrupt".into()));
         }
