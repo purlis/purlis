@@ -220,16 +220,17 @@ pub(super) struct StartSeen {
 }
 
 impl StartSeen {
-    /// The start of `run` in `project`, sent by `peer`; or none where it must not begin.
+    /// The start of `run` in `project`, `asked` for over a link or, with none, this host's own as the
+    /// project's home; or none where it must not begin.
     pub(super) fn begins(
         hosting: &super::Hosting,
         run: Option<&str>,
         project: &str,
-        peer: &purlis_session_protocol::session::Peer,
+        asked: Option<&purlis_session_protocol::session::Peer>,
     ) -> Option<StartSeen> {
         if let Some(run) = run {
             let mut state = hosting.state();
-            let opened_by = super::opened_by(&state, peer);
+            let opened_by = asked.map_or(OpenedBy::ThisHost, |peer| super::opened_by(&state, peer));
             if !state.starts_seen.begins(run, project, opened_by) {
                 return None;
             }

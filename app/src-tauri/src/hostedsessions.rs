@@ -6621,6 +6621,7 @@ impl HostedSessions {
 
     /// The next number the host deals in this project.
     fn dealt_by_the_host(&self) -> Result<u32, String> {
+        self.hears_what_its_home_dealt();
         let (link, project) = self.link()?;
         let deal = || {
             link.call_of_a_start(Command::Deal {
@@ -6650,6 +6651,15 @@ impl HostedSessions {
             }
             other => Err(format!("the session host answered a deal with {other:?}")),
         }
+    }
+
+    /// Never deals a number the project's home dealt since the window opened it (#10618): the
+    /// host asked here may not be that home.
+    fn hears_what_its_home_dealt(&self) {
+        self.opened.fetch_max(
+            purlis_core::homenumbers::at_home(&self.root),
+            Ordering::Relaxed,
+        );
     }
 
     /// The link, and the host's id of chat `id`.
@@ -8852,6 +8862,7 @@ impl SessionHost for HostedSessions {
             self.held.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)
         ) {
+            self.hears_what_its_home_dealt();
             return self
                 .opened
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))

@@ -1647,7 +1647,7 @@ impl purlis_host::Compose for Composes {
                 start: starting.start,
                 reporting: starting.reporting,
                 prompt_key: starting.prompt_key,
-                started_by: starting.started_by.word(),
+                started_by: starting.started_by,
             },
             starting.size,
             &self.kit,
@@ -1663,6 +1663,21 @@ impl purlis_host::Compose for Composes {
                 ),
             },
         )
+    }
+
+    /// What its start was handed is known to the masks no more (#10618).
+    fn did_not_start(
+        &self,
+        path: &std::path::Path,
+        number: u32,
+        start: &purlis_host::protocol::session::StartProgram,
+    ) {
+        purlis_core::hoststart::did_not_start(path, number, start);
+    }
+
+    /// What that run of chat `number` was handed is known to the masks no more (#10618).
+    fn is_over(&self, path: &std::path::Path, number: u32, chat: &str, run: Option<&str>) {
+        purlis_core::secrets::handedto::forget_run(path, number, chat, run);
     }
 
     /// How the run of `spec` is sandboxed, read by the core from what is started (#2636).
@@ -1769,6 +1784,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// This machine, whose mise installs what a chat's project declares (#10270).
     fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
         self.native.then(purlis_core::sandbox::Machine::this)
+    }
+
+    /// Whether `purlis serve` is the home of the chat's project now (#10618).
+    fn is_its_home(&self) -> bool {
+        self.host.is_at_home()
     }
 
     /// Its doors, held with its confinement (#8734).

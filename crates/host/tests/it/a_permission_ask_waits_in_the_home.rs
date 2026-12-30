@@ -389,6 +389,12 @@ impl Homes for HomeOf {
     fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
         Err("nothing is opened here".into())
     }
+    fn dealt(&self, _: &Path) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn deals(&self, _: &Path, _: u32, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
     fn leave(&self, path: &Path) -> Left {
         Left {
             root: path.to_owned(),

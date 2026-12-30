@@ -249,6 +249,16 @@ pub enum Held {
     RanOut { why: String },
 }
 
+/// How a start [`Kept::hold_a_start`] let go got past the hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passed {
+    /// At once: nothing was open, or the start is not one the person makes.
+    AtOnce,
+    /// Once the person answered what was open: what the start was asked against (a chat's
+    /// pause, say) may have moved meanwhile (#7950).
+    AfterTheirAnswer,
+}
+
 /// **What the window showed when the person gave the answer that grants nothing**
 /// ([`Kept::defer`]): the answer is kept against it, never against what is there by the time it
 /// lands.
@@ -657,6 +667,30 @@ impl Kept {
                 .kept_again
                 .wait_timeout(kept, left)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// **Holds a start made as `made` says in the project at `root`** until the person answers
+    /// what is open, or `stopped` says to end the wait ([`Self::hold`]). Says whether it waited,
+    /// or why the chat was not started.
+    pub fn hold_a_start(
+        &self,
+        root: &Path,
+        made: &crate::sandbox::Made,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Passed, String> {
+        let held = self.hold(root, Starter::of(made), None, stopped, |why| {
+            tracing::info!(
+                "purlis: a chat started in {} waits for the person: {why}",
+                root.display()
+            );
+        });
+        match held {
+            Held::AtOnce => Ok(Passed::AtOnce),
+            Held::Released => Ok(Passed::AfterTheirAnswer),
+            Held::Stopped { why } | Held::RanOut { why } => {
+                Err(format!("purlis did not start the chat: {why}."))
+            }
         }
     }
 
