@@ -46,6 +46,7 @@ fn nothing_installed() -> doctor::Report {
             "Kubernetes v1.36.4".into(),
             "you may apply the install's cluster-scoped definitions".into(),
         ],
+        notes: Vec::new(),
         findings: vec![doctor::Finding {
             install: true,
             ..doctor::Finding::new(
@@ -300,6 +301,7 @@ case "$*" in
   *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
   *"auth can-i"*) echo yes ;;
   *"get namespaces --selector"*) printf '%s' '{{"items":[]}}' ;;
+  *"get nodes --output jsonpath="*) printf 'kind-control-plane\tlinux\t6.17.0-14-generic\n' ;;
   *"--ignore-not-found"*) ;;
   *"get claims"*) printf '%s' '{{"items":[]}}' ;;
   *) echo "unexpected: $*" >&2; exit 3 ;;
@@ -324,6 +326,7 @@ fn doctor_through_kubectl_says_of_a_fresh_cluster_what_the_operators_doctor_says
         report.to_string(),
         "ok: asked context kind-team, API server https://127.0.0.1:6443/\n\
          ok: Kubernetes v1.36.4\n\
+         ok: Linux 6.12 or later on every node (1)\n\
          ok: you may apply the install's cluster-scoped definitions\n\
          missing: upstream agent-sandbox v1.0.6: not installed. Next: apply it, step 1 of the \
          install: kubectl apply --server-side -k operator/vendor/agent-sandbox/v1.0.6.\n\
@@ -747,6 +750,17 @@ fn a_teammate_with_the_guides_rights_alone_is_read_as_joining_and_doctor_isnt_as
     assert_eq!(facts.doctor, None);
     assert_eq!(facts.installed, None);
     assert_eq!(facts.pools, None);
+    // The Pool step says the nodes weren't checked, and what it offers is as it was.
+    let setup = of(Kind::Cluster, &on_a_cluster(facts), &chose("kind-team"));
+    let pool = setup.step(StepId::Pool).unwrap();
+    assert!(
+        pool.findings
+            .iter()
+            .any(|said| said.contains("wasn't checked: your sign-in may not list nodes")),
+        "{pool:?}"
+    );
+    assert_ne!(pool.state, Attention, "{pool:?}");
+    assert_eq!(pool.next.as_ref().unwrap().id, ActionId::AddClusterPool);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert!(!ran.contains("secret"), "{ran}");
 }
@@ -825,5 +839,65 @@ fn the_kubeconfig_shown_is_the_one_chosen_else_the_homes_when_it_exists() {
     assert_eq!(
         kubeconfig_shown(&choices, Some(home.path())),
         Some(PathBuf::from("/elsewhere/team.yaml"))
+    );
+}
+
+/// **A cluster whose nodes start no chat is said before a pool is made there**, on the Pool step
+/// too: an operator installed already passes doctor by.
+#[test]
+fn the_pool_step_says_which_nodes_are_older_than_a_runner_needs() {
+    let with = |kernels: doctor::Kernels, pools: &[&str]| {
+        let facts = on_a_cluster(ClusterFacts {
+            kernels: Some(kernels),
+            ..operator_runs(pools)
+        });
+        let setup = of(Kind::Cluster, &facts, &chose("kind-team"));
+        setup.step(StepId::Pool).unwrap().clone()
+    };
+    for pools in [&[][..], &["team"][..]] {
+        let every = with(
+            doctor::Kernels::AllOlder("a (5.15.0-309.el8uek.x86_64)".into()),
+            pools,
+        );
+        assert_eq!(every.state, Attention, "{every:?}");
+        assert!(every.findings[0].contains("a (5.15.0-309"), "{every:?}");
+        assert!(
+            every.findings[0].contains("Linux 6.12 or later"),
+            "{every:?}"
+        );
+
+        let some = with(
+            doctor::Kernels::SomeOlder("b (5.15.0-309.el8uek.x86_64)".into()),
+            pools,
+        );
+        assert_eq!(some.state, Current, "{some:?}");
+        let said = some.findings.last().unwrap();
+        assert!(
+            said.contains("Runners need nodes with Linux 6.12"),
+            "{said}"
+        );
+        assert!(said.contains("b (5.15.0-309"), "{said}");
+
+        let hold = with(doctor::Kernels::Hold { nodes: 3 }, pools);
+        assert_eq!(hold.findings.len(), 1, "{hold:?}");
+    }
+}
+
+/// A note stops nothing: Check the cluster passes, and shows it as not checked.
+#[test]
+fn a_note_of_doctors_is_a_line_of_check_the_cluster_and_stops_nothing() {
+    let report = doctor::Report {
+        notes: vec!["Whether the nodes run Linux 6.12 or later wasn't checked".into()],
+        ..nothing_installed()
+    };
+    let facts = on_a_cluster(chosen(report, empty_cluster()));
+    let setup = of(Kind::Cluster, &facts, &chose("kind-team"));
+    assert_eq!(setup.step(StepId::Check).unwrap().state, Done);
+    let lines = super::checks_of(&facts);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.verdict == Verdict::Skip && line.title.contains("wasn't checked")),
+        "{lines:?}"
     );
 }

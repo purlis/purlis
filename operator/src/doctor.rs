@@ -12,7 +12,7 @@ use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::authorization::v1::{
     ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
 };
-use k8s_openapi::api::core::v1::Namespace;
+use k8s_openapi::api::core::v1::{Namespace, Node as KubeNode};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{Api, ListParams, PostParams};
 use kube::config::Kubeconfig;
@@ -119,6 +119,28 @@ impl Cluster for Kube {
             .await
             .map_err(unanswered)?;
         Ok(answered.status.is_some_and(|status| status.allowed))
+    }
+
+    async fn nodes(&self) -> Result<Vec<Node>, Unanswered> {
+        let listed = Api::<KubeNode>::all(self.client.clone())
+            .list(&ListParams::default())
+            .await
+            .map_err(unanswered)?;
+        Ok(listed
+            .items
+            .into_iter()
+            .map(|node| {
+                let info = node.status.and_then(|status| status.node_info);
+                let (system, kernel) = info
+                    .map(|info| (info.operating_system, info.kernel_version))
+                    .unwrap_or_default();
+                Node {
+                    name: node.metadata.name.unwrap_or_default(),
+                    system,
+                    kernel,
+                }
+            })
+            .collect())
     }
 
     async fn marked_namespaces(&self) -> Result<Vec<String>, Unanswered> {
