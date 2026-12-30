@@ -989,7 +989,7 @@ impl AtTheFloor {
 
 #[test]
 fn a_waiting_task_s_sweep_runs_the_clearing_pass() {
-    // R-266, with #8207's pass. Under the floor no yes of the person's is needed.
+    // R-266, with #8207's pass.
     let at = AtTheFloor::new();
     let target = at.builds();
 
@@ -1002,7 +1002,8 @@ fn a_waiting_task_s_sweep_runs_the_clearing_pass() {
 }
 
 #[test]
-fn a_waiting_task_s_sweep_clears_nothing_above_the_floor_without_the_person_s_yes() {
+fn a_waiting_task_s_sweep_clears_a_low_disk_above_the_floor_with_no_yes_asked() {
+    // D-DISK-5 (#10749): before it, only the floor cleared until the person had said yes.
     // 17 GB of 1 TB: over the floor of 15, short of the 20 a task resumes at.
     let at = AtTheFloor::new();
     let first = at.world.waits("one");
@@ -1017,13 +1018,16 @@ fn a_waiting_task_s_sweep_clears_nothing_above_the_floor_without_the_person_s_ye
     let second = at.world.waits("two");
     at.has_swept(5);
 
-    assert!(target.exists(), "only the floor clears before the yes");
-    assert_eq!(waiting_in(&at.world.held), [first, second]);
-
-    // The control: it is one that goes, once its disk is at the floor again.
-    at.world.disk.has(12 * GB);
-    at.world.disk.is_read();
-    until("the floor clears it", || !target.exists());
+    assert!(
+        !target.exists(),
+        "a low disk clears it, and nobody was asked"
+    );
+    assert!(at.mine.join("Cargo.toml").is_file(), "the folder stays");
+    assert_eq!(
+        waiting_in(&at.world.held),
+        [first, second],
+        "both wait for a reading"
+    );
 }
 
 #[test]

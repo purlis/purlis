@@ -2599,7 +2599,12 @@ impl Held {
             .map(|(_, folders)| folders)
             .unwrap_or_default();
         let shown = self.chats.shown_name(session).unwrap_or_default();
+        let stood_at = self.chats.recorded_chat(session).and_then(|chat| chat.cwd);
         let closed = self.chats.close(session);
+        // Once its closed record is kept: that is what says its folder's chats ended (#10749).
+        if let Some(at) = &stood_at {
+            self.chat_left(at);
+        }
         self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
             self.chats.superseded(session);
@@ -4110,6 +4115,23 @@ impl Held {
                 act = result.id.as_str(),
                 "an act's result was told with no Repos view events to carry it"
             ),
+        }
+    }
+
+    /// **A chat started at `at` ended for good**, and its closed record is kept: its sweeper reads
+    /// the branch folder `at` is in an hour from now, to clear the build outputs left there
+    /// (D-DISK-4, #10749). A chat in no branch folder left none it clears.
+    pub(crate) fn chat_left(&self, at: &std::path::Path) {
+        let Some(folder) = crate::measure::folder_at(self.root(), at) else {
+            return;
+        };
+        if let Some(sweeper) = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sweeper.chat_ended(folder);
         }
     }
 

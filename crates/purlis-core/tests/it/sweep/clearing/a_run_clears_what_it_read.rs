@@ -6,17 +6,17 @@
 //! sizes are those of `docs/disk.md`'s table: a 1 TB disk is low under 100 GB and at its floor
 //! under 15, a 20 GB one under 5 and 2.
 
-use std::cell::RefCell;
-use std::os::unix::fs::PermissionsExt as _;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use purlis_core::eventlog::Event;
 use purlis_core::measure::Volumes;
 use purlis_core::measure::sizes::Sizes;
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::child::Found;
+use purlis_core::sweep::clearing::OpenNow;
 use purlis_core::sweep::clearing::run::{Clears, run, standing_in};
-use purlis_core::sweep::clearing::{Consent, OpenNow};
 use purlis_core::sweep::removed::Clocks;
 use purlis_core::sweep::{ClearedBecause, Folder, Limits, Mode, Scope, Swept, Trigger};
 use purlis_core::worktree::git::Isolated;
@@ -25,36 +25,40 @@ use super::super::{another_clone, cut, swept};
 use super::{Bench, CHAT, MountedAt, before, nobody, standing, turn};
 use crate::support::git;
 
-const GB: u64 = 1_000_000_000;
+pub const GB: u64 = 1_000_000_000;
 /// Free of a 1 TB disk: room for everything, low, and under its floor.
-const ROOM: u64 = 500;
-const LOW: u64 = 60;
-const FLOOR: u64 = 10;
+pub const ROOM: u64 = 500;
+pub const LOW: u64 = 60;
+pub const FLOOR: u64 = 10;
 
 /// A pass over what a run read: nobody open, the clocks agreed, unless it says otherwise.
-struct Pass {
+pub struct Pass {
     /// The disks, each a folder it is mounted at, with its free and whole bytes.
-    disks: Vec<(PathBuf, u64, u64)>,
-    yes: bool,
-    who: OpenNow,
-    events: Vec<Event>,
-    clocks: Clocks,
-    sizes: Sizes,
+    pub disks: Vec<(PathBuf, u64, u64)>,
+    pub who: OpenNow,
+    /// Who is open from the second time it is asked, where that is not `who`.
+    pub who_then: Option<OpenNow>,
+    pub events: Vec<Event>,
+    /// Whether the event log cannot be read.
+    pub no_events: bool,
+    pub clocks: Clocks,
+    pub sizes: Sizes,
     /// The pressure last known.
-    was: Pressure,
+    pub was: Pressure,
     /// Whether the run read every folder on the disk.
-    whole: bool,
-    elsewhere: Vec<Found>,
+    pub whole: bool,
+    pub elsewhere: Vec<Found>,
 }
 
 impl Pass {
-    /// The whole plane on a 1 TB disk with `free` GB free, before or after the yes.
-    fn of(bench: &Bench, free: u64, yes: bool) -> Self {
+    /// The whole plane on a 1 TB disk with `free` GB free.
+    pub fn of(bench: &Bench, free: u64) -> Self {
         Self {
             disks: vec![(bench.plane.clone(), free * GB, 1_000 * GB)],
-            yes,
             who: nobody(),
+            who_then: None,
             events: Vec::new(),
+            no_events: false,
             clocks: Clocks::Agree,
             sizes: Sizes::none(),
             was: Pressure::Off,
@@ -64,7 +68,7 @@ impl Pass {
     }
 
     /// Runs it over `read`, at `now`: each folder that lost something with its reason, in order.
-    fn run(
+    pub fn run(
         &self,
         bench: &Bench,
         read: &Swept,
@@ -73,8 +77,8 @@ impl Pass {
         self.told(bench, read, now).0
     }
 
-    /// [`Pass::run`], and the chats told of each folder.
-    fn told(&self, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
+    /// [`Pass::run`], the chats told of each folder, and the folders worth reading again.
+    pub fn told(&self, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
         let volumes = self.volumes();
         self.on(&volumes, bench, read, now)
     }
@@ -89,7 +93,7 @@ impl Pass {
 
     /// [`Pass::told`], on the disks `volumes`.
     fn on(&self, volumes: &Volumes, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
-        let yes = Consent::of_a_test();
+        let asked = Cell::new(0);
         let did = RefCell::new(Vec::new());
         let told = RefCell::new(Vec::new());
         let trash = bench.trash();
@@ -98,20 +102,30 @@ impl Pass {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        run(
+        let ran = run(
             &Clears {
                 plane: &bench.plane,
                 folders: &read.clearable,
                 ignored: &read.ignored,
                 workspaces: &workspaces,
-                consent: self.yes.then_some(&yes),
                 was: &|_| self.was.clone(),
                 elsewhere: &self.elsewhere,
                 whole: &|_| self.whole,
                 volume: volumes,
                 trigger: Trigger::Timer,
-                who: &|| self.who.clone(),
-                events: &|| Ok(self.events.clone()),
+                who: &|| {
+                    asked.set(asked.get() + 1);
+                    match &self.who_then {
+                        Some(then) if asked.get() > 1 => then.clone(),
+                        _ => self.who.clone(),
+                    }
+                },
+                events: &|| {
+                    if self.no_events {
+                        return Err(std::io::Error::other("it cannot be read"));
+                    }
+                    Ok(self.events.clone())
+                },
                 clocks: self.clocks,
                 mounts: &MountedAt(None),
                 records: &bench.records,
@@ -131,14 +145,23 @@ impl Pass {
             },
             now,
         );
-        (did.into_inner(), told.into_inner())
+        let again = ran
+            .again
+            .into_iter()
+            .map(|(folder, wait)| (folder.piece, wait))
+            .collect();
+        (did.into_inner(), told.into_inner(), again)
     }
 }
 
-type Did = (Vec<(String, ClearedBecause)>, Vec<(String, Vec<String>)>);
+type Did = (
+    Vec<(String, ClearedBecause)>,
+    Vec<(String, Vec<String>)>,
+    Vec<(String, Duration)>,
+);
 
 /// What a propose run reads of the bench's workspace.
-fn reads(bench: &Bench) -> Swept {
+pub fn reads(bench: &Bench) -> Swept {
     let scope = Scope::Every {
         ws: vec![bench.f.ws.clone()],
     };
@@ -146,14 +169,14 @@ fn reads(bench: &Bench) -> Swept {
 }
 
 /// A commit in `at` that is on no base.
-fn ahead(at: &Path) {
+pub fn ahead(at: &Path) {
     std::fs::write(at.join("work.txt"), "work\n").unwrap();
     git(at, &["add", "work.txt"]);
     git(at, &["commit", "-q", "-m", "work"]);
 }
 
 /// A commit of the folder `piece`'s own that its base has.
-fn reaches_its_base(bench: &Bench, piece: &str) {
+pub fn reaches_its_base(bench: &Bench, piece: &str) {
     let (at, done) = (bench.at(piece), format!("{piece}-done.txt"));
     std::fs::write(at.join(&done), "done\n").unwrap();
     git(&at, &["add", &done]);
@@ -183,29 +206,28 @@ fn hours_later(bench: &Bench, outputs: &[PathBuf]) -> jiff::Timestamp {
         .unwrap()
 }
 
-/// **R-234**: with room, only the yes takes them; before it, only the floor.
+/// **R-234, as D-DISK-5 changes it**: whatever the disk, with no yes asked. Until #10749 only the
+/// yes took them above the floor.
 #[test]
-fn a_reached_base_folder_loses_its_unused_build_outputs_after_the_yes_or_under_the_floor() {
+fn a_reached_base_folder_loses_its_unused_build_outputs_at_any_free_space() {
     purlis_core::unsteered!();
-    for (free, yes, why) in [
-        (ROOM, false, None),
-        (LOW, false, None),
-        (ROOM, true, Some(ClearedBecause::ReachedBase)),
-        (LOW, true, Some(ClearedBecause::Pressure)),
-        (FLOOR, false, Some(ClearedBecause::Pressure)),
+    for (free, why) in [
+        (ROOM, ClearedBecause::ReachedBase),
+        (LOW, ClearedBecause::Pressure),
+        (FLOOR, ClearedBecause::Pressure),
     ] {
         let (bench, outputs) = both();
         let work = bench.at("one").join("notes.txt");
         std::fs::write(&work, "uncommitted").unwrap();
         let now = hours_later(&bench, &outputs);
 
-        let did = Pass::of(&bench, free, yes).run(&bench, &reads(&bench), now);
+        let did = Pass::of(&bench, free).run(&bench, &reads(&bench), now);
 
-        let case = format!("{free} GB free, yes: {yes}: {did:?}");
+        let case = format!("{free} GB free: {did:?}");
         let one: Vec<_> = did.iter().filter(|(piece, _)| piece == "one").collect();
-        assert_eq!(one.first().map(|(_, why)| *why), why, "{case}");
-        assert_eq!(outputs[0].exists(), why.is_none(), "target: {case}");
-        assert_eq!(outputs[1].exists(), why.is_none(), "node_modules: {case}");
+        assert_eq!(one.first().map(|(_, why)| *why), Some(why), "{case}");
+        assert!(!outputs[0].exists(), "target: {case}");
+        assert!(!outputs[1].exists(), "node_modules: {case}");
         assert_eq!(std::fs::read_to_string(&work).unwrap(), "uncommitted");
         assert!(bench.at("one").join(".git").exists(), "the folder stays");
     }
@@ -223,7 +245,7 @@ fn a_folder_with_no_commit_of_its_own_did_not_reach_its_base() {
         std::fs::write(bench.at("one").join("notes.txt"), "uncommitted").unwrap();
         let now = hours_later(&bench, &outputs);
 
-        Pass::of(&bench, free, true).run(&bench, &reads(&bench), now);
+        Pass::of(&bench, free).run(&bench, &reads(&bench), now);
 
         assert_eq!(!outputs[0].exists(), goes, "target, {free} GB free");
         assert!(outputs[1].exists(), "node_modules, {free} GB free");
@@ -231,22 +253,17 @@ fn a_folder_with_no_commit_of_its_own_did_not_reach_its_base() {
 }
 
 /// **R-235**: an idle folder ahead of its base loses `target/`, and nothing else, only while its
-/// disk is low.
+/// disk is low. Until #10749 a low disk above its floor waited for the yes.
 #[test]
-fn pressure_clears_an_idle_unfinished_target_after_the_yes_or_at_the_floor() {
+fn pressure_clears_an_idle_unfinished_target_with_no_yes_asked() {
     purlis_core::unsteered!();
-    for (free, yes, goes) in [
-        (ROOM, true, false),
-        (LOW, false, false),
-        (LOW, true, true),
-        (FLOOR, false, true),
-    ] {
+    for (free, goes) in [(ROOM, false), (LOW, true), (FLOOR, true)] {
         let (bench, outputs) = both();
         let now = hours_later(&bench, &outputs);
 
-        Pass::of(&bench, free, yes).run(&bench, &reads(&bench), now);
+        Pass::of(&bench, free).run(&bench, &reads(&bench), now);
 
-        let case = format!("{free} GB free, yes: {yes}");
+        let case = format!("{free} GB free");
         assert_eq!(!outputs[2].exists(), goes, "target: {case}");
         assert!(outputs[3].exists(), "node_modules stays: {case}");
         assert!(bench.at("two").join("work.txt").exists(), "{case}");
@@ -254,14 +271,14 @@ fn pressure_clears_an_idle_unfinished_target_after_the_yes_or_at_the_floor() {
 }
 
 /// **An active chat's folder, and a clock that moved** (R-529, R-613's idle half): nothing goes,
-/// though the disk is at its floor and the yes was given.
+/// though the disk is at its floor.
 #[test]
 fn a_run_clears_nothing_in_use_and_nothing_while_the_clocks_disagree() {
     purlis_core::unsteered!();
     let (bench, outputs) = both();
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);
-    let floor = || Pass::of(&bench, FLOOR, true);
+    let floor = || Pass::of(&bench, FLOOR);
 
     let moved = Pass {
         clocks: Clocks::Disagree,
@@ -299,13 +316,15 @@ fn a_run_clears_nothing_in_use_and_nothing_while_the_clocks_disagree() {
     assert_eq!(cleared, [("two".to_owned(), ClearedBecause::Pressure)]);
 }
 
-/// **R-242, R-615**: a clearing for low disk names the idle chat standing there; one of a folder
-/// whose commits reached its base, with room on the disk, tells nobody.
+/// **R-242, R-615**: a clearing for low disk names the idle chat standing there. With room on the
+/// disk an open chat keeps its outputs, though its commits reached their base: until #10749 they
+/// went after the yes, and the chat was not told.
 #[test]
-fn a_run_tells_the_chats_of_a_folder_cleared_for_low_disk_only() {
+fn an_open_chats_outputs_go_only_while_the_disk_is_low_and_it_is_told() {
     purlis_core::unsteered!();
     for (free, told) in [
         (LOW, vec![("one".to_owned(), vec![CHAT.to_owned()])]),
+        (FLOOR, vec![("one".to_owned(), vec![CHAT.to_owned()])]),
         (ROOM, Vec::new()),
     ] {
         let bench = Bench::new(&["one"]);
@@ -315,13 +334,13 @@ fn a_run_tells_the_chats_of_a_folder_cleared_for_low_disk_only() {
         let idle = Pass {
             who: standing(&bench.at("one"), false),
             events: turn(CHAT, before(now, 300), before(now, 200)),
-            ..Pass::of(&bench, free, true)
+            ..Pass::of(&bench, free)
         };
 
-        let (did, heard) = idle.told(&bench, &reads(&bench), now);
+        let (did, heard, _) = idle.told(&bench, &reads(&bench), now);
 
-        assert_eq!(did.len(), 1, "{free} GB free: it is cleared");
-        assert!(!outputs[0].exists());
+        assert_eq!(did.len(), told.len(), "{free} GB free: {did:?}");
+        assert_eq!(outputs[0].exists(), told.is_empty(), "{free} GB free");
         assert_eq!(heard, told, "{free} GB free");
     }
 }
@@ -338,7 +357,7 @@ fn a_link_from_another_folder_keeps_the_output_it_resolves_into() {
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);
 
-    Pass::of(&bench, FLOOR, true).run(&bench, &read, now);
+    Pass::of(&bench, FLOOR).run(&bench, &read, now);
 
     assert!(outputs[0].exists(), "linked into: {:?}", read.clearable);
     assert!(!outputs[1].exists(), "nothing links into node_modules");
@@ -350,7 +369,7 @@ fn a_link_from_another_folder_keeps_the_output_it_resolves_into() {
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);
     assert_eq!(read.clearable, [], "an unread link keeps every folder");
-    assert_eq!(Pass::of(&bench, FLOOR, true).run(&bench, &read, now), []);
+    assert_eq!(Pass::of(&bench, FLOOR).run(&bench, &read, now), []);
     assert!(outputs.iter().all(|output| output.exists()));
 }
 
@@ -386,7 +405,7 @@ fn pressure_clearing_runs_only_on_the_pressured_filesystem() {
             (bench.plane.clone(), 8 * GB, 20 * GB),
             (beta, 8 * GB, 1_000 * GB),
         ],
-        ..Pass::of(&bench, 8, false)
+        ..Pass::of(&bench, 8)
     };
     let did = two.run(&bench, &read, now);
 
@@ -406,14 +425,14 @@ fn a_run_counts_what_waits_in_the_trash_as_free() {
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);
     // Low under 100 GB, and it stops at 105: `one`'s 60 GB are enough.
-    let mut low = Pass::of(&bench, LOW, true);
+    let mut low = Pass::of(&bench, LOW);
     low.sizes = bench.sizes("one", &[("target", 60 * GB)]);
     let first = low.run(&bench, &read, now);
     assert_eq!(
         first,
         [
             ("one".to_owned(), ClearedBecause::Pressure),
-            // Its commits reached its base, and the yes was given: it goes whatever the disk.
+            // Its commits reached its base: it goes whatever the disk.
             ("two".to_owned(), ClearedBecause::ReachedBase),
         ]
     );
@@ -424,8 +443,8 @@ fn a_run_counts_what_waits_in_the_trash_as_free() {
     let outputs = [bench.build("one", "target"), bench.build("two", "target")];
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);
-    let mut floor = Pass::of(&bench, FLOOR, false);
-    floor.sizes = bench.sizes("one", &[("target", 60 * GB)]);
+    let mut floor = Pass::of(&bench, FLOOR);
+    floor.sizes = bench.sizes("one", &[("target", 100 * GB)]);
     for (pass, cleared) in [(1, 1), (2, 0)] {
         let did = floor.run(&bench, &read, now);
         assert_eq!(did.len(), cleared, "pass {pass}: {did:?}");
@@ -453,13 +472,13 @@ fn a_run_counts_unmeasured_trash_and_another_project_s() {
     let short = Pass {
         disks: vec![(bench.plane.clone(), 105 * GB - 10, 1_000 * GB)],
         was: Pressure::On { threshold: 100e9 },
-        ..Pass::of(&bench, LOW, true)
+        ..Pass::of(&bench, LOW)
     };
     assert_eq!(short.run(&bench, &reads(&bench), now).len(), 1);
 
     let (other, then) = two();
-    let mut floor = Pass::of(&other, FLOOR, false);
-    floor.sizes = other.sizes("one", &[("target", 60 * GB)]);
+    let mut floor = Pass::of(&other, FLOOR);
+    floor.sizes = other.sizes("one", &[("target", 100 * GB)]);
     assert_eq!(floor.run(&other, &reads(&other), then).len(), 1);
     let (bench, now) = two();
     let read = reads(&bench);
@@ -473,19 +492,15 @@ fn a_run_counts_unmeasured_trash_and_another_project_s() {
     }];
     let beside = Pass {
         elsewhere,
-        ..Pass::of(&bench, FLOOR, false)
+        ..Pass::of(&bench, FLOOR)
     };
     assert_eq!(
         beside.on(&disk, &bench, &read, now).0,
         [],
-        "60 GB wait there"
+        "100 GB wait there"
     );
     // Without them, it goes on.
-    assert!(
-        !Pass::of(&bench, FLOOR, false)
-            .run(&bench, &read, now)
-            .is_empty()
-    );
+    assert!(!Pass::of(&bench, FLOOR).run(&bench, &read, now).is_empty());
 }
 
 /// A build that has built before writes only deep in `target/`: it is in use all the same.
@@ -506,7 +521,7 @@ fn a_run_keeps_a_target_whose_last_build_wrote_only_deep_in_it() {
     let file = std::fs::File::options().write(true).open(&deep).unwrap();
     file.set_modified(ago).unwrap();
 
-    let did = Pass::of(&bench, FLOOR, true).run(&bench, &reads(&bench), now);
+    let did = Pass::of(&bench, FLOOR).run(&bench, &reads(&bench), now);
 
     assert_eq!(did, []);
     assert!(target.exists());
@@ -523,22 +538,22 @@ fn a_run_of_some_folders_clears_nothing_for_low_disk() {
     for free in [LOW, FLOOR] {
         let some = Pass {
             whole: false,
-            ..Pass::of(&bench, free, true)
+            ..Pass::of(&bench, free)
         };
         assert_eq!(some.run(&bench, &read, now), [], "{free} GB free");
     }
     let some = Pass {
         whole: false,
-        ..Pass::of(&bench, ROOM, true)
+        ..Pass::of(&bench, ROOM)
     };
     let did = some.run(&bench, &read, now);
     assert_eq!(did, [("one".to_owned(), ClearedBecause::ReachedBase)]);
 }
 
 /// **R-233**: with *Remove finished* off no folder goes, and a finished one's unused build
-/// outputs still do, once the yes was given.
+/// outputs still do, with no yes asked.
 #[test]
-fn with_remove_finished_off_an_unused_reached_base_target_is_still_cleared_after_the_yes() {
+fn with_remove_finished_off_an_unused_reached_base_target_is_still_cleared() {
     purlis_core::unsteered!();
     let bench = Bench::built(&["target"]);
     let one = bench.at("one");
@@ -551,39 +566,25 @@ fn with_remove_finished_off_an_unused_reached_base_target_is_still_cleared_after
     assert_eq!(read.proposed.len(), 1, "{read:?}");
     assert!(read.removed.is_empty());
 
-    let did = Pass::of(&bench, ROOM, true).run(&bench, &read, now);
+    let did = Pass::of(&bench, ROOM).run(&bench, &read, now);
 
     assert_eq!(did, [("one".to_owned(), ClearedBecause::ReachedBase)]);
     assert!(one.join("work.txt").exists() && !one.join("target").exists());
 }
 
-/// **R-189**: the yes counts on the machine it was given on, and in the shape #8194 writes.
+/// **R-189 is of removing folders alone since #10749**: the mark of the person's yes says nothing of
+/// clearing, whether there is none, it is another machine's, or it is cut short.
 #[test]
-fn a_run_reads_the_yes_only_from_this_machine_s_own_mark() {
+fn a_run_clears_alike_whatever_the_mark_of_the_yes_holds() {
     purlis_core::unsteered!();
-    let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().canonicalize().unwrap();
-    // The app state is this user's alone: one others may reach is not read.
-    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let given = |mark: Option<&str>, device: Option<&str>| {
-        let at = state.join("sweep-consent.json");
-        let _ = std::fs::remove_file(&at);
-        if let Some(mark) = mark {
-            std::fs::write(&at, mark).unwrap();
-            // A file others may read is not this user's alone, and is not read.
-            let alone = std::fs::Permissions::from_mode(0o600);
-            std::fs::set_permissions(&at, alone).unwrap();
+    let mark = r#"{"v":1,"answered":"2026-12-29T09:00:00Z","device":"another","list":{}}"#;
+    for kept in [None, Some(mark), Some(&mark[..40])] {
+        let (bench, outputs) = both();
+        if let Some(mark) = kept {
+            std::fs::write(bench.state.join("sweep-consent.json"), mark).unwrap();
         }
-        Consent::read(&state, device).is_some()
-    };
-    let mark = r#"{"v":1,"answered":"2026-12-29T09:00:00Z","device":"here","list":{},"app":"1.0"}"#;
-    assert!(given(Some(mark), Some("here")));
-    assert!(!given(Some(mark), Some("another")), "a copied home");
-    assert!(!given(Some(mark), None), "a machine that cannot be named");
-    assert!(!given(None, Some("here")), "never asked");
-    assert!(!given(Some(&mark[..40]), Some("here")), "cut short");
-    let newer = mark.replace("\"v\":1", "\"v\":2");
-    assert!(!given(Some(&newer), Some("here")), "a newer version's");
-    let unanswered = mark.replace("2026-12-29T09:00:00Z", "");
-    assert!(!given(Some(&unanswered), Some("here")), "not answered");
+        let now = hours_later(&bench, &outputs);
+        let did = Pass::of(&bench, LOW).run(&bench, &reads(&bench), now);
+        assert_eq!(did.len(), 2, "{kept:?}: {did:?}");
+    }
 }

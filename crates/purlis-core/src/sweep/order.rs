@@ -13,9 +13,9 @@
 //!   one step past the threshold ([`Room::is_short`]).
 //! - Within each, the longest unused goes first, then the largest.
 //! - **On a person's computer** ([`Whose::Computer`], D4.2, #8207) a folder whose commits reached
-//!   its base goes with room on the disk too, and before the first yes clearing stops sooner,
-//!   where a waiting task resumes ([`super::DiskLimits::resume`]): the floor is then the only
-//!   reason to clear. A runner needs no yes, so [`Whose::Runner`] knows of none.
+//!   its base goes with room on the disk too, unless an open chat is in it: an open chat's
+//!   outputs go only while the disk is low (#10749).
+//! - **None of it asks for a yes** (D-DISK-5): clearing build outputs loses no work.
 
 use jiff::Timestamp;
 
@@ -26,10 +26,7 @@ use crate::reposmodel::Pressure;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whose {
     Runner,
-    Computer {
-        /// Whether the person said yes to purlis clearing by itself.
-        yes: bool,
-    },
+    Computer,
 }
 
 /// **A folder with build outputs**, as whoever asks read it. A folder of which one of these could
@@ -42,6 +39,8 @@ pub struct Candidate {
     /// Whether every chat known to have worked there ended. Where none is known, it is `false`:
     /// the folder counts as an open, idle chat's.
     pub ended: bool,
+    /// Whether an open chat, idle as it is, stands there or holds it by its claim.
+    pub open: bool,
     /// When its outputs were last used.
     pub unused_since: Timestamp,
     /// Its outputs' size, as last measured.
@@ -88,14 +87,10 @@ pub struct Room {
 
 impl Room {
     /// **Whether more must go**: free space, with what is coming, has not reached the threshold
-    /// plus a step. On a computer whose person has not said yes, where a waiting task resumes.
-    pub fn is_short(&self, whose: Whose, limits: &Limits) -> bool {
+    /// plus a step.
+    pub fn is_short(&self, limits: &Limits) -> bool {
         let on = limits.on_disk(self.size);
-        let stop = match whose {
-            Whose::Computer { yes: false } => on.resume(),
-            Whose::Runner | Whose::Computer { yes: true } => on.low.saturating_add(on.step),
-        };
-        self.free.saturating_add(self.coming) < stop
+        self.free.saturating_add(self.coming) < on.low.saturating_add(on.step)
     }
 }
 
@@ -142,7 +137,7 @@ fn due(
             .saturating_sub(one.unused_since.as_nanosecond()),
     )
     .is_ok_and(|unused| unused >= limits.unused_after.as_nanos());
-    let with_room = (one.reached_base && matches!(whose, Whose::Computer { .. }))
+    let with_room = (one.reached_base && !one.open && whose == Whose::Computer)
         .then_some(ClearedBecause::ReachedBase);
     let (because, early) = match (one.ended, for_long) {
         (true, true) => (ClearedBecause::ChatEnded, false),

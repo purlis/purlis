@@ -28,7 +28,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use purlis_host::{ChatsHere, OpenHere};
 
-use super::clearing::{self, Clearing, Consent, OpenChat, OpenNow};
+use super::clearing::{self, Clearing, OpenChat, OpenNow};
+use super::ended::{self, folder_at};
 use super::intent::{MarkFile, StateRecords, last_step};
 use super::order::{Candidate, Due, Room, Whose, order};
 use super::removed::Clocks;
@@ -43,9 +44,9 @@ use crate::finished;
 use crate::forge::budget::{SystemClock, Time};
 use crate::hookchannel::EventLog;
 use crate::measure::{self, Kind, Measure, Volume, sizes::Sizes};
-use crate::piececlaim::{self, Live};
+use crate::piececlaim::Live;
 use crate::reposmodel::Pressure;
-use crate::worktree::{self, Located, git, standing};
+use crate::worktree::{self, git, standing};
 
 /// The real `du`, in the background class.
 struct Du;
@@ -91,8 +92,6 @@ pub struct With {
     pub config: PathBuf,
     /// Each clearing is written here, and the chats' turns are read from here.
     pub log: EventLog,
-    /// What [`super::may_clear`] is given: a runner's own yes.
-    pub consent: Option<Consent>,
     pub time: Arc<dyn Time>,
     pub volume: Box<dyn Volume>,
     pub measure: Box<dyn Measure>,
@@ -162,7 +161,6 @@ impl OnARunner {
         Self::with(With {
             config,
             log,
-            consent: Some(Consent::of_a_runner()),
             time: Arc::new(SystemClock::new()),
             volume: Box::new(measure::volume::ThisMachine),
             measure: Box::new(Du),
@@ -300,7 +298,7 @@ impl OnARunner {
                 *left = true;
                 continue;
             };
-            if !super::may_clear(self.with.consent.as_ref(), pressure, because) {
+            if !super::may_clear(pressure, because) {
                 continue;
             }
             let Some((plane, read)) = each
@@ -351,7 +349,7 @@ impl OnARunner {
                 coming(&records(plane, &project.state), from)
             })
             .sum();
-        Room { free, coming, size }.is_short(Whose::Runner, &self.limits)
+        Room { free, coming, size }.is_short(&self.limits)
     }
 
     /// **The project at `plane`, first seen by this host**: the clearings the last host left half
@@ -431,7 +429,7 @@ impl OnARunner {
     /// while the disk is low, every other.
     fn read(&self, at: &At<'_>, project: &mut Project, pressure: &Pressure) -> Vec<Read> {
         let open = at.host.open(at.plane);
-        let ended = ended_folders(at, &open);
+        let ended = ended::folders(at.plane, &known(at), &self.open_now(&open, at.now));
         let mut folders = ended.clone();
         if pressure.is_on() {
             for ws in workspaces_of(at.plane) {
@@ -519,8 +517,8 @@ impl OnARunner {
             .and_then(|each| each.into_iter().max())
             .and_then(|used| Timestamp::from_nanosecond(used).ok())
             .ok_or(later)?;
-        let unused_since = if ended {
-            used
+        let (unused_since, is_open) = if ended {
+            (used, false)
         } else {
             // Its open chats must be idle too, and count from their last turn.
             let unused = clearing::unused(
@@ -533,13 +531,17 @@ impl OnARunner {
                 at.now,
             )
             .map_err(|_| after(at.now, self.limits.measure_closed_every))?;
-            unused.since.map_or(used, |since| since.max(used))
+            (
+                unused.since.map_or(used, |since| since.max(used)),
+                unused.since.is_some(),
+            )
         };
         project.unread.remove(folder);
         let mut candidate = Candidate {
             folder: folder.clone(),
             reached_base,
             ended,
+            open: is_open,
             unused_since,
             bytes: 0,
         };
@@ -927,80 +929,23 @@ fn coming(records: &StateRecords, from: Timestamp) -> u64 {
         .sum()
 }
 
-fn folder_at(plane: &Path, path: &Path) -> Option<Folder> {
-    let at = worktree::locate(plane, path)?;
-    Some(Folder {
-        ws: at.workspace,
-        repo: at.repo,
-        piece: at.piece,
-    })
-}
-
 fn stands_in(plane: &Path, open: &[OpenHere], folder: &Folder) -> bool {
     open.iter()
         .filter_map(|chat| chat.cwd.as_deref())
         .any(|cwd| folder_at(plane, cwd).as_ref() == Some(folder))
 }
 
-/// **The folders whose chats ended**: at least one is known to have worked there, every one known
-/// ended, none is open there, and the claim on it, if there is one, is of a chat known ended.
-fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
-    // A chat whose folder is not known may stand in any.
-    if open.iter().any(|chat| chat.cwd.is_none()) {
-        return BTreeSet::new();
-    }
-    let known: Vec<_> = at
-        .host
+/// The chats this host knows were started in the project, ended or not.
+fn known(at: &At<'_>) -> Vec<ended::Known> {
+    at.host
         .known()
         .into_iter()
         .filter(|chat| chat.project_path == at.plane)
-        .collect();
-    let mut folders: BTreeMap<Folder, bool> = BTreeMap::new();
-    for chat in &known {
-        if let Some(folder) = folder_at(at.plane, &chat.cwd) {
-            *folders.entry(folder).or_insert(true) &= chat.ended;
-        }
-    }
-    // Every chat that has not ended, one hibernated or left by the last host among them.
-    let not_ended = known
-        .iter()
-        .filter(|chat| !chat.ended)
-        .map(|chat| (chat.chat.clone(), None))
-        .chain(
-            open.iter()
-                .filter_map(|chat| Some((chat.id.clone()?, Some(chat.number)))),
-        );
-    let claims = OpenChats {
-        live: Some(
-            not_ended
-                .map(|(id, chat)| Live {
-                    id,
-                    back: chat.is_some(),
-                    chat,
-                    title: None,
-                })
-                .collect(),
-        ),
-        unnamed: open.iter().any(|chat| chat.id.is_none()),
-        ..OpenChats::nobody()
-    };
-    folders
-        .into_iter()
-        .filter(|(folder, ended)| {
-            let place = Located {
-                workspace: folder.ws.clone(),
-                repo: folder.repo.clone(),
-                piece: folder.piece.clone(),
-            };
-            // A claim of a chat this host knows nothing of: one an older version's host ran.
-            let claimed_by_another = piececlaim::holder_id(at.plane, &place)
-                .is_some_and(|id| !known.iter().any(|chat| chat.ended && chat.chat == id));
-            *ended
-                && !claimed_by_another
-                && !stands_in(at.plane, open, folder)
-                && finished::held::held(at.plane, &place, None, &claims, None).is_none()
+        .map(|chat| ended::Known {
+            id: chat.chat,
+            cwd: chat.cwd,
+            ended: chat.ended,
         })
-        .map(|(folder, _)| folder)
         .collect()
 }
 

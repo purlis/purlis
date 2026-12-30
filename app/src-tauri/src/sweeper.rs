@@ -487,8 +487,8 @@ fn starting(
 }
 
 /// **What the sweeper clears build outputs with** (D4.2, #8207): who is open here and which chat
-/// stands where, the event log its chats' turns are read from, this machine's id, which the
-/// person's yes must name, and how a chat is told at its next turn.
+/// stands where, the event log its chats' turns are read from, and how a chat is told at its next
+/// turn.
 #[cfg(unix)]
 fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep::sweeper::Clearer {
     let (who, open) = (held.clone(), Arc::clone(open));
@@ -506,11 +506,6 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .now(&logs)
-        }),
-        device: Arc::new(|| {
-            // Read only: a test build with no store of its own has no id, and no yes.
-            let config = purlis_core::machine::config_root_read_in(&purlis_core::envvar::var)?;
-            purlis_core::machine::known_device_id(&config)
         }),
         told: Arc::new(move |cleared| {
             let Some(held) = told.upgrade() else {
@@ -986,8 +981,8 @@ impl Steps for Telling {
         swept: &purlis_core::sweep::Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) {
-        self.inner.clear(pending, swept, clocks_agree, stopped);
+    ) -> Vec<(purlis_core::sweep::Folder, std::time::Duration)> {
+        self.inner.clear(pending, swept, clocks_agree, stopped)
     }
 
     fn clears_under(&self, pressure: &purlis_core::reposmodel::Pressure) -> bool {

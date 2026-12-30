@@ -11090,9 +11090,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `0600`, in a folder of this user's alone, so a reader never sees half of one.
   `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 - **Status:** **internal**, decided, not yet written: the reader and the writer are built
-  (R1.1 #8139). The sweeper reads `sweep-consent.json` before it clears build outputs (#8207):
-  `v` 1, `answered` a time, and `device` this machine's id, or it is no yes. Nothing writes any
-  of the three yet.
+  (R1.1 #8139). `sweep-consent.json` is for removing finished folders (#8194): clearing build
+  outputs asks for no yes and does not read it (#10749). Nothing writes any of the three yet.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them. A move of the
   project carries `folders-seen.json` alone, where the new clone key has none; never
   `sweep-consent.json`, which the person gives again, nor `clock.json`. A copy carries none.

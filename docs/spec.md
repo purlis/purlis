@@ -640,11 +640,13 @@ its floor at 2 GB.
 
 Low disk turns on the clearing of unused build outputs, on that disk alone and one folder at a time
 (#8207): the `target/` of a folder whose commits have not reached its base, after an hour no chat has
-worked in it, and never an active chat's build. It runs once the person has said yes to removing
-finished folders (#8194), or before that under the floor. A folder whose commits reached its base goes
-first and loses every build output, after the yes at any free space; one with no commit of its own has
-not reached it. Clearing stops one step above low, or one step above the floor before the yes, counting
-what already waits in the trash.
+worked in it, and never an active chat's build. A folder whose commits reached its base goes first and
+loses every build output, at any free space where no chat is open in it; one with no commit of its own
+has not reached it. Clearing stops one step above low, counting what already waits in the trash.
+
+An ended chat's build outputs go once they are unused for an hour, whatever the free space and
+whether or not its branch merged, and at the floor at once (#10749). Its folder and its branch stay.
+Clearing build outputs asks for no first yes: that yes is for removing finished folders (#8194).
 
 ## Milestones
 

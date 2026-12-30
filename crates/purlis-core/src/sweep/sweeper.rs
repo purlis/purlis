@@ -658,15 +658,17 @@ pub trait Steps: Send + Sync {
     }
     /// **The clearing of build outputs** (D4.2, #8207), after each run, of the folders it read.
     /// `clocks_agree` is whether an age can be told now ([`super::clocks`]); nothing goes where it
-    /// cannot. None by default.
+    /// cannot. None by default. **It answers each folder an ended chat left build outputs in, and
+    /// how long from now it is worth reading again** (#10749).
     fn clear(
         &self,
         pending: &Pending,
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) {
+    ) -> Vec<(Folder, std::time::Duration)> {
         let _ = (pending, swept, clocks_agree, stopped);
+        Vec::new()
     }
     /// **Whether a disk under `pressure` has its folders read again to clear them**: whether
     /// [`Steps::clear`] may take anything there. Never, by default.
@@ -684,8 +686,6 @@ pub struct Clearer {
     pub who: Arc<dyn Fn() -> super::clearing::OpenNow + Send + Sync>,
     /// The event log's events, which say when a chat's last turn ended.
     pub events: Arc<dyn Fn() -> io::Result<Vec<crate::eventlog::Event>> + Send + Sync>,
-    /// This machine's id, which the person's yes must name.
-    pub device: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     /// Told of a folder cleared for low disk with a chat standing in it, which it tells the chat
     /// at its next turn (R-242).
     pub told: Arc<dyn Fn(&crate::outputscleared::OutputsCleared) + Send + Sync>,
@@ -789,33 +789,25 @@ impl Steps for Real {
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) {
+    ) -> Vec<(Folder, std::time::Duration)> {
         // As a removal: nothing goes through the trash before the app state has followed the
         // project's arrival (R-147).
         if let (Some(with), Some(worker)) = (&self.clearing, &self.measure)
             && self.arrival_followed.load(Ordering::SeqCst)
         {
-            self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
+            return self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
         }
+        Vec::new()
     }
 
     #[cfg(unix)]
     fn clears_under(&self, pressure: &Pressure) -> bool {
-        let Some(with) = &self.clearing else {
-            return false;
-        };
-        let consent = self.consent(with);
-        super::may_clear(consent.as_ref(), pressure, super::ClearedBecause::Pressure)
+        self.clearing.is_some() && super::may_clear(pressure, super::ClearedBecause::Pressure)
     }
 }
 
 #[cfg(unix)]
 impl Real {
-    /// The person's yes, where they gave it on this machine.
-    fn consent(&self, with: &Clearer) -> Option<super::clearing::Consent> {
-        super::clearing::Consent::read(&self.state, (with.device)().as_deref())
-    }
-
     /// [`super::clearing::run::run`] over the folders `swept` read, through this machine's trash.
     fn clear_outputs(
         &self,
@@ -825,12 +817,11 @@ impl Real {
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) {
+    ) -> Vec<(Folder, std::time::Duration)> {
         use super::clearing::run::{Clears, run, standing_in};
         let now = wall(&*self.time);
         let every = every_folder(&self.plane);
         let workspaces: Vec<String> = every.workspaces().into_iter().map(str::to_owned).collect();
-        let consent = self.consent(with);
         let limits = Limits::default();
         let records = self.records();
         let mounts = super::mounts::on_this_machine();
@@ -855,7 +846,7 @@ impl Real {
             .map(|queue| queue as &dyn super::Later);
         super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
             let Some(trash) = trash else {
-                return;
+                return Vec::new();
             };
             run(
                 &Clears {
@@ -865,7 +856,6 @@ impl Real {
                     workspaces: &workspaces,
                     elsewhere: &elsewhere,
                     whole: &whole,
-                    consent: consent.as_ref(),
                     was: &|device| worker.pressure_on(device),
                     volume: worker.volume(),
                     trigger: pending.trigger,
@@ -901,8 +891,9 @@ impl Real {
                     },
                 },
                 now,
-            );
-        });
+            )
+            .again
+        })
     }
 }
 
@@ -1373,6 +1364,8 @@ struct Shared {
     handed: Mutex<Vec<(Trigger, Scope)>>,
     /// The lists a person said yes to that no turn of the thread has taken yet.
     applying: Mutex<Vec<Applying>>,
+    /// The folders of the chats that ended since the thread last looked.
+    left: Mutex<Vec<Folder>>,
     /// Folders [`Sweeper::hand_once`] handed that no run has taken yet.
     waiting: Mutex<Vec<Folder>>,
     seen: Mutex<Seen>,
@@ -1450,6 +1443,7 @@ impl Sweeper {
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             applying: Mutex::default(),
+            left: Mutex::default(),
             waiting: Mutex::default(),
             seen: Mutex::default(),
             state: Mutex::default(),
@@ -1498,6 +1492,14 @@ impl Sweeper {
         lock(&self.shared.handed).push((trigger, scope));
         self.time.wake();
         Accepted
+    }
+
+    /// **A chat that stood in `folder` ended** (D-DISK-4, #10749), and its closed record is
+    /// written: the folder is read an hour from now, and its build outputs go if they were unused
+    /// for that long; at once where its disk is at the floor ([`Leaving`]).
+    pub fn chat_ended(&self, folder: Folder) {
+        lock(&self.shared.left).push(folder);
+        self.time.wake();
     }
 
     /// **`folder` read again by `trigger`, unless a read of it is already waiting** (F2.1): asks
@@ -1713,6 +1715,60 @@ impl Pressing {
     }
 }
 
+/// **When a folder whose chat ended is read to be cleared** (D-DISK-4, #10749): once its build
+/// outputs will have been unused for [`Limits::unused_after`], and at once while its disk is at the
+/// floor. One reading a folder, none while no ended chat left anything, so this is no poll: with
+/// every window hidden it wakes the thread as often as chats end (ADR 0086). It keeps nothing on
+/// the disk: the project's open sweep reads every folder, and finds what an earlier launch left.
+#[derive(Debug, Default)]
+pub struct Leaving {
+    due: BTreeMap<Folder, Timestamp>,
+}
+
+impl Leaving {
+    /// A chat that stood in `folder` ended at `now`, with `disks` under pressure.
+    pub fn told(&mut self, folder: Folder, disks: &[Pressed], limits: &Limits, now: Timestamp) {
+        let at_the_floor = disks
+            .iter()
+            .any(|one| one.pressure == Pressure::Floor && one.workspaces.contains(&folder.ws));
+        let due = if at_the_floor {
+            now
+        } else {
+            now.after(limits.unused_after)
+        };
+        self.due.insert(folder, due);
+    }
+
+    /// When the first of them is due, none before `from`, when the clocks are known.
+    pub fn next(&self, from: Timestamp) -> Option<Timestamp> {
+        self.due.values().min().map(|at| (*at).max(from))
+    }
+
+    /// The folders due at `now`.
+    pub fn due(&self, from: Timestamp, now: Timestamp) -> Vec<Folder> {
+        self.due
+            .iter()
+            .filter(|(_, at)| (**at).max(from) <= now)
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
+    /// A run read the folders of `scope`, and at `now` answered those worth reading `again`.
+    pub fn ran(
+        &mut self,
+        scope: &Scope,
+        again: Vec<(Folder, std::time::Duration)>,
+        now: Timestamp,
+    ) {
+        self.due.retain(|folder, _| !covers(scope, folder));
+        self.due.extend(
+            again
+                .into_iter()
+                .map(|(folder, wait)| (folder, now.after(wait))),
+        );
+    }
+}
+
 /// **When the model asks the StateCache** (R-281, D28.21): once as the view opens, then after
 /// each run while it is open; never while it is closed. Where no watch vouches for the cache
 /// (Linux), at most one round per [`Limits::working_tree_reread`], never one per run.
@@ -1916,6 +1972,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     // low.
     let mut steady = Steady::begun(time, &built.limits);
     let mut pressing = Pressing::default();
+    let mut leaving = Leaving::default();
     let measure = built.measure.as_deref();
     let moves = || measure.map_or(0, crate::measure::worker::Worker::pressure_moves);
     // What was last written to the kept readings: an unchanged run writes nothing.
@@ -2022,7 +2079,16 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.asked(began);
             continue;
         }
+        for folder in std::mem::take(&mut *lock(&shared.left)) {
+            leaving.told(folder, &pressed, &built.limits, now);
+        }
         // Only once it sweeps: its first run is the project's open, whatever the disk.
+        let sweeps = steps.is_some() && held.standing() == Standing::Sweeps;
+        let (leaving_due, left) = if sweeps {
+            (leaving.next(steady.at()), leaving.due(steady.at(), now))
+        } else {
+            (None, Vec::new())
+        };
         let (pressing_due, low) = match &steps {
             Some(steps) if held.standing() == Standing::Sweeps => {
                 let steps: &dyn Steps = &**steps;
@@ -2033,17 +2099,28 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         };
         let scheduled = schedule.due(now);
         // The low disks' run is no due of the schedule's, and moves none of its dues: it asks no
-        // forge, and reads only the workspaces with a folder there.
+        // forge, and reads only the workspaces with a folder there. Nor is that of the folders
+        // ended chats left, which reads those alone.
         let of_the_schedule = scheduled.is_some();
-        let pending = scheduled.or_else(|| {
-            (!low.is_empty()).then(|| {
-                Pending::new(
-                    Scope::Every { ws: low },
-                    Trigger::Timer,
-                    Freshness::CacheOnly,
-                )
+        let pending = scheduled
+            .or_else(|| {
+                (!low.is_empty()).then(|| {
+                    Pending::new(
+                        Scope::Every { ws: low },
+                        Trigger::Timer,
+                        Freshness::CacheOnly,
+                    )
+                })
             })
-        });
+            .or_else(|| {
+                (!left.is_empty()).then(|| {
+                    Pending::new(
+                        Scope::Folders(left),
+                        Trigger::ChatClosed,
+                        Freshness::CacheOnly,
+                    )
+                })
+            });
         if let Some(pending) = pending {
             // A run takes every waiting folder it covers: an ask from now on is a pass of its own.
             lock(&shared.waiting).retain(|folder| !covers(&pending.scope, folder));
@@ -2062,7 +2139,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
-            let swept = counts.enter(|| {
+            let (swept, again) = counts.enter(|| {
                 steps.recover(&limiter);
                 // Every workspace's open marks, once recovery has settled what it settles, in
                 // one scan (#8803): a mark not seen written, an earlier launch's or another
@@ -2079,10 +2156,11 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 // Read again: a computer that slept since this run began makes a build output in
                 // use look old.
                 clocks_agree = steady.agree(time, &built.limits);
-                steps.clear(&pending, &swept, clocks_agree, &stopped);
-                swept
+                let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
+                (swept, again)
             });
             let ended = Timestamp::read(time);
+            leaving.ran(&pending.scope, again, ended);
             if of_the_schedule {
                 schedule.ran(&swept, ended);
             }
@@ -2101,7 +2179,11 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.ran();
             continue;
         }
-        let handed = || !lock(&shared.handed).is_empty() || !lock(&shared.applying).is_empty();
+        let handed = || {
+            !lock(&shared.handed).is_empty()
+                || !lock(&shared.applying).is_empty()
+                || !lock(&shared.left).is_empty()
+        };
         // The pressure is read as a number, under no lock: the clock asks this under its own.
         let woken =
             || stopped() || handed() || shared.viewed.load(Ordering::SeqCst) || moves() != moved;
@@ -2109,10 +2191,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             .status
             .as_ref()
             .and_then(|status| asking.ask_by(&**status, &built.limits, now));
-        let due = [schedule.next_due(now), asking_due, pressing_due]
-            .into_iter()
-            .flatten()
-            .min();
+        let due = [
+            schedule.next_due(now),
+            asking_due,
+            pressing_due,
+            leaving_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let came = match due {
             Some(due) => due.wait_on_or(time, &woken),
             // Nothing is due until it is told: only a stop, a trigger or the view wakes it.

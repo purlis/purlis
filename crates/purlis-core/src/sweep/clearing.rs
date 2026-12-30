@@ -72,45 +72,13 @@ pub struct OpenNow {
     pub chats: Vec<OpenChat>,
 }
 
-/// **The yes to purlis clearing by itself.** On a person's computer it is the one B1.2 (#8194)
-/// will write in `sweep-consent.json` ([`Consent::read`]). Nothing writes one yet, so there
-/// [`may_clear`] is given none. A runner needs none ([`Consent::of_a_runner`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Consent {}
-
-impl Consent {
-    /// **The yes kept in the app state `state`, given on this machine** (R-189): a mark of version
-    /// 1 that says when it was answered and names `device`, this machine's id. Anything else is
-    /// no yes: none there, one that cannot be read, a newer version's, or another device's.
-    pub fn read(state: &Path, device: Option<&str>) -> Option<Self> {
-        #[derive(serde::Deserialize)]
-        struct Mark {
-            v: u64,
-            answered: String,
-            device: String,
+impl OpenNow {
+    /// Who is open is not known: every folder is kept.
+    pub(super) fn not_known() -> Self {
+        Self {
+            open: super::sweeper::not_known(),
+            chats: Vec::new(),
         }
-        let mark: Option<Mark> = super::small::read(state, super::small::Small::SweepConsent);
-        mark.filter(|mark| {
-            mark.v == 1
-                && mark.answered.parse::<Timestamp>().is_ok()
-                && Some(mark.device.as_str()) == device
-        })
-        .map(|_| Self {})
-    }
-
-    /// **A runner needs no yes** (D-DISK-5): clearing build outputs loses no work, and a runner has
-    /// no list to say yes on.
-    pub fn of_a_runner() -> Self {
-        Self {}
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Consent {
-    /// The yes, for a test that gives none on the disk.
-    pub fn of_a_test() -> Self {
-        Self {}
     }
 }
 
@@ -219,15 +187,13 @@ pub struct Unused {
     pub since: Option<Timestamp>,
 }
 
-/// **Whether purlis may clear by itself** (R-006, D17.5): the only door to [`clear`] from the
-/// sweeper. Before the first yes, only at [`Pressure::Floor`]. The person's own clearing is the
-/// person's act.
-pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: ClearedBecause) -> bool {
-    match (because, consent) {
-        (ClearedBecause::You, _) => true,
-        (_, None) => *pressure == Pressure::Floor,
-        (ClearedBecause::Pressure, Some(_)) => pressure.is_on(),
-        (ClearedBecause::ReachedBase | ClearedBecause::ChatEnded, Some(_)) => true,
+/// **Whether purlis may clear by itself** (R-006, D17.5 as D-DISK-5 changes it): the only door to
+/// [`clear`] from the sweeper and from a runner's look. No yes is asked: what goes can be made
+/// again, so no work is lost. What goes for the disk's sake goes only while the disk is low.
+pub fn may_clear(pressure: &Pressure, because: ClearedBecause) -> bool {
+    match because {
+        ClearedBecause::Pressure => pressure.is_on(),
+        ClearedBecause::You | ClearedBecause::ReachedBase | ClearedBecause::ChatEnded => true,
     }
 }
 

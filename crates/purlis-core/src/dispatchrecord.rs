@@ -2532,6 +2532,24 @@ pub fn unread(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// **Every record, and the text of each file of the store that does not read as one**
+/// ([`unread`]), from one read of each: `None` where the store does not list whole, or a file
+/// named as a record could not be opened at all.
+pub fn all_or_none(root: &Path) -> Option<(Vec<Record>, Vec<String>)> {
+    let (ids, whole) = listed_ids(root);
+    if !whole {
+        return None;
+    }
+    let (mut records, mut texts) = (Vec::new(), Vec::new());
+    for id in ids {
+        match read(root, &id) {
+            Some(record) => records.push(record),
+            None => texts.push(raw(root, &id)?),
+        }
+    }
+    Some((records, texts))
+}
+
 /// Whether the store at `root` holds a task whose chat started, or may: a folder that does not list
 /// whole and a file that does not read as a record may each hold one.
 pub fn may_hold_a_task(root: &Path) -> bool {

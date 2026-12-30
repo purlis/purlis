@@ -81,12 +81,17 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - Which folders' build outputs may go, in what order, and until when, is one pure function
   (`sweep/order.rs`), for the Mac and a runner. Both also read when an output was last used in one
   way, as deep in a `target/` as a build writes.
-- **The sweeper clears build outputs by itself** (#8207, `sweep/clearing/run.rs`): under the floor
-  now, and when the disk is low or the folder's commits reached their base once the person has said
-  yes (#8194, not built). One disk and one folder at a time: commits on their base, then the longest
-  unused, then the largest. An ended chat's outputs count as an idle one's until #10749. It waits
-  until this computer's clock has been steady for half an hour. A chat standing in a folder cleared
-  for low disk is told at its next turn.
+- **The sweeper clears build outputs by itself**, with no first yes (#8207, #10749,
+  `sweep/clearing/run.rs`). An ended chat's go once they are unused for an hour, whatever the free
+  space, merged or not, and so do those of a folder whose commits reached their base with no chat
+  open in it. While the disk is low an idle open chat's go too, and at the floor an ended chat's do
+  not wait the hour. One disk and one folder at a time: commits on their base, then ended chats,
+  then the longest unused, then the largest. The folder a chat left is read again an hour later. It
+  waits until this computer's clock has been steady for half an hour. A chat standing in a folder
+  cleared for low disk is told at its next turn.
+- **Whether a chat ended is read the same way on the Mac and a runner** (`sweep/ended.rs`). On the
+  Mac the chat's closed record says so. A folder whose records, claim or tasks cannot be read, or
+  that another chat or a working task may be using, keeps its outputs as an open chat's.
 
 **On a runner**
 
@@ -145,9 +150,8 @@ nothing looked for it.
   person on 2026-12-27.*
 - **D-DISK-5. Clearing build outputs needs no first yes.** The Repos view asks for one yes before
   purlis removes folders by itself, and D17.5 put clearing behind the same yes. Clearing loses no
-  work, and a runner has no list to say yes on. The yes stays for removing folders. Until #10749
-  builds this, the Mac clears before that yes only below the floor, as D17.5 allows. *Confirmed by
-  the person on 2026-12-27.*
+  work, and a runner has no list to say yes on. The yes stays for removing folders. Built by #10749.
+  *Confirmed by the person on 2026-12-27.*
 - **D-DISK-6. When the disk is low, the longest unused go first.** The order is: folders whose
   commits reached their base, then ended chats, then open chats idle for an hour; within each, the
   longest unused, then the largest. Clearing stops once free space is one step past the threshold.

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use purlis_core::forge::budget::{Time as _, VirtualClock};
 use purlis_core::forklock::counting::Carried;
@@ -17,7 +18,7 @@ use purlis_core::measure::disks::Pressed;
 use purlis_core::measure::worker::{Shown, Worker};
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::sweeper::{Built, Limiter, Pressing, Steps, Sweeper};
-use purlis_core::sweep::{Heard, Limits, Pending, Scope, Swept, Trigger};
+use purlis_core::sweep::{Folder, Heard, Limits, Pending, Scope, Swept, Trigger};
 
 use super::{
     GB, MINUTE, Recorded, TwoDisks, at, both_lanes, then_idle, two_disks, worker_on, worker_with,
@@ -78,12 +79,13 @@ impl Steps for Noting {
         _: &Swept,
         clocks_agree: bool,
         _: &(dyn Fn() -> bool + Sync),
-    ) {
+    ) -> Vec<(Folder, Duration)> {
         let ws = pending.scope.workspaces();
         let ws = ws.into_iter().map(str::to_owned).collect();
         let mut asked = self.cleared.asked.lock().unwrap();
         asked.push((pending.trigger, ws, clocks_agree));
         self.cleared.more.notify_all();
+        Vec::new()
     }
 
     fn clears_under(&self, pressure: &Pressure) -> bool {
