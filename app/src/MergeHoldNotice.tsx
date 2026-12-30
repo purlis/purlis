@@ -193,7 +193,7 @@ function OneHold({
         {busy && (
           <>
             {" "}
-            <WorkingFor />
+            <WorkingFor reads={pressed === "merge" && running === undefined} />
           </>
         )}
         {trouble !== undefined && ` ${trouble}`}

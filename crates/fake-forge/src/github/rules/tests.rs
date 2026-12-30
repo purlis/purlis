@@ -101,6 +101,41 @@ fn a_bases_rules_name_the_checks_it_requires() {
     fx.no_unknown();
 }
 
+/// #10800: a base's required checks are the rule of one ruleset, which `rules/branches` and
+/// `rulesets/{id}` give alike, as GitHub does.
+#[test]
+fn a_bases_required_checks_are_one_ruleset_read_either_way() {
+    let fx = Fx::new();
+    fx.forge.rules().protect("main");
+    fx.forge.rules().require_check("main", "gate");
+
+    let listed = fx
+        .get("rulesets?includes_parents=true&per_page=100&page=1")
+        .body;
+    assert_eq!(listed.as_array().map(Vec::len), Some(2));
+    let id = listed[1]["id"]
+        .as_u64()
+        .expect("the ruleset of required checks");
+    let detail = fx.get(&format!("rulesets/{id}?includes_parents=true")).body;
+    let rules = fx.get("rules/branches/main?per_page=100").body;
+    let of_the_branch = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["type"] == "required_status_checks")
+        .expect("the rule");
+    assert_eq!(of_the_branch["ruleset_id"], id);
+    assert_eq!(
+        detail["rules"][0]["parameters"],
+        of_the_branch["parameters"]
+    );
+    assert_eq!(
+        detail["conditions"]["ref_name"]["include"],
+        json!(["refs/heads/main"])
+    );
+    fx.no_unknown();
+}
+
 #[test]
 fn the_ruleset_names_a_branch_until_it_is_lifted() {
     let fx = Fx::new();
