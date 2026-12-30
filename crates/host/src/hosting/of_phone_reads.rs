@@ -430,6 +430,7 @@ impl Hosting {
             at_a_phone: true,
             marks: false,
             starts: false,
+            home_moved: false,
         });
     }
 

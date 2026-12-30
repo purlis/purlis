@@ -62,8 +62,39 @@ pub trait ValueLine: Send {
     fn nobody_took_it(self: Box<Self>);
 }
 
+/// **What a decider may do to its own project's chats** (#2226), with a window there or none. Each call
+/// names a program, never a chat's number, so it never reaches one started since. A program of
+/// another project, and one that is no chat's, is not there.
+///
+/// Each may wait on the program and call back into the project's channel: with nothing held, and off the
+/// host's runtime.
+pub trait Hands: Send + Sync + 'static {
+    /// The program that chat `number` runs now; none where it runs none here.
+    fn program_of(&self, number: u32) -> Option<String>;
+    /// Types `bytes`, purlis's own, into `program`, or says why they did not reach it.
+    fn types(&self, program: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Ends `program`, as the person's own stop does, and returns once it has ended.
+    fn ends(&self, program: &str) -> Result<(), String>;
+    /// Has `program` kept as it is now for the next host, with what the decider keeps of its stop
+    /// ([`Decider::stop_to_keep`]), and returns once it is. Nothing where this host keeps none.
+    fn keeps(&self, _program: &str) {}
+    /// What the home holds moved: each window that holds the project asks for it. Returns at once.
+    fn home_moved(&self) {}
+}
+
 /// A held project's decider, while the host holds the project.
 pub trait Decider: Send + Sync + 'static {
+    /// What it may do to this project's chats. Given once, before it is asked anything.
+    fn given_hands(&self, _hands: Arc<dyn Hands>) {}
+    /// `_reads` answers the board the channel keeps, as [`Asking::board`] gives it, whenever it is
+    /// asked. Given once, before it is asked anything.
+    fn given_board(&self, _reads: Arc<dyn Fn() -> Value + Send + Sync>) {}
+    /// `_reads` answers whether a permission ask of a chat waits in the channel for its answer. Given
+    /// once, before it is asked anything.
+    fn given_asks(&self, _reads: Arc<dyn Fn(u32) -> bool + Send + Sync>) {}
+    /// Bytes are about to be typed into chat `number`, `whose` they are where the client said, as
+    /// [`crate::Channel::typed`] is told.
+    fn typed(&self, _number: u32, _whose: Option<purlis_session_protocol::session::Whose>) {}
     /// What it makes of `ask`, a chat's question as the hook channel reads it.
     fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
     /// What the home holds of open chat `number` (#10619); none for one it was not told of.
@@ -105,6 +136,15 @@ pub trait Decider: Send + Sync + 'static {
     fn ended_with_no_window(&self, _number: u32, _board: Value) {}
     /// Chat `number` is closed: nothing of it is kept.
     fn closed(&self, number: u32);
+    /// What the next host's decider needs to go on with the stop of chat `number`, kept with the rest of
+    /// the chat, in memory alone; none where it is not being stopped here. Asked with nothing of the
+    /// decider's held.
+    fn stop_to_keep(&self, _number: u32) -> Option<Value> {
+        None
+    }
+    /// Chat `number` ran on from the last host, whose decider kept `kept` of its stop
+    /// ([`Self::stop_to_keep`]).
+    fn takes_a_stop_over(&self, _number: u32, _kept: &Value) {}
     /// No window holds the project now.
     fn no_window(&self);
 }

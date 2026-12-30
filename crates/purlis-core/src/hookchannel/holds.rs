@@ -190,6 +190,13 @@ impl HomeAsks {
         }
     }
 
+    /// Whether an ask of chat `chat` waits here for its answer.
+    pub(super) fn waits(&self, chat: u32) -> bool {
+        let chat = chat.to_string();
+        let waiting = self.hooks.pending(Instant::now());
+        waiting.iter().any(|raised| raised.chat == chat)
+    }
+
     /// Every ask held here, as a client is shown it.
     pub(super) fn shown(&self) -> Vec<AskShown> {
         let chain = |chat| {

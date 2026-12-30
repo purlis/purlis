@@ -451,9 +451,17 @@ async fn the_desktops_own_host_is_given_the_decider() {
     let holds: HomeHolds = serde_json::from_value(holds).expect("this host decides");
     // It is purlis's app, so it takes what this window masks (#10619).
     assert!(holds.since.is_some());
+    // It can carry a stop out (#2226), and has none under way.
+    let stops = holds.stops.as_ref().expect("it carries stops out");
+    assert!(!stops.home.is_empty());
+    let stops = purlis_core::decider::StopsHere {
+        home: stops.home.clone(),
+        ..Default::default()
+    };
     let expected = HomeHolds {
         lines_ended: Some(0),
         since: holds.since,
+        stops: Some(stops),
         ..HomeHolds::default()
     };
     assert_eq!(holds, expected);

@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use purlis_core::prerequisites as core;
+pub(crate) use purlis_core::prerequisites::Passed;
 
 use crate::planes::{PlaneId, Planes};
 #[cfg(test)]
@@ -141,16 +142,6 @@ fn deferred(
     Prerequisites::of(plane, &kept.defer(root, shown.into_core()))
 }
 
-/// How a start [`hold_start`] let go got past the hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Passed {
-    /// At once: nothing was open, or the start is not one the person makes.
-    AtOnce,
-    /// Once the person answered what was open: what the start was asked against (a chat's
-    /// pause, say) may have moved meanwhile (#7950).
-    AfterTheirAnswer,
-}
-
 /// **Holds a start the person makes (`made`) in the project `held` holds, while a prerequisite
 /// is open** (ADR 0130 §5), until they answer in the window. Every other start passes at once,
 /// under the policy in force: the core judges which ([`core::Starter::of`]). Made before the
@@ -163,25 +154,8 @@ pub(crate) fn hold_start(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Passed, String> {
     use std::sync::atomic::Ordering;
-    let root = held.root();
-    match held.prerequisites().hold(
-        root,
-        core::Starter::of(made),
-        None,
-        &|| cancel.load(Ordering::SeqCst),
-        |why| {
-            tracing::info!(
-                "purlis: a chat started in {} waits for the person: {why}",
-                root.display()
-            );
-        },
-    ) {
-        core::Held::AtOnce => Ok(Passed::AtOnce),
-        core::Held::Released => Ok(Passed::AfterTheirAnswer),
-        core::Held::Stopped { why } | core::Held::RanOut { why } => {
-            Err(format!("purlis did not start the chat: {why}."))
-        }
-    }
+    held.prerequisites()
+        .hold_a_start(held.root(), made, &|| cancel.load(Ordering::SeqCst))
 }
 
 /// [`hold_start`], ended by the person's Cancel on any start in the project: for a start of the
