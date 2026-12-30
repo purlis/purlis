@@ -835,6 +835,9 @@ pub(crate) struct Reopening {
     /// The task chats left out of the put back, having finished: the session host still runs
     /// one the window that went did not quit, and its screen is kept before it closes (#6504).
     finished: Vec<reopen::Chat>,
+    /// The chats a fresh start dropped: each ends, whatever the files of the project's home say
+    /// (#10618).
+    dropped: Vec<reopen::Chat>,
 }
 
 /// **How putting a project's record back stands** (#5324): what [`Planes::retry_project`] does
@@ -2026,6 +2029,7 @@ impl Held {
         // The finished tasks of a record started fresh, which puts none back: the session host
         // may still run one after a crash, and its screen is kept all the same (#6504's review).
         let mut finished_fresh = Vec::new();
+        let mut dropped = Vec::new();
         // A number a closed chat's record still answers to is never dealt again (#6740), even
         // where the record of open chats was lost, reset or cannot be read.
         let record = record.map(|record| {
@@ -2059,6 +2063,7 @@ impl Held {
                     &record.chats,
                     "dropped at a fresh start",
                 );
+                dropped.clone_from(&record.chats);
                 let fresh = record.chosen(Choice::StartFresh);
                 self.recorded.write_now(fresh.clone());
                 tracing::info!(
@@ -2101,7 +2106,7 @@ impl Held {
                     .zip(chat.identity.run.clone())
                     .is_some_and(|its| left.contains(&its))
             };
-            match purlis_core::homechats::to_take_back(&self.root, &record, runs) {
+            match purlis_core::homechats::to_take_back(&self.root, &record, &dropped, runs) {
                 Ok(mut homes) => record.chats.append(&mut homes),
                 Err(why) => homes_unread = Some(why),
             }
@@ -2143,6 +2148,7 @@ impl Held {
             refused,
             homes_unread,
             finished,
+            dropped,
         }
     }
 
@@ -2162,6 +2168,7 @@ impl Held {
             refused,
             homes_unread,
             finished,
+            dropped,
         } = reopening;
         // The project's app state follows where its record came from (#3718), before any chat
         // is put back, on this thread and outside the registry's lock: a move carries its
@@ -2211,6 +2218,9 @@ impl Held {
             crate::handoff::tell_lost(self, session, lost.task, &said);
         }
         self.chats.close_finished_left(screens);
+        // What the person dropped ends by their word, in the run they dropped, also where which
+        // chats are the home's cannot be told and nothing else ends (#10618).
+        self.chats.close_dropped_left(&dropped);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
         self.chats.close_what_was_not_reattached();
@@ -2240,8 +2250,9 @@ impl Held {
         // The home's file unread is said on the project's row, though its own chats are back.
         let unread = homes_unread.map(|why| {
             format!(
-                "{why}, so none of them was taken back and none was ended. Repair or remove that \
-                 file, then open the project again."
+                "{why}, so none of them was taken back and none was ended. Repair that file, then \
+                 open the project again. Removing home.json instead ends the chats it names at the \
+                 next open."
             )
         });
         match refused.or(unread) {

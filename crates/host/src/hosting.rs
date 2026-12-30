@@ -3864,16 +3864,17 @@ impl Hosting {
                 end_kept,
             },
         );
-        // Once its end is heard and the host record has it: this may wait on the file's lock.
-        if let Some(home) = kept_at {
-            self.its_chat_began(home, &program, start.run.as_deref())
-                .await;
-        }
         #[cfg(target_os = "linux")]
         if self.keeps_programs() {
             // Before the start is answered, as its host record line is.
             let (hosting, program) = (self.clone(), program.clone());
             let _ = tokio::task::spawn_blocking(move || hosting.keep_as_it_is_now(&program)).await;
+        }
+        // Once its end is heard, the host record has it and it is kept for the next host: this may
+        // wait on the file's lock, and an ask dropped meanwhile goes no further.
+        if let Some(home) = kept_at {
+            self.its_chat_began(home, &program, start.run.as_deref())
+                .await;
         }
         if windowless {
             self.end_what_ends_with_its_window().await;

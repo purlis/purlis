@@ -12289,6 +12289,21 @@ impl Chats {
         self.sessions.close_left(&chats);
     }
 
+    /// Closes each of `dropped` that the session host left running, by its number and its run.
+    pub(crate) fn close_dropped_left(&self, dropped: &[Chat]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let left = self.sessions.runs_left();
+        let numbers: Vec<u32> = dropped
+            .iter()
+            .filter_map(|chat| chat.number.zip(chat.identity.run.clone()))
+            .filter(|its| left.contains(its))
+            .map(|(number, _)| number)
+            .collect();
+        self.sessions.close_left(&numbers);
+    }
+
     /// Ends every chat, and does not return until their programs are gone.
     pub fn end_all(&self) {
         self.ending.store(true, Ordering::SeqCst);

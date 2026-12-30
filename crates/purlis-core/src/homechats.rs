@@ -303,16 +303,27 @@ pub fn forget(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
     })
 }
 
-/// Whether a chat of the home's is closed: the closed chats' record holds it, under the number it
-/// has here. One closed while no host was there to hear it is still in the home's file. Where that
-/// record cannot be read, none is known to be.
-fn closed_in(root: &Path) -> impl Fn(&HomeChat) -> bool + use<> {
-    let closed = chatrecords::every_strictly(root).unwrap_or_default();
-    move |chat| {
-        closed
+/// **The chats of the home of the project at `root` that were not closed since**, or why that
+/// cannot be told. One closed while no host was there to hear it is still in the home's file, and the
+/// closed chats' record holds it under the number it has here: where that record cannot be read, any
+/// of them may be closed.
+pub fn open_at_home(root: &Path) -> Result<Vec<HomeChat>, String> {
+    let mut chats = every(root)?;
+    if chats.is_empty() {
+        return Ok(chats);
+    }
+    let closed = chatrecords::every_strictly(root).ok_or_else(|| {
+        format!(
+            "which of the chats this project's home started were closed could not be read ({})",
+            chatrecords::path(root).display()
+        )
+    })?;
+    chats.retain(|chat| {
+        !closed
             .iter()
             .any(|one| one.id == chat.id && one.answers_to(chat.number))
-    }
+    });
+    Ok(chats)
 }
 
 /// **The home's chats that stand open beside a window's record**, by number: those whose program
@@ -335,12 +346,10 @@ pub fn open_here(
 
 /// **Whether the window may end the program `id` it does not know** in the project at `root`: never
 /// one the home's own file names, a start under way among them, unless it was closed since, and
-/// none where that file cannot be read.
+/// none where either cannot be told ([`open_at_home`]).
 pub fn may_end(root: &Path) -> Result<impl Fn(&str) -> bool + use<>, String> {
-    let closed = closed_in(root);
-    let homes: HashSet<String> = every(root)?
+    let homes: HashSet<String> = open_at_home(root)?
         .into_iter()
-        .filter(|chat| !closed(chat))
         .map(|chat| chat.id)
         .collect();
     Ok(move |id: &str| !homes.contains(id))
@@ -348,20 +357,23 @@ pub fn may_end(root: &Path) -> Result<impl Fn(&str) -> bool + use<>, String> {
 
 /// **The chats of the project's home that the window takes back beside `record`**, last, by number:
 /// those that run now (`runs`), which `record` names neither by id nor by number and that were not
-/// closed since. Nothing here is started.
+/// closed since, nor `dropped` as this window opens the project. Nothing here is started.
 pub fn to_take_back(
     root: &Path,
     record: &crate::reopen::Record,
+    dropped: &[crate::reopen::Chat],
     runs: impl Fn(&crate::reopen::Chat) -> bool,
 ) -> Result<Vec<crate::reopen::Chat>, String> {
-    let mut chats = every(root)?;
-    let closed = closed_in(root);
-    chats.retain(|chat| !closed(chat));
+    let chats = open_at_home(root)?;
+    let was_dropped = |id: &str| {
+        let is = |chat: &crate::reopen::Chat| chat.identity.id.as_deref() == Some(id);
+        dropped.iter().any(is)
+    };
     let named = |id: &str| {
         let has = |chat: &crate::reopen::Chat| chat.identity.id.as_deref() == Some(id);
         record.chats.iter().any(has)
     };
-    Ok(open_here(&chats, named, |_| false, |_| true)
+    Ok(open_here(&chats, named, was_dropped, |_| true)
         .into_iter()
         .filter(|chat| {
             !record
@@ -452,7 +464,7 @@ mod tests {
             }],
             ..crate::reopen::Record::default()
         };
-        let back = to_take_back(&root, &record, |chat| chat.number != Some(9)).unwrap();
+        let back = to_take_back(&root, &record, &[], |chat| chat.number != Some(9)).unwrap();
         assert_eq!(back.len(), 1, "one is the window's, and one does not run");
         assert_eq!(back[0].identity.id.as_deref(), Some(TWO));
         assert_eq!(back[0].profile.as_deref(), Some("work"));
@@ -462,7 +474,7 @@ mod tests {
 
         written(&root, "not json");
         assert!(super::may_end(&root).is_err());
-        assert!(to_take_back(&root, &record, |_| true).is_err());
+        assert!(to_take_back(&root, &record, &[], |_| true).is_err());
     }
 
     #[test]
@@ -519,11 +531,47 @@ mod tests {
         chatrecords::keep_all(&root, &[closed(ONE, 7), closed(TWO, 3)]).unwrap();
 
         let record = crate::reopen::Record::default();
-        let back = to_take_back(&root, &record, |_| true).unwrap();
+        let back = to_take_back(&root, &record, &[], |_| true).unwrap();
         let back: Vec<_> = back.iter().map(|chat| chat.number).collect();
         assert_eq!(back, [Some(8)]);
         let may_end = may_end(&root).unwrap();
         assert!(may_end(ONE) && !may_end(TWO));
+    }
+
+    /// Any of them may be closed: none is taken back, none ends, and what is said names the file.
+    #[test]
+    fn where_the_closed_chats_cannot_be_read_none_is_taken_back_and_none_may_end() {
+        let (_dir, root) = project();
+        let closed = chatrecords::path(&root);
+        std::fs::create_dir_all(closed.parent().unwrap()).unwrap();
+        std::fs::write(&closed, "not json").unwrap();
+        let record = crate::reopen::Record::default();
+        assert!(
+            to_take_back(&root, &record, &[], |_| true)
+                .unwrap()
+                .is_empty(),
+            "the home started none, so nothing is in doubt"
+        );
+        starting(&root, chat(ONE, 7)).unwrap();
+
+        let why = to_take_back(&root, &record, &[], |_| true).unwrap_err();
+        assert!(why.contains("closed.json"), "{why}");
+        let why = may_end(&root).err().expect("none may end");
+        assert!(why.contains("closed.json"), "{why}");
+    }
+
+    #[test]
+    fn a_chat_dropped_as_the_project_opens_is_not_taken_back() {
+        let (_dir, root) = project();
+        starting(&root, chat(ONE, 7)).unwrap();
+        starting(&root, chat(TWO, 8)).unwrap();
+        let dropped = [chat(ONE, 7).as_open(&root)];
+
+        let record = crate::reopen::Record::default();
+        let back = to_take_back(&root, &record, &dropped, |_| true).unwrap();
+
+        let back: Vec<_> = back.iter().map(|chat| chat.number).collect();
+        assert_eq!(back, [Some(8)]);
     }
 
     #[test]

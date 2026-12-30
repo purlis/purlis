@@ -11,8 +11,9 @@
   after what its own record names. It starts none by that file. One that the closed chats' record
   holds under the same id and number was closed since: it is not taken back, and ends.
 - **A window ends a program it does not know only when neither its own record nor that file names
-  it**, a chat being started among them. Where the file cannot be read it ends none, takes none back
-  by it, and says so on the project's row.
+  it**, a chat being started among them. Where that file or the closed chats' record cannot be read it
+  ends none, takes none back by it, and says so on the project's row. A chat the person drops as they
+  start the project fresh ends all the same.
 - **A project is held while a chat is being started in it**, as it is while one runs: a home left
   meanwhile lets go of it once that start has failed.
 - **Each line of `app/chat-handed/<number>.names` names the run it was handed in**, under its seal,
@@ -20,7 +21,8 @@
   the runs the home knows came before it, and those that name no run. A line of a later run stays.
 - **A start that failed forgets what it was handed itself**, whether or not it took up its own
   conversation, and nothing of an earlier run. An earlier run that ended meanwhile is over then, unless the
-  start was to go on with its conversation: what it was handed then goes with a later run.
+  start was to go on with its conversation: what it was handed then goes with a later run, also where
+  it ends after that start failed.
 - **The chats the home's file names count as open as a window opens the project**: for what is swept
   by age, for the dispatches of chats that are gone and for the worktrees of ended dispatches. Where
   that file cannot be read, none of these takes anything away.

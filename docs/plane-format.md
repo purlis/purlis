@@ -9049,8 +9049,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   as it opens the project: a chat it names that still runs, by its number and run, and that
   `app/reopen.json` does not name is taken back as it runs. No program it names is ended for having
   no tab. One that `closed.json` holds under the same `id` and number was closed since: it is not
-  taken back, and ends. What is swept by age at the project's open spares the chats it names, and
-  spares every chat's where it cannot be read. So does what settles the dispatches of chats that
+  taken back, and ends. So does one a fresh start drops, in the run it dropped, whatever the two
+  files say. Where `closed.json` cannot be read, it is as where this file cannot. What is swept by
+  age at the project's open spares the chats it names, and spares every chat's where it cannot be
+  read. So does what settles the dispatches of chats that
   are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. **One that cannot be read, holds an id or a number twice, or is
   of another version is never written over**: the window then ends no chat left running, takes none
   back by it, and says so on the project's row. Opened from the project's root following no link.

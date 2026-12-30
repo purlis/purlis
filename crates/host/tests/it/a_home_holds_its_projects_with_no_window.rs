@@ -1549,6 +1549,64 @@ async fn a_chat_that_ends_before_it_is_kept_as_begun_is_heard_to_end() {
     .expect("its end is heard");
 }
 
+/// What a service manager keeps of this host's programs, by name.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct Store(Arc<Mutex<Vec<String>>>);
+
+#[cfg(target_os = "linux")]
+impl purlis_host::keeping::Keep for Store {
+    fn keep(&self, name: &str, _: std::os::fd::OwnedFd) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(name.to_owned());
+        Ok(())
+    }
+    fn let_go(&self, name: &str) {
+        self.0.lock().unwrap().retain(|one| one != name);
+    }
+    fn most(&self) -> usize {
+        usize::MAX
+    }
+    fn written(&self, _: &[u8]) -> std::io::Result<std::os::fd::OwnedFd> {
+        Ok(std::fs::File::open("/dev/null")?.into())
+    }
+}
+
+/// Saying that a chat began waits on a file: its program is kept for the next host before that, so
+/// also where nobody waits for the start's answer any more.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_ask_is_dropped_before_it_is_kept_as_begun_is_kept_for_the_next_host() {
+    let keeps = Keeps::default();
+    let runs = StandIns::with_processes();
+    let mut home = a_home_running(runs.clone(), runs, keeps.clone(), keeps);
+    let store = Store::default();
+    home.hosting = home.hosting.keeping_its_programs_with(
+        Arc::new(store.clone()),
+        purlis_host::keeping::Kept::default(),
+        Box::new(|| false),
+    );
+    let home = home.started_with_its_project();
+    let (gone, serving) = home.linked_until_it_ends().await;
+    let beginning = Gate::default();
+    home.keeps.0.lock().unwrap().beginning_waits = Some(beginning.0.clone());
+    let start = tokio::spawn(async move { starts(&gone).await });
+    tokio::time::timeout(PATIENCE, async {
+        while home.keeps.0.lock().unwrap().said_begun == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it is said to have begun");
+    serving.abort();
+    let _ = serving.await;
+    start.await.unwrap().expect_err("nobody answers it");
+    beginning.0.open();
+    tokio::time::sleep(AFTER).await;
+
+    let kept = store.0.lock().unwrap().clone();
+    assert!(!kept.is_empty(), "its program is kept for no host");
+}
+
 #[tokio::test]
 async fn a_home_starts_no_chat_it_cannot_keep_and_says_why() {
     let home = a_home().started_with_its_project();

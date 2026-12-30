@@ -611,6 +611,40 @@ fn the_end_of_a_run_takes_off_no_line_a_window_named_for_the_next_one() {
     );
 }
 
+const A_NEW_ONE: Failed = Failed {
+    its_own: true,
+    goes_on: false,
+};
+const A_RESUME: Failed = Failed {
+    its_own: true,
+    goes_on: true,
+};
+const A_LAUNCH: Failed = Failed {
+    its_own: false,
+    goes_on: true,
+};
+
+/// #10618: run 1 was closed and is slow to stop, and the start that was to go on with its
+/// conversation failed before it had.
+#[test]
+fn a_run_that_ends_after_its_resume_failed_leaves_its_lines_to_the_next() {
+    for (number, failed) in [(72, A_RESUME), (73, A_LAUNCH)] {
+        let (_dir, root) = a_project();
+        let chat = id(number);
+        begins(&root, number, &chat, Some("run 1"));
+        handed_to(&root, number, &chat, "first-key", "FAKE-HANDED-VALUE-0059");
+        begins(&root, number, &chat, Some("run 2"));
+        did_not_begin(&root, number, &chat, Some("run 2"), failed);
+
+        forget_run(&root, number, &chat, Some("run 1"));
+        assert_eq!(keys_named(&root, number), ["first-key"], "{failed:?}");
+
+        begins(&root, number, &chat, Some("run 3"));
+        forget_run(&root, number, &chat, Some("run 3"));
+        assert!(!file(&root, number).exists(), "{failed:?}");
+    }
+}
+
 #[test]
 fn a_start_that_failed_leaves_the_number_to_the_run_before_it() {
     // #10618: what the failed one was handed goes at once, and the earlier run's with its end.
@@ -627,7 +661,7 @@ fn a_start_that_failed_leaves_the_number_to_the_run_before_it() {
         "one value handed in two runs is named for each"
     );
 
-    did_not_begin(&root, 68, &chat, Some("run 2"), true);
+    did_not_begin(&root, 68, &chat, Some("run 2"), A_NEW_ONE);
     assert_eq!(keys_named(&root, 68), ["first-key"]);
 
     forget_run(&root, 68, &chat, Some("run 1"));
@@ -642,7 +676,7 @@ fn the_end_of_a_later_run_takes_off_what_the_runs_before_it_were_handed() {
     begins(&root, 71, &chat, Some("run 1"));
     handed_to(&root, 71, &chat, "first-key", "FAKE-HANDED-VALUE-0058");
     begins(&root, 71, &chat, Some("run 2"));
-    did_not_begin(&root, 71, &chat, Some("run 2"), true);
+    did_not_begin(&root, 71, &chat, Some("run 2"), A_RESUME);
     begins(&root, 71, &chat, Some("run 3"));
     assert_eq!(keys_named(&root, 71), ["first-key"]);
 
@@ -658,7 +692,7 @@ fn what_a_window_handed_with_its_own_launch_stays_where_that_did_not_start() {
     begins(&root, 69, &chat, Some("run 1"));
     handed_to(&root, 69, &chat, "its-key", "FAKE-HANDED-VALUE-0056");
 
-    did_not_begin(&root, 69, &chat, Some("run 1"), false);
+    did_not_begin(&root, 69, &chat, Some("run 1"), A_LAUNCH);
 
     assert_eq!(keys_named(&root, 69), ["its-key"]);
 }

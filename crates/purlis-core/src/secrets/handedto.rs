@@ -708,21 +708,33 @@ pub fn begins(root: &Path, chat: u32, id: &str, run: Option<&str>) {
     }
 }
 
+/// What a start that failed was, for [`did_not_begin`].
+#[derive(Debug, Clone, Copy)]
+pub struct Failed {
+    /// What it was handed is its home's to forget: no window handed it with a launch of its own.
+    pub its_own: bool,
+    /// It was to go on with an earlier run's conversation, or may have been.
+    pub goes_on: bool,
+}
+
 /// **Run `run` of the chat whose id is `id`, which began as chat `chat` of the project at `root`
-/// ([`begins`]), did not start** (#10618): the number is the earlier run's again, so that run's end
-/// is heard as if this one had never begun. What this run was handed is forgotten, and nothing of
-/// an earlier one, whose screen the next start may draw again; none of it where `its_own` is
-/// false, as what a window handed with a launch of its own is that window's to forget.
-pub fn did_not_begin(root: &Path, chat: u32, id: &str, run: Option<&str>, its_own: bool) {
+/// ([`begins`]), did not start** (#10618): what `failed` was handed is forgotten where that is
+/// this process's to forget, and nothing of an earlier run, whose screen the next start may draw
+/// again.
+///
+/// The number is the earlier run's again, so that run's end is heard as if this one had never
+/// begun, except where this one [`Failed::goes_on`]: the next start does too, so the earlier run's
+/// end still takes off nothing, and what it was handed goes with a later run's.
+pub fn did_not_begin(root: &Path, chat: u32, id: &str, run: Option<&str>, failed: Failed) {
     let one_writer = crate::rewrite::Lock::bounded(&dir(root));
     let of_it = |line: &Named| line.chat.as_deref() == Some(id) && line.run.as_deref() == run;
     if let Some(all) = handed().as_mut() {
         let key = (root.to_path_buf(), chat);
         if let Some(one) = all.get_mut(&key) {
-            if one.of.as_ref().is_some_and(|of| is_run(of, id, run)) {
+            if !failed.goes_on && one.of.as_ref().is_some_and(|of| is_run(of, id, run)) {
                 one.of = one.before.pop();
             }
-            if its_own {
+            if failed.its_own {
                 one.entries.retain(|line| !of_it(line));
             }
             // With nothing named and no run left, nothing is known of the number.
@@ -731,7 +743,7 @@ pub fn did_not_begin(root: &Path, chat: u32, id: &str, run: Option<&str>, its_ow
             }
         }
     }
-    if its_own {
+    if failed.its_own {
         named_no_more(root, chat, one_writer, |ctx, line| {
             of_it(line) && line.is_for(ctx, id)
         });

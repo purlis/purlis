@@ -841,8 +841,12 @@ pub fn spec_ready(
 /// window's to forget ([`crate::secrets::handedto::did_not_begin`]).
 pub fn did_not_start(root: &Path, number: u32, start: &StartProgram) {
     if let Some(chat) = start.program.as_deref() {
-        let (run, its_own) = (start.run.as_deref(), start.launch.is_none());
-        crate::secrets::handedto::did_not_begin(root, number, chat, run, its_own);
+        let failed = crate::secrets::handedto::Failed {
+            its_own: start.launch.is_none(),
+            // A launch says by itself whether it resumes, which is not read here.
+            goes_on: start.resume.is_some() || start.launch.is_some(),
+        };
+        crate::secrets::handedto::did_not_begin(root, number, chat, start.run.as_deref(), failed);
     }
 }
 
