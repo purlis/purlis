@@ -132,6 +132,7 @@ use purlis_core::decider::StopsHere;
 use purlis_core::dispatched;
 use purlis_core::state::State;
 use purlis_core::stops::asked::{Asked, Next};
+use purlis_core::stops::below_one_of;
 use purlis_core::stops::carries::{self, Carries, Clock};
 use purlis_core::stops::presses::{Press, Pressed, Whose};
 use purlis_core::stops::{Act, Facts, Known, Stops, subtree};
@@ -1054,7 +1055,11 @@ pub(crate) fn refuses_a_start(held: &Held, chat: u32) -> bool {
         chat,
         |one| started_in(&lineage, one),
         |one| held.stopping().is_cancelling(one),
-    ) || below_one_of(&at_home, chat, |one| started_in(&lineage, one))
+    ) || below_one_of(
+        chat,
+        |one| at_home.contains(&one),
+        |one| started_in(&lineage, one),
+    )
 }
 
 /// The chats the project's home last said it is stopping, but for one that runs another program here:
@@ -1072,14 +1077,6 @@ fn stopped_at_home(held: &Held) -> HashSet<u32> {
         .filter(|one| same(one))
         .map(|one| one.chat)
         .collect()
-}
-
-/// Whether `chat` is one of `stopped`, or below one.
-fn below_one_of(stopped: &HashSet<u32>, chat: u32, started: impl Fn(u32) -> Option<u32>) -> bool {
-    // A lineage is at most a few deep; the bound is for one that loops.
-    std::iter::successors(Some(chat), |one| started(*one))
-        .take(64)
-        .any(|one| stopped.contains(&one))
 }
 
 /// **Chat `started` has just opened for chat `asker`**: when `asker` came under a stop while it

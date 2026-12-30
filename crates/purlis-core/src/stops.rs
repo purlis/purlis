@@ -33,6 +33,19 @@ pub const PROMPT: &str = "The person stopped this chat. Start nothing new. In th
 /// the person, or by purlis at a limit the person set (#1512).
 pub const STARTS_NOTHING: &str = "this chat is being stopped; it cannot start a chat";
 
+/// **Whether `chat` is one that is `stopped`, or below one**, where `started` answers the chat that
+/// started a chat. The window asks it of the stops its home carries out, and the home of its own.
+pub fn below_one_of(
+    chat: u32,
+    stopped: impl Fn(u32) -> bool,
+    started: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    // A lineage is at most a few deep; the bound is for one that loops.
+    std::iter::successors(Some(chat), |one| started(*one))
+        .take(64)
+        .any(stopped)
+}
+
 /// What a restart of a chat being stopped is refused with.
 pub const NOT_STARTED_AGAIN: &str = "This chat is being stopped, so it is not started again.";
 

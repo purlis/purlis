@@ -3060,7 +3060,7 @@ async fn a_projects_home_with_no_window_starts_no_chat_for_a_phone() {
         ..crate::NamedChat::default()
     };
     home.host
-        .start_as_home(itself)
+        .start_as_home(itself, None)
         .await
         .expect("the premise: it is the home and starts one itself");
 }

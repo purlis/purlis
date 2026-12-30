@@ -519,6 +519,34 @@ impl Home {
         self.a_stop_moves(chat);
     }
 
+    /// **Why chat `chat` may start no chat**: it, or one it is below, is being stopped here, or no
+    /// window has told this home of it. None where it may.
+    pub(super) fn refuses_a_start_by(&self, chat: u32) -> Option<String> {
+        // Each chat with the one that started it, read in one go: no stop is asked of while the
+        // facts are held.
+        let started: HashMap<u32, u32> = {
+            let holds = lock(&self.holds);
+            if holds.in_use(chat).is_none() {
+                return Some(purlis_host::NOT_KNOWN_TO_START.to_owned());
+            }
+            let by = holds.chats.values().filter_map(|one| {
+                let from = one.from.as_ref()?;
+                // A number dealt again is another chat's.
+                let another = holds.chats.get(&from.chat).is_some_and(|parent| {
+                    from.id.is_some() && parent.id.is_some() && parent.id != from.id
+                });
+                (!another).then_some((one.chat, from.chat))
+            });
+            by.collect()
+        };
+        stops::below_one_of(
+            chat,
+            |one| self.stops.is_under(one) || self.stops.holds(one),
+            |one| started.get(&one).copied(),
+        )
+        .then(|| stops::STARTS_NOTHING.to_owned())
+    }
+
     /// The stop of chat `chat` takes the step its board says, by what is known of it now.
     fn a_stop_moves(&self, chat: u32) {
         let acts = {

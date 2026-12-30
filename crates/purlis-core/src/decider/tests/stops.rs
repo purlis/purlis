@@ -1016,6 +1016,44 @@ fn a_stop_waits_for_ten_seconds_at_most_for_its_window_to_tell_its_chats() {
 }
 
 #[test]
+fn a_chat_the_home_is_stopping_starts_none_and_nor_does_one_below_it() {
+    const BELOW: u32 = 9;
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let mut below = a_task(Owed::Due);
+    below.chat = BELOW;
+    below.id = a_chat(BELOW).id;
+    let from = below.from.as_mut().expect("a task");
+    (from.chat, from.id) = (TASK, a_chat(TASK).id);
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due), below]);
+    let home: &dyn purlis_host::Decider = &*stage.home;
+    for chat in [ASKER, TASK, BELOW] {
+        assert_eq!(home.starts_nothing(chat), None, "{chat}");
+    }
+
+    stage.waits(TASK);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+
+    let refused = Some(crate::stops::STARTS_NOTHING.to_owned());
+    // With its window there, and with none.
+    for _ in 0..2 {
+        assert_eq!(home.starts_nothing(TASK), refused);
+        assert_eq!(home.starts_nothing(BELOW), refused);
+        assert_eq!(home.starts_nothing(ASKER), None, "the chat that asked may");
+        stage.home.let_go_by(WINDOW);
+    }
+}
+
+#[test]
+fn a_chat_no_window_told_the_home_of_starts_none() {
+    let plane = plane(OPEN);
+    let home = a_home(plane.path(), vec![a_chat(ASKER)]);
+    let not_known = Some(purlis_host::NOT_KNOWN_TO_START.to_owned());
+    assert_eq!(home.starts_nothing(TASK), not_known);
+}
+
+#[test]
 fn a_clock_no_thread_could_be_started_for_runs_out_as_the_home_is_told_next() {
     let plane = plane(OPEN);
     let root = plane.path();

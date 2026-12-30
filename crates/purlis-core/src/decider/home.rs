@@ -884,6 +884,10 @@ impl purlis_host::Decider for Home {
         serde_json::to_value(holds).map_err(|why| why.to_string())
     }
 
+    fn starts_nothing(&self, number: u32) -> Option<String> {
+        self.refuses_a_start_by(number)
+    }
+
     fn notes_presses(&self, link: u64, facts: &serde_json::Value) {
         self.stops.notes_presses(link, facts);
     }

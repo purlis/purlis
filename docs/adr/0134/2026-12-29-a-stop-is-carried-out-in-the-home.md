@@ -145,6 +145,10 @@ on either side.
 - **A chat the home says it is stopping starts no chat, and nor does one below it**, though the window
   has not drawn that stop yet or does not hold that chat. The window asks what the home last said, by
   the chat and the run of it, as a chat's ask to start one is decided.
+- **A chat the home starts itself for a chat is refused by the same rule.** `start_as_home` is told which
+  chat asks, and starts nothing where that one, or one it is below, is being stopped there, or where no
+  window told the home of it. It is asked again once the new chat runs, and a stop that began meanwhile
+  closes that chat.
 
 **Not here:** a stop or a cancel asked for while no window is there. Neither is taken, as today. The
 clock of the limits the person set stays with the window.

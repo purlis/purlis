@@ -83,6 +83,10 @@ pub trait Hands: Send + Sync + 'static {
     fn home_moved(&self) {}
 }
 
+/// What a chat's own start is refused with where nothing here knows whose chat it is.
+pub const NOT_KNOWN_TO_START: &str =
+    "this session host was not told of the chat that asks, so it starts none for it";
+
 /// A held project's decider, while the host holds the project.
 pub trait Decider: Send + Sync + 'static {
     /// What it may do to this project's chats. Given once, before it is asked anything.
@@ -141,6 +145,11 @@ pub trait Decider: Send + Sync + 'static {
     fn ended_with_no_window(&self, _number: u32, _board: Value) {}
     /// Chat `number` is closed: nothing of it is kept.
     fn closed(&self, number: u32);
+    /// **Why chat `number` may start no chat** (#2226), in a sentence: it, or one it is below, is being
+    /// stopped, or whose chat it is is not known here. None where it may. Asked with nothing held.
+    fn starts_nothing(&self, _number: u32) -> Option<String> {
+        Some(NOT_KNOWN_TO_START.to_owned())
+    }
     /// What the next host's decider needs to go on with the stop of chat `number`, kept with the rest of
     /// the chat, in memory alone; none where it is not being stopped here. Asked with nothing of the
     /// decider's held.
