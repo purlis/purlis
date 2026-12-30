@@ -111,10 +111,14 @@ impl serde::Serialize for WholePrompt {
 /// prompt was measured, Claude Code or Codex. None for a shell, which has neither.
 pub fn key_of(env: &dyn Fn(&str) -> Option<String>) -> Option<PromptSalt> {
     let harness = crate::hookwire::chat_harness(env)?;
-    match Harness::of_registry_or_kind(&harness)? {
-        Harness::ClaudeCode | Harness::Codex => PromptSalt::read(env),
-        _ => None,
-    }
+    is_measured(Harness::of_registry_or_kind(&harness)?)
+        .then(|| PromptSalt::read(env))
+        .flatten()
+}
+
+/// Whether `harness` is one whose prompt was measured.
+pub fn is_measured(harness: Harness) -> bool {
+    matches!(harness, Harness::ClaudeCode | Harness::Codex)
 }
 
 /// The line sent that a report of the harness is of, whole.
@@ -196,6 +200,11 @@ impl Proof {
     /// prompt.
     pub(super) fn holds_words(&self) -> bool {
         self.key.is_some() && !self.too_many && !self.may_show_a_dialog
+    }
+
+    /// Whether no line sent waits for its report, and the harness is at its own prompt.
+    pub(super) fn is_settled(&self) -> bool {
+        self.sent.is_empty() && self.holds_words()
     }
 
     /// The harness reported that a session started, so it is at its own prompt: not where two lines

@@ -268,6 +268,8 @@ struct RanOn {
     folder: Option<PathBuf>,
     process: u32,
     sandboxed: bool,
+    /// What its prompt was known to hold, and the key that proves it (#10601).
+    prompt: Option<(purlis_host::HandedPrompt, Option<session::PromptKey>)>,
 }
 
 impl RanOn {
@@ -1068,6 +1070,9 @@ impl purlis_host::Hear for HookChannels {
                 folder: one.folder.map(Path::to_path_buf),
                 process: one.process,
                 sandboxed: !matches!(one.started.sandbox, None | Some(session::RunSandbox::Off)),
+                prompt: one
+                    .prompt
+                    .map(|handed| (handed.clone(), one.prompt_key.cloned())),
             })
             .collect();
         self.ran_on
@@ -1122,6 +1127,19 @@ impl HookChannels {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(path)
             .unwrap_or_default();
+        let prompts = Arc::new(prompts::Prompts::default());
+        // Before the drain: a line of a chat's says it did something while no host heard it, so what
+        // the last host said of its prompt may not be so (#10601).
+        let spool = crate::hookwire::spool::dir_for(&socket);
+        for one in &ran_on {
+            if let Some((handed, key)) = &one.prompt
+                && !crate::hookwire::spool::may_hold_lines(&spool, one.number)
+            {
+                let key = key.as_ref();
+                let key = key.and_then(|key| crate::skillspan::PromptSalt::of_key(key.expose()));
+                prompts.goes_on(one.number, handed, key);
+            }
+        }
         drain_at_open_beside(&socket, path, log.recorder().as_deref(), &ran_on);
         let tokens = listener.tokens();
         let board = KeptBoard::of_project_at(path);
@@ -1131,7 +1149,6 @@ impl HookChannels {
         for one in &ran_on {
             one.reports_again(path, &tokens, &board);
         }
-        let prompts = Arc::new(prompts::Prompts::default());
         // Where the window is told of a prompt heard late, once the relay is there (#10601).
         let tells: Arc<std::sync::OnceLock<std::sync::Weak<Relaying>>> = Arc::default();
         // A chat's spool drained while it runs (#952), set off by its lines.
@@ -1607,6 +1624,12 @@ impl purlis_host::Channel for HookChannel {
     fn prompt_holds(&self, number: u32) -> session::PromptHolds {
         let board_says = prompts::chat_is(&self.board.board(), number);
         self.prompts.holds(number, board_says)
+    }
+
+    fn prompt_to_keep(&self, number: u32) -> Option<purlis_host::HandedPrompt> {
+        let board_says = prompts::chat_is(&self.board.board(), number);
+        self.prompts
+            .to_keep(number, std::time::Instant::now(), board_says)
     }
 
     fn ended(&self, number: u32, pid: u32) {

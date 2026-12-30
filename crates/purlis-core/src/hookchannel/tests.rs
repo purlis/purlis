@@ -1479,6 +1479,7 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
             folder: None,
             process: std::process::id(),
             sandboxed: false,
+            prompt: None,
         }],
     );
 
@@ -1558,6 +1559,7 @@ fn a_chat_that_ran_on_is_looked_at_as_its_channel_opens_and_at_its_turns_ends() 
         folder: None,
         process: std::process::id(),
         sandboxed: true,
+        prompt: None,
     };
     hear.ran_on.lock().unwrap().insert(
         root.clone(),
@@ -1626,6 +1628,7 @@ fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders
             process: std::process::id(),
             // Not looked at as the channel opens, so what is found is found at a turn's end.
             sandboxed: false,
+            prompt: None,
         }],
     );
     let _channel = hear
@@ -1666,6 +1669,84 @@ fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders
     assert_eq!(told.paths, ["work/.envrc"]);
 }
 
+/// #10601: what the last host said of a chat's prompt holds in the next one, unless a hook of the
+/// chat's kept anything while no host heard it.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_ran_on_has_its_prompt_as_the_last_host_left_it() {
+    use purlis_host::{Channel as _, HandedPrompt, Hear as _};
+    use session::{PromptHolds, PromptKey};
+    type Kept = fn(&Path);
+    let rows: [(&str, Kept, PromptHolds); 5] = [
+        ("nothing", |_| {}, PromptHolds::Nothing),
+        (
+            "a line of another chat's",
+            |spool| {
+                std::fs::create_dir_all(spool.join("5")).unwrap();
+                std::fs::write(spool.join("5").join("1.json"), "{}").unwrap();
+            },
+            PromptHolds::Nothing,
+        ),
+        (
+            "a line half written",
+            |spool| {
+                std::fs::create_dir_all(spool.join("4")).unwrap();
+                std::fs::write(spool.join("4").join("1.part"), "{").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+        (
+            "a line as an older hook kept it",
+            |spool| {
+                std::fs::create_dir_all(spool).unwrap();
+                std::fs::write(spool.join("4.jsonl"), "{}\n").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+        (
+            "what cannot be listed",
+            |spool| {
+                std::fs::create_dir_all(spool).unwrap();
+                std::fs::write(spool.join("4"), "").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+    ];
+    for (what, kept, holds) in rows {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+        kept(&crate::hookwire::spool::dir_for(
+            &socket_for(Some(&root)).socket,
+        ));
+        let handed = HandedPrompt {
+            holds: PromptHolds::Nothing,
+            harness: "codex".into(),
+        };
+        let ran_on = RanOn {
+            number: 4,
+            chat: "01K6W0RKER000000000000000B".into(),
+            run: None,
+            token: None,
+            folder: None,
+            process: std::process::id(),
+            sandboxed: false,
+            prompt: Some((handed, PromptKey::of("the-key-of-this-test"))),
+        };
+        assert!(!format!("{:?}", ran_on.prompt).contains("othing"));
+        let hear = HookChannels::keeping(a_log_in(logs.path()));
+        let ran_on = vec![ran_on];
+        hear.ran_on.lock().unwrap().insert(root.clone(), ran_on);
+
+        let channel = hear
+            .open("project", &root, std::sync::Arc::new(|_, _| false))
+            .expect("it opens")
+            .expect("a channel");
+
+        assert_eq!(channel.prompt_holds(4), holds, "{what}");
+    }
+}
+
 /// #10269, #10429: a chat the last host left running has its share of the runner's memory from the
 /// moment its project's channel opens, as one started here has, until the project is let go of.
 #[cfg(target_os = "linux")]
@@ -1697,6 +1778,7 @@ fn a_chat_that_ran_on_has_its_share_of_the_runners_memory() {
             folder: None,
             process: program.id(),
             sandboxed: false,
+            prompt: None,
         }],
     );
 

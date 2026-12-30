@@ -126,7 +126,8 @@ pub use deciding::{
 };
 #[cfg(unix)]
 pub use hearing::{
-    AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
+    AsksMoved, Channel, HandOn, HandedPrompt, Hear, HearsNothing, InABranchFolder, RunsOn,
+    TurnToUndo,
 };
 #[cfg(unix)]
 pub use home::{ChatAtHome, Homes, Left};

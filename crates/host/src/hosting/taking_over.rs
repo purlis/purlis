@@ -20,7 +20,7 @@ use std::os::fd::OwnedFd;
 use std::sync::atomic::AtomicU64;
 
 use super::*;
-use crate::hearing::RunsOn;
+use crate::hearing::{HandedPrompt, RunsOn};
 use crate::keeping::{Keep, Kept};
 use purlis_terminal::session::StillRunning;
 
@@ -134,6 +134,23 @@ struct Left {
     /// What its project's decider keeps of a stop of it ([`Channel::stop_to_keep`], #2226).
     #[serde(default)]
     stop: Option<serde_json::Value>,
+    /// What its prompt is known to hold ([`Channel::prompt_to_keep`], #10601), said only as the host
+    /// leaves its programs to the next one ([`Hosting::leaves`]). Absent, it is not known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "or_not_known"
+    )]
+    prompt: Option<HandedPrompt>,
+}
+
+/// One written by another version that does not read back is not known, and costs the chat nothing
+/// else.
+fn or_not_known<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<HandedPrompt>, D::Error> {
+    let said = <serde_json::Value as serde::Deserialize>::deserialize(from)?;
+    Ok(serde_json::from_value(said).ok())
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -157,6 +174,10 @@ pub(super) struct Ready {
     written: Written,
     process: u32,
     still: StillRunning,
+    /// What its prompt was known to hold, once nothing kept says it any more.
+    prompt: Option<HandedPrompt>,
+    /// Whether what is kept may say it still, so it is to be written down again.
+    prompt_may_be_kept: bool,
 }
 
 /// What a kept descriptor of `program` is named.
@@ -224,10 +245,64 @@ impl Hosting {
                 .map(|keeping| lock(&keeping.written).keys().cloned().collect())
                 .unwrap_or_default();
             self.end_each(|program| !kept.contains(program));
+            // Last, so as little as can be happens in a chat once its prompt is written down.
+            let typed_by = Instant::now() + TYPED_WITHIN;
+            for program in &kept {
+                self.leaves(program, typed_by);
+            }
             // Held for as long as this process still runs: letting go of a program ends it.
             std::mem::forget(self.clone());
         }
         leaves
+    }
+
+    /// **Writes `program` down with what its prompt is known to hold** (#10601): nothing more is
+    /// typed into it here first, so no key comes after. What it holds is not known where what was
+    /// typed is not in its terminal by `typed_by`. Where it cannot be written, what was written
+    /// before stands, which says nothing of its prompt, and it takes keys again.
+    fn leaves(&self, program: &str, typed_by: Instant) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        let Some(closed) = self.types_nothing_more_into(program) else {
+            return;
+        };
+        let within = typed_by.saturating_duration_since(Instant::now());
+        let prompt = if closed.running.has_typed_it_all(within) {
+            Prompt::AsItIs
+        } else {
+            Prompt::NotKnown
+        };
+        match self.keep_with(keeping, program, History::All, prompt) {
+            Ok(()) => closed.stays_closed(),
+            Err(why) => crate::say(&format!(
+                "what the prompt of program {program} holds is not known to the next session \
+                 host: {why}"
+            )),
+        }
+    }
+
+    /// Has `program` take nothing more that is typed into it, once what is being typed is in.
+    fn types_nothing_more_into(&self, program: &str) -> Option<Closed> {
+        let (running, typing, follows) = {
+            let state = self.state();
+            let hosted = state.programs.get(program).filter(|hosted| !hosted.ended)?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        lock(&typing).closed = true;
+        Some(Closed {
+            running,
+            typing,
+            follows,
+            stays: false,
+        })
     }
 
     /// Whether anything keeps this host's programs past it.
@@ -267,7 +342,7 @@ impl Hosting {
         let Some(keeping) = self.inner.keeping.get() else {
             return;
         };
-        if let Err(why) = self.keep_with(keeping, program, history) {
+        if let Err(why) = self.keep_with(keeping, program, history, Prompt::NotKnown) {
             crate::say(&format!(
                 "program {program} would not outlive a restart of this session host: {why}"
             ));
@@ -275,7 +350,13 @@ impl Hosting {
         }
     }
 
-    fn keep_with(&self, keeping: &Keeping, program: &str, history: History) -> Result<(), String> {
+    fn keep_with(
+        &self,
+        keeping: &Keeping,
+        program: &str,
+        history: History,
+        prompt: Prompt,
+    ) -> Result<(), String> {
         // One at a time, so what is written last is what is so now.
         let mut written = lock(&keeping.written);
         let Some((mut left, running, confining, channel)) = self.as_it_is_now(program) else {
@@ -310,6 +391,10 @@ impl Hosting {
         left.stop = channel
             .as_ref()
             .and_then(|channel| channel.stop_to_keep(left.begun.started.number));
+        left.prompt = channel
+            .as_ref()
+            .filter(|_| prompt == Prompt::AsItIs && left.kind == ProgramKind::Harness)
+            .and_then(|channel| channel.prompt_to_keep(left.begun.started.number));
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());
@@ -406,6 +491,7 @@ impl Hosting {
             confinement,
             composed: None,
             stop: None,
+            prompt: None,
         };
         Some((
             left,
@@ -436,10 +522,15 @@ impl Hosting {
         &self,
         left: &[Started],
     ) -> HashMap<String, Result<Ready, String>> {
-        let ready: HashMap<String, Result<Ready, String>> = left
+        let mut ready: HashMap<String, Result<Ready, String>> = left
             .iter()
             .map(|one| (one.program.clone(), self.read_back(one)))
             .collect();
+        for (program, ready) in &mut ready {
+            if let Ok(ready) = ready {
+                self.takes_its_prompt(program, ready);
+            }
+        }
         let mut places: HashMap<HeldAt, Vec<RunsOn<'_>>> = HashMap::new();
         for one in left {
             let Some(Ok(ready)) = ready.get(&one.program) else {
@@ -458,6 +549,8 @@ impl Hosting {
                 token: ready.left.begun.token.as_deref(),
                 folder: ready.left.cwd.as_deref(),
                 process: ready.process,
+                prompt: ready.prompt.as_ref(),
+                prompt_key: ready.left.prompt_key.as_ref(),
             });
         }
         for (at, here) in places {
@@ -465,6 +558,25 @@ impl Hosting {
             self.held_for_no_window(&at);
         }
         ready
+    }
+
+    /// **What the prompt of `program` was known to hold is used once** (#10601): nothing kept says it
+    /// any more before it is told to anyone. A host killed later then leaves the next one nothing
+    /// that keys typed since would make untrue. Where that is not certain, it is not known.
+    fn takes_its_prompt(&self, program: &str, ready: &mut Ready) {
+        let (Some(prompt), Some(keeping)) = (ready.left.prompt.take(), self.inner.keeping.get())
+        else {
+            return;
+        };
+        match keep_without_its_prompt(keeping, program, ready) {
+            Ok(()) => ready.prompt = Some(prompt),
+            Err(why) => {
+                ready.prompt_may_be_kept = true;
+                crate::say(&format!(
+                    "what the prompt of program {program} holds is not known: {why}"
+                ));
+            }
+        }
     }
 
     /// What was last written down of `started`, which is **noted as not taken back** (#10514) until
@@ -534,6 +646,8 @@ impl Hosting {
             written,
             process,
             still,
+            prompt: None,
+            prompt_may_be_kept: false,
         })
     }
 
@@ -616,6 +730,8 @@ impl Hosting {
             written,
             process,
             still,
+            prompt: _,
+            prompt_may_be_kept,
         } = ready;
         let taken = |what: &str| {
             lock(&keeping.left)
@@ -765,9 +881,10 @@ impl Hosting {
             channel.takes_a_stop_over(started.number, stop);
         }
         lock(&keeping.written).insert(program.to_owned(), written);
-        if has_a_route {
+        if has_a_route || prompt_may_be_kept {
             // At once: killed before it is looked at again, this host would leave the next one the
-            // route as the last host had it (#10603).
+            // route as the last host had it (#10603), or what its prompt held before the keys typed
+            // since (#10601). One that cannot be written again is kept no more.
             self.keep_as_it_is_now(program);
         }
         if let Some(host_record) = &self.inner.host_record {
@@ -925,6 +1042,71 @@ impl Hosting {
 enum History {
     None,
     All,
+}
+
+/// How long a host that leaves its programs waits, for all of them together, until what was typed
+/// into them is in their terminals. One that reads none of it does not hold up the stop.
+const TYPED_WITHIN: Duration = Duration::from_secs(1);
+
+/// Whether what a program's prompt holds is written down of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prompt {
+    /// Not said, so not known: whatever is typed next would make it untrue.
+    NotKnown,
+    /// As its channel knows it. Only once nothing more is typed into it here.
+    AsItIs,
+}
+
+/// A program that takes nothing more typed into it here. **It takes keys again as this is dropped**,
+/// and what its prompt holds is not known from there, unless it [stays closed](Self::stays_closed).
+struct Closed {
+    running: Arc<dyn Running>,
+    typing: Arc<Mutex<Typing>>,
+    /// Its channel and its number there, for a harness's chat.
+    follows: Option<(Arc<dyn Channel>, u32)>,
+    stays: bool,
+}
+
+impl Closed {
+    /// The next host has it.
+    fn stays_closed(mut self) {
+        self.stays = true;
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        if self.stays {
+            return;
+        }
+        let mut typing = lock(&self.typing);
+        if let Some((channel, number)) = &self.follows {
+            channel.not_typed(*number);
+        }
+        typing.closed = false;
+    }
+}
+
+/// Has what `ready` is written down as say nothing of `program`'s prompt, and returns once the
+/// service manager has let go of what did.
+fn keep_without_its_prompt(
+    keeping: &Keeping,
+    program: &str,
+    ready: &mut Ready,
+) -> Result<(), String> {
+    let whole = whole(&ready.left, &ready.drawn)?;
+    let next = keeping.next.fetch_add(1, Ordering::Relaxed);
+    let now = Written {
+        name: name(program, &format!("{WRITTEN}{next}")),
+        says: says(&whole),
+    };
+    let kept = keeping
+        .keep
+        .written(&whole)
+        .map_err(|why| why.to_string())?;
+    keeping.keep(&now.name, kept, 0)?;
+    keeping.let_go(&std::mem::replace(&mut ready.written, now).name);
+    keeping.keep.has_taken_it().map_err(|why| why.to_string())
 }
 
 /// `left` and what the program had drawn, as they are written down: how long the first is, the

@@ -60,7 +60,7 @@ use crate::dispatched::InPrompt;
 mod orders;
 mod proof;
 mod unsure;
-pub use proof::{WholePrompt, key_of};
+pub use proof::{WholePrompt, is_measured, key_of};
 pub use unsure::Unsure;
 
 /// The longest line followed, as a bound on what is held per chat. Words after the command
@@ -294,6 +294,35 @@ impl Followed {
             may_read_commands: true,
             ..Self::default()
         }
+    }
+
+    /// **The line in a chat taken over with its prompt known to be empty** (#10601), at its harness's
+    /// own prompt: every key before was seen by who handed it over, which said no more than that. So
+    /// an Escape may have been typed before, and work of its own may have been out.
+    pub fn taken_over() -> Self {
+        Self {
+            work_was_out: true,
+            may_read_commands: true,
+            ..Self::default()
+        }
+    }
+
+    /// **Whether who takes the chat over may be told what its prompt holds**, in a chat at rest at
+    /// `at`. That is all they are told, so nothing else may bear on it: every key was followed, no
+    /// words are put aside, no turn runs or goes on, no line waits for one or for its report, and its
+    /// harness is at its own prompt.
+    pub fn may_be_handed_over(&self, at: Instant, within: Duration) -> bool {
+        let is_over = !self.turns.may_go_on || self.quiet(at, within);
+        is_over
+            && !self.missed_a_key
+            && self.lost.is_none()
+            && self.put_aside == 0
+            && self.sent == 0
+            && self.purlis_sent == 0
+            && !self.turns.running
+            && self.turns.let_go == 0
+            && !self.asked
+            && self.proof.as_ref().is_none_or(proof::Proof::is_settled)
     }
 
     /// **Follows the keys without keeping what they typed**, for who never asks which words were
