@@ -1,0 +1,169 @@
+// PROTOTYPE (#10909), throwaway: never merged. Where a modal of today's app belongs when it is no dialog (137, "BETTER"): a page in a
+// tab, the palette's second step, a name typed where it stands, an act at once with Undo, or the one line of a pane.
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { add, make } from "../notices/queue";
+import { wayTo } from "../whole/first";
+import { openPage } from "../whole/pages";
+import { frontOf, get, openChat, say, set, showEnd } from "../whole/store";
+import { put as putSettings } from "../settings/state";
+import { MODALS } from "./modals-data";
+
+// ---- A name typed where it stands -----------------------------------------------------------------------------
+type Typed = { css: string; label: string; value: string; taken?: string[]; done: (value: string) => void };
+let typed: Typed | null = null;
+const heard = new Set<() => void>();
+const listen = (one: () => void) => { heard.add(one); return () => { heard.delete(one); }; };
+const type = (to: Typed | null) => { typed = to; heard.forEach((one) => one()); };
+/** Files that were made or renamed here: the invented tree itself never changes. */
+let files: { renamed: Record<string, string>; made: string[] } = { renamed: {}, made: [] };
+export const useFiles = () => useSyncExternalStore(listen, () => files);
+const putFiles = (to: Partial<typeof files>) => { files = { ...files, ...to }; heard.forEach((one) => one()); };
+
+/** The field stands over the name it changes, as wide as its row; what is refused is said under it, and the words stay. */
+export function TypedIn() {
+  const now = useSyncExternalStore(listen, () => typed);
+  return now && <Field key={now.css + now.label} {...now} />;
+}
+function Field({ css, label, value, taken = [], done }: Typed) {
+  const [words, setWords] = useState(value), [wrong, setWrong] = useState("");
+  const [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const box = useRef<HTMLInputElement>(null), over = useRef(false), since = useRef(performance.now());
+  useLayoutEffect(() => {
+    const look = () => {
+      const on = [...document.querySelectorAll<HTMLElement>(css)].find((one) => one.getBoundingClientRect().width > 0);
+      if (!on) return setAt(null);
+      const name = on.getBoundingClientRect(), row = (on.closest('[role="row"], tr, .w-tab') ?? on).getBoundingClientRect();
+      return setAt({ left: name.left - 5, top: row.top + (row.height - 28) / 2, width: Math.max(140, row.right - name.left - 3), height: 28 });
+    };
+    look();
+    const timer = setInterval(look, 150);
+    return () => clearInterval(timer);
+  }, [css]);
+  const drawn = at !== null;
+  useLayoutEffect(() => { const one = box.current; if (!drawn || !one) return; one.focus(); const dot = value.lastIndexOf("."); one.setSelectionRange(0, dot > 0 ? dot : value.length); }, [drawn, value]);
+  const end = (keep: boolean) => {
+    if (over.current) return;
+    const said = words.trim();
+    if (keep && said !== value) {
+      if (said === "") return setWrong("Type a name. Escape keeps the old one.");
+      if (taken.includes(said)) return setWrong(`'${said}' is already taken in this folder. Choose another name.`);
+      done(said);
+    }
+    over.current = true;
+    type(null);
+  };
+  if (!at) return null;
+  return (
+    <div className="hm-typed" style={{ left: at.left, top: at.top, inlineSize: at.width }}>
+      <input ref={box} aria-label={label} aria-invalid={wrong !== "" || undefined} aria-describedby={wrong ? "hm-wrong" : undefined} value={words} spellCheck={false} dir="auto"
+        onChange={(event) => { setWords(event.target.value); setWrong(""); }}
+        onBlur={(event) => { const box = event.currentTarget; if (performance.now() - since.current < 1000 && !box.matches(":active") && words === value) return void setTimeout(() => box.focus()); if (wrong) { over.current = true; type(null); } else end(words.trim() !== ""); }}
+        onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); end(true); } if (event.key === "Escape") { event.preventDefault(); end(false); } }} />
+      {wrong && <p id="hm-wrong" role="alert">{wrong}</p>}
+    </div>
+  );
+}
+const NAME = ".calm-line-1";
+export function renameChat(id: string, inTab = false) {
+  const chat = get().chats[id];
+  if (!chat || id.startsWith("page:")) return;
+  type({
+    css: inTab ? ".w-tab[data-on] .w-tab-name" : `[data-view="chats"] [data-row="${CSS.escape(id)}"] ${NAME}`, label: `New name of ${chat.name}`, value: chat.name,
+    done: (name) => { const was = get().chats; set({ chats: { ...was, [id]: { ...was[id], name, began: was[id].began ?? was[id].name } } }); say(`Renamed to ${name}`, { chats: was }); },
+  });
+}
+const row = (id: string) => `[data-view="explorer"] [data-row="${CSS.escape(id)}"] ${NAME}`;
+export const renameFile = (id: string, name: string, beside: string[]) => type({
+  css: row(id), label: `New name of ${name}`, value: name, taken: beside.filter((one) => one !== name),
+  done: (to) => { putFiles({ renamed: { ...files.renamed, [id]: to } }); say(`Renamed to ${to}`); },
+});
+const NEW = "src/basket/ ";
+/** A new row comes in the folder, and its name is typed there; no name, no row. */
+export function newFile() {
+  putFiles({ made: [...files.made, NEW] });
+  const drop = () => putFiles({ made: files.made.filter((one) => one !== NEW) });
+  setTimeout(() => type({
+    css: row(NEW), label: "File name", value: "", taken: ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx", ...files.made.map((one) => one.split("/").at(-1)!)],
+    done: (to) => { putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`); },
+  }), 60);
+  // Left without a name: the row goes with the field.
+  const timer = setInterval(() => { if (typed?.css === row(NEW)) return; clearInterval(timer); drop(); }, 300);
+}
+// F2 types a name where the keyboard is: a chat's row, a file's row, the open tab.
+addEventListener("keydown", (event) => {
+  if (event.key !== "F2" || !(event.target instanceof Element)) return;
+  const on = event.target.closest<HTMLElement>('[role="row"][data-row], [data-row]'), id = on?.dataset.row, view = on?.closest<HTMLElement>("[data-view]")?.dataset.view;
+  if (id && view === "chats") renameChat(id);
+  else if (id && view === "explorer" && id.includes(".")) renameFile(id, id.split("/").at(-1)!, ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx"]);
+  else { const front = frontOf(get()); if (!front || front.startsWith("page:")) return; renameChat(front, true); }
+  event.preventDefault();
+});
+
+// ---- The palette's second step ---------------------------------------------------------------------------------
+/** What is chosen from, by the row of the modal it was; one with no list takes what is typed. */
+export const SECOND: Record<number, { ask: string; done: (picked: string) => string; typed?: (words: string) => string }> = {
+  30: { ask: "Tracker key, such as LAN-12", done: (key) => `Linked to ${key}`, typed: (key) => `Link to ${key}` },
+  31: { ask: "Use skill", done: (name) => `${name} is used in this chat` },
+  32: { ask: "Add keep.ts to which chat's context?", done: (name) => `keep.ts is in the context of ${name}` },
+  60: { ask: "Links in this pane", done: (link) => `Opened ${link}` },
+  90: { ask: "Open vault", done: () => "" },
+};
+export const second = (row: number) => set({ palette: true, among: row });
+export function choicesOf(row: number): [string, string, () => void][] {
+  const how = SECOND[row];
+  return MODALS.find((one) => one.row === row)!.lists.flatMap((one) => one.rows).map((one) => [one.text, one.says ?? "", () => { if (row === 90) openPage("vault", "Lantern staging"); else say(how.done(one.text)); }]);
+}
+
+// ---- Where each is -----------------------------------------------------------------------------------------------
+const page = (row: number) => () => openPage("modal", String(row));
+const undone = (says: string, on?: () => void) => () => { on?.(); setTimeout(() => say(says, {}), on ? 400 : 0); };
+const said = (says: string, on?: () => void) => () => { on?.(); setTimeout(() => say(says), on ? 400 : 0); };
+const skills = () => openPage("skills", "all");
+const asks = (card: string, words: object) => () => { const id = frontOf(get()); if (id) add({ ...make(card, id), ...words }); };
+const chatRow = () => { const s = get(), id = s.order.find((one) => s.chats[one].project === s.project && s.chats[one].from === undefined); if (!id) return; showEnd("left", "chats"); setTimeout(() => renameChat(id), 400); };
+const explorer = (act: () => void) => () => { showEnd("left", "explorer"); setTimeout(act, 400); };
+/** `is`: drawn there, or drawn as a page here though it belongs in Settings or on another page. */
+export const HOMES: Record<number, { where: string; go: () => void }> = {
+  1: { where: "A page of the way in", go: () => wayTo("reopen") },
+  5: { where: "A page in a tab", go: page(5) },
+  6: { where: "A row in Notices", go: () => showEnd("right", "notices") },
+  7: { where: "A page in a tab", go: page(7) },
+  8: { where: "A page in a tab", go: page(8) },
+  10: { where: "The one line of Doctor's page", go: said("Could not read what would move. Nothing was moved", page(8)) },
+  15: { where: "A page of the way in", go: () => wayTo("create") },
+  21: { where: "A page in a tab", go: page(21) },
+  23: { where: "An ask", go: asks("permission", { command: "claude --model lantern-large", short: "Approve claude-large" }) },
+  26: { where: "An ask", go: asks("question", { q: "Should the old column stay until the next release?", short: "Should the old column stay?" }) },
+  27: { where: "The main area", go: page(27) },
+  28: { where: "Typed in its row. F2 there", go: chatRow },
+  29: { where: "Typed in its tab. F2 in the chat's tab", go: () => { const s = get(), id = s.order.find((one) => s.chats[one].project === s.project && s.chats[one].from === undefined); if (id) openChat(id); setTimeout(() => id && renameChat(id, true), 500); } },
+  30: { where: "⌘K's second step", go: () => second(30) },
+  31: { where: "⌘K's second step", go: () => second(31) },
+  32: { where: "⌘K's second step", go: () => second(32) },
+  45: { where: "A page of Settings. Drawn in a tab here", go: page(45) },
+  48: { where: "Typed in a new row of Explorer", go: explorer(newFile) },
+  49: { where: "Typed in its row. F2 there", go: explorer(() => renameFile("src/basket/price.ts", "price.ts", ["keep.ts", "keep.test.ts", "BasketLine.tsx"])) },
+  52: { where: "The one line, where the files were dropped", go: said("2 of 5 files were not imported", () => showEnd("left", "explorer")) },
+  57: { where: "The pane's one line", go: said("Purlis could not open that link: storefront/releases") },
+  60: { where: "⌘K's second step", go: () => second(60) },
+  62: { where: "The pane's one line", go: said("Purlis did not open that link") },
+  68: { where: "At once, with Undo", go: undone("web-shop is removed from checkout-flow. Nothing is deleted") },
+  72: { where: "At once, with Undo", go: undone("The branch rename-the-column is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload")) },
+  77: { where: "The main area", go: page(77) },
+  82: { where: "Settings › Accounts. Drawn in a tab here", go: page(82) },
+  90: { where: "⌘K's second step", go: () => second(90) },
+  98: { where: "Settings › Pools. Drawn in a tab here", go: page(98) },
+  117: { where: "The persona's page. Drawn in a tab here", go: page(117) },
+  119: { where: "A page of Settings. Drawn in a tab here", go: page(119) },
+  128: { where: "At once, with Undo", go: undone("release-notes is archived", skills) },
+  129: { where: "At once, with Undo", go: undone("release-notes is deprecated", skills) },
+  130: { where: "The skill's page. Drawn in a tab here", go: page(130) },
+  134: { where: "Skill studio. Drawn in a tab here", go: page(134) },
+  135: { where: "Skill studio. Drawn in a tab here", go: page(135) },
+  138: { where: "The one line, where it was pressed", go: said("This page cannot be pinned") },
+  139: { where: "At once, with Undo", go: undone("Basket report is unpinned from checkout-flow") },
+  142: { where: "Beside the page it shows. Drawn in a tab here", go: page(142) },
+  144: { where: "A line with the second answer", go: said("harbour is kept for you") },
+};
+/** The window has to be free of Settings and of a dialog first. */
+export const goHome = (row: number) => { putSettings({ open: false }); set({ dialog: null }); setTimeout(HOMES[row].go, 200); };
