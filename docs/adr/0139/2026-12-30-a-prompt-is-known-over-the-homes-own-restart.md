@@ -34,8 +34,18 @@ after a line whose turn has not begun or has just ended, after a Ctrl+S, after a
 follow, or while a question may be shown.
 
 **The next host removes the value before it uses it**, and before anyone may type. It counts only for
-the same chat, run, process and start time. It doesn't count if a hook of the chat's kept a line while
-no host was there to hear it: the chat did something in between.
+the same chat, run, process and start time.
+
+**What the chat does in between makes it *not known*:**
+
+- **The last host hears a line of the chat's after it wrote the value down.** It writes the chat down
+  again without the value, before it answers the hook. A hook that gets no answer keeps its line.
+- **A hook of the chat's kept a line that no host heard**, whatever the line is. The next host looks
+  before it uses the value, each time it is asked about the prompt or a key is typed, and as it drains
+  the line. One found before the value is used leaves the prompt *not known*. One found later does so
+  until a turn of the chat's own ends in the next host's hearing.
+- **The chat is sandboxed.** Its hooks can't keep a line, so nothing would tell of one that was lost.
+  Its prompt is *not known* until a turn of its own ends in the next host's hearing.
 
 **What the last host did not say is taken at its worst.** An Escape may have been typed before, so a
 last letter taken back leaves the prompt *not known*. Work of the chat's own may have been out, so only

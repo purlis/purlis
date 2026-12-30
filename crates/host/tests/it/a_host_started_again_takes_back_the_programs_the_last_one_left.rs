@@ -264,8 +264,9 @@ fn a_forge() -> ForgeEgress {
 }
 
 /// What the hook channel was asked, in order, the run it says its chats are in now, whether
-/// it says their sessions are over, and what it holds of them, of a stop of theirs, and of their
-/// prompts, for the next host.
+/// it says their sessions are over, what it holds of them, of a stop of theirs, and of their
+/// prompts, for the next host, and who is told of the next line heard of the chat it was last asked
+/// the prompt of.
 #[derive(Clone, Default)]
 struct Hooks(
     Arc<Mutex<Vec<String>>>,
@@ -274,6 +275,7 @@ struct Hooks(
     Arc<Mutex<Option<serde_json::Value>>>,
     Arc<Mutex<Option<serde_json::Value>>>,
     Arc<Mutex<Option<PromptHolds>>>,
+    Arc<Mutex<Option<purlis_host::WhenHeard>>>,
 );
 
 impl Hooks {
@@ -377,7 +379,8 @@ impl Channel for Hooks {
         self.say(format!("{number} goes on stopping by {kept}"));
     }
 
-    fn prompt_to_keep(&self, _number: u32) -> Option<HandedPrompt> {
+    fn prompt_to_keep(&self, _number: u32, heard: purlis_host::WhenHeard) -> Option<HandedPrompt> {
+        *self.6.lock().unwrap() = Some(heard);
         self.5.lock().unwrap().map(|holds| HandedPrompt {
             holds,
             harness: "codex".into(),
@@ -1314,6 +1317,23 @@ async fn what_a_prompt_holds_is_handed_over_once_and_only_as_the_host_is_started
         assert_eq!(after.hosting.take_over_from_the_last_host(), 0);
         assert_eq!(prompts_told(&after.hooks), [""; 0]);
     }
+}
+
+/// #10601: the host still hears its chats until it is gone, and the next one never hears that line.
+#[tokio::test]
+async fn a_line_heard_after_a_prompt_was_handed_over_takes_it_back() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    assert!(service.store.text().contains(ITS_PROMPT));
+
+    let heard = last.hooks.6.lock().unwrap().take();
+    heard.expect("it is told of a line")();
+
+    assert!(!service.store.text().contains(ITS_PROMPT));
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
 }
 
 #[tokio::test]

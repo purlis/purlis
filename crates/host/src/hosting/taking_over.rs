@@ -394,7 +394,13 @@ impl Hosting {
         left.prompt = channel
             .as_ref()
             .filter(|_| prompt == Prompt::AsItIs && left.kind == ProgramKind::Harness)
-            .and_then(|channel| channel.prompt_to_keep(left.begun.started.number));
+            .and_then(|channel| {
+                // Written down again without it, once this is: whatever is heard while this runs
+                // waits for it.
+                let (hosting, chat) = (self.clone(), program.to_owned());
+                let heard = Box::new(move || hosting.keep_now(&chat, History::All));
+                channel.prompt_to_keep(left.begun.started.number, heard)
+            });
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());

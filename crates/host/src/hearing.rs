@@ -81,6 +81,9 @@ pub struct RunsOn<'a> {
     pub prompt_key: Option<&'a PromptKey>,
 }
 
+/// Who is told of the next line heard of a chat ([`Channel::prompt_to_keep`]).
+pub type WhenHeard = Box<dyn FnOnce() + Send>;
+
 /// **What a chat's prompt is known to hold, for the next host** (#10601): said only as a host stops
 /// to be started again ([`Channel::prompt_to_keep`]). Never the words, nor how many.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -184,7 +187,10 @@ pub trait Channel: Send + Sync + 'static {
     /// **What chat `number`'s prompt is known to hold, for the next host** (#10601), asked once
     /// nothing more is typed into it here. None where that is not known, or could change with no key
     /// typed. The next host's channel is told it at [`Hear::left_running`].
-    fn prompt_to_keep(&self, _number: u32) -> Option<HandedPrompt> {
+    ///
+    /// **`heard` is called once, as anything is heard of the chat after this**, before whoever said
+    /// it is answered: the next host never hears that line, so the answer here holds no more.
+    fn prompt_to_keep(&self, _number: u32, _heard: WhenHeard) -> Option<HandedPrompt> {
         None
     }
     /// What the window replied to line `id`.

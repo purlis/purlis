@@ -18,6 +18,11 @@
 //! no host heard it, the prompt is not known for the rest of the run: keys may have gone in that
 //! nobody followed, a Ctrl+S among them.
 //!
+//! **What is heard between the two hosts takes it back.** A line the last host hears once it handed the
+//! prompt on has it written down again without it ([`Prompts::tells_when_heard`]). One that a hook
+//! kept because no host was there may tell of a question, open still, however late it is found
+//! ([`Prompts::a_line_was_missed`]).
+//!
 //! **What is typed is held until Enter at most**, and only for a chat of a harness whose prompt was
 //! measured ([`Followed::proving`]): in memory alone, up to a longest line, not once a hook tells
 //! of a question its harness may show, not before the run said it is at its prompt, and not once
@@ -32,10 +37,11 @@
 //! person sends a line anywhere else.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use purlis_host::HandedPrompt;
+use purlis_host::{HandedPrompt, WhenHeard};
 use purlis_session_protocol::session::{PromptHolds, Whose};
 
 use crate::dispatched::{A_LINE_IS_TAKEN_WITHIN, INTERRUPT, InPrompt};
@@ -56,6 +62,9 @@ struct Kept {
     in_a_turn: bool,
     /// Whether what is followed as words may have gone to a question instead.
     maybe_an_answer: bool,
+    /// Whether a hook may have found no host as the chat was handed over, and keep its line yet: until
+    /// a turn of the chat's own ended here with none kept.
+    may_have_missed: bool,
 }
 
 impl Kept {
@@ -67,6 +76,7 @@ impl Kept {
             harness: None,
             in_a_turn: false,
             maybe_an_answer: false,
+            may_have_missed: false,
         }
     }
 
@@ -86,6 +96,7 @@ impl Kept {
             harness,
             in_a_turn: false,
             maybe_an_answer: false,
+            may_have_missed: false,
         }
     }
 }
@@ -96,6 +107,11 @@ pub(super) struct Prompts {
     chats: Mutex<HashMap<u32, Kept>>,
     /// What is known of a chat about to start, until it does ([`Self::starts_with`]).
     about_to_start: Mutex<HashMap<u32, Starts>>,
+    /// Who is told of the next thing heard of a chat whose prompt was handed on
+    /// ([`Self::tells_when_heard`]).
+    handed_on: Mutex<HashMap<u32, WhenHeard>>,
+    /// Where these chats' hooks keep the lines no host took.
+    spool: Option<PathBuf>,
 }
 
 /// What a chat's environment says of its prompt as it starts.
@@ -107,6 +123,65 @@ struct Starts {
 }
 
 impl Prompts {
+    /// The prompts of chats whose hooks keep the lines no host took in `spool`.
+    pub(super) fn beside(spool: PathBuf) -> Self {
+        Self {
+            spool: Some(spool),
+            ..Self::default()
+        }
+    }
+
+    /// `told` is called once, as anything is heard of chat `number` from now on
+    /// ([`Self::was_heard`]).
+    pub(super) fn tells_when_heard(&self, number: u32, told: WhenHeard) {
+        self.handed_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(number, told);
+    }
+
+    /// Something was heard of chat `number`, and is taken in here. Called with nothing held: who is
+    /// told may read any of the chat.
+    pub(super) fn was_heard(&self, number: u32) {
+        let told = self
+            .handed_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&number);
+        if let Some(told) = told {
+            told();
+        }
+    }
+
+    /// **A hook of chat `number`'s kept a line that no host heard** as the chat was handed over. It
+    /// may be of a question, open still, so its prompt is not known until the chat's own turn ends
+    /// in this host's hearing.
+    pub(super) fn a_line_was_missed(&self, number: u32) {
+        if let Some(kept) = self.kept().get_mut(&number)
+            && kept.may_have_missed
+        {
+            kept.line.asks();
+        }
+    }
+
+    /// [`Self::a_line_was_missed`], where such a line waits now. Its hook may have kept it after
+    /// this host first looked. Answers whether one does.
+    fn looks_for_a_missed_line(&self, number: u32) -> bool {
+        let may_have = self
+            .kept()
+            .get(&number)
+            .is_some_and(|kept| kept.may_have_missed);
+        let waits = may_have
+            && self
+                .spool
+                .as_deref()
+                .is_some_and(|spool| crate::hookwire::spool::may_hold_lines(spool, number));
+        if waits {
+            self.a_line_was_missed(number);
+        }
+        waits
+    }
+
     fn kept(&self) -> MutexGuard<'_, HashMap<u32, Kept>> {
         self.chats.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -179,6 +254,7 @@ impl Prompts {
         if handed.holds == PromptHolds::Something {
             kept.line.put_there();
         }
+        kept.may_have_missed = true;
         self.kept().insert(number, kept);
     }
 
@@ -186,6 +262,10 @@ impl Prompts {
     pub(super) fn forget(&self, number: u32) {
         self.about_to_start().remove(&number);
         self.kept().remove(&number);
+        self.handed_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&number);
     }
 
     /// `bytes` are about to be typed into chat `number` at `at`, which `board_says` is doing: whose
@@ -198,6 +278,7 @@ impl Prompts {
         at: Instant,
         board_says: ChatIs,
     ) {
+        self.looks_for_a_missed_line(number);
         let mut chats = self.kept();
         let kept = chats.entry(number).or_insert_with(Kept::from_now);
         let chat_is = if kept.in_a_turn && board_says.at_rest() {
@@ -251,6 +332,7 @@ impl Prompts {
     /// The channel heard `heard` of chat `number`, **before any board moves by it**. A turn counts
     /// only where the chat's own run said it, as `board` will take it, and never a helper's.
     pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
+        let missed_one = self.looks_for_a_missed_line(number);
         if may_ask(heard) {
             self.asks(number);
         } else if board.waits_on_its_prompt(number)
@@ -285,6 +367,7 @@ impl Prompts {
                     kept.line.work_is_out();
                 } else {
                     kept.line.asks_no_more();
+                    kept.may_have_missed &= missed_one;
                 }
                 if report.detail.went_on {
                     kept.line.next_end_is_another();
@@ -341,6 +424,7 @@ impl Prompts {
     /// `board_says`. Nothing, only where every key was followed here from the chat's start; something,
     /// only where it surely went to the prompt. Not known while its harness may show a question.
     pub(super) fn holds(&self, number: u32, board_says: ChatIs) -> PromptHolds {
+        self.looks_for_a_missed_line(number);
         let chats = self.kept();
         let Some(kept) = chats.get(&number) else {
             return PromptHolds::NotKnown;
