@@ -765,6 +765,14 @@ pub trait SessionHost: Send + Sync {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
     }
 
+    /// **The chats of this project that hold a build slot or wait for one** (D4.2, #8207), by
+    /// number: a folder one stands in is being built in. `Err` where the host that keeps the slots
+    /// did not say, and every chat is then taken to build; none here, by default, where nothing
+    /// keeps slots.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
+
     /// **Where chat `number` stands in line for a build slot** (#9561): its place and how many
     /// builds wait in all, where a build of its waits in its host's pool. Asked only as a quiet
     /// note is about to be made, so a task queued for a slot is said to wait for one. None
