@@ -115,7 +115,7 @@ fn an_ended_chats_outputs_go_an_hour_after_their_last_use_and_nothing_else_does(
     assert_eq!(text("results/.env"), "KEY=1");
     assert_eq!(git(&one, &["rev-parse", "HEAD"]).stdout, head);
     assert_eq!(git(&one, &["status", "--porcelain"]).stdout, status);
-    assert_eq!(git(&one, &["branch", "--show-current"]).stdout, "one\n");
+    assert_eq!(git(&one, &["branch", "--show-current"]).stdout, b"one\n");
     let lines = bench.removed(now);
     assert_eq!(lines.len(), 1, "one line: {lines:?}");
     assert_eq!(
