@@ -21,7 +21,7 @@ export const useSlot = () => useContext(Slot);
 /** A quiet icon: 28 square, 16 drawn, its name in the shared tooltip. */
 export const Icon = (props: ComponentProps<typeof IconButton>) => <IconButton size="md" variant="ghost" {...props} />;
 
-export type Row = { id: string; says: string; act: () => void; danger?: boolean; key?: string };
+export type Row = { id: string; says: string; act: () => void; danger?: boolean; key?: string; lead?: ReactNode; end?: ReactNode };
 export type Group = { title?: string; rows: Row[] };
 /** ⋯ and its rows, in groups. */
 export function More({ label, groups, icon, className, tab }: { label: string; groups: Group[]; icon?: ReactNode; className?: string; tab?: boolean }) {
@@ -34,7 +34,7 @@ export function More({ label, groups, icon, className, tab }: { label: string; g
           {groups.filter((one) => one.rows.length > 0).map((group, at) => (
             <MenuSection key={at} title={group.title} aria-label={group.title ?? "Actions"}>
               {group.rows.map((one) => (
-                <MenuItem key={one.id} id={one.id} variant={one.danger ? "danger" : "default"} shortcut={one.key}>{one.says}</MenuItem>
+                <MenuItem key={one.id} id={one.id} variant={one.danger ? "danger" : "default"} shortcut={one.key} textValue={one.says}>{one.lead ? <span className="w-menu-chat">{one.lead}<span dir="auto">{one.says}</span></span> : one.says}</MenuItem>
               ))}
             </MenuSection>
           ))}

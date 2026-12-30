@@ -7,7 +7,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side } from "./store";
+import { asksOf, ends, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side, type S } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
@@ -26,7 +26,20 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
 };
 /** The second round's: narrower as the window is, down to today's own widths at 1024, and wider
  *  from 1600, where the names of chats take what the panes do not need. */
-const firstOf = (side: Side, wide: number) => (side === "left" ? (wide < 1200 ? 154 : wide < 1400 ? 201 : wide < 1600 ? 240 : 280) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280);
+const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? (wide < 1400 ? 200 : wide < 1600 ? 240 : 280) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280;
+/** The work keeps this much; the bars and the gaps beside it take the rest of what no side has. */
+const WORK = 480, BARS = 108;
+/** Both sides as they are drawn: one that was dragged wide gives way down to its first width, the right one before the left. */
+function widthsOf(s: S, wide: number): Record<Side, number> {
+  const out = (side: Side) => (s.shut[side] ? 0 : s.wide[side] || firstOf(side, wide));
+  const to = { left: out("left"), right: out("right") };
+  let lack = WORK + BARS + to.left + to.right - wide;
+  for (const side of ["right", "left"] as const) {
+    const give = Math.max(0, Math.min(lack, to[side] - firstOf(side, wide)));
+    to[side] -= give; lack -= give;
+  }
+  return to;
+}
 export function useWide() {
   const [wide, setWide] = useState(innerWidth);
   useEffect(() => {
@@ -55,7 +68,7 @@ export function Shell() {
   useKeys();
   useWindowKeys();
   useStops();
-  useOneSide(wide);
+  useRoom(wide);
   useAway();
   useNames(two && choices.card === "ask");
   ends.tall = tall;
@@ -85,17 +98,27 @@ export function Shell() {
   );
 }
 
-/** With less room than this, as at 200 % on a small screen, one side column at a time: what was asked for last. */
-const ONE_SIDE = 760;
-function useOneSide(wide: number) {
+/** Where the work would have less than its room, the right column folds to its icons first, then the left; panes fold last.
+ *  What folded by itself comes back with the room. A side that is opened there closes the other, and lies over the work. */
+function useRoom(wide: number) {
   const { shut } = useAll();
   const was = useRef(shut);
+  const itself = useRef<Side[]>([]);
   useLayoutEffect(() => {
     const had = was.current;
-    was.current = shut;
-    if (wide >= ONE_SIDE || shut.left || shut.right) return;
-    const other: Side = had.left ? "right" : "left";
-    set({ shut: { ...shut, [other]: true } });
+    const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : firstOf("left", wide)) - (to.right ? 0 : firstOf("right", wide)) >= WORK;
+    const opened = (["left", "right"] as const).find((side) => had[side] && !shut[side]);
+    let next = { ...shut };
+    if (opened) {
+      const other: Side = opened === "left" ? "right" : "left";
+      itself.current = itself.current.filter((one) => one !== opened);
+      if (!fits(next) && !next[other]) { next[other] = true; itself.current.push(other); }
+    } else {
+      for (const side of ["right", "left"] as const) if (!fits(next) && !next[side]) { next = { ...next, [side]: true }; itself.current.push(side); }
+      for (const side of ["left", "right"] as const) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
+    }
+    was.current = next;
+    if (next.left !== shut.left || next.right !== shut.right) set({ shut: next });
   }, [wide, shut]);
 }
 
@@ -303,12 +326,17 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const { top, low } = s[side];
   if ((top === null && low === null) || (ends.on && s.shut[side])) return null;
   const first = two ? firstOf(side, window_) : FIRST[side](choices);
-  const wide = s.wide[side] || first;
+  const drawn = widthsOf(s, window_);
+  const wide = two ? drawn[side] : s.wide[side] || first;
+  // No room beside the work: it lies over it, and below 600 it is the one thing there is.
+  const over = two && window_ - BARS - wide < WORK;
   const both = tall && top !== null && low !== null;
   const only = top ?? low!;
-  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(480, Math.max(two ? 150 : 180, (now.wide[side] || first) + (side === "left" ? by : -by))) } }));
+  const other: Side = side === "left" ? "right" : "left";
+  const most = Math.max(first, Math.min(480, window_ - BARS - WORK - drawn[other]));
+  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(most, Math.max(two ? Math.min(180, first) : 180, wide + (side === "left" ? by : -by))) } }));
   return (
-    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} style={{ inlineSize: wide }}>
+    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} data-over={over || undefined} style={{ inlineSize: over && window_ < 600 ? window_ - 96 : wide }}>
       {ends.on ? <Parts side={side} tall={tall} view={(id, isLow) => <ViewIn key={id} side={side} id={id} low={isLow} />} /> : <ViewIn key={only} side={side} id={only} low={false} />}
       {!ends.on && both && (
         <>

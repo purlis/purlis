@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 import { ChevronDown, Pin, Plus, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
-import type { Chat } from "./data";
+import { called, type Chat } from "./data";
 import { ICONS, kindOf, kindSays, openPage } from "./pages";
 import { closeTab, dropTab, get, panesOf, pinnedFirst, set, showTab, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
@@ -180,17 +180,22 @@ export function Joined({ actions }: { actions?: ReactNode }) {
               <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${said}${panes.some((id) => s.unsaved.includes(id)) ? ", not saved" : ""}${tab.pinned ? ", pinned" : ""}`}>
                 {panes.length > 1
                   // The pane in front, and how many stand beside it: one of them that needs you has its hand here.
-                  ? <span className="w-tab-panes"><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span></span>{" "}<small>+{panes.length - 1}{panes.some((id) => id !== tab.focus && s.chats[id].state === "needs") && <Shape state="needs" alone />}</small></span>
-                  : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
+                  ? <span className="w-tab-panes"><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name" dir="auto">{called(chat, s.wrote)}</span></span>{" "}<small>+{panes.length - 1}{panes.some((id) => id !== tab.focus && s.chats[id].state === "needs") && <Shape state="needs" alone />}</small></span>
+                  : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name" dir="auto">{called(chat, s.wrote)}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
               </button>
               {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : (on || panes.some((id) => s.unsaved.includes(id))) && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
             </span>
           );
         })}
       </div>
-      {rest.length > 0 && (
-        <More label={`${rest.length} more tabs${waits ? ", one needs you" : ""}`} className="w-rest-tabs" icon={<>{waits && <Shape state="needs" alone />}<span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((tab) => ({ id: tab.id, says: s.chats[tab.focus].name, act: () => showTab(tab.id) })) }]} />
-      )}
+      {rest.length > 0 && (() => {
+        const label = `${rest.length} more tabs${waits ? ", one needs you" : ""}`;
+        const icon = <>{waits && <Shape state="needs" alone />}<span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>;
+        // From 12 on a list needs a field: ⌘K has one, and shows the tabs alone.
+        if (rest.length >= 12) return <span className="w-rest-tabs"><Icon aria-label={label} aria-haspopup="dialog" icon={icon} onPress={() => set({ palette: true, among: "tabs" })} /></span>;
+        const loud = (one: Tab) => (hand(one) ? 0 : 1);
+        return <More label={label} className="w-rest-tabs" icon={icon} groups={[{ rows: [...rest].sort((a, b) => loud(a) - loud(b)).map((tab) => ({ id: tab.id, says: called(s.chats[tab.focus], s.wrote), lead: <Lead chat={s.chats[tab.focus]} />, act: () => showTab(tab.id) })) }]} />;
+      })()}
       <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
       <span className="w-space" />
       {two && <span className="w-tab-acts">{actions}</span>}

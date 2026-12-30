@@ -3,12 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { askFor } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook, useSlot } from "./ui";
+import { called, type Chat } from "./data";
+import { SAID } from "../calm/Shape";
+import { Lead } from "./Tabs";
 import { openPage } from "./pages";
 
 export function Palette() {
@@ -21,7 +24,10 @@ export function Palette() {
   const { two } = useLook();
   const tab = tabOf(s);
   const slot = useSlot();
-  const all: [string, string, () => void][] = [
+  type Line = [string, string, () => void, Chat?];
+  const chatLine = (one: Chat): Line => [called(one, s.wrote), one.project === s.project ? (one.ws === wsOf(s) ? "" : one.ws) : PROJECTS[one.project], () => openChat(one.id), one];
+  const chats = Object.values(s.chats).filter((one) => !one.id.startsWith("page:"));
+  const all: Line[] = s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["New chat", "⌘N", startChat],
     ["Start a chat with choices…", "", () => askFor({ is: "start" })],
@@ -51,11 +57,18 @@ export function Palette() {
     [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${running(s, true).length} chats` : "Start again what was stopped", "", () => stopAll(true)], ...(s.stopped === null ? [[`Stop everything: ${running(s, false).length} chats, in every project`, "", () => stopAll()] as [string, string, () => void]] : []),
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => { set({ ws: { ...s.ws, [s.project]: one } }); toTerminal(); }]),
     ...PROJECTS.slice(0, s.size.projects).flatMap((one, at): [string, string, () => void][] => (at === s.project ? [] : [[`Go to ${one}`, "Project", () => { set({ project: at }); toTerminal(); }]])),
-    ...Object.values(s.chats).filter((one) => one.project === s.project).map((one): [string, string, () => void] => [one.name, one.ws, () => openChat(one.id)]),
+    // This workspace's, this project's, then every other project's.
+    ...chats.filter((one) => one.project === s.project && one.ws === wsOf(s)).map(chatLine),
+    ...chats.filter((one) => one.project === s.project && one.ws !== wsOf(s)).map(chatLine),
+    ...chats.filter((one) => one.project !== s.project && one.project < s.size.projects).map(chatLine),
   ];
-  const shown = all.filter(([says]) => says.toLowerCase().includes(asked.toLowerCase())).slice(0, 60);
+  // Words in any order, in the name, its parent's, the persona's and where it is.
+  const words = asked.toLowerCase().split(/\s+/).filter(Boolean);
+  const said = ([says, note, , chat]: Line) => `${says} ${note} ${chat ? `${chat.who} ${chat.from ? s.chats[chat.from]?.name ?? "" : ""}` : ""}`.toLowerCase();
+  const found = all.filter((one) => { const text = said(one); return words.every((word) => text.includes(word)); });
+  const shown = found.slice(0, 60);
   const close = () => {
-    set({ palette: false });
+    set({ palette: false, among: null });
     if (two && back.current === document.body) toTerminal();
     back.current?.focus();
   };
@@ -67,11 +80,11 @@ export function Palette() {
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (
     <div className="w-scrim" onPointerDown={(event) => event.target === event.currentTarget && close()}>
-      <div className="w-palette" role="dialog" aria-modal="true" aria-label="Do anything">
+      <div className="w-palette" role="dialog" aria-modal="true" aria-label={s.among ? "Tabs" : "Do anything"}>
         <label><Search aria-hidden="true" />
           <input
             // eslint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label="Do anything" placeholder="Do or find anything" value={asked}
+            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label={s.among ? "Find a tab" : "Do anything"} placeholder={s.among ? "Find a tab" : "Do or find anything"} value={asked}
             onChange={(event) => { setAsked(event.target.value); setAt(0); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") return close();
@@ -86,8 +99,9 @@ export function Palette() {
         </label>
         <div role="listbox" id="w-found" aria-label="Found" ref={list}>
           {shown.map((one, n) => (
-            <div key={n} id={`w-found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => n !== at && setAt(n)} onClick={() => run(one)}><span>{one[0]}</span><span>{one[1]}</span></div>
+            <div key={n} id={`w-found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => n !== at && setAt(n)} onClick={() => run(one)}>{one[3] && <Lead chat={one[3]} />}<span dir="auto">{one[0]}</span>{one[3]?.from && s.chats[one[3].from] && <small dir="auto">under {called(s.chats[one[3].from], s.wrote)}</small>}<span>{one[3] ? [SAID[one[3].state], one[1]].filter(Boolean).join(", ") : one[1]}</span></div>
           ))}
+          {found.length > shown.length && <p className="w-found-more" role="status">{found.length - shown.length} more. Another word shows fewer.</p>}
           {shown.length === 0 && <p className="w-empty">Nothing is called that.</p>}
         </div>
       </div>

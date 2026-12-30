@@ -1,7 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. The Asks view, and Updates with the setup inside it,
 // for the choice of two views.
 import { useEffect, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import { List, ListRow } from "../../src/ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Button } from "../../src/ui/button/Button";
@@ -29,6 +29,7 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
       </header>
       <div className="w-line w-scopes" role="group" aria-label="Whose asks">
         {SCOPES.map(([scope, says]) => <Pick key={scope} on={all.scope === scope} says={says} act={() => put({ scope })} />)}
+        <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{SCOPES.find(([scope]) => scope === all.scope)![1]}</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: SCOPES.map(([scope, says]) => ({ id: scope, says, act: () => put({ scope }) })) }]} />
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
       <AskList key={`${s.project} ${all.scope} ${all.scope === "project" ? "" : wsOf(s)}`} from="asks" asks={here} overs={overs} rest={every.length - here.length} onRest={() => put({ scope: "project" })} />

@@ -13,6 +13,7 @@ import { openPage } from "../whole/pages";
 import { eightBack, restAs } from "../whole/rests";
 import { CASES, type How } from "../whole/cases";
 import { KEEP, putIt } from "../whole/things";
+import { churn, heavy } from "./heavy";
 import { askFor } from "../whole/dialogs";
 import { wayTo } from "../whole/first";
 import { findInPane } from "../notices/Term";
@@ -132,6 +133,8 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       </div>
       <h2>Memory, Repos and an open page</h2>
       <div>{([["reading", "Are read"], ["slow", "Are read for 10 s"], ["empty", "Are empty"], ["failed", "Failed"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => set({ bad: { how: how === "slow" ? "reading" : how, at: Date.now() - (how === "slow" ? 9000 : 0) } }))}>{says}</button>)}<button type="button" onClick={after(() => set({ bad: null }))}>As usual</button></div>
+      <h2>Too much</h2>
+      <div><button type="button" onClick={after(() => heavy())}>500 chats, 120 asks, 30 tabs</button><button type="button" onClick={after(() => churn(20))}>40 chats change each second, for 20 s</button></div>
       <h2>Something happens</h2>
       <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id || id.startsWith("page:")) return; const all: [string, string][] = [["Is a basket kept after a sign-out?", "The ticket says nothing about it."], ["Does a price of a kept basket stay?", "The shop may have a new one by then."], ["May a guest have two baskets?", "Two tabs would make two."]]; all.forEach(([q, words], at) => add({ ...make("question", id), q, short: q, words: `Question ${at + 1} of 3. ${words}`, choices: ["Yes", "No"] })); })}>A task asks three questions</button>
       <button type="button" onClick={come("question")}>An ask arrives, in the pane in front</button>

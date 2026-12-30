@@ -18,6 +18,7 @@ import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
 import { factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
 import { howOf, rest, Resting } from "../whole/rests";
+import { called } from "../whole/data";
 import { FindBar } from "../../src/FindBar";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
@@ -172,7 +173,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && second}</span>}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span>{choices.says === "doing" && second}</span>}
         {!head && front && !page && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (

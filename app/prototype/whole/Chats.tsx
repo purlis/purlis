@@ -1,5 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
@@ -7,7 +7,7 @@ import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
 import { askFor, endAsks } from "./dialogs";
 import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
-import type { Chat } from "./data";
+import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
 import { q, waited } from "../notices/queue";
@@ -16,6 +16,11 @@ import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
 type Only = "needs" | "working" | "news" | "wrong" | null;
 const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "Went wrong" } as const;
+
+/** What was unfolded in each workspace, and how far it was scrolled: another one and back is where it was. */
+const places = new Map<string, { folds: Set<string> | null; top: number }>();
+/** From here on only the rows in sight are drawn. */
+const MANY = 100;
 
 export function Chats({ groups }: { groups: Group[] }) {
   const s = useAll();
@@ -38,7 +43,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       // Found rows stand flat, in the tree's order.
       return mine
         .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "news" ? one.news : only === "wrong" ? one.state === "failed" || one.state === "stuck" : one.state === only)))
-        .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
+        .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
     }
     const here = new Set(mine.map((one) => one.id));
     const under = new Map<string | undefined, Chat[]>();
@@ -57,7 +62,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       return [...all.filter((two) => !done.includes(two)).map(made), { id: `finished:${one.id}`, name: "Finished", over: true, under: done.map(made) }];
     };
     const made = (one: Chat): Node => ({
-      id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
+      id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
       fact: one.open ? "No sandbox" : undefined, under: below(one),
       second: s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
     });
@@ -69,7 +74,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, s.second, beside, asking]);
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside, asking]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -84,8 +89,10 @@ export function Chats({ groups }: { groups: Group[] }) {
     // Only another place opens another family: a press in the tree never folds anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, ws]);
-  const [folds, setFolds] = useState<Set<string> | null>(null);
-  useEffect(() => setFolds(null), [project, ws, all]);
+  const place = `${project}/${all ? "" : ws}/${size.workspaces}`;
+  const [kept, setKept] = useState<Record<string, Set<string> | null>>(() => ({ [place]: places.get(place)?.folds ?? null }));
+  const folds = place in kept ? kept[place] : places.get(place)?.folds ?? null;
+  const setFolds = (to: Set<string>) => { places.set(place, { folds: to, top: places.get(place)?.top ?? 0 }); setKept((was) => ({ ...was, [place]: to })); };
   const open = useMemo(() => folds ?? new Set([...family, `ws/${ws}`]), [folds, family, ws]);
   const turn = (id: string) => setFolds(new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]));
 
@@ -109,19 +116,63 @@ export function Chats({ groups }: { groups: Group[] }) {
     return two ? toTerminal() : undefined;
   };
 
-  // What waits out of sight, as one line at the list's edge.
-  const scroller = useRef<HTMLDivElement>(null);
-  const [below, setBelow] = useState(0);
-  const look = () => setBelow(scroller.current === null ? 0 : waitingBelow(scroller.current).reduce((sum, row) => sum + Number(two ? row.dataset.waits : 1), 0));
-  useEffect(() => {
-    const at = requestAnimationFrame(look);
-    const seen = new ResizeObserver(look);
-    if (scroller.current) seen.observe(scroller.current);
-    return () => {
-      cancelAnimationFrame(at);
-      seen.disconnect();
-    };
+  // Every row that is unfolded, drawn or not, and how many wait at it.
+  const flat = useMemo(() => {
+    const out: { id: string; waits: number }[] = [];
+    const count = (list: readonly Node[] = []): number => list.reduce((sum, one) => sum + (one.over ? 0 : Number(one.state === "needs") + count(one.under)), 0);
+    const walk = (list: readonly Node[]) => { for (const one of list) { const is = open.has(one.id); out.push({ id: one.id, waits: one.over ? 0 : Number(one.state === "needs") + (is ? 0 : count(one.under)) }); if (is && one.under) walk(one.under); } };
+    walk(nodes);
+    return out;
   }, [nodes, open]);
+  const inPart = flat.length > MANY;
+  // What waits out of sight, as one line under the list.
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolls = () => scroller.current && (scroller.current.querySelector<HTMLElement>('[data-in-part] [data-scope="tree"][data-part="body"]') ?? scroller.current);
+  const [below, setBelow] = useState(0);
+  const lastSeen = () => {
+    const box = scroller.current;
+    if (!box) return flat.length;
+    // Measured to where the list ends without the slot, so that the slot never brings itself about.
+    const edge = box.getBoundingClientRect().bottom + (box.parentElement?.querySelector<HTMLElement>(":scope > .n-below")?.offsetHeight ?? 0) - 20;
+    const seen = new Set([...box.querySelectorAll<HTMLElement>("[data-row]")].filter((row) => row.getBoundingClientRect().top <= edge).map((row) => row.dataset.row));
+    let last = flat.length - 1;
+    while (last >= 0 && !seen.has(flat[last].id)) last -= 1;
+    return last;
+  };
+  const look = () => { const last = lastSeen(); setBelow(flat.slice(last + 1).reduce((sum, one) => sum + one.waits, 0)); };
+  const toBelow = () => {
+    const at = flat.findIndex((one, n) => n > lastSeen() && one.waits > 0);
+    if (at < 0) return;
+    const find = () => scroller.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(flat[at].id)}"]`);
+    if (find()) return find()!.scrollIntoView({ block: "center" });
+    const box = scrolls()!;
+    box.scrollTop = (at / flat.length) * box.scrollHeight - box.clientHeight / 2;
+    setTimeout(() => find()?.scrollIntoView({ block: "center" }), 60);
+  };
+  const newest = useRef(look);
+  newest.current = look;
+  useEffect(() => {
+    const at = requestAnimationFrame(() => newest.current());
+    return () => cancelAnimationFrame(at);
+  }, [flat]);
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box) return undefined;
+    const go = () => { const to = scrolls(); if (to) places.set(place, { folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
+    const seen = new ResizeObserver(() => newest.current());
+    seen.observe(box);
+    // Scrolling does not bubble, and with many rows it is the tree that scrolls.
+    box.addEventListener("scroll", go, true);
+    return () => { seen.disconnect(); box.removeEventListener("scroll", go, true); };
+  }, [place]);
+  useLayoutEffect(() => {
+    const top = places.get(place)?.top ?? 0;
+    const go = () => { const to = scrolls(); if (to && Math.abs(to.scrollTop - top) > 1) to.scrollTop = top; };
+    go();
+    const at = requestAnimationFrame(() => requestAnimationFrame(go));
+    return () => cancelAnimationFrame(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place]);
 
   // Asked for from elsewhere: a line of "While you were away".
   useEffect(() => {
@@ -220,7 +271,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       </header>
       {choices.head === "title" && <div className="w-line">{field}</div>}
       {two && (near || chosen !== "") && picks}
-      <div className="w-scroll" ref={scroller} onScroll={look}>
+      <div className="w-scroll" ref={scroller}>
         {nodes.length === 0 ? (
           <div className="w-empty">
             <p>{asked || only ? "No chat matches." : "No chats here yet."}</p>
@@ -232,7 +283,7 @@ export function Chats({ groups }: { groups: Group[] }) {
               if (chats[id] !== undefined) return openChat(id);
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
-            hand={two}
+            hand={two} inPart={inPart} key={place}
             waitsFor={(ids) => {
               const first = q().asks.filter((one) => one.chat !== null && ids.includes(one.chat)).sort((a, b) => a.since - b.since)[0];
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
@@ -244,20 +295,10 @@ export function Chats({ groups }: { groups: Group[] }) {
       </div>
       {/* Under the list, never over a row; there only while one that waits is out of sight. */}
       {below > 0 && (
-        <div className="n-below" data-from="chats"><button type="button" onClick={() => waitingBelow(scroller.current!)[0]?.scrollIntoView({ block: "center" })}>
+        <div className="n-below" data-from="chats"><button type="button" onClick={toBelow}>
           <Shape state="needs" alone /><span>{below === 1 ? "1 more waits below" : `${below} more wait below`}</span><ChevronDown aria-hidden="true" />
         </button></div>
       )}
     </>
-  );
-}
-
-/** The rows that wait for you and stand under the list's lower edge. */
-function waitingBelow(box: HTMLElement): HTMLElement[] {
-  // Measured to where the list ends without the slot, so that the slot never brings itself about.
-  const slot = box.parentElement?.querySelector<HTMLElement>(':scope > .n-below');
-  const edge = box.getBoundingClientRect().bottom + (slot?.offsetHeight ?? 0) - 20;
-  return [...box.querySelectorAll<HTMLElement>('[role="row"]')].filter(
-    (row) => row.getBoundingClientRect().top > edge && row.dataset.row?.startsWith("finished") !== true && row.dataset.waits !== undefined && row.dataset.waits !== "0",
   );
 }

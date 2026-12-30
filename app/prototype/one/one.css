@@ -341,7 +341,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
   .n-one[data-four] > .n-foot { display: flex !important; align-items: flex-end; gap: 0; }
 }
 .w-side [data-view="chats"], [data-view="chats"] { container-type: inline-size; }
-@container (width < 200px) { .calm-asked .calm-since { display: none; } }
 
 /* ---- What a pane holds that is no chat (2606's) ---------------------------------------------------------------- */
 .pg[data-kind="file"], .pg[data-kind="browser"] { display: flex; flex-direction: column; overflow: hidden; }
@@ -398,3 +397,41 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .wi-goes[data-tree] > .wi-go::before { content: ""; position: absolute; inset: -1px auto 50% calc(-1 * var(--d24)); inline-size: 24px; box-sizing: border-box; border: solid var(--tree-guide); border-width: 0 0 1px 1px; border-end-start-radius: var(--r6); }
 .wi-goes[data-tree] > .wi-go:first-child::before { inset-block-start: calc(-1 * var(--d8)); }
 .wi-goes[data-tree] > .wi-go:not(:last-child)::after { content: ""; position: absolute; inset: calc(50% - 8px) auto 0 calc(-1 * var(--d24)); border-inline-start: 1px solid var(--tree-guide); }
+
+/* ---- Too much, too small (attack 5) ------------------------------------------------------------------------------ */
+/* With many rows the tree scrolls itself, and draws those in sight. */
+.w-scroll:has(> [data-in-part]) { display: flex; flex-direction: column; overflow: hidden; }
+.w-scroll > [data-in-part] > [data-scope="tree"][data-part="body"] { flex: 1 1 0; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.w-asks-many > *, .n-asks > * { content-visibility: auto; contain-intrinsic-size: auto 128px; }
+.n-asks > :is(:focus-within, :hover) { content-visibility: visible; }
+/* A side with no room beside the work lies over it. */
+.w-body { position: relative; }
+.w-side[data-over] { position: absolute; z-index: 5; inset-block: 0; margin: 0 !important; background: var(--ground-back, var(--window-background)); box-shadow: var(--elevation-overlay); }
+.w-side[data-over][data-side="left"] { inset-inline-start: 48px; }
+.w-side[data-over][data-side="right"] { inset-inline-end: 48px; }
+/* A name keeps 96 px. `--slack` is what is left beside it and the hand; the time needs 34 of it and the chevron, the chevron 20. */
+.calm-line-1[dir], .calm-line-2[dir], .w-tab-name[dir], .w-pane-name[dir], .w-palette [dir], .w-menu-chat > [dir] { text-align: left; }
+.w-view[data-view="chats"] [data-row] { --slack: calc(100cqw - 72px - var(--drawn, 0) * var(--row-in) - 96px - 28px); }
+.w-view[data-view="chats"] [data-row] .calm-since { display: inline-block; overflow: hidden; max-inline-size: clamp(0px, calc((var(--slack) - 52px) * 999), 48px); }
+.w-view[data-view="chats"] [data-row]:has(.calm-asked) [data-part="twist"] { max-inline-size: clamp(0px, calc((var(--slack) - 18px) * 999), 22px); overflow: hidden; }
+.w-view[data-view="chats"] [data-row]:has(.calm-asked)[aria-expanded="false"] [data-part="trail"] { margin-inline-end: clamp(0px, calc((var(--slack) - 18px) * 999), var(--d16)) !important; }
+@container (width < 240px) { .w-view[data-view="chats"] [data-row], [data-row] { --row-in: 8px; } }
+/* From the fourth level on: a number, and under the pointer or chosen whose it is, within the row's own height. */
+.calm-level { margin-inline-end: var(--d4); font-size: var(--t12); color: var(--text-muted); font-weight: var(--w4); font-variant-numeric: tabular-nums; }
+.calm-under { display: none; }
+[data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-under { display: block; }
+[data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-line-1 { line-height: var(--l18); }
+/* The rest of the tabs, and a chat's line in \2318K. */
+.w-menu-chat { display: flex; align-items: center; gap: var(--d8); min-inline-size: 0; }
+.w-palette [role="option"]:has(> .calm-mark) { justify-content: flex-start; gap: var(--d8); block-size: 36px; }
+.w-palette [role="option"] > [dir] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-palette [role="option"]:has(> .calm-mark) > span[dir] { flex: 0 1 auto; min-inline-size: 96px; }
+.w-palette [role="option"] > small { flex: 0 2 auto; min-inline-size: 48px; font-size: var(--t12); color: var(--text-muted); }
+.w-palette [role="option"]:has(> .calm-mark) > span:last-child { margin-inline-start: auto; }
+.w-found-more { margin: 0; padding: var(--d8); font-size: var(--t12); color: var(--text-muted); }
+/* Whose asks: three words, or one menu. */
+.w-scope-menu { display: none; }
+.w-view[data-view="asks"] { container-type: inline-size; }
+@container (width < 220px) { .w-scopes > .w-pick { display: none; } .w-scopes > .w-scope-menu { display: block; } }
+.w-window .w-scope-menu > [data-scope] { inline-size: auto; padding-inline: var(--d8); display: flex; gap: var(--d4); font-size: var(--t12); }
+.w-window .w-scope-menu svg { inline-size: var(--i12); block-size: var(--i12); }

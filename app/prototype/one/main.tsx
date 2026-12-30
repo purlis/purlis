@@ -43,6 +43,7 @@ import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
 import { Broke } from "../whole/rests";
 import { openPage } from "../whole/pages";
+import { churn, heavy } from "./heavy";
 import { Dialogs } from "../whole/dialogs";
 import { OnlyHere, WayIn, wayTo, type Way } from "../whole/first";
 import { switches } from "../notices/switches";
@@ -70,6 +71,7 @@ bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
 joined();
 furnish(asked);
+if (asked.has("heavy")) heavy(Number(asked.get("heavy")) || 500);
 if (asked.has("settings")) openSettings(asked.get("settings")!);
 
 function lay(look: Drawn) {
@@ -171,4 +173,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage } });
+Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });

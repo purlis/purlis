@@ -1,7 +1,7 @@
 // PROTOTYPE (#10913), throwaway: never merged. The few parts #10900 adds to the app's families.
 // Buttons, fields, selects, switches and menus have no part here: use the app's own from `src/ui`
 // under `[data-calm]`, and `calm.css` draws them.
-import { useMemo, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { Button, IconButton } from "../../src/ui/button/Button";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
@@ -11,7 +11,7 @@ import { initialsOf } from "../../src/PersonaMark";
 import type { Theme } from "../../src/theme/theme";
 import { tinted } from "./themes";
 import { isQuiet, SAID, Shape, type State } from "./Shape";
-import { lineStyle, linesOf } from "./lines";
+import { lineStyle, linesOf, MOST } from "./lines";
 
 /** Colours a persona gets by itself: never red or orange, which mean something. */
 // Not pink: the engine holds an accent apart from danger, and in dark that leaves pink grey.
@@ -111,20 +111,28 @@ export function CalmTree({
   const lines = useMemo(() => {
     const ids: string[] = [];
     const levels: number[] = [];
-    const walk = (list: readonly Node[], level: number) => {
+    const parents: string[] = [];
+    const walk = (list: readonly Node[], level: number, parent: string) => {
       for (const one of list) {
         ids.push(one.id);
         levels.push(level);
-        if (one.under?.length && open.has(one.id)) walk(one.under, level + 1);
+        parents.push(parent);
+        if (one.under?.length && open.has(one.id)) walk(one.under, level + 1, one.name);
       }
     };
-    walk(nodes, 0);
+    walk(nodes, 0, "");
     const drawn = linesOf(levels);
-    return new Map(ids.map((id, at) => [id, drawn[at]]));
+    return new Map(ids.map((id, at) => [id, { ...drawn[at], level: levels[at], parent: parents[at] }]));
   }, [nodes, open]);
 
+  // A change draws its own row again and no other: a row that says what it said is the same element. What its presses do is read
+  // from the newest draw.
+  const latest = useRef({ onOpen, onAct, waitsFor, actsFor });
+  latest.current = { onOpen, onAct, waitsFor, actsFor };
+  const drawnRows = useRef(new Map<string, { key: string; theme: Theme; beside: ReactNode; icon: ReactNode; iconOpen: ReactNode; under: ReactNode[]; el: ReactElement }>());
   const row = (node: Node): ReactNode => {
     const line = lines.get(node.id);
+    const under = node.under?.map(row) ?? [];
     const parent = (node.under?.length ?? 0) > 0;
     const folded = parent && !open.has(node.id);
     const waiting = hand && folded ? waits(node) : 0;
@@ -132,17 +140,23 @@ export function CalmTree({
     const asked = waiting > 0 ? waitsFor?.(asking(node)) : undefined;
     const below = hand ? (waiting > 0 ? "needs" as const : wrong > 0 ? loudest(node) : undefined) : folded && !files ? loudest(node) : undefined;
     const said = [node.who, node.state && SAID[node.state], node.news && "to read", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
-    return (
+    const listed = acts === undefined ? undefined : actsFor?.(node.id) ?? acts;
+    const deep = line !== undefined && line.level >= MOST && !files;
+    const key = JSON.stringify([line, open.has(node.id), chosen === node.id, node.name, node.who, node.state, node.news, node.fact, node.full, node.second, waiting, wrong, asked?.says, below, said, listed, parent, folded, count(node)]);
+    const was = drawnRows.current.get(node.id);
+    if (was && was.key === key && was.theme === theme && was.beside === node.beside && was.icon === node.icon && was.iconOpen === node.iconOpen && was.under.length === under.length && was.under.every((one, at) => one === under[at])) return was.el;
+    const el = (
       <TreeRow
         key={node.id}
         id={node.id}
         textValue={node.name}
         description={said}
         current={chosen === node.id}
-        onAction={() => onOpen(node.id)}
+        onAction={() => latest.current.onOpen(node.id)}
         style={line && lineStyle(line)}
         data-row={node.id}
         data-two={node.second ? "" : undefined}
+        data-deep={deep || undefined}
         data-turn={line && line.drawn > 0 ? "" : undefined}
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
@@ -160,17 +174,22 @@ export function CalmTree({
             )}
             <RowLabel>{node.second ? (
               <>
-                <span className="calm-line-1">{node.name}</span>
+                <span className="calm-line-1" dir="auto">{node.name}</span>
                 <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
               </>
-            ) : node.name}</RowLabel>
+            ) : deep ? (
+              <>
+                <span className="calm-line-1" dir="auto"><small className="calm-level">{line.level + 1}<span className="sr-only">. level, </span></small>{node.name}</span>
+                <span className="calm-line-2 calm-under" dir="auto">under {line.parent}</span>
+              </>
+            ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
             {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
               {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
               {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? asked ? (
-                <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={asked.go}><Shape state="needs" alone /><span className="calm-since">{asked.says}</span></Button>
+                <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={() => latest.current.waitsFor?.(asking(node))?.go()}><Shape state="needs" alone /><span className="calm-since">{asked.says}</span></Button>
               ) : (
                 <>
                   {below && <Shape state={below} alone />}
@@ -186,8 +205,8 @@ export function CalmTree({
               <span className="calm-more">
                 <MenuTrigger>
                   <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
-                  <Menu aria-label={`More for ${node.name}`} onAction={(key) => onAct?.(String(key), node.id)}>
-                    {(actsFor?.(node.id) ?? acts).map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
+                  <Menu aria-label={`More for ${node.name}`} onAction={(key) => latest.current.onAct?.(String(key), node.id)}>
+                    {listed!.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
                   </Menu>
                 </MenuTrigger>
               </span>
@@ -195,13 +214,15 @@ export function CalmTree({
           </>
         }
       >
-        {node.under?.map(row)}
+        {under}
       </TreeRow>
     );
+    drawnRows.current.set(node.id, { key, theme, beside: node.beside, icon: node.icon, iconOpen: node.iconOpen, under, el });
+    return el;
   };
 
   return (
-    <div data-calm-own="" data-files={files ? "" : undefined} data-chevron={chevron} style={{ display: "contents" }}>
+    <div data-calm-own="" data-files={files ? "" : undefined} data-chevron={chevron} data-in-part={inPart || undefined} style={{ display: "contents" }}>
       <Tree
         aria-label={label}
         twist={files ? "lead" : "trail"}

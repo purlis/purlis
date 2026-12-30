@@ -130,3 +130,6 @@ export function bits(screen: string): Bit[] {
   }
   return out;
 }
+
+/** What it is called where a person reads it: a chat without a name says so, and what it was asked first. */
+export const called = (one: Pick<Chat, "id" | "name">, wrote: Record<string, { says: string }> = {}) => one.name.trim() || (wrote[one.id] ? `No name: ${wrote[one.id].says}` : "No name");

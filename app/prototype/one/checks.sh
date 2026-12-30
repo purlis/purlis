@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 DIST="$PWD/dist/held"; export DIST
 mkdir -p "$DIST" && cp dist/one.html "$DIST/one.html"
 echo "build $(cat one/build.json)"
-all="axe2 round6 round7 round8 round9 round10 round11 round5 round4 round4-pane round2 round3 round1 agree ring wcag attack-list attack-pane settings-press settings-mend tabs mend rules try"
+all="axe2 round6 round7 round8 round9 round10 round11 round12 round5 round4 round4-pane round2 round3 round1 agree ring wcag attack-list attack-pane settings-press settings-mend tabs mend rules try"
 for one in ${*:-$all}; do
   case $one in
     round4-pane) set -- one/round4.mjs pane ;;

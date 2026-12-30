@@ -90,6 +90,16 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "One accent everywhere, and high contrast keeps each workspace's own colour." },
     { says: "An ask that runs out stands first.", show: view("right", "asks", '[data-view="asks"] .n-asks') },
   ] },
+  { title: "Too much, too small", lines: [
+    { says: "The work keeps at least 480 px. First the right column folds to its icons, then the left, then panes. The hand and its number stay." },
+    { says: "A chat's name keeps at least 96 px: the time goes first, then the chevron, never the hand.", show: at('[data-view="chats"] [data-row]') },
+    { says: "Above 100 chats only the rows in sight are drawn, and finding is by \u2318K." },
+    { says: "Three levels are drawn. From the fourth on, the row says its level." },
+    { says: "Above 12 tabs the rest stand in a list with states and a field." },
+    { says: "Above 6 panes, or with a pane under 40 columns, panes fold and say how many." },
+    { says: "Above 20 asks only those in sight are drawn. They are grouped by kind only when you ask for it, never by a number." },
+    { says: "Above 12 projects or 8 workspaces: a list with a field, and a hand where something waits." },
+  ] },
   { title: "Settings", lines: [
     { says: "The whole look of version C.", show: inSettings("project.general", ".sf-page .sf-group") },
     { says: "You, Project and Workspace come first, and the filter is inside the search field.", show: inSettings("project.general", ".sf-side") },

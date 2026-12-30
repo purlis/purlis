@@ -50,6 +50,8 @@ export type S = {
   it: It;
   /** What was typed on a chat that wakes; a chat that moves at its next pause; a second line in its row; what could not be drawn. */
   words: Record<string, string>; toMove: string | null; second: Record<string, { says: string; act?: string; grave?: boolean }>; broke: "split" | "window" | null;
+  /** ⌘K shows the tabs alone. */
+  among: "tabs" | null;
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "welcome" | "create" | "clone" | "signin" | "trust" | "empty" | null; local: boolean; kept: string | null;
@@ -97,7 +99,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
