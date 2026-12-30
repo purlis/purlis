@@ -13,7 +13,7 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting;
 use purlis_core::measure::disks::Pressed;
 use purlis_core::reposmodel::Pressure;
-use purlis_core::sweep::sweeper::{Leaving, Limiter, Steps, Sweeper};
+use purlis_core::sweep::sweeper::{Again, Leaving, Limiter, Steps, Sweeper};
 use purlis_core::sweep::{
     Folder, Freshness, Heard, Limits, Pending, Scope, Swept, Timestamp, Trigger,
 };
@@ -35,7 +35,7 @@ type Runs = Arc<Mutex<Vec<(Trigger, Scope, Freshness)>>>;
 /// Steps that note each clearing asked, and answer what is worth reading again, in turn.
 struct Noting {
     runs: Runs,
-    again: Mutex<Vec<Vec<(Folder, Duration)>>>,
+    again: Mutex<Vec<Vec<(Folder, Again)>>>,
 }
 
 impl Steps for Noting {
@@ -55,7 +55,7 @@ impl Steps for Noting {
         _: &Swept,
         _: bool,
         _: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(Folder, Duration)> {
+    ) -> Vec<(Folder, Again)> {
         let run = (pending.trigger, pending.scope.clone(), pending.forge);
         self.runs.lock().unwrap().push(run);
         self.again.lock().unwrap().pop().unwrap_or_default()
@@ -71,7 +71,10 @@ fn the_folder_an_ended_chat_left_is_read_an_hour_later() {
     let runs = Runs::default();
     let one = folder("alpha", "one");
     // The open sweep finds nothing; the first read of the folder, that it was used since.
-    let again = vec![vec![(one.clone(), Duration::from_secs(10 * 60))], vec![]];
+    let again = vec![
+        vec![(one.clone(), Again::In(Duration::from_secs(10 * 60)))],
+        vec![],
+    ];
     let mut built = recording(plane.path(), state.path(), &clock, &Asked::default());
     let noted = Arc::clone(&runs);
     built.steps = Box::new(move |_| {
@@ -89,7 +92,7 @@ fn the_folder_an_ended_chat_left_is_read_an_hour_later() {
 
     // Forty minutes in, a chat ends: its folder is due at a hundred, and only the half-hour timer,
     // which is there without it, comes before.
-    sweeper.chat_ended(one.clone());
+    sweeper.chat_ended(Some(one.clone()));
     clock.until_waiting(3);
     assert_eq!(clock.waiting_for(), [60 * MINUTE]);
     clock.advance(20 * MINUTE);
@@ -143,7 +146,7 @@ fn a_folder_is_due_an_hour_after_its_chat_ended_and_at_once_on_a_disk_at_its_flo
     );
 
     let low = disk(Pressure::On { threshold: 100e9 });
-    leaving.told(one.clone(), &low, &limits, zero);
+    leaving.told(Some(one.clone()), &low, &limits, zero);
     clock.advance(59 * MINUTE);
     assert!(leaving.due(zero, read()).is_empty(), "59 minutes");
     clock.advance(MINUTE);
@@ -155,8 +158,8 @@ fn a_folder_is_due_an_hour_after_its_chat_ended_and_at_once_on_a_disk_at_its_flo
     let floor = disk(Pressure::Floor);
     let far = folder("beta", "far");
     let mut leaving = Leaving::default();
-    leaving.told(one.clone(), &floor, &limits, hour);
-    leaving.told(far.clone(), &floor, &limits, hour);
+    leaving.told(Some(one.clone()), &floor, &limits, hour);
+    leaving.told(Some(far.clone()), &floor, &limits, hour);
     assert_eq!(leaving.due(zero, hour), [one.clone()]);
     // Never before the clocks are known.
     clock.advance(30 * MINUTE);
@@ -171,5 +174,34 @@ fn a_folder_is_due_an_hour_after_its_chat_ended_and_at_once_on_a_disk_at_its_flo
         ws: vec!["alpha".to_owned()],
     };
     leaving.ran(&alpha, Vec::new(), later);
+    assert_eq!(leaving.next(zero), None);
+}
+
+/// One that another chat or a task keeps is due no time of its own: it waits for a chat to end,
+/// wherever that one stood.
+#[test]
+fn a_folder_another_chat_keeps_is_read_an_hour_after_the_next_chat_ends() {
+    purlis_core::unsteered!();
+    let limits = Limits::default();
+    let clock = VirtualClock::new(1_764_000_000_000, 0);
+    let zero = Timestamp::read(&clock);
+    let one = folder("alpha", "one");
+    let alone = Scope::Folders(vec![one.clone()]);
+    let mut leaving = Leaving::default();
+    let kept = vec![(one.clone(), Again::OnceAChatEnds)];
+    leaving.ran(&alone, kept.clone(), zero);
+    assert_eq!(leaving.next(zero), None, "nothing wakes for it");
+
+    clock.advance(300 * MINUTE);
+    let ends = Timestamp::read(&clock);
+    leaving.told(None, &[], &limits, ends);
+    clock.advance(60 * MINUTE);
+    assert_eq!(leaving.next(zero), Some(Timestamp::read(&clock)));
+    assert_eq!(leaving.due(zero, Timestamp::read(&clock)), [one]);
+
+    // A later run that finds nothing left to clear ends the wait.
+    leaving.ran(&alone, kept, ends);
+    leaving.ran(&alone, Vec::new(), ends);
+    leaving.told(None, &[], &limits, ends);
     assert_eq!(leaving.next(zero), None);
 }

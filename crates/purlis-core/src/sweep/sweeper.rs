@@ -28,7 +28,7 @@
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -659,14 +659,14 @@ pub trait Steps: Send + Sync {
     /// **The clearing of build outputs** (D4.2, #8207), after each run, of the folders it read.
     /// `clocks_agree` is whether an age can be told now ([`super::clocks`]); nothing goes where it
     /// cannot. None by default. **It answers each folder an ended chat left build outputs in, and
-    /// how long from now it is worth reading again** (#10749).
+    /// when it is worth reading again** (#10749). One not answered is not read again for it.
     fn clear(
         &self,
         pending: &Pending,
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(Folder, std::time::Duration)> {
+    ) -> Vec<(Folder, Again)> {
         let _ = (pending, swept, clocks_agree, stopped);
         Vec::new()
     }
@@ -676,6 +676,15 @@ pub trait Steps: Send + Sync {
         let _ = pressure;
         false
     }
+}
+
+/// **When a folder an ended chat left is worth reading again** (#10749).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// So long from now: its outputs are too new, or what kept them may have passed by then.
+    In(std::time::Duration),
+    /// Once another chat ends: one that has not, or a task, keeps it.
+    OnceAChatEnds,
 }
 
 /// **What the sweeper clears build outputs with** (D4.2, #8207): what only the app knows.
@@ -789,7 +798,7 @@ impl Steps for Real {
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(Folder, std::time::Duration)> {
+    ) -> Vec<(Folder, Again)> {
         // As a removal: nothing goes through the trash before the app state has followed the
         // project's arrival (R-147).
         if let (Some(with), Some(worker)) = (&self.clearing, &self.measure)
@@ -817,9 +826,14 @@ impl Real {
         swept: &Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(Folder, std::time::Duration)> {
-        use super::clearing::run::{Clears, run, standing_in};
+    ) -> Vec<(Folder, Again)> {
+        use super::clearing::run::{Clears, run, standing_in, unread};
         let now = wall(&*self.time);
+        // Read because a chat that stood there ended.
+        let asked: &[Folder] = match &pending.scope {
+            Scope::Folders(folders) if pending.trigger == Trigger::ChatClosed => folders,
+            _ => &[],
+        };
         let every = every_folder(&self.plane);
         let workspaces: Vec<String> = every.workspaces().into_iter().map(str::to_owned).collect();
         let limits = Limits::default();
@@ -846,12 +860,13 @@ impl Real {
             .map(|queue| queue as &dyn super::Later);
         super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
             let Some(trash) = trash else {
-                return Vec::new();
+                return unread(&self.plane, asked, &[], &limits);
             };
             run(
                 &Clears {
                     plane: &self.plane,
                     folders: &swept.clearable,
+                    asked,
                     ignored: &swept.ignored,
                     workspaces: &workspaces,
                     elsewhere: &elsewhere,
@@ -1364,8 +1379,9 @@ struct Shared {
     handed: Mutex<Vec<(Trigger, Scope)>>,
     /// The lists a person said yes to that no turn of the thread has taken yet.
     applying: Mutex<Vec<Applying>>,
-    /// The folders of the chats that ended since the thread last looked.
-    left: Mutex<Vec<Folder>>,
+    /// The branch folders of the chats that ended since the thread last looked: `None` for one
+    /// that stood in none.
+    left: Mutex<Vec<Option<Folder>>>,
     /// Folders [`Sweeper::hand_once`] handed that no run has taken yet.
     waiting: Mutex<Vec<Folder>>,
     seen: Mutex<Seen>,
@@ -1494,10 +1510,11 @@ impl Sweeper {
         Accepted
     }
 
-    /// **A chat that stood in `folder` ended** (D-DISK-4, #10749), and its closed record is
-    /// written: the folder is read an hour from now, and its build outputs go if they were unused
-    /// for that long; at once where its disk is at the floor ([`Leaving`]).
-    pub fn chat_ended(&self, folder: Folder) {
+    /// **A chat that stood in `folder`, or in no branch folder, ended** (D-DISK-4, #10749), and its
+    /// closed record is written: the folder is read an hour from now, and its build outputs go if
+    /// they were unused for that long; at once where its disk is at the floor ([`Leaving`]). So is
+    /// each folder an earlier chat left that waits for a chat to end.
+    pub fn chat_ended(&self, folder: Option<Folder>) {
         lock(&self.shared.left).push(folder);
         self.time.wake();
     }
@@ -1717,26 +1734,37 @@ impl Pressing {
 
 /// **When a folder whose chat ended is read to be cleared** (D-DISK-4, #10749): once its build
 /// outputs will have been unused for [`Limits::unused_after`], and at once while its disk is at the
-/// floor. One reading a folder, none while no ended chat left anything, so this is no poll: with
-/// every window hidden it wakes the thread as often as chats end (ADR 0086). It keeps nothing on
-/// the disk: the project's open sweep reads every folder, and finds what an earlier launch left.
+/// floor. One reading a folder, none while no ended chat left anything it may clear, so this is no
+/// poll (ADR 0086). One that could not be judged is read again an hour later, and one that another
+/// chat or a task keeps waits for the next chat to end. It keeps nothing on the disk: the project's
+/// open sweep reads every folder, and finds what an earlier launch left.
 #[derive(Debug, Default)]
 pub struct Leaving {
     due: BTreeMap<Folder, Timestamp>,
+    /// Those that wait for a chat to end.
+    kept: BTreeSet<Folder>,
 }
 
 impl Leaving {
-    /// A chat that stood in `folder` ended at `now`, with `disks` under pressure.
-    pub fn told(&mut self, folder: Folder, disks: &[Pressed], limits: &Limits, now: Timestamp) {
-        let at_the_floor = disks
-            .iter()
-            .any(|one| one.pressure == Pressure::Floor && one.workspaces.contains(&folder.ws));
-        let due = if at_the_floor {
-            now
-        } else {
-            now.after(limits.unused_after)
-        };
-        self.due.insert(folder, due);
+    /// A chat that stood in `folder`, or in none, ended at `now`, with `disks` under pressure.
+    pub fn told(
+        &mut self,
+        folder: Option<Folder>,
+        disks: &[Pressed],
+        limits: &Limits,
+        now: Timestamp,
+    ) {
+        for folder in std::mem::take(&mut self.kept).into_iter().chain(folder) {
+            let at_the_floor = disks
+                .iter()
+                .any(|one| one.pressure == Pressure::Floor && one.workspaces.contains(&folder.ws));
+            let due = if at_the_floor {
+                now
+            } else {
+                now.after(limits.unused_after)
+            };
+            self.due.insert(folder, due);
+        }
     }
 
     /// When the first of them is due, none before `from`, when the clocks are known.
@@ -1754,18 +1782,19 @@ impl Leaving {
     }
 
     /// A run read the folders of `scope`, and at `now` answered those worth reading `again`.
-    pub fn ran(
-        &mut self,
-        scope: &Scope,
-        again: Vec<(Folder, std::time::Duration)>,
-        now: Timestamp,
-    ) {
+    pub fn ran(&mut self, scope: &Scope, again: Vec<(Folder, Again)>, now: Timestamp) {
         self.due.retain(|folder, _| !covers(scope, folder));
-        self.due.extend(
-            again
-                .into_iter()
-                .map(|(folder, wait)| (folder, now.after(wait))),
-        );
+        self.kept.retain(|folder| !covers(scope, folder));
+        for (folder, when) in again {
+            match when {
+                Again::In(wait) => {
+                    self.due.insert(folder, now.after(wait));
+                }
+                Again::OnceAChatEnds => {
+                    self.kept.insert(folder);
+                }
+            }
+        }
     }
 }
 

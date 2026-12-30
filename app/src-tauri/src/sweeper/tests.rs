@@ -723,7 +723,7 @@ impl Steps for Clearings {
         _: &Swept,
         _: bool,
         _: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(Folder, std::time::Duration)> {
+    ) -> Vec<(Folder, purlis_core::sweep::sweeper::Again)> {
         if pending.trigger == Trigger::ChatClosed {
             let named = purlis_core::sweep::ended::OnAComputer::read(&self.root)
                 .is_some_and(|left| left.names(&on_base()));

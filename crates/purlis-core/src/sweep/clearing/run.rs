@@ -9,7 +9,8 @@
 //!   be read is not one ([`Clearable`]), and one a chat uses is not either ([`unused`]).
 //! - **An ended chat's outputs** (D-DISK-4, #10749) are those of a folder [`OnAComputer`] names,
 //!   judged again just before they move. They go an hour after their last use, and at the floor at
-//!   once. One that is not due yet is answered with how long it still waits ([`Ran::again`]).
+//!   once. One that is not due yet, or that something keeps for now, is answered with when it is
+//!   worth reading again ([`Ran::again`]).
 //! - **Nothing is asked for nothing**: where no filesystem may lose anything, who is open is not
 //!   asked.
 //! - **While the clocks disagree nothing goes** (R-529): no age can be told.
@@ -24,15 +25,16 @@ use jiff::Timestamp;
 
 use super::disk::{self, Passed};
 use super::{
-    ClearedBecause, Clearing, Clocks, Event, Folder, InUse, Limits, OpenNow, Pressure, Records,
-    Sizes, Step, StepKind, TrashPath, Trigger, before, clear, committed_on, git, last_used, takes,
-    unused,
+    ClearedBecause, Clearing, Clocks, Event, Folder, InUse, Limits, NotCleared, OpenNow, Pressure,
+    Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, committed_on, git,
+    last_used, takes, unused,
 };
 use crate::measure::{self, Mount, Volume};
 use crate::sweep::child::Found;
 use crate::sweep::ended::OnAComputer;
 use crate::sweep::intent::StateRecords;
 use crate::sweep::order::{Candidate, Due, Room};
+use crate::sweep::sweeper::Again;
 use crate::sweep::trash::{self, Places};
 use crate::sweep::{Clearable, LastCommit, Place, PlaceRoot, ReachedBase};
 use crate::worktree;
@@ -42,6 +44,9 @@ pub struct Clears<'a> {
     pub plane: &'a Path,
     /// The folders the run read ([`crate::sweep::Swept::clearable`]).
     pub folders: &'a [Clearable],
+    /// Those the run was for because a chat that stood there ended: one of them that could not be
+    /// judged is answered to be read again.
+    pub asked: &'a [Folder],
     /// Each folder's `--ignored` reading ([`crate::sweep::Swept::ignored`]).
     pub ignored: &'a BTreeMap<Folder, Vec<String>>,
     /// Every workspace of the project: whose marks say what waits in the trash.
@@ -81,14 +86,34 @@ pub struct Clears<'a> {
 pub struct Ran {
     /// Each filesystem that was passed over, and what was done there.
     pub passed: Vec<(Mount, Passed)>,
-    /// Each folder read whose chats ended, or may have, with build outputs still in it, and how
-    /// long from now it is worth reading again.
-    pub again: Vec<(Folder, Duration)>,
+    /// Each folder whose chats ended, or may have, that may still lose build outputs, and when it
+    /// is worth reading again. One whose outputs stay for a reason that does not pass by itself,
+    /// as another folder's link, is not here: the project's next sweep reads it.
+    pub again: Vec<(Folder, Again)>,
+}
+
+/// **Those of `asked` that are there and that the run did not read**, to be read again.
+pub fn unread(
+    plane: &Path,
+    asked: &[Folder],
+    read: &[Clearable],
+    limits: &Limits,
+) -> Vec<(Folder, Again)> {
+    asked
+        .iter()
+        .filter(|folder| !read.iter().any(|one| one.folder == **folder))
+        .filter(|folder| path_of(plane, folder).is_some_and(|at| at.is_dir()))
+        .map(|folder| (folder.clone(), Again::In(limits.unused_after)))
+        .collect()
 }
 
 /// **Clears what may go of each filesystem's folders** (see the module).
 pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
-    let mut ran = Ran::default();
+    let mut ran = Ran {
+        again: unread(with.plane, with.asked, with.folders, with.limits),
+        ..Ran::default()
+    };
+    let in_an_hour = Again::In(with.limits.unused_after);
     let folders: Vec<&Clearable> = with
         .folders
         .iter()
@@ -98,6 +123,15 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
         return ran;
     }
     let left = OnAComputer::read(with.plane);
+    if left.is_none() {
+        // Which chats ended is not known.
+        ran.again.extend(
+            folders
+                .iter()
+                .filter(|one| with.asked.contains(&one.folder))
+                .map(|one| (one.folder.clone(), in_an_hour)),
+        );
+    }
     let named = |folder: &Folder| left.as_ref().is_some_and(|left| left.names(folder));
     if with.clocks != Clocks::Agree {
         tracing::debug!(
@@ -107,11 +141,25 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
         ran.again = folders
             .into_iter()
             .filter(|one| named(&one.folder))
-            .map(|one| (one.folder.clone(), Duration::ZERO))
+            .map(|one| (one.folder.clone(), Again::In(Duration::ZERO)))
+            .chain(ran.again)
             .collect();
         return ran;
     }
     let disks = disks(with, &folders, &named);
+    // One whose disk could not be read is in none of them.
+    ran.again.extend(
+        folders
+            .iter()
+            .filter(|one| named(&one.folder))
+            .filter(|one| {
+                !disks
+                    .iter()
+                    .flat_map(|disk| &disk.folders)
+                    .any(|read| read.folder == one.folder)
+            })
+            .map(|one| (one.folder.clone(), in_an_hour)),
+    );
     if disks.is_empty() {
         return ran;
     }
@@ -128,6 +176,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
         Ok(events) => Ok(events.clone()),
         Err(why) => Err(io::Error::new(why.kind(), why.to_string())),
     };
+    let stay_for_good = RefCell::new(BTreeSet::new());
     for OnDisk {
         mount,
         was,
@@ -139,9 +188,13 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
         let mut candidates = Vec::new();
         for one in folders {
             let its_chats_ended = ended.contains(&one.folder);
-            if open.open.unknown && named(&one.folder) {
-                ran.again
-                    .push((one.folder.clone(), with.limits.unused_after));
+            if !its_chats_ended && named(&one.folder) {
+                let when = if open.open.unknown {
+                    in_an_hour
+                } else {
+                    Again::OnceAChatEnds
+                };
+                ran.again.push((one.folder.clone(), when));
             }
             if only_ended && !its_chats_ended {
                 continue;
@@ -153,8 +206,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
                 }
                 Err(why) if its_chats_ended => {
                     tracing::debug!(folder = %one.folder.piece, %why, "an ended chat's outputs stay");
-                    ran.again
-                        .push((one.folder.clone(), with.limits.unused_after));
+                    ran.again.push((one.folder.clone(), in_an_hour));
                 }
                 Err(_) => {}
             }
@@ -172,7 +224,11 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
                 return None;
             }
             let (one, reached_base, paths) = outputs.get(&due.folder)?;
-            clear_one(with, one, *reached_base, paths, (due, because), now)
+            let (bytes, for_good) = clear_one(with, one, *reached_base, paths, (due, because), now);
+            if for_good {
+                stay_for_good.borrow_mut().insert(due.folder.clone());
+            }
+            bytes
         };
         match disk::pass(&candidates, &was, with.limits, now, &mut room, &mut one) {
             Ok(done) => {
@@ -195,14 +251,18 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
                 "purlis: nothing was cleared: the disk could not be read"
             ),
         }
-        for one in candidates.iter().filter(|one| one.ended) {
+        let stay_for_good = stay_for_good.borrow();
+        for one in candidates
+            .iter()
+            .filter(|one| one.ended && !stay_for_good.contains(&one.folder))
+        {
             let stays = outputs
                 .get(&one.folder)
                 .is_some_and(|(_, _, paths)| paths.iter().any(|at| at.symlink_metadata().is_ok()));
             if stays {
                 ran.again.push((
                     one.folder.clone(),
-                    waits_for(one.unused_since, with.limits, now),
+                    Again::In(waits_for(one.unused_since, with.limits, now)),
                 ));
             }
         }
@@ -221,12 +281,13 @@ fn waits_for(since: Timestamp, limits: &Limits, now: Timestamp) -> Duration {
     }
 }
 
-/// Whether the run read a build output in `folder`.
+/// Whether the run read a build output in `folder` that a clearing may take: the harness's own is
+/// none.
 fn has_outputs(with: &Clears<'_>, folder: &Folder) -> bool {
     with.ignored
         .get(folder)
         .and_then(|ignored| measure::outputs(with.plane, folder, ignored))
-        .is_some_and(|(_, outputs)| !outputs.is_empty())
+        .is_some_and(|(_, outputs)| outputs.iter().any(|(_, kind)| kind.clears()))
 }
 
 /// A filesystem something may go on.
@@ -389,7 +450,7 @@ fn candidate(
 }
 
 /// **One due folder's clearing, for `because`**: what went, in bytes as last measured, `None` where
-/// nothing did.
+/// nothing did, and whether all that stays does so for a reason that does not pass by itself.
 fn clear_one(
     with: &Clears<'_>,
     one: &Clearable,
@@ -397,7 +458,7 @@ fn clear_one(
     paths: &[PathBuf],
     (due, because): (&Due, ClearedBecause),
     now: Timestamp,
-) -> Option<u64> {
+) -> (Option<u64>, bool) {
     let folder = &one.folder;
     let for_ended = because == ClearedBecause::ChatEnded;
     // At the floor an ended chat's outputs do not wait the hour.
@@ -468,15 +529,34 @@ fn clear_one(
     for (path, why) in &cleared.refused {
         tracing::debug!(path = %path.display(), %why, "purlis: a build output stays");
     }
+    let for_good = !cleared.refused.iter().any(|(_, why)| may_pass(why));
     if cleared.entries.is_empty() {
-        return None;
+        return (None, for_good);
     }
     if because == ClearedBecause::Pressure
         && let Some(open) = open.into_inner()
     {
         (with.told)(folder, &open, cleared.bytes);
     }
-    Some(cleared.bytes)
+    (Some(cleared.bytes), for_good)
+}
+
+/// Whether what kept a build output may be over an hour later, with nobody doing anything of it.
+fn may_pass(why: &NotCleared) -> bool {
+    match why {
+        NotCleared::InUse(_)
+        | NotCleared::BeingRemoved
+        | NotCleared::Unread(_)
+        | NotCleared::Failed(_) => true,
+        NotCleared::Outside
+        | NotCleared::Link
+        | NotCleared::Harness
+        | NotCleared::NotAnOutput
+        | NotCleared::NotThisKind
+        | NotCleared::LinkedInto
+        | NotCleared::OnAnotherDevice
+        | NotCleared::OtherDisk => false,
+    }
 }
 
 /// **What waits in the trash, per filesystem** (R-238, C69), of every project on this machine:

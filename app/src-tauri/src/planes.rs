@@ -2602,9 +2602,7 @@ impl Held {
         let stood_at = self.chats.recorded_chat(session).and_then(|chat| chat.cwd);
         let closed = self.chats.close(session);
         // Once its closed record is kept: that is what says its folder's chats ended (#10749).
-        if let Some(at) = &stood_at {
-            self.chat_left(at);
-        }
+        self.chat_left(stood_at.as_deref());
         self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
             self.chats.superseded(session);
@@ -4120,11 +4118,10 @@ impl Held {
 
     /// **A chat started at `at` ended for good**, and its closed record is kept: its sweeper reads
     /// the branch folder `at` is in an hour from now, to clear the build outputs left there
-    /// (D-DISK-4, #10749). A chat in no branch folder left none it clears.
-    pub(crate) fn chat_left(&self, at: &std::path::Path) {
-        let Some(folder) = crate::measure::folder_at(self.root(), at) else {
-            return;
-        };
+    /// (D-DISK-4, #10749). It is told of one in no branch folder too: that one may have kept a
+    /// folder another chat left.
+    pub(crate) fn chat_left(&self, at: Option<&std::path::Path>) {
+        let folder = at.and_then(|at| crate::measure::folder_at(self.root(), at));
         if let Some(sweeper) = self
             .sweeper
             .lock()

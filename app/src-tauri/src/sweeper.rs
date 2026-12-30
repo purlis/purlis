@@ -981,7 +981,10 @@ impl Steps for Telling {
         swept: &purlis_core::sweep::Swept,
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
-    ) -> Vec<(purlis_core::sweep::Folder, std::time::Duration)> {
+    ) -> Vec<(
+        purlis_core::sweep::Folder,
+        purlis_core::sweep::sweeper::Again,
+    )> {
         self.inner.clear(pending, swept, clocks_agree, stopped)
     }
 

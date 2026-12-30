@@ -14,8 +14,8 @@ use purlis_core::dispatchrecord;
 use purlis_core::piececlaim::Live;
 use purlis_core::reopen::Chat;
 use purlis_core::sweep::removed::Clocks;
-use purlis_core::sweep::sweeper::not_known;
-use purlis_core::sweep::{ClearedBecause, RemovedWhy, StepKind};
+use purlis_core::sweep::sweeper::{Again, not_known};
+use purlis_core::sweep::{ClearedBecause, RemovedWhy, StepKind, Swept};
 
 use super::a_run_clears_what_it_read::{FLOOR, LOW, Pass, ROOM, ahead, reaches_its_base, reads};
 use super::{Bench, CHAT, OpenNow, nobody, standing};
@@ -95,7 +95,9 @@ fn an_ended_chats_outputs_go_an_hour_after_their_last_use_and_nothing_else_does(
     assert_eq!(again.len(), 1, "{again:?}");
     assert_eq!(again[0].0, "one");
     // The minute that is left, and at most a second of the clock's rounding.
-    let left = again[0].1;
+    let Again::In(left) = again[0].1 else {
+        panic!("it waits for no chat: {again:?}");
+    };
     assert!(
         left > Duration::from_secs(59) && left <= Duration::from_secs(61),
         "{left:?}"
@@ -404,7 +406,7 @@ fn what_cannot_be_read_keeps_an_ended_chats_outputs() {
     // It is asked again later.
     let now = after(&bench, &outputs, 120);
     let again = unknown.told(&bench, &reads(&bench), now).2;
-    assert_eq!(again, [("one".to_owned(), HOUR)]);
+    assert_eq!(again, [("one".to_owned(), Again::In(HOUR))]);
 
     // The claims of the workspace: a log that is not text, once the run has read the folder.
     let (bench, outputs) = ended();
@@ -415,6 +417,69 @@ fn what_cannot_be_read_keeps_an_ended_chats_outputs() {
     std::fs::write(logs.join("another.jsonl"), [0xff, 0xfe, b'\n']).unwrap();
     assert_eq!(some(&bench).run(&bench, &read, now), [], "the claims");
     assert!(outputs.iter().all(|output| output.exists()));
+}
+
+/// What a run answers of a folder it was for, by why its outputs stay: read again in an hour where
+/// that may pass, once a chat ends where one keeps it, and not at all where nothing here changes it.
+#[test]
+fn a_folder_an_ended_chat_left_is_read_again_only_where_that_may_clear_it() {
+    purlis_core::unsteered!();
+    let again = |bench: &Bench, outputs: &[PathBuf], pass: Pass, read: &Swept| {
+        let pass = Pass {
+            asked: vec![bench.folder("one")],
+            whole: false,
+            ..pass
+        };
+        let (did, _, again) = pass.told(bench, read, after(bench, outputs, 120));
+        assert_eq!(did, []);
+        again.into_iter().map(|(_, when)| when).collect::<Vec<_>>()
+    };
+    let hour = [Again::In(HOUR)];
+    let roomy = |bench: &Bench| Pass::of(bench, ROOM);
+
+    // Its workspace could not be read, so the run says nothing of it.
+    let (bench, outputs) = ended();
+    let nothing = Swept::default();
+    assert_eq!(again(&bench, &outputs, roomy(&bench), &nothing), hour);
+    // Nor could its disk.
+    let read = reads(&bench);
+    let no_disk = Pass {
+        disks: Vec::new(),
+        ..roomy(&bench)
+    };
+    assert_eq!(again(&bench, &outputs, no_disk, &read), hour, "no disk");
+    // Another chat, still open, stands there: its own end is what changes it.
+    let mut who = standing(&bench.at("one"), false);
+    who.chats[0].id = Some(ANOTHER.to_owned());
+    let open = Pass {
+        who,
+        ..roomy(&bench)
+    };
+    let once = [Again::OnceAChatEnds];
+    assert_eq!(again(&bench, &outputs, open, &read), once, "a chat");
+    // Which chats closed cannot be read.
+    let store = chatrecords::path(&bench.plane);
+    let text = std::fs::read_to_string(&store).unwrap();
+    std::fs::write(&store, &text[..text.len() - 3]).unwrap();
+    assert_eq!(again(&bench, &outputs, roomy(&bench), &read), hour, "torn");
+
+    // Another folder links into its one output.
+    let bench = Bench::new(&["one", "two"]);
+    ahead(&bench.at("one"));
+    let outputs = [bench.build("one", "target")];
+    closed(&bench, CHAT, "one");
+    std::os::unix::fs::symlink(&outputs[0], bench.at("two").join("linked")).unwrap();
+    let read = reads(&bench);
+    assert_eq!(again(&bench, &outputs, roomy(&bench), &read), [], "linked");
+    assert!(outputs[0].exists());
+
+    // Only the harness's own folder is left.
+    let bench = Bench::new(&["one"]);
+    ahead(&bench.at("one"));
+    let outputs = [bench.build("one", ".claude/.cc-writes")];
+    closed(&bench, CHAT, "one");
+    let read = reads(&bench);
+    assert_eq!(again(&bench, &outputs, roomy(&bench), &read), [], "harness");
 }
 
 /// While no age can be told nothing goes, and the folder is read again as soon as one can.
@@ -429,6 +494,6 @@ fn while_the_clocks_disagree_an_ended_chats_outputs_wait_and_are_not_forgotten()
     let now = after(&bench, &outputs, 600);
     let (did, _, again) = moved.told(&bench, &reads(&bench), now);
     assert_eq!(did, []);
-    assert_eq!(again, [("one".to_owned(), Duration::ZERO)]);
+    assert_eq!(again, [("one".to_owned(), Again::In(Duration::ZERO))]);
     assert!(outputs.iter().all(|output| output.exists()));
 }

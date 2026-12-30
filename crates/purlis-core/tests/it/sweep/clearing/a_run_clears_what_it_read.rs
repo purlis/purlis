@@ -8,7 +8,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use purlis_core::eventlog::Event;
 use purlis_core::measure::Volumes;
@@ -18,6 +17,7 @@ use purlis_core::sweep::child::Found;
 use purlis_core::sweep::clearing::OpenNow;
 use purlis_core::sweep::clearing::run::{Clears, run, standing_in};
 use purlis_core::sweep::removed::Clocks;
+use purlis_core::sweep::sweeper::Again;
 use purlis_core::sweep::{ClearedBecause, Folder, Limits, Mode, Scope, Swept, Trigger};
 use purlis_core::worktree::git::Isolated;
 
@@ -47,6 +47,8 @@ pub struct Pass {
     pub was: Pressure,
     /// Whether the run read every folder on the disk.
     pub whole: bool,
+    /// The folders the run was for because their chat ended.
+    pub asked: Vec<Folder>,
     pub elsewhere: Vec<Found>,
 }
 
@@ -63,6 +65,7 @@ impl Pass {
             sizes: Sizes::none(),
             was: Pressure::Off,
             whole: true,
+            asked: Vec::new(),
             elsewhere: Vec::new(),
         }
     }
@@ -106,6 +109,7 @@ impl Pass {
             &Clears {
                 plane: &bench.plane,
                 folders: &read.clearable,
+                asked: &self.asked,
                 ignored: &read.ignored,
                 workspaces: &workspaces,
                 was: &|_| self.was.clone(),
@@ -157,7 +161,7 @@ impl Pass {
 type Did = (
     Vec<(String, ClearedBecause)>,
     Vec<(String, Vec<String>)>,
-    Vec<(String, Duration)>,
+    Vec<(String, Again)>,
 );
 
 /// What a propose run reads of the bench's workspace.
