@@ -2771,8 +2771,62 @@ pub const AS_WRITTEN_ENV: [(&str, &str); 1] = [("GIT_GRAFT_FILE", "/dev/null/no-
 /// the command that ran the hook reads, and history as written ([`AS_WRITTEN_ENV`]).
 /// Read-only callers only.
 pub fn run_in_hook(dir: &Path, args: &[&str], timeout: Duration) -> Result<RawRun, GitUnavailable> {
+    let extra = match in_hook(dir, args)? {
+        Ok(extra) => extra,
+        Err(answer) => return Ok(answer),
+    };
+    counted(dir, args, || {
+        Ok(wait_raw(spawn_with(dir, args, &extra)?, timeout)?)
+    })
+}
+
+/// [`run_in_hook`], with `input` written to git's standard input and its output handed to `read`
+/// as it comes, so an answer larger than what is kept of it is never held whole (`cat-file
+/// --batch`). `Err` inside is why there is no answer: git refused, ran out of time, or `read`
+/// failed.
+pub(crate) fn read_in_hook<T: Send>(
+    dir: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+    timeout: Duration,
+    read: impl FnOnce(&mut dyn std::io::Read) -> std::io::Result<T> + Send,
+) -> Result<Result<T, String>, GitUnavailable> {
+    let said = |answer: &RawRun| String::from_utf8_lossy(&answer.err).trim().to_owned();
+    let extra = match in_hook(dir, args)? {
+        Ok(extra) => Extra {
+            stdin: true,
+            ..extra
+        },
+        Err(answer) => return Ok(Err(said(&answer))),
+    };
+    counted(dir, args, || {
+        let mut child = spawn_with(dir, args, &extra)?;
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        if let Some(mut stdin) = child.stdin.take() {
+            std::thread::spawn(move || {
+                // A git that stopped reading has answered or failed; its answer says which.
+                let _ = std::io::copy(&mut std::io::Cursor::new(input), &mut stdin);
+            });
+        }
+        std::thread::scope(|scope| {
+            // The pipe goes with the reader, so a git whose reader stopped early ends too.
+            let reader = scope.spawn(move || read(&mut stdout));
+            let ended = wait_raw(child, timeout)?;
+            let heard = reader.join();
+            Ok(match (ended.code, heard) {
+                (Some(0), Ok(heard)) => heard.map_err(|why| why.to_string()),
+                (_, Ok(Err(why))) if ended.err.is_empty() => Err(why.to_string()),
+                (None, _) => Err("git did not finish in time".to_owned()),
+                _ => Err(said(&ended)),
+            })
+        })
+    })
+}
+
+/// What [`run_in_hook`] adds to a call's hardening, or the answer that refuses the call.
+fn in_hook(dir: &Path, args: &[&str]) -> Result<Result<Extra, RawRun>, GitUnavailable> {
     if let Err(why) = linked(dir, args) {
-        return Ok(refused_raw(why));
+        return Ok(Err(refused_raw(why)));
     }
     let mut pass: Vec<(String, std::ffi::OsString)> = AS_WRITTEN_ENV
         .iter()
@@ -2800,13 +2854,7 @@ pub fn run_in_hook(dir: &Path, args: &[&str], timeout: Duration) -> Result<RawRu
         pass,
         ..Extra::default()
     };
-    let extra = match programs_held(dir, args, extra)? {
-        Ok(extra) => extra,
-        Err(answer) => return Ok(answer),
-    };
-    counted(dir, args, || {
-        Ok(wait_raw(spawn_with(dir, args, &extra)?, timeout)?)
-    })
+    programs_held(dir, args, extra)
 }
 
 thread_local! {

@@ -3343,7 +3343,7 @@ fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
 /// `bytes` as UTF-16 text: with a byte-order mark, or without one where it plainly is, one byte of
 /// at least every fourth pair being zero and always the same one of the two. `None` for anything
 /// else.
-fn utf16(bytes: &[u8]) -> Option<String> {
+pub(crate) fn utf16(bytes: &[u8]) -> Option<String> {
     let (little, body) = match bytes {
         [0xff, 0xfe, body @ ..] => (true, body),
         [0xfe, 0xff, body @ ..] => (false, body),
