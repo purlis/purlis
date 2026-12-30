@@ -17,6 +17,8 @@
 //! - **A setup step that was blocked** (#10710) is told by the function that refused it
 //!   ([`step_was_blocked`]), with a reason of the fixed list and never the refusal's words. Only
 //!   the window's process hears of one ([`telling_of_blocked_steps`]).
+//! - **What is used** (#10711) is told by the app where it happens, by [`used`] and [`agent`], and
+//!   counted by [`purlis_usage_data`] on the day it happened.
 //!
 //! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
 //! then no yes can be given, no thread starts and nothing is sent.
@@ -36,12 +38,13 @@ use jiff::Timestamp;
 #[cfg(feature = "test-support")]
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
-    About, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
-    CreateProjectReason, Deleted, Device, Event, Fact, GetProjectReason, GitReason, LOOK_EVERY,
-    LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends,
-    Sent, SignInReason, Standing, StartChatReason, Terms, UsageData,
+    About, Agent, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
+    CreateProjectReason, Deleted, Device, Event, Fact, Feature, GetProjectReason, GitReason,
+    Happened, LOOK_EVERY, LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request,
+    SENT_FILE, Sends, Sent, SignInReason, Standing, StartChatReason, Terms, Thing, UsageData, Used,
 };
 
+use crate::harness::Harness;
 use crate::hookwire::Report;
 use crate::machine::Dropped;
 use crate::netlog;
@@ -249,6 +252,25 @@ pub fn answered(report: &Report, conversation: Option<&str>) -> Option<Fact> {
         .then_some(Fact::milestone(Milestone::FirstChatAnswered))
 }
 
+/// **A main feature was used on what `id` names** (#10711). Only a digest of the id is kept, on this
+/// device and until its day is over: it tells one thing from another and says nothing of either.
+pub fn used(feature: Feature, id: &str) -> Fact {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(id.as_bytes());
+    let first = digest.first_chunk().expect("a digest has 32 bytes");
+    Fact::Used(Used::Feature(feature, Thing(u64::from_be_bytes(*first))))
+}
+
+/// The agent `harness` is, as far as it is told: none is one purlis does not ship.
+pub fn agent(harness: Option<Harness>) -> Agent {
+    match harness {
+        Some(Harness::ClaudeCode) => Agent::ClaudeCode,
+        Some(Harness::Codex) => Agent::Codex,
+        Some(Harness::Opencode) => Agent::Opencode,
+        None => Agent::Other,
+    }
+}
+
 /// **Sends what is due**, if anything is, and lists it in the network log. What could not be
 /// listed is not sent, and waits for another day. Its line is written once an answer came or
 /// did not, as every call's is.
@@ -374,14 +396,15 @@ impl From<String> for Refusal<CreateProjectReason> {
 /// is due would leave as a chat is answered, and say when that was.
 ///
 /// **A fact waits here while a send is on its way**, and one told before the person's last answer is
-/// dropped: a no and a new yes meanwhile do not make it theirs.
+/// dropped: a no and a new yes meanwhile do not make it theirs. It keeps the time it was told at, so
+/// one that waited over midnight is not counted on the day after.
 pub fn follow(
     data: UsageData,
     config_root: &Path,
     carrier: Box<dyn Carrier + Send>,
     every: Duration,
 ) -> Teller {
-    let (tell, hear) = mpsc::channel::<(Fact, u64)>();
+    let (tell, hear) = mpsc::channel::<(Fact, u64, Timestamp)>();
     let config_root = config_root.to_path_buf();
     let told_under = config_root.clone();
     let started = std::thread::Builder::new()
@@ -400,8 +423,8 @@ pub fn follow(
                     look_at = Instant::now() + every;
                 }
                 match hear.recv_timeout(look_at.saturating_duration_since(Instant::now())) {
-                    Ok((fact, answers)) if noted && answers == answers_under(&config_root) => {
-                        said(data.record(fact, Timestamp::now()));
+                    Ok((fact, answers, at)) if noted && answers == answers_under(&config_root) => {
+                        said(data.record(fact, at));
                     }
                     Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => {}
@@ -414,7 +437,7 @@ pub fn follow(
         return to_no_one();
     }
     Arc::new(move |fact| {
-        let _ = tell.send((fact, answers_under(&told_under)));
+        let _ = tell.send((fact, answers_under(&told_under), Timestamp::now()));
     })
 }
 

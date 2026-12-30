@@ -396,6 +396,28 @@ pub(crate) fn run_attributes(
     }
 }
 
+/// **What an open chat is, for whoever counts that it was used** (#10711).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InUse {
+    /// Its lasting id.
+    pub id: String,
+    /// Its agent, or none for one purlis does not ship.
+    pub harness: Option<Harness>,
+    /// Whether it works on a task another chat, or the person from one, gave it.
+    pub is_a_task: bool,
+    pub on_a_runner: bool,
+}
+
+/// A chat whose own agent has just started ([`Chats::when_an_agent_has_started`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStarted {
+    pub chat: Option<InUse>,
+    /// Not one purlis put back or started again: that is no new use of it.
+    pub is_new: bool,
+    /// Asked for by the person, in the window or from their phone, and not by another chat.
+    pub by_the_person: bool,
+}
+
 /// Why a chat is being started, which is what decides why its run begins (ADR 0066).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Why {
@@ -998,7 +1020,7 @@ pub struct Chats {
     starting: Mutex<Option<Starting>>,
     /// Told once a chat's own agent has started ([`Self::when_an_agent_has_started`]).
     #[allow(clippy::type_complexity)]
-    agent_started: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    agent_started: Mutex<Option<Box<dyn Fn(AgentStarted) + Send + Sync>>>,
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
@@ -2354,7 +2376,7 @@ impl Chats {
     /// Calls `tell` once each chat's own agent has started, its program running: not for a chat
     /// that is reattached, whose agent never stopped, nor for the person's own shell, nor for a
     /// grade's chat, which is purlis's (#10710).
-    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn() + Send + Sync>) {
+    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn(AgentStarted) + Send + Sync>) {
         *lock(&self.agent_started) = Some(tell);
     }
 
@@ -8387,7 +8409,11 @@ impl Chats {
             && (harness.is_some() || declared.is_some())
             && let Some(tell) = lock(&self.agent_started).as_ref()
         {
-            tell();
+            tell(AgentStarted {
+                chat: self.in_use(session),
+                is_new: why == Why::New,
+                by_the_person: chat.from.as_ref().is_none_or(|from| from.by_person),
+            });
         }
         // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
@@ -8454,6 +8480,30 @@ impl Chats {
         lock(&self.open)
             .get(&session)
             .is_some_and(|one| a_persons(&one.chat))
+    }
+
+    /// Chat `session`, for whoever counts that it was used: none for the person's own shell, for a
+    /// chat that is purlis's ([`Self::is_a_persons`]), and for one with no id.
+    pub fn in_use(&self, session: u32) -> Option<InUse> {
+        let mut chat = {
+            let open = lock(&self.open);
+            let one = open.get(&session)?;
+            if !a_persons(&one.chat) || (one.harness.is_none() && one.declared.is_none()) {
+                return None;
+            }
+            InUse {
+                id: one.chat.identity.id.clone()?,
+                harness: one.harness,
+                is_a_task: one
+                    .chat
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| from.mode == purlis_core::reopen::Mode::Task),
+                on_a_runner: false,
+            }
+        };
+        chat.on_a_runner = self.pool_of(session).is_some();
+        Some(chat)
     }
 
     /// Ends a chat. It is no longer one a quit would record.
