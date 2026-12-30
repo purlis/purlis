@@ -674,6 +674,20 @@ impl Settings {
         self.not_kept(tool, [path]).is_empty()
     }
 
+    /// The deny rules that keep `tool` from `path`, each by itself: what a test says where a path is
+    /// held that should be open.
+    pub(crate) fn keeping(&self, tool: &str, path: &Path) -> Vec<String> {
+        let alone = |rule: &&String| {
+            let deny = vec![(*rule).clone()];
+            Settings {
+                deny,
+                ..self.clone()
+            }
+            .keeps(tool, path)
+        };
+        self.deny.iter().filter(alone).cloned().collect()
+    }
+
     /// Those of `paths` the deny rules do not keep `tool` from ([`Self::keeps`]).
     pub(crate) fn not_kept<P: AsRef<Path>>(
         &self,

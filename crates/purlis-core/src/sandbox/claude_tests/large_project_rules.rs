@@ -110,6 +110,11 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
     let Ok(Some(Decided::Sandboxed(applied))) = decided else {
         panic!("not sandboxed: {decided:?}");
     };
+    let full = manifest == PROJECT;
+    assert_eq!(
+        applied.level(),
+        if full { Level::Full } else { Level::Floor }
+    );
     let at = root.join("workspaces/workspace-000/repos/service-0");
     let Form::ClaudeCode(settings) = applied.form_in(Some(&at)) else {
         panic!("compiled for Claude Code");
@@ -117,8 +122,10 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
     // Each is in the settings, so its rules are counted below.
     assert!(settings.keeps("Read", &outside), "the vault outside");
     let writes = listed(&settings, "allowWrite");
-    let granted_text = granted.display().to_string();
-    assert!(writes.contains(&granted_text) || writes == ["/"]);
+    assert!(
+        !full || writes.contains(&granted.display().to_string()),
+        "{writes:?}"
+    );
     settings
         .holding(&[home.join("tools/bin"), home.join("tools/purlis")])
         .reporting_on(Some(&base.join("run/hooks.sock")))
@@ -206,7 +213,8 @@ fn a_project_in_a_folder_named_workspaces_leaves_the_projects_beside_it_alone() 
         "beside/.worktrees/service-1/p1/.git",
     ] {
         let open = base.join(open);
-        assert!(!settings.keeps("Edit", &open), "{} is held", open.display());
+        let held = settings.keeping("Edit", &open);
+        assert!(held.is_empty(), "{} is held by {held:?}", open.display());
     }
 }
 
