@@ -497,3 +497,7 @@
 {"reply":{"re":314,"ok":{"prompt":{"holds":"not_known"}}}}
 {"call":{"id":315,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":true}}
 {"reply":{"re":315,"ok":{"typed_if_empty":{"typed":false}}}}
+{"call":{"id":316,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":316,"ok":{"prompt":{"holds":"something"}}}}
+{"call":{"id":317,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":false}}
+{"reply":{"re":317,"ok":{"typed_if_empty":{"typed":true}}}}

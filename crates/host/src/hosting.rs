@@ -82,8 +82,8 @@ use purlis_session_protocol::browsing::{Driver, Input};
 use purlis_session_protocol::grants::Power;
 use purlis_session_protocol::local::Chats;
 use purlis_session_protocol::session::{
-    self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind, Pushed,
-    Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
+    self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind,
+    PromptHolds, Pushed, Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
 };
 use purlis_session_protocol::version::{Build, Speaks, Version};
 use purlis_session_protocol::view::{Attachment, Source, ViewId};

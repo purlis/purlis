@@ -53,7 +53,7 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
   sends a line in any other.
 - **Built, for Claude Code and Codex:** the host also knows the prompt is empty when the harness
   reports that it took exactly the line the host typed. For that it holds the line being typed, in
-  memory alone, until Enter, and never while the harness may show a question. There, one key the
+  memory alone, until Enter, and not once a hook tells of a question. There, one key the
   host did not see leaves the prompt *not known* for the rest of the chat's run
   ([ADR 0139, as amended](adr/0139/2026-12-29-a-prompt-is-known-to-be-empty-by-proof.md)).
 - **Built: the window asks the host** as it types a phone's message. The window's own copy still

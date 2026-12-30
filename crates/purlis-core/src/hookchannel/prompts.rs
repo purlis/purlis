@@ -15,12 +15,13 @@
 //! them.
 //!
 //! **What is typed is held until Enter at most**, and only for a chat of a harness whose prompt was
-//! measured ([`Followed::proving`]): in memory alone, up to a longest line, never while its
-//! harness may show a question, not before the run said it is at its prompt, and not once nothing
-//! can be proven in the run. It is wiped at Enter, as what the prompt holds stops being known, and
-//! as the program ends, and is in no log and nothing handed to the next host. Of a line sent, a
-//! digest under the chat's prompt key is kept until its report. For any other chat the host holds
-//! how many characters are in the prompt and which are backslashes ([`Followed::without_words`]).
+//! measured ([`Followed::proving`]): in memory alone, up to a longest line, not once a hook tells
+//! of a question its harness may show, not before the run said it is at its prompt, and not once
+//! nothing can be proven in the run. It is wiped at Enter, as what the prompt holds stops being
+//! known, and as the program ends, and is in no log and nothing handed to the next host. Of a line
+//! sent, a digest under the chat's prompt key is kept until its report. For any other chat the host
+//! holds how many characters are in the prompt and which are backslashes
+//! ([`Followed::without_words`]).
 //!
 //! **The bytes say whose they are** ([`Whose`]). Bytes that do not say, from a window older than
 //! that word, leave the prompt not known: for the rest of the run where it is proven, and until the

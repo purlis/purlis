@@ -16,7 +16,23 @@ struct Says {
     host: Hosting,
     /// What it says, or none: its answer is lost.
     holds: Option<PromptHolds>,
+    /// Whether it never answers.
+    is_silent: bool,
     asked: Arc<Mutex<Vec<Command>>>,
+}
+
+impl Says {
+    fn new(holds: Option<PromptHolds>) -> Says {
+        Says {
+            host: Hosting::running_with(
+                crate::sessionhost::Composes::as_the_tests_ship(),
+                StandIns::default(),
+            ),
+            holds,
+            is_silent: false,
+            asked: Arc::default(),
+        }
+    }
 }
 
 impl session::Host for Says {
@@ -30,6 +46,9 @@ impl session::Host for Says {
             return self.host.call(command, peer).await;
         }
         self.asked.lock().unwrap().push(command);
+        if self.is_silent {
+            std::future::pending::<()>().await;
+        }
         let holds = self.holds.ok_or_else(|| session::Refusal {
             code: session::NOT_ANSWERED.into(),
             why: "said by the link".into(),
@@ -57,22 +76,13 @@ impl session::Host for Says {
     }
 }
 
-/// What a window makes of a host of `version` that says `holds`: whether chat's prompt is empty,
-/// what a line typed only there comes to, and how often the host was asked.
-fn asked_of(
+/// What a window of `host`, of `version`, says with `says` of a chat it started there.
+fn of_a_chat_on<T>(
+    host: Says,
     version: Version,
-    holds: Option<PromptHolds>,
-) -> (bool, Result<IfEmpty, String>, usize) {
+    says: impl FnOnce(&HostedSessions, u32) -> T,
+) -> T {
     let runtime = a_runtime();
-    let asked = Arc::<Mutex<Vec<Command>>>::default();
-    let host = Says {
-        host: Hosting::running_with(
-            crate::sessionhost::Composes::as_the_tests_ship(),
-            StandIns::default(),
-        ),
-        holds,
-        asked: Arc::clone(&asked),
-    };
     let connection = in_memory_through(
         host,
         Speaks::new([version]),
@@ -85,8 +95,23 @@ fn asked_of(
     let chat = sessions
         .open(None, &a_shell("read line"), &|_| {})
         .expect("it starts");
-    let is_empty = sessions.prompt_is_empty(chat);
-    let typed = sessions.input_if_empty(chat, b"a line\r", true);
+    says(&sessions, chat)
+}
+
+/// What a window makes of a host of `version` that says `holds`: whether a chat's prompt is empty,
+/// what a line typed only there comes to, and how often the host was asked.
+fn asked_of(
+    version: Version,
+    holds: Option<PromptHolds>,
+) -> (bool, Result<IfEmpty, String>, usize) {
+    let host = Says::new(holds);
+    let asked = Arc::clone(&host.asked);
+    let (is_empty, typed) = of_a_chat_on(host, version, |sessions, chat| {
+        (
+            sessions.prompt_is_empty(chat),
+            sessions.input_if_empty(chat, b"a line\r", true),
+        )
+    });
     let times = asked.lock().unwrap().len();
     (is_empty, typed, times)
 }
@@ -115,6 +140,25 @@ fn an_answer_that_was_lost_says_neither_that_a_prompt_is_empty_nor_that_a_line_w
     assert!(!is_empty);
     assert!(typed.is_err(), "{typed:?}");
     assert_eq!(times, 2);
+}
+
+/// The phone is answered within 30 seconds, and the prompt is asked of more than once in them.
+#[test]
+fn a_host_that_does_not_answer_is_waited_for_a_few_seconds_and_says_nothing_of_the_prompt() {
+    let host = Says {
+        is_silent: true,
+        ..Says::new(Some(PromptHolds::Nothing))
+    };
+    let asked = Arc::clone(&host.asked);
+
+    let (is_empty, took) = of_a_chat_on(host, session::KNOWS_PROMPTS, |sessions, chat| {
+        let began = std::time::Instant::now();
+        (sessions.prompt_is_empty(chat), began.elapsed())
+    });
+
+    assert!(!is_empty);
+    assert_eq!(asked.lock().unwrap().len(), 1, "it was asked");
+    assert!(took < Duration::from_secs(10), "{took:?}");
 }
 
 #[test]

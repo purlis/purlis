@@ -30,6 +30,9 @@ person sent a line at that chat. The session host had seen them, and nothing ask
   in between.
 - **Where the host can't be asked, the window's rule stands alone**, as before: a chat on a runner, or
   a host older than session protocol 1.138.
+- **The window waits three seconds for the host's word**, and no answer is *not known*: the phone is
+  answered within 30 seconds, and the host is asked more than once in them. An answer lost once the
+  line was sent is different: the line may have been typed, and is never said not to have been.
 
 Only the window's own link that holds the project may ask, or type this way. A phone, a hook, a chat,
 a linked device and a runner may not. The phone is told what it was told before, and never that
@@ -43,8 +46,8 @@ it missed any, the message is not typed.
 
 These rules now hold for the window's copy and the host's alike. After a Ctrl+S, the second line
 counts only if **every key of it** was typed after the first line's turn was over, and only the
-harness's word that it sits idle says that it was. In a Claude Code chat, a minute with nothing heard
-no longer does: a hook may hold a turn's end back for longer, with nothing said.
+harness's word that it sits idle says that it was. In a Claude Code chat, a quiet minute does not
+count as that word.
 
 **Codex and opencode never say that they sit idle, so for them a quiet minute at rest still counts.**
 This rests on one thing: neither has been seen to put words aside with Ctrl+S. A harness found to do
@@ -52,8 +55,9 @@ it gets the strict rule. Where the harness is not known, the strict rule holds.
 
 ## A letter taken back
 
-After an Escape, a prompt whose last letter was taken back is not known to be empty until the person
-sends a line.
+After an Escape, the person's or purlis's own to stop a turn, a prompt whose last letter was taken
+back is not known to be empty until the person sends a line. This holds for the rest of the chat's
+run.
 
 ## What proves a prompt empty, more exactly
 

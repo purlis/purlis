@@ -215,8 +215,8 @@ pub struct Followed {
     begun_too_soon: bool,
     /// Whether the harness may show a question ([`Self::asks`]).
     asked: bool,
-    /// Whether an Escape was typed at any time, or may have been: the prompt may then read letters as
-    /// commands, which bring back other words.
+    /// Whether an Escape was typed at any time, by the person or by purlis, or may have been: the
+    /// prompt may then read letters as commands, which bring back other words.
     may_read_commands: bool,
     /// Whether its harness never says that it sits idle ([`Self::never_says_idle`]).
     never_says_idle: bool,
@@ -512,8 +512,15 @@ impl Followed {
     }
 
     /// **A turn was stopped, or may have been**: words may be left in the prompt, or the last line
-    /// sent put back there, so what it holds is not known, though it was empty before.
+    /// sent put back there, so what it holds is not known, though it was empty before. By purlis's own
+    /// interrupt, which is an Escape as the person's is ([`crate::dispatched::INTERRUPT`]).
     pub fn interrupted(&mut self) {
+        self.may_read_commands = true;
+        self.may_be_stopped();
+    }
+
+    /// [`Self::interrupted`], by a key of the person's.
+    fn may_be_stopped(&mut self) {
         self.touched();
         self.forgets_words();
         self.lose(Unsure::StoppedWithWords);
@@ -957,7 +964,7 @@ impl Followed {
                     if self.line == Line::Unknown {
                         self.lose(Unsure::NotFollowed);
                     } else if still_to_take || may_be_busy {
-                        self.interrupted();
+                        self.may_be_stopped();
                     }
                     self.put_there = false;
                     self.surely_holds_some = false;
@@ -974,7 +981,7 @@ impl Followed {
                         self.puts_aside();
                     } else if !chat_is.at_rest() && may_interrupt(key) {
                         // A question its harness asks is asked in a turn, which either key ends.
-                        self.interrupted();
+                        self.may_be_stopped();
                     }
                     self.not_followed(chat_is);
                     rest = after;
@@ -1726,6 +1733,15 @@ mod tests {
             line.follow(b"k\x7f");
             assert_eq!(line.left(), InPrompt::NotKnown, "{escape:?}");
         }
+        // purlis's own interrupt is one.
+        let mut line = Followed::default();
+        line.interrupted();
+        line.follow(b"go on\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        assert_eq!(line.left(), InPrompt::Nothing, "a line was taken");
+        line.follow(b"k\x7f");
+        assert_eq!(line.left(), InPrompt::NotKnown, "purlis's own");
         // An arrow is none.
         let mut line = Followed::default();
         line.follow(b"\x1b[Ago on\r");

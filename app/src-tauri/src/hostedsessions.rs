@@ -147,6 +147,12 @@ pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Ve
 /// number of its own (#4470).
 pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
+/// How long the window waits for its host's word of what a chat's prompt holds, the wait for the link
+/// included (#10601). It asks more than once before it types the line for a phone's message, and the
+/// host waits 30 seconds for all of that: past them the phone is told that it is not known whether
+/// the message went in, and one sent again would go in twice.
+const A_PROMPT_IS_SAID_WITHIN: Duration = Duration::from_secs(3);
+
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";
 
@@ -6672,14 +6678,24 @@ impl HostedSessions {
     }
 
     /// The link, project and program chat `id`'s prompt is asked of with (#10601): none on a runner,
-    /// or where the host is older than being asked ([`session::KNOWS_PROMPTS`]).
-    fn asks_of_prompts(&self, id: u32) -> Option<(Arc<HostLink>, String, String)> {
+    /// or where the host is older than being asked ([`session::KNOWS_PROMPTS`]). Refused where no link
+    /// came within [`A_PROMPT_IS_SAID_WITHIN`].
+    fn asks_of_prompts(&self, id: u32) -> Result<Option<(Arc<HostLink>, String, String)>, String> {
         if self.on_a_runner {
-            return None;
+            return Ok(None);
         }
-        let (link, program) = self.program(id).ok()?;
-        let project = lock(&self.held).as_ref()?.project.clone();
-        (link.version() >= session::KNOWS_PROMPTS).then_some((link, project, program))
+        let program = lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone());
+        let Some(program) = program else {
+            return Ok(None);
+        };
+        let link = self.own_link(A_PROMPT_IS_SAID_WITHIN)?;
+        let project = lock(&self.held).as_ref().map(|held| held.project.clone());
+        let knows = link.version() >= session::KNOWS_PROMPTS;
+        Ok(project
+            .filter(|_| knows)
+            .map(|project| (link, project, program)))
     }
 
     /// The number a chat opens under: `wanted` where it can still be had, else the next the
@@ -8566,15 +8582,17 @@ impl SessionHost for HostedSessions {
     }
 
     fn prompt_is_empty(&self, id: u32) -> bool {
-        self.asks_of_prompts(id)
-            .is_some_and(|(link, project, chat)| {
-                matches!(
-                    link.call(Command::PromptOf { project, chat }),
-                    Ok(Answer::Prompt {
-                        holds: session::PromptHolds::Nothing
-                    })
-                )
+        let asked = std::time::Instant::now();
+        let Ok(Some((link, project, chat))) = self.asks_of_prompts(id) else {
+            return false;
+        };
+        let within = A_PROMPT_IS_SAID_WITHIN.saturating_sub(asked.elapsed());
+        matches!(
+            link.call_within(Command::PromptOf { project, chat }, within),
+            Ok(Answer::Prompt {
+                holds: session::PromptHolds::Nothing
             })
+        )
     }
 
     fn input_if_empty(
@@ -8584,8 +8602,11 @@ impl SessionHost for HostedSessions {
         known_empty: bool,
     ) -> Result<crate::host::IfEmpty, String> {
         use crate::host::IfEmpty;
-        let Some((link, project, chat)) = self.asks_of_prompts(id) else {
-            return Ok(IfEmpty::CannotAsk);
+        let (link, project, chat) = match self.asks_of_prompts(id) {
+            Ok(Some(asks)) => asks,
+            Ok(None) => return Ok(IfEmpty::CannotAsk),
+            // No link came, so nothing was sent over one.
+            Err(_) => return Ok(IfEmpty::NotTyped),
         };
         match link.call(Command::TypeIfEmpty {
             project,

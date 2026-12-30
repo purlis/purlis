@@ -1864,11 +1864,13 @@ impl Held {
                         return Ok(false);
                     };
                     let mut made_it_unknown = false;
+                    let now = self.gate.now();
+                    let mut mark_before = None;
                     // A line begins a turn the board does not show yet: no hibernation, which
                     // takes its turn in this lane, ends the program under it (#7677).
                     if submits_a_line(bytes) {
                         // On the gate's clock, which arms for the line's bound (#8235).
-                        self.lines_typed.typed(session, self.gate.now());
+                        mark_before = self.lines_typed.typed(session, now);
                         if !matches!(whose, Whose::Person | Whose::Terminal) {
                             made_it_unknown = self.closing.purlis_sent(session, sent);
                         }
@@ -1886,7 +1888,7 @@ impl Held {
                     // None of it was typed, so no turn comes of it.
                     if typed == Ok(false) && submits_a_line(bytes) {
                         self.closing.purlis_did_not_send(session, made_it_unknown);
-                        self.lines_typed.forget(session);
+                        self.lines_typed.not_typed(session, now, mark_before);
                     }
                     typed
                 });

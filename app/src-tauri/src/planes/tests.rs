@@ -10807,6 +10807,11 @@ fn a_line_for_an_empty_prompt_is_kept_out_where_the_host_knows_of_something_ther
     // Nothing was sent, so no turn is waited for and the window knows what it knew.
     assert_eq!(held.closing().left_in_prompt(session), InPrompt::Nothing);
     assert!(!crate::hibernation::facts_of(&held, session, false).line_coming);
+    // A line typed before it is still waited for.
+    held.lines_typed().typed(session, held.looked_now());
+    let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+    assert!(typed.is_err(), "{typed:?}");
+    assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
 }
 
 #[test]
