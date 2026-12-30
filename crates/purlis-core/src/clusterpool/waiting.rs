@@ -194,7 +194,7 @@ fn refusal_of(held: &serde_json::Value) -> Option<&str> {
 
 /// What the Claim `held` says of its runner: why the operator refuses it, where it does, and its
 /// `Ready`. Only shown.
-fn said_of(held: &serde_json::Value) -> Option<String> {
+pub(super) fn said_of(held: &serde_json::Value) -> Option<String> {
     let ready = condition_of(held, "Ready").map(|(_, reason, message)| {
         [reason, message]
             .into_iter()

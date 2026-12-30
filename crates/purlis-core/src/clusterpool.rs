@@ -1435,6 +1435,15 @@ impl Kubectl {
         PoolPin::first(pool, &self.pool(pool)?)
     }
 
+    /// **What the Claim `namespace`/`name` says of its runner**, to show why it is not vouched
+    /// for yet; `None` where it says nothing. Only shown, never read to decide.
+    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(waiting::said_of)
+    }
+
     /// **Claims a runner of `pool` in `namespace`**, as `requester` (who this kubeconfig is,
     /// [`Kubectl::whoami`]), kept or fresh as `keeping` says ([`kept_for`]): the Claim's uid,
     /// which the operator's statement must name.

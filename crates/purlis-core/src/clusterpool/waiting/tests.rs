@@ -4,7 +4,7 @@
 use super::super::tests::{CLAIM_UID, FakeCluster, REQUESTER};
 use super::super::{ClaimTo, Claimed, Keeping, Paired, Refused, Vouched, claim_and_pair};
 use super::{Waits, vouched_within};
-use crate::linkkey::{LinkKey, Pinned};
+use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 use std::time::Duration;
 
 /// A Claim whose `Ready` is `False` for `reason`, its key not published yet.
