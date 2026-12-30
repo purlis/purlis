@@ -1,12 +1,14 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
 import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
+import { PROJECTS } from "../world";
 import { switches } from "./switches";
 import { put as putSettings } from "../settings/state";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
@@ -128,18 +130,20 @@ export const useQ = () => useSyncExternalStore(listen, q);
 /** Under five minutes: it stands on top, whatever scope is open. */
 export const urgent = (ask: Ask, now = Date.now()) => ask.until !== undefined && ask.until - now < 5 * min;
 /** It carries a heavy word, or loosens rules: before what does not, and after what runs out within five minutes (143). */
-export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy";
+export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy" || harmOf(ask) !== undefined;
 /** What is grave, then what runs out first, then what holds the most, then the longest wait. */
 const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
 export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
+/** The heading an ask stands under when many wait: the order, said. */
+export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Grave" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
   const tab = tabOf(s);
   return ask.chat !== null && (scope === "chat" ? tab !== undefined && panesOf(tab.tree).includes(ask.chat) : listedIn(s, wsOf(s), ask.chat));
 };
-/** What a scope shows: its own, and above them whatever in the project is about to run out. */
-export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && urgent(one))));
+/** What a scope shows: its own, and above them whatever in the project is about to run out or is grave (150). */
+export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && (urgent(one) || grave(one)))));
 /** The narrowest scope that has a row of its own: chosen as Asks opens, and it stays. */
 export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one))) ?? "project";
 
@@ -204,6 +208,8 @@ export function yes(ask: Ask) {
     if (stopped) return afterStop(ask);
     const moved = readAgain(ask);
     if (moved) return moved;
+    // A profile's command, approved: it stands with the others that purlis may start.
+    if (/^Approve /.test(ask.short)) putSettings((was) => ({ allowed: [{ id: ask.id, kind: "command" as const, name: ask.short.replace("Approve ", ""), what: ask.command ?? "" }, ...was.allowed.filter((one) => one.name !== ask.short.replace("Approve ", ""))] }));
     if (!ask.refuses) return undefined;
     put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, refuses: undefined } : one)) }));
     return ask.refuses;
@@ -338,8 +344,8 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
   // For a task and what it starts: kept in the one list of what was allowed, where it is revoked (141).
-const rule = ask.short.replace(/`/g, ""), whose = get().chats[ask.chat ?? ""]?.name ?? "This project";
-  if (/^Allow for (this task|you)/.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : { id: ask.id, kind: "you" as const, name: rule, what: "Every chat of yours in this project" }, ...was.allowed] }));
+  const rule = ask.short.replace(/`/g, ""), whose = get().chats[ask.chat ?? ""]?.name ?? "This project";
+  if (/^Allow for (this task|you)|everyone|in this project/i.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : /^Allow for you/.test(says) ? { id: ask.id, kind: "you" as const, name: rule, what: `Every chat of yours in ${PROJECTS[ask.project]}` } : { id: ask.id, kind: "project" as const, name: rule, what: `Every chat in ${PROJECTS[ask.project]}` }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
   tellFoot(ran(says), undo);

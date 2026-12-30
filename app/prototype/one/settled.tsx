@@ -21,8 +21,8 @@ const APART = 1200;
 const off = (el: Element) => el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled === true;
 /** What a yes is about: its card, the changes, its menu or dialog, its row of Settings. */
 const surfaceOf = (way: Element) => way.closest('[data-ask], .n-view, [role="menu"], [role="dialog"], [role="alertdialog"], .pg-hunk, [data-setting], .wi-step') ?? way.parentElement ?? way;
-/** What goes on by itself says nothing new: the time, how far a slow one is. */
-const LIVE = ".n-left, .n-asker-time, .n-far, .n-trouble, .n-stopped";
+/** What goes on by itself says nothing new: the time, how far a slow one is, what is not read yet. */
+const LIVE = ".n-left, .n-asker-time, .n-far, .n-trouble, .n-stopped, .n-readto";
 function wordsOf(way: Element): string {
   const walk = document.createTreeWalker(surfaceOf(way), NodeFilter.SHOW_TEXT);
   let all = `${way.textContent}\u0000`;
@@ -30,8 +30,9 @@ function wordsOf(way: Element): string {
   return all;
 }
 const hits = (el: Element, x: number, y: number) => { const at = document.elementFromPoint(x, y); return at !== null && (el.contains(at) || at.contains(el)); };
-/** Since when each line of a card is in sight, by its words, so new words are new lines. In a card taller than its list a line
- *  that was in sight for 300 ms is read: long enough to be no flick, short enough for somebody who reads as they scroll. */
+/** Since when each line of a card is in sight, by its words, so new words are new lines. A line that was in sight for 300 ms is
+ *  read, and stays read out of sight as long as its words are the same (150): long enough to be no flick, short enough for
+ *  somebody who reads as they scroll. What lies over a line takes that back. */
 const lines = new WeakMap<Element, Map<string, number>>();
 const READ = -1, UNSEEN = Infinity;
 const cuts = new WeakMap<Element, Element[]>();
@@ -45,9 +46,13 @@ const cutBy = (el: Element, card: Element) => {
   return all;
 };
 const NOT_READ = `${LIVE}, .sr-only, [aria-hidden="true"], .w-answers, [data-read-part], textarea`;
-/** Every line of the card is in sight with nothing over it; in one taller than its list, every line was. */
+/** What of a card was not in sight yet: which part, how far down, and whether something lies over it. */
+type Gap = { part: "first" | "last" | "middle"; top: number; over: boolean };
+const gaps = new WeakMap<Element, Gap>();
+/** Every line of the card is in sight with nothing over it, or was. */
 function readable(card: Element, at: number): boolean {
-  const view = viewOf(card), tall = card.getBoundingClientRect().height > view.bottom - view.top;
+  const view = viewOf(card), whole = card.getBoundingClientRect();
+  let gap: Gap | undefined;
   const had = lines.get(card), now = new Map<string, number>();
   const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let one = walk.nextNode(); one; one = walk.nextNode()) {
@@ -63,11 +68,15 @@ function readable(card: Element, at: number): boolean {
       while (now.has(key)) key += "+";
       const was = had?.get(key) ?? UNSEEN;
       const seen = [left + 2, right - 3].every((x) => { const on = document.elementFromPoint(x, middle); return on !== null && card.contains(on); });
-      now.set(key, tall && (was === READ || (seen && at - was >= 300)) ? READ : !seen ? UNSEEN : was === UNSEEN || was === READ ? at : was);
+      const away = middle < view.top || middle > view.bottom;
+      const is = seen ? (was === READ || at - was >= 300 ? READ : was === UNSEEN ? at : was) : away && was === READ ? READ : UNSEEN;
+      now.set(key, is);
+      if (is === UNSEEN) gap ??= { part: line.top - whole.top < whole.height / 3 ? "first" : line.top - whole.top > whole.height * 0.6 ? "last" : "middle", top: line.top - whole.top, over: !away };
     });
   }
   lines.set(card, now);
-  return [...now.values()].every((one) => (tall ? one === READ : one !== UNSEEN));
+  if (gap) gaps.set(card, gap); else gaps.delete(card);
+  return gap === undefined;
 }
 /** The whole of it, with nothing over it, and all the words it answers. */
 function inSight(way: Element, now: number): boolean {
@@ -78,7 +87,8 @@ function inSight(way: Element, now: number): boolean {
   return true;
 }
 
-type Seen = { words: string; since: number };
+type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean };
+const AGAIN = "Read it and press again";
 export function Settled() {
   const body = useRef<HTMLElement>(document.body);
   /** What was off and can be pressed now came just now, too. */
@@ -102,7 +112,7 @@ export function Settled() {
     const see = (way: Element, now: number): Seen => {
       const words = wordsOf(way), was = seen.get(way);
       const since = !inSight(way, now) ? Infinity : was === undefined || was.words !== words || was.since === Infinity ? now : was.since;
-      const is = { words, since };
+      const is = { words, since, born: was?.born ?? now, changed: was !== undefined && (was.words !== words || (was.changed === true && was.since === since)) };
       seen.set(way, is);
       return is;
     };
@@ -140,7 +150,21 @@ export function Settled() {
         if (now - looked > APART) seen = new WeakMap();
         return counts(way, now);
       },
-      why: (on) => { const card = on.closest(GRANTS)?.closest("[data-ask]"); return card && [...lines.get(card)?.values() ?? []].includes(UNSEEN) ? "Not counted. Not all of it was in sight. Read it whole and press again" : JUST; },
+why: (on) => {
+        const way = on.closest(GRANTS), card = way?.closest<HTMLElement>("[data-ask]"), now = performance.now();
+        if (!way) return { says: JUST };
+        const gap = card ? gaps.get(card) : undefined;
+        if (card && gap?.over) return { says: `Not counted. Something lies over ${gap.part === "middle" ? "some of its lines" : `its ${gap.part} lines`}` };
+        if (card && gap) return { says: `Not counted. ${gap.part === "middle" ? "Some of its lines" : `Its ${gap.part} lines`} were not in sight yet`, go: () => {
+          const list = card.closest<HTMLElement>(".n-asks");
+          if (list && card.offsetHeight > list.clientHeight - 8) list.scrollBy({ top: card.getBoundingClientRect().top + gap.top - list.getBoundingClientRect().top - 24 });
+          else card.scrollIntoView({ block: "nearest" });
+        } };
+        if (scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way))) return { says: `Not counted. It was scrolling. ${AGAIN}` };
+        const at = moved.current(way);
+        if (now - at < SETTLE_MS && at - (seen.get(way)?.born ?? at) > 200) return { says: `Not counted. It moved just now. ${AGAIN}` };
+        return { says: `Not counted. ${seen.get(way)?.changed ? "Its words changed" : "It came"} just now. ${AGAIN}` };
+      },
       sends: (field) => { const way = (field.closest("form") ?? field.closest("[data-ask], .n-view"))?.querySelector(GRANTS); return way && way.closest("[data-ask], .n-view") ? way : null; },
       words: (on) => { const way = on.closest(GRANTS); return way === null || off(way) ? undefined : wordsOf(way); },
     });

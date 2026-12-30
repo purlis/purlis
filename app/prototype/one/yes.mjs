@@ -112,7 +112,7 @@ if (part === "keys") {
   await run(({ x, y }) => { const one = document.createElement("div"); one.id = "over"; Object.assign(one.style, { position: "fixed", zIndex: 99, insetInlineStart: `${x + 60}px`, insetBlockStart: `${y}px`, inlineSize: "200px", blockSize: "20px", background: "#888" }); document.body.append(one); }, title); await wait(1900);
   await page.mouse.click(...await at(`${LIST} [data-yes]`)); await wait(300); check("the end of its title is covered", (await done()) === "", await done()); await page.screenshot({ path: "shots/yes/covered.png" });
   const over = await run(() => { const note = document.querySelector(".n-told"), a = note.getBoundingClientRect(), b = document.querySelector('[data-view="asks"] [data-ask]').getBoundingClientRect(); return { says: note.textContent, on: a.width > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top }; });
-  check("the note says why, and lies beside the card", /in sight/.test(over.says) && !over.on, JSON.stringify(over));
+  check("the note says why, and lies beside the card", /in sight|lies over/.test(over.says) && !over.on, JSON.stringify(over));
   await run(() => document.getElementById("over").remove()); await wait(1900); await page.mouse.click(...await at(`${LIST} [data-yes]`)); await wait(400); check("uncovered and read, it counts", (await done()) !== "", "not taken");
   // A card taller than its list.
   const long = "Which of these should I do first, and why? ".repeat(14);

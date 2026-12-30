@@ -162,6 +162,7 @@ const FROM_APP: readonly Listed[] = (["you", "project", "workspace"] as const).f
 /** Two pages the app has not: what was allowed for longer than once, and what a workspace is for. */
 export const LISTED: readonly Listed[] = FROM_APP.flatMap((one): Listed[] =>
   one.id === "you.profiles" ? [one, { id: "you.allowed", label: "Allowed", level: "you", sub: false, also: ["rules", "revoke", "approved"] }]
+    : one.id === "project.sandbox" ? [one, { id: "project.allowed", label: "Allowed", level: "project", sub: false, also: ["rules", "revoke", "everyone"] }]
     : one.id === "workspace.live" ? [{ id: "workspace.about", label: "About", level: "workspace", sub: false, also: ["vision"] }, one] : [one]);
 export const LEVEL_SAYS: Record<Level, { name: string; whose: string }> = {
   you: { name: "You", whose: "You" },

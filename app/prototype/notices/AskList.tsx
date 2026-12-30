@@ -13,10 +13,10 @@ import { Dot, placeOf } from "../whole/place";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
-import { Breaks, holdsSays, Left, raw, Rich } from "./Card";
-import { isSmall } from "./face";
-import { goBack, hold, keyTo } from "./place";
-import { dismiss, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
+import { Breaks, Command, holdsSays, Left, raw, Rich } from "./Card";
+import { harmOf, isSmall } from "./face";
+import { byKey, goBack, hold, keyTo, pointerAt } from "./place";
+import { dismiss, groupOf, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
 import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
 
@@ -24,7 +24,9 @@ import { switches } from "./switches";
 const folds = (ask: Ask) => switches.look === "last" && ask.long === true && ask.until === undefined && !isSmall(ask);
 
 /** One place in the list. It is the place that is kept, not the ask: what stood in it may be over. */
-type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number };
+type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number; /** The heading above it. */ head?: string };
+/** From this many on the order is said. */
+const MANY = 8;
 const idOf = (one: Slot) => one.ask.id;
 
 export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, onRest, onEmpty, shut }: {
@@ -50,6 +52,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const slim = useRef(new Set<string>());
   const inside = useRef(false);
   const focused = useRef<string | null>(null);
+  /** The pointer left the list: the room of what was answered closes, also while the keyboard rests in it. */
+  const close = useRef(false);
 
   // ---- The places
   const held = slots.current.length > 0 && (inside.current || performance.now() < still.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
@@ -62,21 +66,38 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       live.delete(idOf(one));
       if (now) { next.push({ ...one, ask: now, gone: undefined }); continue; }
       const gone = all.ended.find((two) => two.ask.id === idOf(one)) ?? (one.gone && { ...one.gone, says: "Dismissed", how: "answered" as const });
-      // However it went, also dismissed: its room stays while somebody is here.
-      if (gone) next.push({ ...one, gone, high: one.high ?? heights.current.get(idOf(one)) });
+      // However it went, also dismissed: its room stays while the hand is here.
+      const shuts = close.current && gone?.how === "answered" && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement);
+      if (gone && !shuts) next.push({ ...one, gone, high: one.high ?? heights.current.get(idOf(one)) });
     }
-    for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false }); came.current.push(one.id); }
+    let first = asks.length > MANY;
+    for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false, head: first && !was.some((two) => two.head === "Came just now") ? "Came just now" : undefined }); first = false; came.current.push(one.id); }
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
     asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
+    if (asks.length > MANY) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     for (const gone of overs) next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
   }
   if (!held) came.current = [];
+  close.current = false;
   slots.current = next;
   const isOpen = (one: Slot) => all.turned[idOf(one)] ?? one.open;
   useLayoutEffect(() => {
     for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ask]")) heights.current.set(el.dataset.ask!, el.offsetHeight);
+  });
+  // One was answered: the next row below it opens, so that its time runs while the hand travels. Nothing above it moves, and it
+  // never opens under the pointer or above it, which is where the last press was.
+  const went = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    const at = next.findIndex((one) => one.gone?.how === "answered" && !went.current.has(idOf(one)));
+    for (const one of next) if (one.gone) went.current.add(idOf(one)); else went.current.delete(idOf(one));
+    if (at < 0) return;
+    const to = next.slice(at + 1).find((one) => !one.gone && !isOpen(one) && all.turned[idOf(one)] === undefined);
+    const row = to && box.current!.querySelector(`[data-ask="${idOf(to)}"]`)?.getBoundingClientRect();
+    if (!to || !row || (inside.current && !byKey && pointerAt().y >= row.top)) return;
+    to.open = true;
+    redraw();
   });
   // Left by both the pointer and the keyboard, it puts itself in order.
   useEffect(() => {
@@ -84,7 +105,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     let timer = 0;
     const settle = () => { clearTimeout(timer); still.current = performance.now() + 1000; timer = window.setTimeout(redraw, 1020); };
     const enter = () => { inside.current = true; clearTimeout(timer); };
-    const leave = () => { inside.current = false; settle(); };
+    const leave = () => { inside.current = false; settle(); clearTimeout(timer); timer = window.setTimeout(() => { close.current = !byKey; redraw(); }, 1020); };
     el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave); el.addEventListener("focusout", settle);
     if (el.matches(":hover")) inside.current = true;
     return () => { clearTimeout(timer); el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); el.removeEventListener("focusout", settle); };
@@ -191,9 +212,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
-        {next.map((one, at) => one.gone ? <Over key={idOf(one)} slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
-          : isOpen(one) ? <AskCard key={idOf(one)} ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
-          : <Row key={idOf(one)} ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />)}
+        {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
+          : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
+          : <Row ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{rest} more in this project<span aria-hidden="true">›</span></button>}
       </div>
       {/* Always this high, so what it says moves nothing. */}
@@ -227,14 +248,14 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
   const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const who = here ? "" : chat?.name ?? "This project";
-  const held = holds(ask);
+  const held = holds(ask), harm = harmOf(ask)?.split(":")[0];
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
-        <span className="w-first"><Breaks text={raw(ask.short)} /></span>
+        <span className="w-first">{ask.command ? <Command text={raw(ask.short)} /> : <Breaks text={raw(ask.short)} />}</span>
         {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
-        {(work || trouble || ask.heavy || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[ask.heavy && <b key="heavy">{ask.heavy}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
+        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy">{ask.heavy ?? harm}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>
     </button>

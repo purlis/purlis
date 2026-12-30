@@ -13,9 +13,15 @@ let hush = 0;
 /** What is read before an answer in it: the note never lies on one of these (143). */
 const READ = '[data-ask], .n-view, [role="dialog"], [role="alertdialog"], [role="menu"], .wi-step, [data-setting], .pg-hunk';
 /** Said beside what was pressed, over everything and moving nothing: why a press did nothing. */
-export function tell(says: string, x: number, y: number, on?: Element) {
+export function tell(says: string, x: number, y: number, on?: Element, go?: () => void) {
   if (!word) { word = document.createElement("p"); word.className = "n-told"; word.setAttribute("role", "status"); document.body.append(word); }
   word.textContent = says;
+  if (go) {
+    const show = document.createElement("button");
+    show.type = "button"; show.tabIndex = -1; show.textContent = "Show them";
+    show.addEventListener("click", () => { word!.textContent = ""; go(); });
+    word.append(" ", show);
+  }
   const about = on?.closest(READ)?.getBoundingClientRect();
   word.toggleAttribute("data-beside", about !== undefined);
   const { offsetWidth: w, offsetHeight: h } = word;
@@ -29,9 +35,15 @@ export function tell(says: string, x: number, y: number, on?: Element) {
   word.style.insetInlineStart = `${at[0]}px`;
   word.style.insetBlockStart = `${at[1]}px`;
   clearTimeout(hush);
-  hush = window.setTimeout(() => { word!.textContent = ""; }, 2500);
+  hush = window.setTimeout(() => { word!.textContent = ""; }, go ? 6000 : 2500);
 }
-const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientRect(); tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8), el); };
+type Why = { says: string; go?: () => void };
+const tellAt = (is: string | Why, el: Element) => {
+  const at = el.getBoundingClientRect(), { says, go } = typeof is === "string" ? { says: is, go: undefined } : is;
+  tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8), el, go);
+  // By key nobody can press the note: what is missing comes into sight by itself.
+  if (byKey) go?.();
+};
 
 // ---- The place that was pressed ----------------------------------------------------------------
 type Zone = { left: number; top: number; right: number; bottom: number };
@@ -50,7 +62,7 @@ const zoneOf = (on: Element, x: number, y: number): Zone => {
 };
 const inside = ({ zone }: At, at: { x: number; y: number }) => at.x >= zone.left && at.x <= zone.right && at.y >= zone.top && at.y <= zone.bottom;
 /** Whether what this answer says was seen where it stands, and what it says: `one/settled.tsx`. */
-let rule: { may: (on: Element) => boolean; words: (on: Element) => string | undefined; /** Why it does not count. */ why: (on: Element) => string; /** The yes a Return in this field presses. */ sends: (field: Element) => Element | null } = { may: () => true, words: () => undefined, why: () => JUST, sends: () => null };
+let rule: { may: (on: Element) => boolean; words: (on: Element) => string | undefined; /** Why it does not count. */ why: (on: Element) => Why; /** The yes a Return in this field presses. */ sends: (field: Element) => Element | null } = { may: () => true, words: () => undefined, why: () => ({ says: JUST }), sends: () => null };
 export const watchPlaces = (says: typeof rule) => { rule = says; };
 const settled = (on: Element) => rule.may(on);
 export const JUST = "Not counted. It came, moved or changed just now. Read it and press again";
@@ -84,10 +96,10 @@ addEventListener("pointerdown", (event) => {
   const now = performance.now();
   if (on.closest(".w-answers, .one-often")) fresh = now + 1500;
   const why = settled(on) ? undefined : rule.why(on);
-  const one = held.find((two) => inside(two, pointer) && two.until > now) ?? (why && { says: why });
+  const one = held.find((two) => inside(two, pointer) && two.until > now) ?? why;
   // On anything else than a button nothing would have come of it, and that is said too.
   eats = one !== undefined && ofTheWindow(on) && on.closest("button, [role='menuitem'], a") !== null;
-  if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY, on);
+  if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY, on, "go" in one ? one.go : undefined);
   down = eats ? null : { on, words: rule.words(on) };
 }, true);
 addEventListener("pointerup", (event) => {
@@ -96,7 +108,8 @@ addEventListener("pointerup", (event) => {
   // The button lets go of the press, and what follows it (`click`) is eaten below.
   down.on.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: event.pointerId, pointerType: event.pointerType }));
   eats = true;
-  tell(rule.why(on), event.clientX, event.clientY, on);
+  const why = rule.why(on);
+  tell(why.says, event.clientX, event.clientY, on, why.go);
 }, true);
 for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {
   // A click a key or a script makes has no place.
@@ -156,6 +169,14 @@ addEventListener("click", (event) => {
 const WORK = ".n-term, .n-settings, .w-tabs, [aria-label='Navigation']";
 let last: HTMLElement | null = null;
 addEventListener("focusin", (event) => { if ((event.target as Element).closest?.(WORK)) last = event.target as HTMLElement; }, true);
+
+/** An answer that takes the keyboard brings its whole card with it, so that what it answers is in sight. */
+addEventListener("focusin", (event) => {
+  const on = event.target as Element, card = byKey && on.closest?.(".w-answers") ? on.closest<HTMLElement>("[data-ask]") : null, list = card?.closest(".n-asks");
+  if (card && list && card.offsetHeight <= list.clientHeight - 8) card.scrollIntoView({ block: "nearest" });
+});
+/** Where the pointer is now. */
+export const pointerAt = () => pointer;
 
 /** The terminal the person typed in last: only there does an answer hand the keyboard back. */
 let typedIn: Element | null = null;
@@ -238,7 +259,7 @@ addEventListener("keydown", (event) => {
   }
   if ((event.key === "Enter" || event.key === " ") && rests) {
     event.preventDefault();
-    if (!event.repeat) tellAt(over ? "This one is over. Escape goes back" : "Nothing is chosen. Tab goes to the answers", on);
+    if (!event.repeat) tellAt(over ? "This one is over. Escape goes back" : "Nothing is chosen. Press Tab, then the arrows", on);
     return;
   }
   if (event.key.length === 1 && event.key !== " " && !on.matches("textarea, input")) tellAt("The keyboard is in this ask. Escape goes back", on);

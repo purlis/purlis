@@ -13,11 +13,11 @@ import { Shape } from "../../calm/Shape";
 import { More } from "../../whole/ui";
 import { LEVEL_SAYS, LISTED, type Level, type Listed } from "../data";
 import { Help, useAim, useDrawn } from "../parts";
-import { goTo, put, useSettings, type S } from "../state";
+import { goTo, now, put, useSettings, type S } from "../state";
 import { Placed } from "../../one/placed";
 import { find, otherOf, type Other } from "./find";
 import { drawnOf, pageOfRow, SheetIn, type Place, type Sheet } from "./pages";
-import { needOf, poolOf, POOLS, poolSheets, tabsOf } from "./pools";
+import { nameNew, needOf, poolOf, POOLS, poolSheets, tabsOf } from "./pools";
 import { Row } from "./rows";
 
 const media = (query: string) => {
@@ -112,12 +112,13 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
   const page = drawnOf(s.page);
   const pools = s.page === "you.machine.pools" && !finding;
   const pool = pools && s.pool !== "" && (!one || s.inPool) ? poolOf(s.pool) : undefined;
-  const says = `${LEVEL_SAYS[listed.level].whose}. ${SCOPE[listed.level]}.`;
-  const head = (title: string, under: string, more: { back?: boolean; menu?: boolean; children?: React.ReactNode } = {}) => (
+  const says = `${LEVEL_SAYS[listed.level].whose}. ${s.page === "you.allowed" ? "On this machine" : SCOPE[listed.level]}.`;
+  const head = (title: string, under: string, more: { back?: boolean; to?: () => void; menu?: boolean; children?: React.ReactNode } = {}) => (
     <header className="sf-head r2-head">
       <div className="r2-title">
         <span className="sf-list-button"><IconButton variant="ghost" aria-label="Pages of Settings" icon={<PanelLeft aria-hidden="true" />} onPress={onList} /></span>
         {more.back && <IconButton variant="ghost" aria-label="All pools" icon={<ChevronLeft aria-hidden="true" />} onPress={() => { put({ inPool: false }); setTimeout(() => [...document.querySelectorAll<HTMLElement>('.r2-pools [role="row"]')].find((row) => row.textContent?.startsWith(s.pool))?.focus(), 60); }} />}
+        {more.to && <IconButton variant="ghost" aria-label="Back to the pools" icon={<ChevronLeft aria-hidden="true" />} onPress={more.to} />}
         <div><h1 className="calm-title" tabIndex={-1}>{title}</h1><p>{under}</p></div>
         {more.menu && <More label={`More for ${title}`} groups={[{ rows: [
           { id: "toml", says: "Edit as TOML", act: () => put({ said: "Editing as TOML is not drawn here" }) },
@@ -129,7 +130,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
     </header>
   );
   if (finding) return <Results head={head} />;
-  if (pools && s.adding) return <div className="r2-in"><div className="r2-main">{head("Add a pool", "On this machine; its runner is a container of the image, run on your Docker.")}<div className="r2-add"><Button size="sm" variant="ghost" onPress={() => put({ adding: false })}>Back to the pools</Button></div><NewPool /></div></div>;
+  if (pools && s.adding) return <div className="r2-in"><div className="r2-main">{head("Add a pool", "On this machine; its runner is a container of the image, run on your Docker.", { to: () => put({ adding: false }) })}<NewPool /></div></div>;
   if (pool !== undefined) {
     const tabs = tabsOf(s, pool);
     const tab = tabs.some((each) => each.id === s.tab) ? s.tab : "overview";
@@ -231,9 +232,10 @@ function PoolList() {
   );
 }
 const AddPool = () => <div className="r2-add"><Button size="sm" onPress={() => put({ adding: true })}>Add a pool</Button></div>;
+const wrongName = ({ Name }: Record<string, string>) => (Name !== "" && !/^[a-z0-9][a-z0-9-]*$/.test(Name) ? "Use lower-case letters, digits and dashes." : POOLS.some((one) => one.name === Name && !now().removed.includes(Name)) ? `A pool ${Name} stands already.` : undefined);
 /** Where the pool will stand; added, its profiles are signed in on its own tab. */
 const NewPool = () => (
-  <section className="sf-group" aria-label="Add a pool"><div className="sf-rows"><div className="sf-row pl-pool"><Placed row={98} fresh sample={{ Name: "harbour" }} said="Added" done={() => put((was) => ({ adding: false, removed: was.removed.filter((one) => one !== "harbour"), pool: "harbour", tab: "profiles", inPool: true, said: "The pool stands. Sign your profiles in on it" }))} /></div></div></section>
+  <section className="sf-group" aria-label="Add a pool"><div className="sf-rows"><div className="sf-row pl-pool"><Placed row={98} fresh sample={{ Name: "harbour" }} said="Added" wrongly={wrongName} done={({ Name }) => put((was) => ({ adding: false, removed: was.removed.filter((one) => one !== nameNew(Name)), pool: Name, tab: "profiles", inPool: true, said: "The pool stands. Sign your profiles in on it" }))} /></div></div></section>
 );
 
 // ---- The list of pages ----------------------------------------------------------------------------

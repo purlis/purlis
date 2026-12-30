@@ -6,7 +6,7 @@ import { Button } from "../../src/ui/button/Button";
 import { openAsks } from "../notices/Hand";
 import { Warn } from "../notices/Card";
 import { keyTo } from "../notices/place";
-import { inOrder, lasting, put, q, useQ, type Ask, type Ended } from "../notices/queue";
+import { grave, inOrder, lasting, put, q, useQ, type Ask, type Ended } from "../notices/queue";
 import { askedOf, frontOf, get, openChat, say, set, showEnd, wentWrong, type S } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
 
@@ -94,7 +94,7 @@ export function LastWords({ id, close }: { id: string; close: () => void }) {
 // ---- A third yes to the same ------------------------------------------------------------------------------------
 const FOR_CHAT = "Allow for this chat";
 /** Harmless and undoable by nature: a command, with no risk and no second question. */
-const routine = (ask: Ask) => ask.kind === "permission" && !ask.risk && !ask.heavy && ask.yes?.again === undefined && (ask.more ?? []).includes(FOR_CHAT);
+const routine = (ask: Ask) => ask.kind === "permission" && !ask.risk && !grave(ask) && ask.yes?.again === undefined && (ask.more ?? []).includes(FOR_CHAT);
 const kindOf = (ask: Ask) => (ask.command ?? "").split(" ").slice(0, 2).join(" ");
 export const timesAllowed = (ask: Ask, ended: readonly Ended[]) =>
   routine(ask) ? ended.filter((one) => one.how === "answered" && one.ask.chat === ask.chat && routine(one.ask) && kindOf(one.ask) === kindOf(ask) && /^Allowed/.test(one.says)).length : 0;

@@ -179,13 +179,25 @@ const passed = (next: string): Past[] => {
   const was = state.result;
   return was && was.says !== next && (was.undo || was.on) ? [{ says: was.says, at: was.at > 0 ? was.at : Date.now(), project: state.project }, ...state.past].slice(0, 60) : state.past;
 };
+const UNDO_FOR = 60_000, SAID_FOR = 8000;
 export function say(says: string, undo?: Partial<S>, on?: Place) {
   const at = Date.now();
   set({ result: { says, undo, at, on }, past: passed(says) });
   // It is said in the pane it was done in: another one has done nothing. What is said may bring a pane to the front itself.
   setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: frontOf(state) } }));
-  // A way back stays until the next act: nobody is too slow for it.
-  if (!undo && !on) setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
+  // With an Undo it stands for a minute, or until the next act, wherever the person goes: as long as it can be undone. Without
+  // one it stands for 8 s, and goes at once when the person goes to another page (151). Then it is a line in Log.
+  const over = () => { if (state.result?.at === at) set({ result: null, past: passed("") }); };
+  const held = () => document.querySelector(".w-result:hover, .w-result:focus-within") !== null;
+  const place = () => `${state.project} ${state.covered} ${frontOf(state) ?? ""} ${document.querySelector(".sf-page h1")?.textContent ?? ""}`;
+  let was = "";
+  const timer = setInterval(() => {
+    if (state.result?.at !== at) return clearInterval(timer);
+    const age = Date.now() - at;
+    // The act itself may lead somewhere: where it was said is where the person is half a second later.
+    if (age > 500) was ||= place();
+    if (undo ? age > UNDO_FOR && !held() : age > SAID_FOR || (was !== "" && was !== place())) { clearInterval(timer); over(); }
+  }, 250);
 }
 const change = (id: string, to: Partial<Chat>) => ({ chats: { ...state.chats, [id]: { ...state.chats[id], ...to } } });
 const putTab = (id: string, to: Partial<Tab>) => state.tabs.map((one) => (one.id === id ? { ...one, ...to } : one));

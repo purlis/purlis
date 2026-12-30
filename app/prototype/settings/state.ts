@@ -13,12 +13,13 @@ const partOf = (one: Part, s: S) => (typeof one === "function" ? one(s) : one);
 type Save = { id: string; now: Part; was: Part; says: string; refusal?: string; undoable?: boolean };
 export type Picked = { id: string; /** One of the theme's, or `system`. */ appearance: string };
 /** What the person allowed for longer than once: a profile's command, or something for a task and the chats it starts. */
-export type Allowed = { id: string; kind: "command" | "task" | "you"; name: string; what: string; gone?: boolean };
+export type Allowed = { id: string; kind: "command" | "task" | "you" | "project"; name: string; what: string; gone?: boolean };
 const ALLOWED: readonly Allowed[] = [
-  { id: "command-claude-large", kind: "command", name: "claude-large", what: "claude --model lantern-large" },
+  { id: "command-reviews", kind: "command", name: "reviews", what: "claude --permission-mode plan" },
   { id: "command-evenings", kind: "command", name: "evenings", what: "claude --settings evenings.json" },
-  { id: "you-test", kind: "you", name: "builder may run npm test", what: "It has saved 6 asks" },
-  { id: "you-forge", kind: "you", name: "Chats may reach forge.example.com", what: "It has saved 3 asks" },
+  { id: "you-test", kind: "you", name: "builder may run npm test", what: "Every chat of yours in lantern. It has saved 6 asks" },
+  { id: "you-forge", kind: "you", name: "Chats may reach forge.example.com", what: "Every chat of yours in lantern. It has saved 3 asks" },
+  { id: "project-lint", kind: "project", name: "Chats may run npm run lint", what: "Every chat in lantern. It has saved 11 asks" },
   { id: "task-shards", kind: "task", name: "Move the search index to the new shards without downtime", what: "Reach search.example.com" },
 ];
 export type S = {

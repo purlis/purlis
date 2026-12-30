@@ -50,13 +50,16 @@ const LONG = 90;
 
 /** What of a command can do harm, the gravest first, in its own letters. */
 const HARM: [RegExp, (part: string, all: string) => string][] = [
-  [/\brm\s+-\w*[rf]\w*(?:\s+[^\s;|&]+)?/, (part) => `It deletes: \`${part}\``],
+  [/\brm\s+(?:-\S+\s+)*[^\s;|&-][^\s;|&]*|\bgit\s+(?:clean\s+-\w*f\w*|reset\s+--hard|branch\s+-D\s+\S+)|\s-delete\b/, (part) => `It deletes: \`${part.trim()}\``],
   [/\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/, (part) => `It runs what it downloads: \`${part}\``],
   [/--force\b(?!-with-lease)|\bsudo\b/, (part) => `It has \`${part}\``],
   [/\$[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b/, (part, all) => { const host = /https?:\/\/([^/\s"']+)/.exec(all)?.[1]; return host ? `It sends \`${part}\` to \`${host}\`` : `It uses \`${part}\``; }],
   [/-X\s+(?:POST|PUT|DELETE)\b/, (part) => `It changes something there: \`${part}\``],
 ];
 const harmIn = (command: string) => { const all = HARM.flatMap(([is, says]) => { const part = is.exec(command)?.[0]; return part ? [says(part, command)] : []; }); return all.length ? { grave: all[0], short: all[0], more: all.length - 1 } : {}; };
+
+/** The gravest thing a command says of itself, at any length: it stands on its card and puts it among the grave ones (150). */
+export const harmOf = (ask: Ask) => (ask.kind === "permission" && ask.command && !/^Approve /.test(ask.short) ? harmIn(raw(ask.command)).grave : undefined);
 
 /** Two rows at most: a place too long for them says its repo in the details. */
 const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.where?.split("/").at(-1)}`; return whole.length > 66 ? says : whole; };
@@ -94,7 +97,7 @@ function face(ask: Ask): Face {
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
     case "permission": return /^Approve /.test(ask.short) ? { line: `${ask.short}: \`${raw(ask.command!)}\``, title: ask.short, what: raw(ask.command!), code: true } : ask.risk
       ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }
-      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...(long ? harmIn(raw(ask.command!)) : {}) };
+      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...harmIn(raw(ask.command!)) };
     case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends" };
     case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
     case "login": return { line: `${raw(ask.short)} as bot`, title: raw(ask.short), what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };

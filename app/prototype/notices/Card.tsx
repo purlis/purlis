@@ -14,7 +14,7 @@ import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall } from "./face";
 import { byKey, goBack, hold, keyTo, STEP } from "./place";
 import { plain, raw } from "./raw";
-import { inWindow, keyOf, useSeen } from "./sight";
+import { inWindow, keyOf, missingSays, useSeen, type Missing } from "./sight";
 export { raw };
 import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
@@ -27,6 +27,8 @@ export function Rich({ text }: { text: string }) {
 /** A command is drawn as it is: its own backticks, and a mark where a line ends. */
 const RUNS = /(^|\/)(package\.json|Makefile|Dockerfile|build\.rs|Cargo\.toml|\.husky\/.*|hooks\/.*|[^/]+\.(sh|gradle)|[^/]+\.config\.[cm]?[jt]s)$/;
 export const Breaks = ({ text }: { text: string }) => plain(text).replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
+/** A command: it breaks between its words, and inside one only where that word is longer than the line (151). */
+export const Command = ({ text }: { text: string }) => <span className="n-cmd">{plain(text).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</span>;
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
 
@@ -253,6 +255,13 @@ const Counts = ({ file }: { file: FileChange }) => <span className="n-counts"><s
 const Said = ({ file }: { file: FileChange }) => file.says.map((one) => <p key={one} className="n-said" data-warn=""><Warn /><span><Rich text={one} /></span></p>);
 const FileLine = ({ file, says, press }: { file: FileChange; says?: string; press?: () => void }) => <p className="n-file"><FileName path={file.path} says={says} press={press} /> <Counts file={file} /></p>;
 /** What changes a trigger, a permission or a secret comes first, in the card and in the changes. */
+/** What has to be in view before the yes, and which of it was not: a press goes there. It keeps its room, so nothing moves. */
+export const NotYet = ({ says, waits, missing }: { says: string; waits: boolean; missing: Missing | null }) => (
+  <p className="n-by n-readto" role="status">
+    <span aria-hidden="true">{says} comes once every part of it was in view for a second. Not yet: some of its lines</span>
+    <span>{waits ? <>{says} comes once every part of it was in view for a second.{missing && <> Not yet: <button type="button" className="n-link" onClick={missing.go}>{missingSays(missing)}</button></>}</> : "All of it was in view."}</span>
+  </p>
+);
 const graveFirst = (files: readonly FileChange[]) => [...files].sort((a, b) => Number(b.says.length > 0) - Number(a.says.length > 0));
 /** Every file by name, those that change a trigger, a permission or a secret first. Files of one
  *  folder say it once, so each name is a row of its own. */
@@ -301,7 +310,7 @@ export function Changes({ ask }: { ask: Ask }) {
   useKept(box);
   const opened = all.opened[ask.id];
   const why = all.troubles[ask.id];
-  useSeen(ask, scroll, opened !== undefined);
+  const missing = useSeen(ask, scroll, opened !== undefined);
   useFresh(ask, scroll, opened !== undefined);
   const halted = all.stops[ask.id] !== undefined;
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
@@ -347,7 +356,7 @@ export function Changes({ ask }: { ask: Ask }) {
         <AfterStop ask={ask} />
         {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
           <>
-            {ask.brief ? <p className="n-again">{waits ? "Approve comes once you have read the brief to its end." : "Starts a task as reviewer, with reviewer's tools and access."}</p> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
+            {ask.brief ? <><p className="n-again">Starts a task as reviewer, with reviewer's tools and access.</p><NotYet says={yes.says} waits={waits} missing={missing} /></> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
               <p className="n-again n-unseen">{fresh.lines.length === 1 ? "1 line is" : `${fresh.lines.length} lines are`} new since you read <button type="button" className="n-link" onClick={() => show(fresh.path)}>{fresh.path.split("/").at(-1)}</button>. Push comes once {fresh.lines.length === 1 ? "it was" : "they were"} in view for 2 s.</p>
             ) : left.length > 0 ? (
               <p className="n-again n-unseen">Push comes once every CI file was in view for a second. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>

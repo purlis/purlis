@@ -444,12 +444,19 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-view[data-view="chats"] [data-row][data-two] [data-part="twist"] { inset-block: 6px auto; block-size: 22px; }
 
 /* ---- A yes belongs to what was seen (attack 6) --------------------------------------------------------------------- */
-/* Quieter until it counts, and up as it starts to: its words stay as easy to read. */
-.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: transparent !important; background: var(--step-1) !important; color: var(--text-secondary) !important; }
+/* No ground until it counts, then the ground comes (150). Its thin edge says that it is an answer too, beside a Deny that has its ground. */
+.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: var(--border-strong) !important; background: transparent !important; color: var(--text-secondary) !important; }
 .w-window :is(.w-answers, .one-often) button, body > :not(#root) [data-variant] { transition: background-color var(--ms100) ease-out, border-color var(--ms100) ease-out, color var(--ms100) ease-out; }
 [role="menu"][aria-label="Other answers"] [role="menuitem"][data-early] { color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .w-window :is(.w-answers, .one-often) button { transition: none; } }
 .n-told { pointer-events: none; }
+.n-told > button { pointer-events: auto; border: 0; padding: 0; background: none; color: var(--text-primary); font: inherit; text-decoration: underline; cursor: pointer; }
+.w-window .n-head { margin: 0; padding: var(--d8) var(--d12) var(--d4); color: var(--text-muted); font-size: var(--t12); font-weight: var(--w4); line-height: var(--l16); }
+.w-window .n-asks > .n-head:first-child { padding-block-start: 0; }
+.n-cmd > span { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
+.n-readto { display: grid; }
+.n-readto > span { grid-area: 1 / 1; }
+.n-readto > [aria-hidden] { visibility: hidden; }
 /* Who asks: whole, or at least the start of it that tells them apart; the time goes under it. */
 .w-window .n-asker { flex-wrap: wrap; row-gap: 0; }
 .w-window .n-asker > .n-asker-name { flex: 1 0 min(14ch, calc(100% - 24px)); max-inline-size: calc(100% - 24px); text-align: start; }
@@ -792,3 +799,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .pl-acts { display: flex; gap: var(--d8); }
 .w-window .pl .w-more-says { justify-self: start; margin: 0; }
 .sf-settings[data-v="c"] .pl-pool { display: block; }
+.sf-settings[data-v="c"] .sf-rows > .r2-add { padding: var(--d8) var(--in) var(--d12); }
+.sf-settings[data-v="c"] .sf-control:has(> .sf-said:only-child) { align-items: flex-end; }
+.lp-acts + p { margin-block-start: var(--d16); }

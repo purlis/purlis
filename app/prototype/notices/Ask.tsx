@@ -14,7 +14,7 @@ import { TextField } from "../../src/ui/field/Field";
 import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
-import { AfterStop, Answers, Breaks, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
+import { AfterStop, NotYet, Answers, Breaks, Command, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
 import { faceOf, isSmall, liesIn } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
@@ -140,7 +140,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
   useWhy(box, why);
   const reading = all.shows?.ask === ask.id;
-  useSeen(ask, box, face.first !== undefined && open && waits);
+  const missing = useSeen(ask, box, face.first !== undefined && open && waits);
   const lie = liesIn(ask);
   const views = (ask.files !== undefined || ask.others !== undefined || ask.brief !== undefined) && !small;
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
@@ -159,7 +159,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const write = (on: boolean) => { take.current = on; put((was) => ({ writing: { ...was.writing, [ask.id]: on } })); if (!on) keyTo(() => box.current?.querySelector<HTMLElement>("[data-write]")); };
   const cancel = () => { setSure(false); hold(); keyTo(() => box.current); };
   /** Said in the one row, so opening, reading and leaving never change a height. */
-  const state = !main || small || !opened ? "" : fresh?.waits ? "new lines" : ask.brief ? (unread(ask) ? "not to its end" : `read ${opened.at}`) : missed > 0 ? `${missed} not seen` : `seen ${opened.at}`;
+  const state = !main || small || !opened ? "" : fresh?.waits ? "new lines" : ask.brief ? (unread(ask) ? "not all read" : `read ${opened.at}`) : missed > 0 ? `${missed} not seen` : `seen ${opened.at}`;
   const who = from === "asks" && <Asker ask={ask} />;
   /** A: four lines, always in this order, and one Details under which all the rest is. */
   const four = look === "a";
@@ -180,11 +180,11 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       {look === "c" && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
-        <h3>{four ? <Rich text={face.line} /> : <Breaks text={face.title} />}</h3>
+        <h3>{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
+      {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : <Breaks text={face.what} />}</p>}
       {face.grave && <p className="n-grave"><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
@@ -193,7 +193,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       <New ask={ask} />
       {four && read && folded}
       {/* There from the start, so its second words move nothing. */}
-      {four && read && face.first !== undefined && <p className="n-by n-readto" role="status">{waits ? `${yes!.says} comes once every part of it was in view for a second.` : "All of it was in view."}</p>}
+      {four && read && face.first !== undefined && <NotYet says={yes!.says} waits={waits} missing={missing} />}
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>

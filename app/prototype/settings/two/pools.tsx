@@ -95,6 +95,13 @@ const waitingOf = (s: S, pool: Pool) => LATER.filter(([what]) => {
 }).map(([what, label, unit]) => `${label} ${fmt(Number(valueOf(s, key(pool.name, what))))}${label === "CPUs" ? "" : ` ${unit}`}`);
 const MADE_AS: Record<string, Record<string, string | undefined>> = Object.fromEntries(POOLS.map((pool) => [pool.name, Object.fromEntries(LATER.map(([what]) => [key(pool.name, what), MADE[`${pool.name}:${what}`]]))]));
 
+/** The pool added on this page takes the name that was typed; it says what it was called, so that it stands. */
+export function nameNew(name: string) {
+  const pool = POOLS[2], was = pool.name;
+  MADE_AS[name] = Object.fromEntries(LATER.map(([what]) => [key(name, what), undefined]));
+  pool.name = name;
+  return was;
+}
 /** One tab of one pool, as sheets. */
 export function poolSheets(s: S, name: string, asked: string): Sheet[] {
   const pool = poolOf(name);

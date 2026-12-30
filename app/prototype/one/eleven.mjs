@@ -63,7 +63,8 @@ await part("M4 what was done", async () => {
     const is = await run((words) => { const all = [...document.querySelectorAll(".w-result")]; const one = all[0], text = one?.querySelector("span"); if (!one) return { none: true }; const box = text.getBoundingClientRect(), undo = one.querySelector("button")?.getBoundingClientRect(); return { n: all.length, where: one.closest(".w-status") ? "foot" : one.closest(".w-view") ? one.closest(".w-view").dataset.view : "head", whole: text.textContent === words && text.scrollWidth <= text.clientWidth + 1 && text.scrollHeight <= text.clientHeight + 2, undo: !undo || (undo.right <= innerWidth && undo.width > 30), box: box.height }; }, words);
     check(`M4 ${row} is whole, and not in a head`, is.n === 1 && is.where !== "head" && is.whole && is.undo, JSON.stringify(is));
     await shot(`m4-${row}`);
-    if (row === 139) { await wait(9000); check("M4 it stays until the next act", await run(() => document.querySelector(".w-result") !== null)); }
+    if (row === 68) { await wait(9000); check("M4 it stays while it can be undone", await run(() => document.querySelector(".w-result") !== null)); }
+    if (row === 139) { await wait(9000); check("M4 with no Undo it goes after 8 s", await run(() => document.querySelector(".w-result") === null)); }
   }
   await run(() => { const s = window.whole.get(); window.whole.set({ covered: false, right: { ...s.right, top: "updates" }, shut: { ...s.shut, right: false } }); }); await wait(500);
   check("M4 and then is one line in Log", await run(() => /unpinned from checkout-flow/.test(document.querySelector('[data-view="updates"]').textContent) && /design-kit is removed/.test(document.querySelector('[data-view="updates"]').textContent)));

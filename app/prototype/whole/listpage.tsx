@@ -117,8 +117,8 @@ export const Studio = () => {
 // ---- The versions of a page that was made, beside the page itself (142) ------------------------------------------------
 const VERSIONS: Record<string, { says: string; rows: [string, string][]; changed: string }> = {
   "Now": { says: "Regenerated today at 14:02", rows: [["Baskets kept", "1,204"], ["Lost at a reload", "3"], ["Kept a week", "88%"]], changed: "" },
-  "Today at 09:15": { says: "Regenerated", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"], ["Kept a week", "71%"]], changed: "Its data: 3 numbers" },
-  "Yesterday": { says: "Page changed: a wider table", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"]], changed: "Its page: one row less. Its data: 2 numbers" },
+  "Today at 09:15": { says: "3 other numbers than now", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"], ["Kept a week", "71%"]], changed: "3 other numbers than now" },
+  "Yesterday": { says: "One row less than now, 2 other numbers", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"]], changed: "One row less than now, 2 other numbers" },
 };
 export const Versions = () => (
   <ListPage
@@ -127,7 +127,7 @@ export const Versions = () => (
       const one = VERSIONS[id];
       return (
         <>
-          <p>{id === "Now" ? "This is what people see." : `Against now. ${one.changed}.`}</p>
+          <p>{id === "Now" ? "This is what people see." : `${one.changed}.`}</p>
           <dl className="pg-sheet">{one.rows.map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}</dl>
           {id !== "Now" && <div className="lp-acts"><Button size="sm" onPress={() => say(`Basket report shows ${id}`)}>Show this version</Button></div>}
           <p>purlis keeps your last 20 on this machine, never in the project. Earlier pages come from the project's saved history.</p>

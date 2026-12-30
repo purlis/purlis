@@ -5,7 +5,7 @@ import { Button } from "../../src/ui/button/Button";
 import { MODALS } from "./mends";
 import { OneField } from "./shapes";
 
-export function Placed({ row, lines = false, more = false, fresh = false, sample, said, done }: { /** Makes something new: what it suggests may stand. */ fresh?: boolean; row: number; /** Its lines above the fields. */ lines?: boolean; /** Its third answer too. */ more?: boolean; sample?: Record<string, string>; said: string; done?: (values: Record<string, string>) => void }) {
+export function Placed({ row, lines = false, more = false, fresh = false, sample, said, done, wrongly }: { /** What is wrong with what was typed. */ wrongly?: (values: Record<string, string>) => string | undefined; /** Makes something new: what it suggests may stand. */ fresh?: boolean; row: number; /** Its lines above the fields. */ lines?: boolean; /** Its third answer too. */ more?: boolean; sample?: Record<string, string>; said: string; done?: (values: Record<string, string>) => void }) {
   const of = MODALS.find((one) => one.row === row)!;
   const main = of.answers.find((one) => one.kind === "main" || one.kind === "grant")!;
   const third = more ? of.answers.find((one) => one.kind === "plain") : undefined;
@@ -16,9 +16,10 @@ export function Placed({ row, lines = false, more = false, fresh = false, sample
   const [all, setAll] = useState(false);
   const id = useId();
   const wrong = of.fields.find((one) => one.kind === "number" && values[one.label] !== "" && !/^[1-9]\d*$/.test(values[one.label]));
+  const refusal = wrongly?.(values);
   const empty = of.fields.find((one) => one.required && values[one.label].trim() === "");
   const same = of.fields.every((one) => values[one.label] === kept[one.label]);
-  const why = wrong ? `${wrong.label} takes a whole number of at least 1.` : empty ? `Fill in ${empty.label} first.` : same && !fresh && at === "rest" ? "Nothing is changed yet." : "";
+  const why = refusal ? refusal : wrong ? `${wrong.label} takes a whole number of at least 1.` : empty ? `Fill in ${empty.label} first.` : same && !fresh && at === "rest" ? "Nothing is changed yet." : "";
   const shown = all ? of.fields : of.fields.slice(0, 5);
   const save = () => { setAt("works"); setTimeout(() => { setKept(values); setAt("done"); done?.(values); }, 500); };
   return (

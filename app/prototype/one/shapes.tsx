@@ -66,11 +66,11 @@ export function OneField({ of, value, to, held, refused }: { of: Field; value: s
   if (of.kind === "tick") return <Checkbox isSelected={value === "on"} isDisabled={held} description={help} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Checkbox>;
   if (of.kind === "switch") return <div><Switch isSelected={value === "on"} isDisabled={held} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Switch>{help && <p className="sh-help">{help}</p>}</div>;
   if (of.kind === "select") return <div className="dg-field"><span aria-hidden="true">{of.label}</span><Select aria-label={of.label} value={value} isDisabled={held} options={(of.choices ?? [{ label: value }]).map((one) => ({ value: one.label, label: one.label }))} onValueChange={to} />{help && <p className="sh-help">{help}</p>}</div>;
-  if (of.kind === "choice") return <RadioGroup aria-label={of.label} value={value} isDisabled={held} onChange={to} className="dg-radios"><span className="dg-label" aria-hidden="true">{of.label}</span>{(of.choices ?? []).map((one) => <Radio key={one.label} value={one.label} description={one.says}>{one.label}</Radio>)}{help && <p className="sh-help">{help}</p>}</RadioGroup>;
-  if (of.kind === "long text") return <TextArea label={of.label} rows={4} value={value} isDisabled={held} help={help} error={refused} onChange={to} />;
+  if (of.kind === "choice") return <RadioGroup aria-label={of.label} value={value} isDisabled={held} onChange={to} className="dg-radios"><span className="dg-label" aria-hidden="true">{of.label}</span>{help && <p className="sh-help">{help}</p>}{(of.choices ?? []).map((one) => <Radio key={one.label} value={one.label} description={one.says}>{one.label}</Radio>)}</RadioGroup>;
+  if (of.kind === "long text") return <TextArea label={of.label} rows={4} value={value} isDisabled={held} help={help} {...(refused === undefined ? {} : { error: refused })} onChange={to} />;
   // A secret is never drawn back, nor held: the box alone has it.
   if (of.kind === "secret") return <TextField type="password" label={of.label} isDisabled={held} help={help} error={refused} autoComplete="off" />;
-  return <TextField label={of.label} value={value} isDisabled={held} help={help} error={refused} spellCheck={false} onChange={to} />;
+  return <TextField label={of.label} value={value} isDisabled={held} help={help} {...(refused === undefined ? {} : { error: refused })} spellCheck={false} onChange={to} />;
 }
 
 const LOOK: Record<Answer["kind"], "secondary" | "primary" | "danger" | "grants"> = { leaves: "secondary", "way out": "secondary", plain: "secondary", main: "primary", red: "danger", grant: "grants" };
