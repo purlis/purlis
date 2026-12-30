@@ -78,9 +78,22 @@ fn a_chat_that_has_not_ended() {
     assert!(why.contains("a chat that has not ended"), "{why}");
     assert!(one.exists());
 
-    bench.host.known.borrow_mut()[1].ended = true;
+    for chat in bench.host.known.borrow_mut().iter_mut() {
+        chat.ended = true;
+    }
     ask(&bench, &fetched("one", &commit));
     assert!(!one.exists(), "every chat of it ended");
+}
+
+/// A host that could not read its list of chats knows none, and one may be hibernated there.
+#[test]
+fn a_chat_the_host_may_have_forgotten() {
+    purlis_core::unsteered!();
+    let (bench, one, commit) = worked_in();
+    bench.host.known.borrow_mut().clear();
+    let why = kept(&bench, &fetched("one", &commit));
+    assert!(why.contains("does not know of a chat that ended"), "{why}");
+    assert!(one.exists());
 }
 
 #[test]

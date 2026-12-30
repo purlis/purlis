@@ -66,6 +66,18 @@ fn a_file_git_does_not_track() {
     });
 }
 
+/// `git status` lists neither.
+#[test]
+fn a_change_git_was_told_not_to_look_for() {
+    purlis_core::unsteered!();
+    for told in ["--skip-worktree", "--assume-unchanged"] {
+        stays("not to look for changes to `work.txt`", |one| {
+            git(one, &["update-index", told, "work.txt"]);
+            std::fs::write(one.join("work.txt"), HELD).unwrap();
+        });
+    }
+}
+
 #[test]
 fn an_ignored_file_of_settings() {
     purlis_core::unsteered!();
@@ -268,12 +280,13 @@ fn a_program_left_running_in_it() {
     purlis_core::unsteered!();
     let (bench, one, commit) = worked_in();
     let within = one.join("target/debug");
-    let mut left = std::process::Command::new("cat")
-        .current_dir(&within)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut left = purlis_core::forklock::spawn(
+        std::process::Command::new("cat")
+            .current_dir(&within)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null()),
+    )
+    .unwrap();
 
     let why = kept(&bench, &fetched("one", &commit));
     assert!(why.contains("a program still runs in it"), "{why}");

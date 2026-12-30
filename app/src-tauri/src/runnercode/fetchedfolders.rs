@@ -14,11 +14,15 @@
 //!   folder of its own, at the commit sent. A folder that has to stay starts no chat, and the
 //!   refusal says what it still holds.
 //!
+//! **A branch is asked about or started on, never both**: from a start's ask until the runner has
+//! the chat, nobody there works in its folder yet, and a fetch that ended then would have it go
+//! ([`Asked::starts`]).
+//!
 //! A runner from before [`session::LETS_FOLDERS_GO`] is asked nothing, and keeps its folders.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::codelink;
@@ -31,28 +35,119 @@ use crate::hostedsessions::HostLink;
 /// folder may have been cleaned up since, by the next chat in it or by a person.
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 
-/// How long one fetch goes on to ask: other fetches wait for it. The rest is asked by the next.
+/// How long one fetch goes on to ask. The rest is asked by the next.
 const ASKS_FOR: Duration = Duration::from_secs(30);
 
-/// **What this window asked a runner of each branch**, by its repository's folder in the project
-/// and its name: the commit it named, and when.
+/// A branch, by its workspace, its repository's name and its own.
+type Branch = (String, String, String);
+
+/// **What this window asked a runner of each branch**: the commit it named, and when; and which
+/// are being asked about or started on now.
 #[derive(Default)]
-pub(crate) struct Asked(Mutex<HashMap<(String, String), (String, Instant)>>);
+pub(crate) struct Asked {
+    now: Mutex<Now>,
+    /// Told as an ask is answered.
+    answered: Condvar,
+}
+
+#[derive(Default)]
+struct Now {
+    said: HashMap<Branch, (String, Instant)>,
+    /// How many times a chat has ended: an answer from before the last says nothing after it.
+    ends: u64,
+    starting: HashMap<Branch, usize>,
+    asking: HashSet<Branch>,
+}
+
+/// A start on a branch under way, until this is dropped: no fetch asks for its folder.
+pub(crate) struct Starting<'a> {
+    of: &'a Asked,
+    branch: Branch,
+}
+
+/// A fetch's ask for a branch's folder, until this is dropped: a start on it waits.
+struct Asking<'a> {
+    of: &'a Asked,
+    branch: Branch,
+    ends: u64,
+}
 
 impl Asked {
-    fn all(&self) -> MutexGuard<'_, HashMap<(String, String), (String, Instant)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A chat has ended there: what a runner kept because of it may go now.
     pub(crate) fn forget(&self) {
-        self.all().clear();
+        let mut now = self.now();
+        now.said.clear();
+        now.ends += 1;
     }
 
-    fn lately(&self, at: &(String, String), commit: &str) -> bool {
-        self.all().get(at).is_some_and(|(asked, when)| {
+    fn lately(&self, branch: &Branch, commit: &str) -> bool {
+        self.now().said.get(branch).is_some_and(|(asked, when)| {
             asked.as_str() == commit && when.elapsed() < ASKS_AGAIN_AFTER
         })
+    }
+
+    /// **A chat starts on `folder`'s branch**, from before anything of it is asked or sent until
+    /// the runner has it. An ask for that branch under way is waited for: its folder may go.
+    pub(crate) fn starts(&self, workspace: &str, folder: &BranchFolder) -> Starting<'_> {
+        let branch = (
+            workspace.to_owned(),
+            folder.repo.clone(),
+            folder.branch.clone(),
+        );
+        let mut now = self
+            .answered
+            .wait_while(self.now(), |now| now.asking.contains(&branch))
+            .unwrap_or_else(PoisonError::into_inner);
+        *now.starting.entry(branch.clone()).or_default() += 1;
+        drop(now);
+        Starting { of: self, branch }
+    }
+
+    /// `None` where a chat starts on it, or another fetch asks: this one leaves it.
+    fn asks(&self, branch: &Branch) -> Option<Asking<'_>> {
+        let mut now = self.now();
+        if now.starting.contains_key(branch) || !now.asking.insert(branch.clone()) {
+            return None;
+        }
+        Some(Asking {
+            of: self,
+            branch: branch.clone(),
+            ends: now.ends,
+        })
+    }
+}
+
+impl Asking<'_> {
+    /// The runner answered of `commit`. Not kept where a chat ended meanwhile.
+    fn answered(&self, commit: String) {
+        let mut now = self.of.now();
+        if now.ends == self.ends {
+            now.said
+                .insert(self.branch.clone(), (commit, Instant::now()));
+        }
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.of.now().asking.remove(&self.branch);
+        self.of.answered.notify_all();
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        let mut now = self.of.now();
+        if let Some(count) = now.starting.get_mut(&self.branch) {
+            *count -= 1;
+            if *count == 0 {
+                now.starting.remove(&self.branch);
+            }
+        }
     }
 }
 
@@ -93,10 +188,14 @@ pub(crate) fn let_go(there: &There<'_>, workspace: &str, asked: &Asked) {
         let (Some(repo), Ok(clone)) = (rel.rsplit('/').next(), folder_of(there.root, &rel)) else {
             continue;
         };
-        let due: Vec<(String, String)> = codelink::fetched_branches(&clone, there.pool)
+        let due: Vec<Branch> = codelink::fetched_branches(&clone, there.pool)
             .into_iter()
-            .filter(|(branch, commit)| !asked.lately(&(rel.clone(), branch.clone()), commit))
-            .map(|(branch, _)| (rel.clone(), branch))
+            .map(|(branch, commit)| {
+                let branch = (workspace.to_owned(), repo.to_owned(), branch);
+                (branch, commit)
+            })
+            .filter(|(branch, commit)| !asked.lately(branch, commit))
+            .map(|(branch, _)| branch)
             .collect();
         if due.is_empty() {
             continue;
@@ -107,25 +206,32 @@ pub(crate) fn let_go(there: &There<'_>, workspace: &str, asked: &Asked) {
             if began.elapsed() >= ASKS_FOR {
                 return;
             }
-            // Read again for each, as it is about to be named.
-            let Some(commit) = codelink::fetched_commit(&clone, there.pool, &at.1) else {
+            let Some(asking) = asked.asks(&at) else {
                 continue;
             };
-            let named = FetchedFolder {
+            // Read again for each, as it is about to be named.
+            let Some(commit) = codelink::fetched_commit(&clone, there.pool, &at.2) else {
+                continue;
+            };
+            let mut named = FetchedFolder {
                 workspace: workspace.to_owned(),
                 repo: repo.to_owned(),
                 folder: folders
                     .iter()
-                    .find(|one| one.branch.as_deref() == Some(&at.1))
+                    .find(|one| one.branch.as_deref() == Some(&at.2))
                     .map(|one| one.piece.clone()),
                 but: None,
-                branch: at.1.clone(),
+                branch: at.2.clone(),
                 commit: commit.clone(),
             };
-            match there.ask(&rel, named) {
-                Ok(Some(_)) => {
-                    asked.all().insert(at, (commit, Instant::now()));
-                }
+            let mut came = there.ask(&rel, named.clone());
+            // A later task may have it here in a folder of another name than the one there.
+            if named.folder.is_some() && matches!(came, Ok(Some(FolderCameTo::NotThere {}))) {
+                named.folder = None;
+                came = there.ask(&rel, named);
+            }
+            match came {
+                Ok(Some(_)) => asking.answered(commit),
                 Ok(None) => return,
                 Err(why) => {
                     tracing::info!(
@@ -147,6 +253,8 @@ pub(crate) fn let_go(there: &There<'_>, workspace: &str, asked: &Asked) {
 ///
 /// Where nothing can be asked, the start goes on, and the runner itself refuses a branch another
 /// folder has checked out ([`codelink::stand`]).
+///
+/// Its caller has had [`Asked::starts`] since before.
 pub(crate) fn makes_way(
     there: &There<'_>,
     workspace: &str,

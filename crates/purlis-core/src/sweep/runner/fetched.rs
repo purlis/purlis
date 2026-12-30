@@ -110,12 +110,6 @@ impl OnARunner {
                 why: why.to_owned(),
             }
         };
-        let Some(_turn) = self.turn.within(self.limits.folder_waits) else {
-            return kept(&named, "the runner is still clearing build outputs");
-        };
-        let Some(now) = self.now() else {
-            return kept(&named, "the runner's clock reads no time");
-        };
         // Only a project copy purlis keeps here, never a link to another place.
         let plane = host
             .projects()
@@ -132,6 +126,18 @@ impl OnARunner {
         if !finished::merged::whole_commit(&asked.commit) || asked.branch.is_empty() {
             return kept(&named, "no whole commit of a branch was named");
         }
+        // A start asks each time, and mostly nothing is in its way: that waits for nobody.
+        if nothing_is_in_the_way(&plane, asked) {
+            return FolderCameTo::NotThere {};
+        }
+        // Asked as a chat ends: its program goes first, or it keeps the folder.
+        host.wait_for_the_leaving(&plane);
+        let Some(_turn) = self.turn.within(self.limits.folder_waits) else {
+            return kept(&named, "the runner is still clearing build outputs");
+        };
+        let Some(now) = self.now() else {
+            return kept(&named, "the runner's clock reads no time");
+        };
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         // The first of this host's work in a project settles what the last one left half done.
         if !seen.projects.contains_key(&plane) {
@@ -237,7 +243,8 @@ impl OnARunner {
 
     /// `Err` with who, where a chat works in `folder` or may: one open there, or one that has not
     /// ended, as one hibernated has not; one whose folder is not known; and one that claimed it
-    /// and this host never knew, which an older version's host may have run.
+    /// and this host never knew, which an older version's host may have run. A folder this host
+    /// knows no ended chat of stays too: its list of them may not have been read.
     fn nobody_works_in(&self, at: &At<'_>, folder: &Folder) -> Result<(), String> {
         if self.runs_elsewhere(at.plane) {
             return Err("another version of purlis on the runner has a chat of its project".into());
@@ -265,6 +272,12 @@ impl OnARunner {
             .any(|chat| !chat.ended && folder_at(at.plane, &chat.cwd).as_ref() == Some(folder))
         {
             return Err("a chat that has not ended works in it".into());
+        }
+        if !known
+            .iter()
+            .any(|chat| folder_at(at.plane, &chat.cwd).as_ref() == Some(folder))
+        {
+            return Err("the runner does not know of a chat that ended in it".into());
         }
         let place = super::Located {
             workspace: folder.ws.clone(),
@@ -296,6 +309,39 @@ impl OnARunner {
             tracing::warn!("purlis: a folder's removal is not in the event log: {why}");
         }
     }
+}
+
+/// **Whether nothing here has the branch `asked` names, and no removal can be half way with it**,
+/// read before any turn is had: the repository has no such branch, or the folder left out of it
+/// ([`FetchedFolder::but`]) is the one that has it checked out. What is not sure of it is `false`.
+fn nothing_is_in_the_way(plane: &Path, asked: &FetchedFolder) -> bool {
+    if !matches!(found(plane, asked), Found::NotThere) {
+        return false;
+    }
+    let FetchedFolder {
+        workspace,
+        repo,
+        branch,
+        ..
+    } = asked;
+    // Only where git answers, and names no such ref.
+    let name = format!("refs/heads/{branch}");
+    let no_such_branch = worktree::clone_dir(plane, workspace, repo).is_ok_and(|clone| {
+        git::run(
+            &clone,
+            &["for-each-ref", "--format=%(refname)", &name],
+            git::READ,
+        )
+        .is_ok_and(|ran| ran.ok() && !ran.out.lines().any(|one| one.trim() == name))
+    });
+    no_such_branch
+        || worktree::list(plane, workspace, repo).is_ok_and(|listed| {
+            listed.iter().any(|one| {
+                one.branch.as_ref() == Some(branch)
+                    && one.prunable.is_none()
+                    && asked.but.as_ref() == Some(&one.piece)
+            })
+        })
 }
 
 /// **The folder `asked` names in the project at `plane`**: the one it says, on the branch it says;
@@ -418,7 +464,17 @@ fn the_one_on<'a>(
                     format!("a rebase of the branch {branch} is stopped part-way in it"),
                 );
             }
-            None => return kept(&one.piece, "which branch it is on could not be read".into()),
+            // Named to nobody: it may have nothing to do with the branch, and git itself refuses
+            // a start on one that is in use.
+            None => {
+                return kept(
+                    "",
+                    format!(
+                        "whether the folder {} is on the branch {branch} could not be read",
+                        one.piece
+                    ),
+                );
+            }
         }
     }
     Ok(None)

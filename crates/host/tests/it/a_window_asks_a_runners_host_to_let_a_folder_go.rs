@@ -232,6 +232,7 @@ impl Clears for SeesWhoLeaves {
     }
 
     fn fetched(&self, host: &dyn ChatsHere, project: &Path, _: &FetchedFolder) -> FolderCameTo {
+        host.wait_for_the_leaving(project);
         let leaving = host.leaving(project).len();
         self.0.lock().unwrap().send(leaving).unwrap();
         FolderCameTo::Gone {

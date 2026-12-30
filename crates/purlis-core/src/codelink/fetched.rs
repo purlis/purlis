@@ -7,13 +7,14 @@
 //!
 //! A commit counts only where all of this holds in the clone at that moment:
 //! - `refs/remotes/<pool>/<branch>` is at it, so it was fetched and kept, and not held back;
-//! - the clone has it with its history;
+//! - the clone has it with all of its history that no remote of the clone has: each commit and
+//!   file is looked for, whatever ref already names it;
 //! - **a branch of this machine's own reaches it.** The pool's ref alone does not count: the next
 //!   fetch after the runner's branch is gone removes that ref, and the commit with it.
 
 use std::path::Path;
 
-use super::{HEADS, a_remote_of, a_repository, holds_with_history, of_a_fresh_runner, pool_ok};
+use super::{HEADS, a_remote_of, a_repository, of_a_fresh_runner, pool_ok};
 use super::{refs_under, run};
 
 /// **The branches of `pool`'s runner in the clone at `repo`**, each with its commit as it was
@@ -43,8 +44,7 @@ pub fn fetched_commit(repo: &Path, pool: &str, branch: &str) -> Option<String> {
         .into_iter()
         .find(|one| one.name == name)?
         .oid;
-    let held = holds_with_history(repo, &[&commit]).ok()?;
-    (held && one_of_ours_reaches(repo, &commit)).then_some(commit)
+    (one_of_ours_reaches(repo, &commit) && is_whole(repo, &commit)).then_some(commit)
 }
 
 /// [`fetched_commit`], only where this machine's own `branch` has it: what a start on that branch
@@ -77,6 +77,23 @@ pub fn branch_at(repo: &Path, branch: &str) -> Option<String> {
 /// Whether `refs/remotes/<pool>/` in the clone at `repo` is the pool's, and not a remote's.
 fn may_be_read(repo: &Path, pool: &str) -> bool {
     pool_ok(pool) && a_repository(repo) && !a_remote_of(repo, pool)
+}
+
+/// Whether `repo` has `commit` with all it stands on, down to what a remote of its own has, which
+/// can be fetched again. Not [`super::holds_with_history`]: that takes what any ref reaches as
+/// there, and the pool's own ref reaches this one.
+fn is_whole(repo: &Path, commit: &str) -> bool {
+    let Ok(remotes) = run(repo, &["remote"]) else {
+        return false;
+    };
+    let theirs: Vec<String> = remotes
+        .out
+        .lines()
+        .map(|remote| format!("--remotes={remote}"))
+        .collect();
+    let mut args = vec!["rev-list", "--objects", "--quiet", commit, "--not"];
+    args.extend(theirs.iter().map(String::as_str));
+    remotes.ok() && run(repo, &args).is_ok_and(|ran| ran.ok())
 }
 
 fn one_of_ours_reaches(repo: &Path, commit: &str) -> bool {

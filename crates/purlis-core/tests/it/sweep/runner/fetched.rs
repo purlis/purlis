@@ -22,13 +22,14 @@ mod a_name_from_the_link_reaches_no_other_folder;
 mod a_removal_the_last_host_left_half_done_is_settled;
 mod one_folder_is_acted_on_by_one_at_a_time;
 
-/// A bench with room to spare, a folder `one` with a commit of its own and a `target/`, and that
-/// commit.
+/// A bench with room to spare, a folder `one` that a chat ended in, with a commit of its own and a
+/// `target/`, and that commit.
 pub fn worked_in() -> (Bench, PathBuf, String) {
     let bench = Bench::new(300, 400);
     let one = bench.built("one", 1);
     let commit = committed(&one, "work.txt");
     bench.clock.set_wall(bench.used() + 60_000);
+    bench.knows("worked-in-it", &one, true);
     (bench, one, commit)
 }
 
@@ -42,12 +43,8 @@ pub fn committed(at: &Path, name: &str) -> String {
 
 /// What git answers in `at`.
 pub fn said(at: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(at)
-        .args(args)
-        .output()
-        .unwrap();
+    let mut asked = std::process::Command::new("git");
+    let out = purlis_core::forklock::output(asked.arg("-C").arg(at).args(args)).unwrap();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 

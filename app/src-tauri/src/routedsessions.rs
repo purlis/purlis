@@ -610,15 +610,16 @@ impl RoutedSessions {
     /// or the window's focus fetches them: what a test lets go of a host whose runner went by.
     #[cfg(test)]
     pub(crate) fn fetches_back_from(&self, pool: &str, workspace: &str) -> Vec<String> {
-        fetch_back_pool(
+        let (back, folders) = fetch_back_pool(
             &self.shared,
             &self.to_a_pool,
             &self.draining_of,
             pool,
             workspace,
             false,
-        )
-        .said()
+        );
+        folders.iter().for_each(MayGo::ask);
+        back.said()
     }
 
     /// What a fetch off the thread that asks for it runs with.
@@ -638,15 +639,18 @@ impl RoutedSessions {
     /// fetch lock, each pool's with what is owed from it.
     #[cfg(test)]
     pub(crate) fn fetches_back_what_is_owed(&self) -> Vec<String> {
-        let _one_at_a_time = lock(&self.shared.fetching);
-        fetch_back_all(
+        let one_at_a_time = lock(&self.shared.fetching);
+        let (failed, folders) = fetch_back_all(
             &self.shared,
             &self.on_pools,
             &self.fetch_from,
             &self.to_a_pool,
             &self.draining_of,
             &self.chats_kept,
-        )
+        );
+        drop(one_at_a_time);
+        folders.iter().for_each(MayGo::ask);
+        failed
     }
 
     /// The hosts the routing holds of `pool` now, as a fetch notes them before it runs (#8549).
@@ -1557,7 +1561,7 @@ impl Fetches {
     /// The fetch that waited for `pool`, once none runs.
     fn run(&self, shared: &Arc<Shared>, pool: &str) {
         self.waits_its_gap(shared, pool);
-        let _one_at_a_time = lock(&shared.fetching);
+        let one_at_a_time = lock(&shared.fetching);
         // Taken before it fetches: this fetch may miss what is committed from here on.
         let wanted = lock(&shared.ending).remove(pool).unwrap_or_default();
         lock(&shared.began).insert(pool.to_owned(), Instant::now());
@@ -1576,7 +1580,7 @@ impl Fetches {
                 "purlis: nothing fetched back from pool {pool}: no workspace there is owed a fetch"
             );
         }
-        for why in fetch_back_owed(
+        let (failed, folders) = fetch_back_owed(
             shared,
             &self.to_a_pool,
             &self.draining_of,
@@ -1584,9 +1588,12 @@ impl Fetches {
             &self.chats_kept,
             pool,
             &workspaces,
-        ) {
+        );
+        for why in failed {
             tracing::warn!("purlis: in {}: {why}", self.root.display());
         }
+        drop(one_at_a_time);
+        folders.iter().for_each(MayGo::ask);
     }
 }
 
@@ -1626,8 +1633,25 @@ fn not_held_there(why: &str, pool: &str, workspace: &str) -> bool {
     true
 }
 
+/// **The folders of ended tasks on one runner that may go**, now that a fetch brought all of
+/// `workspace` from `pool` (#10328). Asked for once the fetch is noted as done and no longer holds
+/// up another: a runner may take its time to answer.
+struct MayGo {
+    host: Arc<dyn SessionHost>,
+    pool: String,
+    workspace: String,
+}
+
+impl MayGo {
+    fn ask(&self) {
+        self.host
+            .let_fetched_folders_go(&self.workspace, &self.pool);
+    }
+}
+
 /// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
-/// failure and nothing more can come, and one that has still owed for the next.
+/// failure and nothing more can come, and one that has still owed for the next. With what did not
+/// come, whose folders may go.
 fn fetch_back_owed(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1636,18 +1660,20 @@ fn fetch_back_owed(
     chats_kept: &ChatsKept,
     pool: &str,
     workspaces: &BTreeSet<String>,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<MayGo>) {
     let routed = on_pools().remove(pool).unwrap_or_default();
     // A pool no workspace runs on now is reached only for what is owed from it (#8549).
     let held_before = routed.is_empty().then(|| HostsOfAPool::of(shared, pool));
     let mut failed = Vec::new();
+    let mut folders = Vec::new();
     for workspace in workspaces {
         let left = !routed.contains(workspace);
         // A chat that leaves its record meanwhile owes what the fetch may have read too soon to
         // bring, so this fetch settles nothing and the next one does (#5393).
         let leaves = chats_kept.leaves();
         let began = Instant::now();
-        let back = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
+        let (back, may_go) = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
+        folders.extend(may_go);
         // What was committed before it began is here, whatever may yet be committed (#9796).
         if back.failed.is_empty() {
             lock(&shared.fetched_clean).insert((pool.to_owned(), workspace.clone()), began);
@@ -1658,9 +1684,11 @@ fn fetch_back_owed(
         failed.extend(back.said());
     }
     if let Some(held_before) = held_before {
+        // The link a fetch made ends here, so what it is asked is asked first.
+        folders.drain(..).for_each(|one| one.ask());
         let_go_of_what_the_fetch_made(shared, chats_kept, pool, &held_before);
     }
-    failed
+    (failed, folders)
 }
 
 /// **The hosts the routing holds of `pool`** (#8549): its own, and each asked of a draining
@@ -1773,10 +1801,10 @@ fn fetch_back_all(
     to_a_pool: &ToAPool,
     draining_of: &DrainingOf,
     chats_kept: &ChatsKept,
-) -> Vec<String> {
-    let mut failed = Vec::new();
+) -> (Vec<String>, Vec<MayGo>) {
+    let (mut failed, mut folders) = (Vec::new(), Vec::new());
     for (pool, workspaces) in to_fetch(fetch_from, chats_kept) {
-        failed.extend(fetch_back_owed(
+        let (why, may_go) = fetch_back_owed(
             shared,
             to_a_pool,
             draining_of,
@@ -1784,9 +1812,11 @@ fn fetch_back_all(
             chats_kept,
             &pool,
             &workspaces,
-        ));
+        );
+        failed.extend(why);
+        folders.extend(may_go);
     }
-    failed
+    (failed, folders)
 }
 
 /// How one fetch of a workspace from a pool went ([`fetch_back_pool`]).
@@ -1814,7 +1844,8 @@ impl Back {
 /// runner's now (#4248). `left` is a pool it no longer runs on (#4590). What settles has asked
 /// every runner of the pool that runs, since a draining runner goes on that (#5393). A runner's
 /// word that it holds no such repository is nothing to fetch, and no failure. A draining runner
-/// still running a program of the project may yet commit, so that does not settle (#5393).
+/// still running a program of the project may yet commit, so that does not settle (#5393). With it,
+/// where it settles, each runner asked: the folders its branches came from may go.
 fn fetch_back_pool(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1822,7 +1853,7 @@ fn fetch_back_pool(
     pool: &str,
     workspace: &str,
     left: bool,
-) -> Back {
+) -> (Back, Vec<MayGo>) {
     let mut failed = Vec::new();
     let host = match pool_of(shared, to_a_pool, pool) {
         Ok(host) => Some(host),
@@ -1938,16 +1969,20 @@ fn fetch_back_pool(
         failed,
         may_yet_come,
     };
+    let mut may_go = Vec::new();
     if back.settles() {
         for (repo, ended) in owed {
             purlis_core::codelink::retire_runs(&repo, &ended);
         }
-        // All it brought is here, so the folders it came from may go (#10328).
-        for host in &asked {
-            host.let_fetched_folders_go(workspace, pool);
+        for host in asked {
+            may_go.push(MayGo {
+                host,
+                pool: pool.to_owned(),
+                workspace: workspace.to_owned(),
+            });
         }
     }
-    back
+    (back, may_go)
 }
 
 /// What a start on a pool answers, by the number its chat was started as.
@@ -3286,17 +3321,20 @@ impl FetchingBack {
                         }
                         *fetched = Some(Instant::now());
                     }
-                    let _one_at_a_time = lock(&shared.fetching);
-                    for why in fetch_back_all(
+                    let one_at_a_time = lock(&shared.fetching);
+                    let (failed, folders) = fetch_back_all(
                         &shared,
                         &on_pools,
                         &fetch_from,
                         &to_a_pool,
                         &draining_of,
                         &chats_kept,
-                    ) {
+                    );
+                    drop(one_at_a_time);
+                    for why in failed {
                         tracing::warn!("purlis: {why}");
                     }
+                    folders.iter().for_each(MayGo::ask);
                 }
             });
         if let Err(why) = started {

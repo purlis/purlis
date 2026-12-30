@@ -18,6 +18,7 @@ use super::{fetched, worked_in};
 /// A host nobody works on, whose hold on a folder waits for the test where it is given a wait.
 struct Quiet {
     projects: PathBuf,
+    known: Vec<KnownChat>,
     /// Told as a folder is about to be held, and then waited on.
     waits: Option<Mutex<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
@@ -28,7 +29,7 @@ impl ChatsHere for Quiet {
     }
 
     fn known(&self) -> Vec<KnownChat> {
-        Vec::new()
+        self.known.clone()
     }
 
     fn open(&self, _: &Path) -> Vec<OpenHere> {
@@ -50,16 +51,27 @@ impl ChatsHere for Quiet {
 fn while_one_is_removed<T: Send>(
     second: impl FnOnce(&super::Bench, &Quiet, &str) -> T + Send,
 ) -> (FolderCameTo, T) {
+    let (first, early, second) = beside_a_removal(second);
+    assert!(!early, "the second did not wait for the first");
+    (first, second)
+}
+
+/// [`while_one_is_removed`], and whether the second ended before the first.
+fn beside_a_removal<T: Send>(
+    second: impl FnOnce(&super::Bench, &Quiet, &str) -> T + Send,
+) -> (FolderCameTo, bool, T) {
     let (bench, one, commit) = worked_in();
     let (reached, at_it) = mpsc::channel();
     let (go, waits) = mpsc::channel();
     let projects = bench.plane.parent().unwrap().to_owned();
     let slow = Quiet {
         projects: projects.clone(),
+        known: bench.host.known.borrow().clone(),
         waits: Some(Mutex::new((reached, waits))),
     };
     let quick = Quiet {
         projects,
+        known: slow.known.clone(),
         waits: None,
     };
     let (runner, plane) = (&bench.runner, &bench.plane);
@@ -75,9 +87,7 @@ fn while_one_is_removed<T: Send>(
         });
         let early = ends.recv_timeout(Duration::from_millis(300)).is_ok();
         go.send(()).unwrap();
-        let came = (first.join().unwrap(), second.join().unwrap());
-        assert!(!early, "the second did not wait for the first");
-        came
+        (first.join().unwrap(), early, second.join().unwrap())
     });
     assert!(!one.exists());
     came
@@ -93,6 +103,20 @@ fn a_second_request_for_a_folder_waits_and_finds_it_gone() {
     });
     assert!(matches!(first, FolderCameTo::Gone { .. }), "{first:?}");
     assert_eq!(second, FolderCameTo::NotThere {});
+}
+
+/// Every start in a branch folder asks, and mostly nobody else has its branch: that start does not
+/// wait for a look at a large disk.
+#[test]
+fn a_request_for_a_branch_no_folder_has_waits_for_nobody() {
+    purlis_core::unsteered!();
+    let (_, early, came) = beside_a_removal(|bench, host, commit| {
+        let mut asked = fetched("brand-new", commit);
+        asked.folder = None;
+        bench.runner.fetched(host, &bench.plane, &asked)
+    });
+    assert!(early, "it waited for its turn");
+    assert_eq!(came, FolderCameTo::NotThere {});
 }
 
 #[test]

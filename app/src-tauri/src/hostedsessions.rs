@@ -8456,6 +8456,10 @@ impl SessionHost for HostedSessions {
             named.workspace.as_deref(),
             leaving,
         )?;
+        // Until the runner has the chat, no fetch asks for the folder it will stand in (#10328).
+        let _starting = stands_in
+            .as_ref()
+            .map(|(workspace, folder)| self.folders_asked.starts(workspace, folder));
         let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()

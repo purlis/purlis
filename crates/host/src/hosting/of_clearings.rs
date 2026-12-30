@@ -55,8 +55,6 @@ impl Hosting {
                 },
             });
         };
-        // Asked as a chat ends: its program goes first, or it keeps the folder.
-        self.inner.leaving.all_gone(&at, super::ENDS_WITHIN).await;
         let host = self.clone();
         let came_to = tokio::task::spawn_blocking(move || clears.fetched(&host, &at, &fetched))
             .await
@@ -173,6 +171,14 @@ impl ChatsHere for Hosting {
     fn leaving(&self, project: &Path) -> Vec<OpenHere> {
         let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
         self.inner.leaving.of(&real)
+    }
+
+    /// Asked on a thread that may block, which [`Clears::fetched`] is given.
+    fn wait_for_the_leaving(&self, project: &Path) {
+        let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.block_on(self.inner.leaving.all_gone(&real, super::ENDS_WITHIN));
+        }
     }
 
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>> {

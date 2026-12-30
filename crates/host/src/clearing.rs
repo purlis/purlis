@@ -61,6 +61,11 @@ pub trait ChatsHere: Sync {
         let _ = project;
         Vec::new()
     }
+    /// **Waits for those of [`ChatsHere::leaving`] in the project to go**, for as long as this host
+    /// gives a program to end. One that has not by then is still listed.
+    fn wait_for_the_leaving(&self, project: &Path) {
+        let _ = project;
+    }
     /// **Keeps a chat from starting in `folder`** until what it answers is dropped. `None` where
     /// a chat is starting there, or may be, or the host is ending: nothing is cleared.
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>>;

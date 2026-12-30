@@ -41,6 +41,33 @@ fn two_folders_on_the_branch_both_stay() {
     assert!(one.exists() && two.exists());
 }
 
+/// A folder on no branch, whose record is not where purlis looks for it, may have nothing to do
+/// with the branch: it is not named, so no start is refused for it.
+#[test]
+fn a_folder_that_cannot_be_read_is_not_said_to_have_the_branch() {
+    purlis_core::unsteered!();
+    let (bench, one, _) = worked_in();
+    // git names the record of a second folder called `two` another way.
+    let first = bench.root.join("two");
+    let two = one.with_file_name("two");
+    for at in [&first, &two] {
+        let at = at.to_str().unwrap();
+        git(&one, &["worktree", "add", "-q", "--detach", at]);
+    }
+    git(&one, &["branch", "later"]);
+    let mut asked = fetched("later", &said(&one, &["rev-parse", "HEAD"]));
+    asked.folder = None;
+
+    match ask(&bench, &asked) {
+        FolderCameTo::Kept { folder, why } => {
+            assert_eq!(folder, "");
+            assert!(why.contains("two"), "{why}");
+        }
+        other => panic!("it was to be a doubt: {other:?}"),
+    }
+    assert!(one.exists() && two.exists());
+}
+
 /// git lists a folder with a rebase stopped in it as on no branch, and still gives the branch to
 /// no other.
 #[test]

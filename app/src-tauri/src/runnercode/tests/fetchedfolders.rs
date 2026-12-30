@@ -6,7 +6,7 @@
 //! what a test says, over the window's real link.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use purlis_host::{ChatsHere, Clears};
@@ -21,6 +21,8 @@ use crate::host::{Named, SessionHost};
 #[derive(Clone, Default)]
 pub(super) struct Folders {
     asked: Arc<Mutex<Vec<FetchedFolder>>>,
+    /// Told as it is asked, and then waited on.
+    waits: Arc<Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>>,
     answers: Arc<Mutex<Option<FolderCameTo>>>,
 }
 
@@ -41,6 +43,10 @@ impl Clears for Folders {
 
     fn fetched(&self, _: &dyn ChatsHere, _: &Path, asked: &FetchedFolder) -> FolderCameTo {
         self.asked.lock().unwrap().push(asked.clone());
+        if let Some((reached, go)) = self.waits.lock().unwrap().take() {
+            reached.send(()).unwrap();
+            go.recv().unwrap();
+        }
         let answers = self.answers.lock().unwrap().clone();
         answers.unwrap_or(FolderCameTo::NotThere {})
     }
@@ -216,10 +222,17 @@ fn a_fetch_that_settled_asks_for_each_branch_it_brought_once() {
     task.fetched(&task.tip);
 
     task.after_a_fetch();
+    // It has none of that name there, and may have the branch in another.
     assert_eq!(
         task.world.folders.asked(),
-        [task.named(Some(TASK), None, &task.tip)]
+        [
+            task.named(Some(TASK), None, &task.tip),
+            task.named(None, None, &task.tip)
+        ]
     );
+    task.world
+        .folders
+        .answers(kept(TASK, "a chat is open in it"));
     task.after_a_fetch();
     assert_eq!(task.world.folders.asked(), [], "not at every fetch");
 
@@ -235,6 +248,57 @@ fn a_fetch_that_settled_asks_for_each_branch_it_brought_once() {
         task.world.folders.asked(),
         [task.named(Some(TASK), None, &more)]
     );
+}
+
+/// A fetch asks while a chat is open in the folder, and the chat ends before that is answered.
+#[test]
+fn an_answer_from_before_a_chat_ended_is_asked_again() {
+    let task = Task::new();
+    task.fetched(&task.tip);
+    task.world
+        .folders
+        .answers(kept(TASK, "a chat is open in it"));
+    let (reached, at_it) = mpsc::channel();
+    let (go, waits) = mpsc::channel();
+    *task.world.folders.waits.lock().unwrap() = Some((reached, waits));
+
+    std::thread::scope(|scope| {
+        let fetch = scope.spawn(|| task.after_a_fetch());
+        at_it.recv().unwrap();
+        task.world.sessions.chat_ended_on(POOL);
+        go.send(()).unwrap();
+        fetch.join().unwrap();
+    });
+    task.world.folders.asked();
+
+    task.after_a_fetch();
+    assert_eq!(task.world.folders.asked().len(), 1);
+}
+
+/// Between a start's ask and its chat, nobody works in the folder it will stand in.
+#[test]
+fn a_fetch_asks_for_no_folder_a_chat_is_starting_in() {
+    let task = Task::new();
+    task.fetched(&task.tip);
+    let (reached, at_it) = mpsc::channel();
+    let (go, waits) = mpsc::channel();
+    *task.world.folders.waits.lock().unwrap() = Some((reached, waits));
+
+    std::thread::scope(|scope| {
+        let start = scope.spawn(|| task.starts());
+        at_it.recv().unwrap();
+        task.after_a_fetch();
+        go.send(()).unwrap();
+        let _ = start.join().unwrap();
+    });
+    assert_eq!(
+        task.world.folders.asked(),
+        [task.named(None, Some(TASK), &task.tip)],
+        "only the start asked"
+    );
+
+    task.after_a_fetch();
+    assert!(!task.world.folders.asked().is_empty(), "the start is over");
 }
 
 #[test]

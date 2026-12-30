@@ -16,6 +16,7 @@
 //! - a stash of its branch. The clone keeps one list of stashes for all its folders, so one whose
 //!   branch is not named keeps every folder;
 //! - commits only its `HEAD`'s history reaches: made there, then left by a reset or a checkout;
+//! - a file marked in its index as unchanged or skipped: `git status` never says it changed;
 //! - a submodule checked out in it, whose own commits and changes purlis's git never reads;
 //! - a build that holds Cargo's lock, and any program working in it, whoever left it there.
 //!
@@ -171,6 +172,7 @@ fn of_its_own(plane: &Path, folder: &Folder) -> Result<(), NotFinished> {
     if !own.reflog_only.is_empty() {
         return Err(said("commits were made in it that no branch holds"));
     }
+    hidden(&path)?;
     submodule(&path, &record)?;
     // git writes this file as it cuts the folder, and never again. Read last: what is found here
     // may write to all that was read before.
@@ -179,6 +181,33 @@ fn of_its_own(plane: &Path, folder: &Folder) -> Result<(), NotFinished> {
         .metadata()
         .and_then(|meta| meta.modified());
     working::nobody_works_in(&path, cut.ok())
+}
+
+/// `Err` where git was told not to look at a file that is in the folder at `path`
+/// (`--assume-unchanged`, `--skip-worktree`), so no status says whether it changed. One a sparse
+/// checkout left out is marked so too, and is not there to lose.
+fn hidden(path: &Path) -> Result<(), NotFinished> {
+    let unread = || said("git would not say which files it was told not to look at");
+    let listed = git::run(path, &["ls-files", "-v", "-z"], git::READ)
+        .ok()
+        .filter(git::Run::ok)
+        .ok_or_else(unread)?;
+    for entry in listed.out.split('\0').filter(|one| !one.is_empty()) {
+        let (mark, file) = entry.split_once(' ').ok_or_else(unread)?;
+        if mark != "S" && !mark.starts_with(|mark: char| mark.is_ascii_lowercase()) {
+            continue;
+        }
+        match path.join(file).symlink_metadata() {
+            // A name that is not text was not read whole, so what is not found is another.
+            Err(why) if why.kind() == io::ErrorKind::NotFound && !file.contains('\u{fffd}') => {}
+            _ => {
+                return Err(NotFinished::Unread(format!(
+                    "git was told not to look for changes to `{file}` in it"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `Err` where a submodule is checked out in the folder at `path`, or was.

@@ -109,6 +109,21 @@ fn a_commit_that_is_not_here_counts_for_nothing() {
     assert_eq!(fetched_commit(&repo, POOL, TASK), None);
 }
 
+/// The pool's own ref names the commit, which says nothing of what the commit stands on.
+#[test]
+fn a_commit_whose_history_was_lost_here_counts_for_nothing() {
+    let (_dir, repo, work) = fetched_only();
+    git(&repo, &["branch", "-f", TASK, &work]);
+    let below = git(&repo, &["rev-parse", &format!("{work}~1")]);
+    let object = repo
+        .join(".git/objects")
+        .join(&below[..2])
+        .join(&below[2..]);
+    std::fs::remove_file(object).unwrap();
+
+    assert_eq!(fetched_commit(&repo, POOL, TASK), None);
+}
+
 /// A task started on a branch starts from this machine's own, whatever other branch has more.
 #[test]
 fn a_commit_home_on_another_branch_only_is_not_on_the_one_a_start_sends() {
