@@ -227,6 +227,7 @@ export const commands = {
 	 */
 	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
 	foldersApply: __WINDOW_ONLY_RESULT,
+	taskStartAnyway: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -6461,10 +6462,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns

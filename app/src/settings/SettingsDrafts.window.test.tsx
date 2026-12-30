@@ -38,7 +38,19 @@ vi.mock("../SessionPane", () => ({
   ),
 }));
 
+/** Whether the question about unsaved work cannot be drawn. */
+const fault = vi.hoisted(() => ({ asking: false }));
+vi.mock("../UnsavedWorkQuestion", async (original) => {
+  const real = await original<typeof import("../UnsavedWorkQuestion")>();
+  function UnsavedWorkQuestion(props: Parameters<typeof real.UnsavedWorkQuestion>[0]) {
+    if (fault.asking) throw new Error("the question broke");
+    return <real.UnsavedWorkQuestion {...props} />;
+  }
+  return { ...real, UnsavedWorkQuestion };
+});
+
 beforeEach(() => {
+  fault.asking = false;
   forgetEntering();
   forgetGroups();
   forgetRetries();
@@ -263,6 +275,25 @@ describe("a quit, with a raw draft not saved", () => {
       ]),
     );
     await waitFor(() => expect(unsavedNow()).toEqual([]));
+  }, 60_000);
+
+  it("keeps it, and shows it, when the question could not be drawn and is closed (#11011)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const sent: Sent[] = [];
+    const { asked, say } = await aWindow(SHAPE, quitting(sent));
+    await aDraft(asked);
+    done();
+    await settled(asked);
+    fault.asking = true;
+
+    await say("quit-asked");
+    await press(screen.findByRole("dialog", { name: "This dialog hit an error" }), "Close");
+    await settled(asked);
+
+    expect(sentOf(sent, "quit_cancelled")).toHaveLength(1);
+    expect(sentOf(sent, "quit")).toEqual([]);
+    await holds("# mine\n");
+    vi.restoreAllMocks();
   }, 60_000);
 
   it("on a file changed on disk under it, offers only Keep editing or Discard", async () => {

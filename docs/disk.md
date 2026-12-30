@@ -61,6 +61,17 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
+- A chat's new task with a branch folder of its own waits while its disk is below the floor, and
+  waiting tasks start one per reading once free space is a step past it (`diskwait.rs`, #8208). While
+  one waits, a new one joins behind it whatever the disk has, and so does another open project's on
+  the same disk. The person can start one anyway. Only a task a chat dispatches with a folder of its
+  own waits: a handoff opens a chat the person reads, so it never does, and nor do the person's own
+  New chat and New branch. What was taken back meanwhile holds at the start: a grant, a lock, a start
+  without the sandbox. One cancelled, or dropped by "Start fresh", reads as cancelled to the chat that
+  asked. The waiting tasks take at most half of the record a launch reads, some 40 with the longest
+  briefs: past that a dispatch that would wait is refused, and says so. One that begins to wait has
+  every folder swept at once, and the clearing below follows that sweep. **It is switched off**
+  (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
@@ -246,8 +257,8 @@ rules already ruled on.
 | 16 | The Pool page lists older runners and removes one by hand (#10184) | nothing | |
 | 17 | A pool's disk shows in the window, with a Notice (#10756) | #10752, #3856 | D-DISK-13, 14 |
 | 18 | Clear build outputs, when the person asks (#10750) | #8207, #8164 | |
-| 19 | A new task waits for disk below the floor (#8208) | #8200 | |
-| 20 | Free space and the notices in the Repos view (#8217) | #8208, #8189, #8206, #10747 | |
+| 19 | A new task waits for disk below the floor (#8208): built, switched off until row 20 | nothing | |
+| 20 | Free space and the notices in the Repos view (#8217), which also switches row 19 on | #8208, #8189, #8206, #10747 | |
 
 Removing finished folders by themselves on the Mac stays with the Repos view's phase 3 (#8190),
 which starts once #8171 is done.

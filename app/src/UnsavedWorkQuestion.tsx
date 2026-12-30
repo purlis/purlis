@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { listed } from "./taskAsks";
-import { useUnsavedWork, type UnsavedWork } from "./unsavedWork";
+import { keepEditing, useUnsavedWork, type UnsavedWork } from "./unsavedWork";
 
 /**
  * **The question, as it is drawn**: about the work named `names`; Save and leave waits while what
@@ -158,6 +158,14 @@ export function UnsavedWorkQuestion({
     onAnswered();
     then();
   };
+  /** Taken away unanswered, by an error in it (#11011): a save under way then leaves nothing. */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   return (
     <LeaveQuestion
       names={named.map((one) => one.name)}
@@ -167,13 +175,7 @@ export function UnsavedWorkQuestion({
       moved={checks === "moved"}
       runs={named.some((one) => one.save === undefined)}
       refused={refused}
-      onKeep={() =>
-        answer(() => {
-          asked.kept?.();
-          // Work that is not on screen is shown, to be kept editing (a Settings draft, #10005).
-          named.find((one) => one.keep !== undefined)?.keep?.();
-        })
-      }
+      onKeep={() => answer(() => keepEditing(named, asked.kept))}
       onDiscard={() => answer(asked.then)}
       onSave={() => {
         setBusy(true);
@@ -185,6 +187,7 @@ export function UnsavedWorkQuestion({
             const said = await one.save().catch((err: unknown) => String(err));
             if (said !== undefined) why.push(live.length === 1 ? said : `${one.name}: ${said}`);
           }
+          if (gone.current) return;
           setBusy(false);
           if (why.length > 0) return setRefused(why.join(" "));
           answer(asked.then);

@@ -254,3 +254,10 @@ export function handedOver(plane?: string): HandedWork[] {
 export function takeHanded(works: readonly HandedWork[]): void {
   for (const one of works) takers.get(one.kind)?.(one.key, one.data);
 }
+
+/** **Goes on editing `work`**, asked about and kept: what waited on the answer is told (`kept`),
+ *  and work that is not on screen is shown (a Settings draft, #10005). */
+export function keepEditing(work: readonly UnsavedWork[], kept?: () => void): void {
+  kept?.();
+  work.find((one) => one.keep !== undefined)?.keep?.();
+}
