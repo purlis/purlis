@@ -1539,7 +1539,8 @@ pub(crate) mod pretend {
     use purlis_core::session::Exit;
 
     use super::{
-        Ends, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching, Whole,
+        Ends, IfEmpty, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching,
+        Whole,
     };
 
     /// Deals numbers, remembers what it was asked to run, and ends a session when a test says
