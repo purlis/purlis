@@ -1251,7 +1251,7 @@ function ShownBy({ useShown, children }: { useShown: () => boolean; children: Re
 
 /** A live setting's row, badged by the level that holds it, if one does (#5696). */
 export function LiveRow({ setting, onlySet = false }: { setting: LiveSetting; onlySet?: boolean }) {
-  const { control, reset, grouped, wide, error, undo, heldBy } = setting.useControl();
+  const { control, help, reset, grouped, wide, error, undo, heldBy } = setting.useControl();
   // Set at this level exactly while its Reset is in reach (R53, R58): the mark says so, and Set
   // here draws it (#2920).
   const set = reset !== undefined && !reset.nothing;
@@ -1261,7 +1261,7 @@ export function LiveRow({ setting, onlySet = false }: { setting: LiveSetting; on
       setting={setting.id}
       modified={set}
       label={setting.label}
-      help={setting.help}
+      help={help ?? setting.help}
       reset={reset}
       grouped={grouped}
       wide={wide}

@@ -74,10 +74,9 @@ import { AddDockerPoolHost } from "../AddDockerPool";
 import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
 import { PrivacyNoticeDialog } from "../PrivacyNotice";
 import { AskingDialog, UsageDataRow } from "../UsageDataQuestion";
-import { TERMS, USAGE_SAMPLE } from "../usageData.testkit";
+import { standIn as standInUsageData, standing, TERMS, USAGE_SAMPLE } from "../usageData.testkit";
 import { SentReports } from "../settings/SentReports";
 import { DeleteMyData } from "../settings/UsageDataRows";
-import { ID, standIn, usage } from "../settings/usageDataHere.testkit";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
 import { PairPhone } from "../settings/PairPhone";
@@ -1618,7 +1617,7 @@ const DIALOGS: Opened[] = [
     name: "what a request to delete usage data needs",
     file: "settings/UsageDataRows.tsx",
     open: async () => {
-      standIn({ usage: usage("yes", { id: ID }) });
+      standInUsageData({ usage: standing("yes") });
       render(<DeleteMyData ids={{ id: "delete", labelledBy: "delete-label" }} />);
       const button = screen.getByRole("button", { name: "Delete my data…" });
       await waitFor(() => expect(button).toBeEnabled());

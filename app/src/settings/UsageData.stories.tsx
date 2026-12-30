@@ -3,7 +3,7 @@
 
 /**
  * **You › Usage data** (#10708, spec #10702): each state Settings can show it in, over a core with
- * a test recipient (`usageDataHere.testkit.ts`), since no build has a real one yet. Drawn, held to
+ * a test recipient (`usageData.testkit.ts`), since no build has a real one yet. Drawn, held to
  * axe, walked by the keyboard and pictured in every pictured theme cell
  * (`docs/component-stories.md`).
  */
@@ -11,11 +11,11 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { SENT, standIn, standing, WAITING, type Core } from "../usageData.testkit";
 import { SettingGroup } from "./components";
-import { LiveRow } from "./SettingsTab";
+import { LiveRow, ShownWhile } from "./SettingsTab";
 import type { LiveSetting } from "./groups";
 import { usageDataGroup } from "./usageData";
-import { ID, OLD_ID, SENT, standIn, usage, WAITING, type Core } from "./usageDataHere.testkit";
 
 let core: Core;
 
@@ -24,7 +24,9 @@ function UsageData() {
   return (
     <SettingGroup label={group.label} help={group.help}>
       {group.settings.map((one) => (
-        <LiveRow key={one.id} setting={one as LiveSetting} />
+        <ShownWhile key={one.id} useShown={(one as LiveSetting).useShown}>
+          <LiveRow setting={one as LiveSetting} />
+        </ShownWhile>
       ))}
     </SettingGroup>
   );
@@ -50,7 +52,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /** A machine that said yes a while ago: an ID it had before, one send waiting, three made. */
-const ON = usage("yes", { id: ID, previous_ids: [OLD_ID], waiting: WAITING, sent: SENT });
+const ON = standing("yes", false, { waiting: WAITING, sent: SENT });
 
 const dialogs = () => within(document.body);
 
@@ -100,7 +102,7 @@ export const On: Story = {
 
 /** **On, with nothing recorded yet**: both lists say so, and Enter opens a sample's bytes. */
 export const NothingYet: Story = {
-  parameters: { core: { usage: usage("yes", { id: ID }) } },
+  parameters: { core: { usage: standing("yes") } },
   play: async ({ canvas, userEvent }) => {
     await expect(await canvas.findByText("Nothing is waiting to be sent.")).toBeVisible();
     await expect(canvas.getByText("Nothing has been sent from this computer.")).toBeVisible();
@@ -116,7 +118,7 @@ export const NothingYet: Story = {
 
 /** **Off**: a no holds nothing, so there is nothing to ask to have deleted. */
 export const Off: Story = {
-  parameters: { core: { usage: usage("said_no") } },
+  parameters: { core: { usage: standing("said_no") } },
   play: async ({ canvas }) => {
     await waitFor(() => expect(canvas.getByRole("radio", { name: "Don't send" })).toBeChecked());
     await expect(canvas.getByRole("button", { name: "Delete my data…" })).toBeDisabled();
@@ -160,7 +162,7 @@ export const DeleteMyData: Story = {
 /** **`DO_NOT_TRACK` over a yes**: said on the page, and Don't send can still be reached. */
 export const HeldByDoNotTrack: Story = {
   parameters: {
-    core: { usage: usage("do_not_track", { id: ID, waiting: WAITING, sent: SENT }) },
+    core: { usage: standing("do_not_track", true, { waiting: WAITING, sent: SENT }) },
   },
   play: async ({ canvas, userEvent }) => {
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
@@ -173,7 +175,7 @@ export const HeldByDoNotTrack: Story = {
 
 /** **`DO_NOT_TRACK` before any answer**: a yes is out of reach while it is set. */
 export const DoNotTrackUnanswered: Story = {
-  parameters: { core: { usage: usage("not_answered", {}, true) } },
+  parameters: { core: { usage: standing("not_answered", true) } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
@@ -182,7 +184,7 @@ export const DoNotTrackUnanswered: Story = {
 
 /** **A build with no recipient**, as every build is today: it says that it cannot send. */
 export const CannotSend: Story = {
-  parameters: { core: { usage: usage("no_recipient") } },
+  parameters: { core: { usage: standing("no_recipient") } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText("This build cannot send usage data")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
@@ -191,7 +193,7 @@ export const CannotSend: Story = {
 
 /** **A yes to other terms**: paused, with nothing chosen until the person chooses again. */
 export const OtherTerms: Story = {
-  parameters: { core: { usage: usage("other_terms", { id: ID, sent: SENT }) } },
+  parameters: { core: { usage: standing("other_terms", false, { sent: SENT }) } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText(/has changed since you said yes/)).toBeVisible();
     for (const radio of canvas.getAllByRole("radio")) await expect(radio).not.toBeChecked();
@@ -204,5 +206,48 @@ export const Unread: Story = {
   play: async ({ canvas }) => {
     await expect((await canvas.findAllByText(/could not be read/))[0]).toBeVisible();
     await expect(canvas.queryByText(/Nothing has been sent/)).toBeNull();
+  },
+};
+
+/** **A no that could not be kept**: Send is still chosen, and it says that sending goes on. */
+export const NotKept: Story = {
+  parameters: {
+    core: { usage: ON, fails: "purlis could not keep your answer: the disk is full." },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
+    await userEvent.click(canvas.getByRole("radio", { name: "Don't send" }));
+    await expect(await canvas.findByText(/goes on sending it until a Don't send/)).toBeVisible();
+    await expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked();
+  },
+};
+
+/** **A no that left the sent list behind**: once the offer is closed, the page says where it is. */
+export const SentListLeft: Story = {
+  parameters: {
+    core: {
+      usage: ON,
+      sentListLeft:
+        "purlis could not delete the list of what this machine sent: it is locked. Delete /config/usage-data/usage-data-sent.json yourself.",
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
+    await userEvent.click(canvas.getByRole("radio", { name: "Don't send" }));
+    await dialogs().findByRole("dialog", { name: "Usage data is off" });
+    await closedByEsc(userEvent.keyboard);
+    await expect(canvas.getByText(/Delete .* yourself/)).toBeVisible();
+  },
+};
+
+/** **The privacy notice**: Enter opens it over the page, and Esc closes it. */
+export const PrivacyNotice: Story = {
+  parameters: { screenshot: false },
+  play: async ({ canvas, userEvent }) => {
+    const button = await canvas.findByRole("button", { name: "Read the privacy notice…" });
+    await takesTheKeyboard(button, "the privacy notice");
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "Privacy notice" });
+    await closedByEsc(userEvent.keyboard);
   },
 };

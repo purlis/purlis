@@ -2,14 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { LiveRow, ShownWhile } from "./SettingsTab";
-import type { LiveSetting } from "./groups";
+import { notYet, type LiveSetting } from "./groups";
+import { reportsGroup } from "./reports";
 import { usageDataGroup } from "./usageData";
-import { answerHere } from "./usageDataHere";
-import { ID, OLD_ID, SENT, standIn, usage, WAITING, type Core } from "./usageDataHere.testkit";
+import {
+  ID,
+  OLD_ID,
+  SENT,
+  standIn,
+  standing,
+  USAGE_SAMPLE,
+  WAITING,
+  type Core,
+} from "../usageData.testkit";
+import { answerUsageData } from "../usageDataAnswers";
 
 /**
  * **You › Usage data** (#10708, spec #10702): the answer, what waits, every send and Delete my
@@ -20,20 +30,24 @@ afterEach(() => {
   clearMocks();
 });
 
+function DrawnGroup() {
+  return usageDataGroup().settings.map((one) => (
+    <ShownWhile key={one.id} useShown={(one as LiveSetting).useShown}>
+      <LiveRow setting={one as LiveSetting} />
+    </ShownWhile>
+  ));
+}
+
 function open(core: Partial<Core>): Core {
   const stood = standIn(core);
-  render(
-    <>
-      {usageDataGroup().settings.map((one) => (
-        <ShownWhile key={one.id} useShown={(one as LiveSetting).useShown}>
-          <LiveRow setting={one as LiveSetting} />
-        </ShownWhile>
-      ))}
-    </>,
-  );
+  render(<DrawnGroup />);
   return stood;
 }
 
+const settle = () =>
+  act(async () => {
+    await new Promise((done) => setTimeout(done, 0));
+  });
 const radio = (name: string) => screen.getByRole("radio", { name });
 const chosen = (name: string) => waitFor(() => expect(radio(name)).toBeChecked());
 const settled = () => waitFor(() => expect(screen.queryByText("Reading usage data…")).toBeNull());
@@ -42,7 +56,7 @@ const bytesIn = (dialog: HTMLElement, label: string) =>
 
 describe("the answer about usage data in Settings", () => {
   it("says what is sent, to whom and for which company, in the ticket's words", async () => {
-    open({ usage: usage("not_answered") });
+    open({ usage: standing("not_answered") });
     await settled();
     expect(
       screen.getByText(
@@ -53,7 +67,7 @@ describe("the answer about usage data in Settings", () => {
   });
 
   it("chooses nothing for someone who has not answered, and keeps a yes", async () => {
-    const core = open({ usage: usage("not_answered") });
+    const core = open({ usage: standing("not_answered") });
     await settled();
     expect(radio("Send")).not.toBeChecked();
     expect(radio("Don't send")).not.toBeChecked();
@@ -66,19 +80,76 @@ describe("the answer about usage data in Settings", () => {
   });
 
   it("asks again after a yes to other terms, with nothing chosen", async () => {
-    open({ usage: usage("other_terms", { id: ID }) });
+    open({ usage: standing("other_terms") });
     expect(await screen.findByText(/has changed since you said yes/)).toBeInTheDocument();
     expect(radio("Send")).not.toBeChecked();
     expect(radio("Send")).toBeEnabled();
   });
 
   it("shows what this machine still holds, and why, when an answer cannot be kept", async () => {
-    open({ usage: usage("yes", { id: ID }), fails: "The disk is full." });
+    open({ usage: standing("yes"), fails: "The disk is full." });
     await chosen("Send");
     await userEvent.click(radio("Don't send"));
-    expect(await screen.findByText(/The disk is full\./)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "The disk is full. Usage data is still on, and purlis goes on sending it until a Don't send is kept.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is sent until/)).not.toBeInTheDocument();
     await chosen("Send");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  for (const [sends, says] of [
+    ["said_no", "Nothing is sent until you choose again."],
+    ["not_answered", "Nothing is sent until you choose again."],
+  ] as const)
+    it(`says nothing is sent when a yes cannot be kept over ${sends}`, async () => {
+      open({ usage: standing(sends), fails: "The disk is full." });
+      await settled();
+      await userEvent.click(radio("Send"));
+      expect(await screen.findByText(`The disk is full. ${says}`)).toBeInTheDocument();
+      expect(radio("Send")).not.toBeChecked();
+    });
+
+  for (const sends of ["do_not_track", "no_recipient"] as const)
+    it(`says that the yes still stands when a no cannot be kept under ${sends}`, async () => {
+      const yes = { answer: standing("yes").answer };
+      open({ usage: standing(sends, true, yes), fails: "The disk is full." });
+      await chosen("Send");
+      await userEvent.click(radio("Don't send"));
+      expect(
+        await screen.findByText(
+          "The disk is full. Nothing is sent now, but your earlier yes still stands.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+  it("names whom this build sends to, not a company of its own", async () => {
+    const terms = { company: "Example Company", recipient: "a recording", notice: 2 };
+    const question = { asks: true, terms, sample: USAGE_SAMPLE };
+    open({ usage: standing("not_answered", false, { question }) });
+    expect(await screen.findByText(/goes to a recording, for Example Company/)).toBeInTheDocument();
+    expect(screen.getByText(/a recording, which sees your IP address/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/PostHog|EasyDMARC/);
+  });
+
+  it("reads again as the window comes to the front, since a send may have left", async () => {
+    const core = open({ usage: standing("yes", false, { waiting: WAITING }) });
+    await screen.findByRole("grid", { name: "Waiting to be sent" });
+    core.usage = standing("yes", false, { sent: SENT });
+    fireEvent.focus(window);
+    expect(await screen.findByText("Nothing is waiting to be sent.")).toBeInTheDocument();
+    expect(screen.getByRole("grid", { name: "Sent from this computer" })).toBeInTheDocument();
+  });
+
+  it("reads again each time Settings is opened", async () => {
+    const core = open({ usage: standing("not_answered") });
+    await settled();
+    cleanup();
+    core.usage = standing("yes");
+    render(<DrawnGroup />);
+    await chosen("Send");
   });
 
   it("claims nothing about what was sent when it could not be read", async () => {
@@ -91,13 +162,13 @@ describe("the answer about usage data in Settings", () => {
 
 describe("why nothing is sent", () => {
   it("says a build with no recipient cannot send, and takes no yes", async () => {
-    open({ usage: usage("no_recipient") });
+    open({ usage: standing("no_recipient") });
     expect(await screen.findByText("This build cannot send usage data")).toBeInTheDocument();
     expect(radio("Send")).toBeDisabled();
   });
 
   it("names DO_NOT_TRACK over a yes, which can still be taken back", async () => {
-    const core = open({ usage: usage("do_not_track", { id: ID }) });
+    const core = open({ usage: standing("do_not_track") });
     expect(await screen.findByText("Usage data is off")).toBeInTheDocument();
     expect(screen.getAllByText(/DO_NOT_TRACK is set where purlis was started/)[0]).toBeVisible();
     await chosen("Send");
@@ -108,14 +179,22 @@ describe("why nothing is sent", () => {
   });
 
   it("names DO_NOT_TRACK before any answer, and takes no yes under it", async () => {
-    open({ usage: usage("not_answered", {}, true) });
+    open({ usage: standing("not_answered", true) });
     expect(await screen.findByText("Usage data is off")).toBeInTheDocument();
+    expect(screen.getAllByText(/DO_NOT_TRACK is set where purlis was started/)[0]).toBeVisible();
+    expect(radio("Send")).toBeDisabled();
+    expect(radio("Don't send")).toBeEnabled();
+  });
+
+  it("takes no yes to terms it cannot show", async () => {
+    open({ usage: standing("not_answered", false, { question: null }) });
+    expect(await screen.findByText("Usage data cannot be turned on now")).toBeInTheDocument();
     expect(radio("Send")).toBeDisabled();
   });
 
   it("gives no reason while it sends, or after a no", async () => {
     for (const sends of ["yes", "said_no"] as const) {
-      open({ usage: usage(sends) });
+      open({ usage: standing(sends) });
       await settled();
       expect(screen.queryByText(/DO_NOT_TRACK|cannot send|has changed/)).not.toBeInTheDocument();
       cleanup();
@@ -125,7 +204,7 @@ describe("why nothing is sent", () => {
 
 describe("what waits and what was sent", () => {
   it("opens the exact bytes that wait", async () => {
-    open({ usage: usage("yes", { id: ID, waiting: WAITING }) });
+    open({ usage: standing("yes", false, { waiting: WAITING }) });
     const list = await screen.findByRole("grid", { name: "Waiting to be sent" });
     await userEvent.click(within(list).getByRole("row"));
     const dialog = await screen.findByRole("dialog", { name: "Waiting to be sent" });
@@ -133,7 +212,7 @@ describe("what waits and what was sent", () => {
   });
 
   it("lists every send, newest first, and opens the exact bytes that left", async () => {
-    open({ usage: usage("yes", { id: ID, sent: SENT }) });
+    open({ usage: standing("yes", false, { sent: SENT }) });
     const list = await screen.findByRole("grid", { name: "Sent from this computer" });
     const rows = within(list).getAllByRole("row");
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -147,16 +226,16 @@ describe("what waits and what was sent", () => {
   });
 
   it("says so when nothing waits and nothing was sent", async () => {
-    open({ usage: usage("yes", { id: ID }) });
+    open({ usage: standing("yes") });
     expect(await screen.findByText("Nothing is waiting to be sent.")).toBeInTheDocument();
     expect(screen.getByText("Nothing has been sent from this computer.")).toBeInTheDocument();
   });
 
   it("shows a sample's exact bytes before any answer", async () => {
-    open({ usage: usage("not_answered") });
+    open({ usage: standing("not_answered") });
     await userEvent.click(await screen.findByRole("button", { name: "See exactly what's sent…" }));
     const dialog = await screen.findByRole("dialog", { name: "What usage data sends" });
-    expect(bytesIn(dialog, "Usage data, with made-up values")).toBe(WAITING);
+    expect(bytesIn(dialog, "Usage data, with made-up values")).toBe(USAGE_SAMPLE);
   });
 });
 
@@ -165,7 +244,7 @@ describe("having what was sent deleted", () => {
 
   it("gives every ID, a way to copy them and where to write, and turns nothing off", async () => {
     const user = userEvent.setup();
-    const core = open({ usage: usage("yes", { id: ID, previous_ids: [OLD_ID], sent: SENT }) });
+    const core = open({ usage: standing("yes", false, { sent: SENT }) });
     await chosen("Send");
     await user.click(button());
     const dialog = await screen.findByRole("dialog", { name: "Delete my data" });
@@ -177,14 +256,14 @@ describe("having what was sent deleted", () => {
   });
 
   it("is out of reach while this machine has no ID", async () => {
-    open({ usage: usage("said_no") });
+    open({ usage: standing("said_no") });
     await settled();
     expect(button()).toBeDisabled();
   });
 
   it("turns off at one press, then offers the deleted IDs until the offer is closed", async () => {
     const core = open({
-      usage: usage("yes", { id: ID, previous_ids: [OLD_ID], waiting: WAITING, sent: SENT }),
+      usage: standing("yes", false, { waiting: WAITING, sent: SENT }),
     });
     await chosen("Send");
 
@@ -207,7 +286,7 @@ describe("having what was sent deleted", () => {
   });
 
   it("keeps the offer for the next time Settings is drawn, where it was not closed", async () => {
-    open({ usage: usage("yes", { id: ID }) });
+    open({ usage: standing("yes") });
     await chosen("Send");
     await userEvent.click(radio("Don't send"));
     await screen.findByRole("dialog", { name: "Usage data is off" });
@@ -216,31 +295,53 @@ describe("having what was sent deleted", () => {
     expect(await screen.findByRole("dialog", { name: "Usage data is off" })).toBeInTheDocument();
   });
 
-  it("offers the IDs it had shown where a no was kept but not told", async () => {
-    open({
-      usage: usage("yes", { id: ID, previous_ids: [OLD_ID], sent: SENT }),
-      keptButFails: "The sent list could not be deleted.",
-    });
+  it("says that the sent list is still here where a no left it, and still offers the IDs", async () => {
+    const LEFT = "purlis could not delete the list of what this machine sent: it is locked.";
+    open({ usage: standing("yes", false, { sent: SENT }), sentListLeft: LEFT });
     await chosen("Send");
     await userEvent.click(radio("Don't send"));
     const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
     expect(bytesIn(offer, "Your IDs")).toBe(`${OLD_ID}\n${ID}`);
+    await userEvent.click(within(offer).getByRole("button", { name: "Close" }));
+
+    expect(screen.getAllByText(LEFT)).not.toHaveLength(0);
+    expect(screen.queryByText(/keeps no list/)).not.toBeInTheDocument();
+  });
+
+  it("offers what a no in the Notice deleted, when Settings is opened after it", async () => {
+    standIn({ usage: standing("other_terms") });
+    await answerUsageData(false);
+    render(<LiveRow setting={usageDataGroup().settings[0] as LiveSetting} />);
+    const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
+    expect(bytesIn(offer, "Your IDs")).toBe(`${OLD_ID}\n${ID}`);
+  });
+
+  it("never says it is off over a yes given since, and Delete my data still has those IDs", async () => {
+    standIn({ usage: standing("other_terms", false, { id: "before", previous_ids: [] }) });
+    await answerUsageData(false);
+    await answerUsageData(true);
+    render(<DrawnGroup />);
+    await chosen("Send");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(button());
+    const dialog = await screen.findByRole("dialog", { name: "Delete my data" });
+    expect(bytesIn(dialog, "Your IDs")).toBe(`before\n${ID}`);
   });
 
   it("takes no Send while a no is being kept, so its offer never speaks over a yes", async () => {
-    const core = open({ usage: usage("yes", { id: ID }) });
+    const core = open({ usage: standing("yes") });
     await chosen("Send");
-    void answerHere(false);
-    await answerHere(true);
+    void answerUsageData(false);
+    await answerUsageData(true);
     await screen.findByRole("dialog", { name: "Usage data is off" });
     expect(core.answers).toEqual([false]);
   });
 
   it("takes a no given while a yes is being kept", async () => {
-    const core = open({ usage: usage("not_answered") });
+    const core = open({ usage: standing("not_answered") });
     await settled();
-    void answerHere(true);
-    await answerHere(false);
+    void answerUsageData(true);
+    await answerUsageData(false);
     expect(core.answers).toEqual([true, false]);
     // The yes made an ID, so the no has one to offer.
     const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
@@ -248,11 +349,41 @@ describe("having what was sent deleted", () => {
   });
 
   it("offers nothing after a no from someone who never had an ID", async () => {
-    const core = open({ usage: usage("not_answered") });
+    const core = open({ usage: standing("not_answered") });
     await settled();
     await userEvent.click(radio("Don't send"));
     await waitFor(() => expect(core.answers).toEqual([false]));
     await chosen("Don't send");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("the privacy notice", () => {
+  const READ = { name: "Read the privacy notice…" };
+  /** Where the palette and the search list it: they ask without drawing it. */
+  const listed = () =>
+    [reportsGroup(), usageDataGroup()].flatMap((group) =>
+      group.settings
+        .filter((one) => one.label === "Privacy notice" && !notYet(one))
+        .map(() => group.label),
+    );
+
+  it("opens from this group alone, whatever was answered", async () => {
+    open({ usage: standing("said_no") });
+    await settled();
+    expect(listed()).toEqual(["Usage data"]);
+
+    await userEvent.click(screen.getByRole("button", READ));
+
+    const dialog = await screen.findByRole("dialog", { name: "Privacy notice" });
+    expect(within(dialog).getByText(/This is a draft/)).toBeInTheDocument();
+  });
+
+  it("is not there in a build with no recipient, since its text is a draft", async () => {
+    open({ usage: standing("no_recipient") });
+    await settled();
+    await settle();
+    expect(listed()).toEqual([]);
+    expect(screen.queryByRole("button", READ)).not.toBeInTheDocument();
   });
 });

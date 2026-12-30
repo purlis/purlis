@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import type { UsageDataSent } from "../bindings";
+import type { UsageDataSent, UsageDataStanding } from "../bindings";
+import { PrivacyNoticeDialog, READ_PRIVACY_NOTICE } from "../PrivacyNotice";
+import { ReadingPane } from "../ReadingPane";
 import { Button } from "../ui/button/Button";
 import { Card, CardTitle } from "../ui/card/Card";
 import { CodeBlock } from "../ui/code/CodeBlock";
@@ -10,15 +12,11 @@ import { Dialog } from "../ui/dialog/Dialog";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
-import { Choice, type RowIds } from "./components";
+import { answerUsageData, forgetDeletedIds } from "../usageDataAnswers";
+import { UsageDataChoice } from "../UsageDataQuestion";
+import type { RowIds } from "./components";
 import { when } from "./SentReports";
-import {
-  answerHere,
-  forgetDeletedIds,
-  idsOf,
-  useUsageDataHere,
-  type Standing,
-} from "./usageDataHere";
+import { useUsageDataHere } from "./usageDataHere";
 
 /** The controls of You › Usage data (#10708, `usageData.tsx`). */
 
@@ -30,7 +28,7 @@ import {
 const DELETION_ADDRESS = "To be completed: the address to write to";
 
 /** Whether `DO_NOT_TRACK` is why nothing is sent: over a yes, or before an answer is asked for. */
-export function heldByDoNotTrack({ sends, question }: Standing): boolean {
+export function heldByDoNotTrack({ sends, question }: UsageDataStanding): boolean {
   return (
     sends === "do_not_track" ||
     ((sends === "not_answered" || sends === "other_terms") && question?.asks === false)
@@ -40,8 +38,12 @@ export function heldByDoNotTrack({ sends, question }: Standing): boolean {
 export const DO_NOT_TRACK_SAYS =
   "DO_NOT_TRACK is set where purlis was started, and it wins over any answer here. To change that, unset it and start purlis again.";
 
+/** Every ID `standing` holds, oldest first, as a no answers them. */
+const idsOf = (standing: UsageDataStanding | undefined): readonly string[] =>
+  standing ? [...standing.previous_ids, ...(standing.id === null ? [] : [standing.id])] : [];
+
 /** Why nothing is sent, where that is not the person's own answer. */
-function whyNot(standing: Standing): { title: string; says: string } | undefined {
+function whyNot(standing: UsageDataStanding): { title: string; says: string } | undefined {
   if (standing.sends === "no_recipient")
     return {
       title: "This build cannot send usage data",
@@ -51,6 +53,11 @@ function whyNot(standing: Standing): { title: string; says: string } | undefined
     return {
       title: "Usage data is off",
       says: DO_NOT_TRACK_SAYS,
+    };
+  if (standing.sends !== "yes" && !standing.question)
+    return {
+      title: "Usage data cannot be turned on now",
+      says: "purlis could not make the sample it shows of what would be sent, so it takes no yes. Start purlis again to try again.",
     };
   if (standing.sends === "other_terms")
     return {
@@ -62,7 +69,8 @@ function whyNot(standing: Standing): { title: string; says: string } | undefined
 
 /**
  * Send or Don't send, nothing chosen until the person chooses, under why nothing is sent. **Don't
- * send is always in reach**: whatever stops the sending now, a yes can be taken back.
+ * send is always in reach**: whatever stops the sending now, a yes can be taken back. Send is in
+ * reach only where the person can see what it is a yes to.
  */
 export function UsageDataAnswer({ ids }: { ids: RowIds }) {
   const { standing, choosing, deleted } = useUsageDataHere();
@@ -71,10 +79,7 @@ export function UsageDataAnswer({ ids }: { ids: RowIds }) {
   const kept = standing?.sends === "other_terms" ? undefined : standing?.answer?.yes;
   const value = choosing ?? kept;
   // A yes that stands is shown chosen and stays in the keyboard's reach: pressing it does nothing.
-  const noYes =
-    value !== true &&
-    standing !== undefined &&
-    (standing.sends === "no_recipient" || heldByDoNotTrack(standing));
+  const noYes = value !== true && (!standing?.question || heldByDoNotTrack(standing));
   return (
     <>
       {why && (
@@ -83,17 +88,14 @@ export function UsageDataAnswer({ ids }: { ids: RowIds }) {
           <p>{why.says}</p>
         </Card>
       )}
-      <Choice
-        kind="radio"
+      <UsageDataChoice
         ids={ids}
-        options={[
-          { value: "send", label: "Send", disabled: noYes, title: noYes ? why?.says : undefined },
-          { value: "dont", label: "Don't send" },
-        ]}
-        value={value === undefined ? undefined : value ? "send" : "dont"}
-        onValueChange={(to) => void answerHere(to === "send")}
+        value={value ?? null}
+        noYes={noYes}
+        whyNoYes={why?.says}
+        onChange={(send) => void answerUsageData(send)}
       />
-      {deleted.length > 0 && <DeletedIdsOffer ids={deleted} />}
+      {deleted.length > 0 && standing?.sends !== "yes" && <DeletedIdsOffer ids={deleted} />}
     </>
   );
 }
@@ -129,9 +131,10 @@ function DeletedIdsOffer({ ids }: { ids: readonly string[] }) {
 }
 
 export function DeleteMyData({ ids }: { ids: RowIds }) {
-  const { standing } = useUsageDataHere();
+  const { standing, deleted } = useUsageDataHere();
   const [open, setOpen] = useState(false);
-  const mine = idsOf(standing);
+  // Those a no deleted before this yes, too, while this window still holds them.
+  const mine = [...deleted, ...idsOf(standing)];
   const [these, find] = mine.length > 1 ? ["these IDs", "They are"] : ["this ID", "It is"];
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
@@ -179,9 +182,21 @@ export function UsageDataSample({ ids }: { ids: RowIds }) {
           onClose={() => setOpen(false)}
           cancel={{ children: "Close" }}
         >
-          <CodeBlock label="Usage data, with made-up values" text={sample} />
+          <ReadingPane title="What usage data sends">
+            <CodeBlock label="Usage data, with made-up values" text={sample} />
+          </ReadingPane>
         </Dialog>
       )}
+    </div>
+  );
+}
+
+export function ReadPrivacyNotice({ ids }: { ids: RowIds }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
+      <Button onPress={() => setOpen(true)}>{READ_PRIVACY_NOTICE}</Button>
+      {open && <PrivacyNoticeDialog onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -235,7 +250,7 @@ export function UsageDataWaits({ ids }: { ids: RowIds }) {
 }
 
 export function UsageDataSends({ ids }: { ids: RowIds }) {
-  const { standing } = useUsageDataHere();
+  const { standing, sentListLeft } = useUsageDataHere();
   const [open, setOpen] = useState<UsageDataSent>();
   const sent = standing?.sent ?? [];
   return (
@@ -252,9 +267,11 @@ export function UsageDataSends({ ids }: { ids: RowIds }) {
       ) : (
         <NothingToShow
           none={
-            standing?.sends === "said_no"
-              ? "Don't send keeps no list of what was sent."
-              : "Nothing has been sent from this computer."
+            sentListLeft !== undefined
+              ? "The list of what was sent could not be deleted."
+              : standing?.sends === "said_no"
+                ? "Don't send keeps no list of what was sent."
+                : "Nothing has been sent from this computer."
           }
         />
       )}

@@ -282,6 +282,9 @@ export type LiveSetting = Named & {
   absent?: () => boolean;
   useControl: () => {
     control: (ids: RowIds) => ReactNode;
+    /** What is said under the label in place of `help`, where only a running build can say it
+     *  (whom Usage data goes to, #10708). A search still finds the row by `help`. */
+    help?: string;
     reset?: Reset;
     /** The control is a group of controls (a radio group): see `SettingRow`'s `grouped`. */
     grouped?: boolean;

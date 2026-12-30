@@ -1,13 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { PRIVACY_NOTICE } from "../PrivacyNotice";
 import { NEVER_SENT } from "../ReportConsent";
+import { hasARecipient, useUsageData } from "../usageDataAnswers";
+import { addressSays, notKeptSays, USAGE_SAYS, usageSays } from "../UsageDataQuestion";
 import { USAGE_DATA_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import {
   DeleteMyData,
   DO_NOT_TRACK_SAYS,
   heldByDoNotTrack,
+  ReadPrivacyNotice,
   UsageDataAnswer,
   UsageDataSample,
   UsageDataSends,
@@ -29,16 +33,9 @@ export function usageDataGroup(): SettingsGroup {
     label: "Usage data",
     help: "Which main features you use and where you got stuck, if you say so. Nothing is sent before you choose.",
     also: USAGE_DATA_ALSO,
-    settings: [answer, whatIsSent, waiting, sentList, deleteMyData],
+    settings: [answer, whatIsSent, privacyNotice, waiting, sentList, deleteMyData],
   };
 }
-
-/** The ticket's wording (#10707, as changed for #10805), word for word. */
-const USAGE_SAYS =
-  "At most once a day, purlis sends which main features you used and roughly how often, where you got stuck in setup or on its screens, and your purlis and OS versions. It goes to PostHog in the EU, for EasyDMARC, Inc., under a random ID for this device.";
-
-const ADDRESS_SAYS =
-  "PostHog sees your IP address when purlis connects. It is not stored, and not used to find where you are.";
 
 /** What holds the answer while `DO_NOT_TRACK` is set. */
 const HELD = { label: "DO_NOT_TRACK", says: DO_NOT_TRACK_SAYS };
@@ -49,9 +46,17 @@ const answer: LiveSetting = {
   help: USAGE_SAYS,
   writes: "this machine",
   useControl: function useAnswer() {
-    const { standing, trouble, unread } = useUsageDataHere();
-    const why = [trouble, unread].filter((one) => one !== undefined);
+    const { standing, trouble, unread, sentListLeft } = useUsageDataHere();
+    // An answer that was not kept changed nothing, so what was last read says what still happens.
+    const last = useUsageData().standing;
+    const why = [
+      trouble === undefined ? undefined : notKeptSays(trouble, last),
+      unread,
+      // A yes given since has deleted that list.
+      last?.sends === "yes" ? undefined : sentListLeft,
+    ].filter((one) => one !== undefined);
     return {
+      help: standing?.question ? usageSays(standing.question.terms) : undefined,
       grouped: true,
       error: why.length === 0 ? undefined : why,
       ...(standing && heldByDoNotTrack(standing) ? { heldBy: HELD } : {}),
@@ -63,9 +68,33 @@ const answer: LiveSetting = {
 const whatIsSent: LiveSetting = {
   id: "you.usage.what",
   label: "What is sent",
-  help: `${NEVER_SENT} ${ADDRESS_SAYS}`,
+  help: NEVER_SENT,
   writes: "nothing",
-  useControl: () => ({ grouped: true, control: (ids) => <UsageDataSample ids={ids} /> }),
+  useControl: function useWhatIsSent() {
+    const terms = useUsageDataHere().standing?.question?.terms;
+    return {
+      grouped: true,
+      help: terms && `${NEVER_SENT} ${addressSays(terms)}`,
+      control: (ids) => <UsageDataSample ids={ids} />,
+    };
+  },
+};
+
+/**
+ * The privacy notice (#10707), read here offline, and in Settings here alone. Drawn only in a build
+ * that has a recipient, as the question that opens it is asked only there: until then its text is a
+ * draft.
+ */
+const privacyNotice: LiveSetting = {
+  id: "you.usage.privacy",
+  label: PRIVACY_NOTICE,
+  help: "What purlis sends when you say yes, who receives it, and how to have it deleted.",
+  writes: "nothing",
+  useShown: function useHasARecipient() {
+    return !!useUsageData().standing?.question;
+  },
+  absent: () => !hasARecipient(),
+  useControl: () => ({ grouped: true, control: (ids) => <ReadPrivacyNotice ids={ids} /> }),
 };
 
 const waiting: LiveSetting = {
