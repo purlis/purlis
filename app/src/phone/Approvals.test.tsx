@@ -86,8 +86,8 @@ describe("why the phone is reading only", () => {
     ],
     [
       "not_set_up",
-      "Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode, then pair again.",
-      "Touch ID isn't set up, so this phone is reading only. Set it up in Settings, Touch ID & Passcode, then pair again.",
+      "Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode.",
+      "Touch ID isn't set up, so this phone is reading only. Set it up in Settings, Touch ID & Passcode.",
     ],
     [
       "unavailable",
@@ -102,6 +102,14 @@ describe("why the phone is reading only", () => {
   ])("says %s with the unlock the phone has", (reads_only, face, touch) => {
     expect(readsOnlySaid({ unlock: "face", reads_only })).toBe(face);
     expect(readsOnlySaid({ unlock: "touch", reads_only })).toBe(touch);
+  });
+
+  it("says to pair again after the set-up only to a phone that has no key left", () => {
+    const unset = { unlock: "face", reads_only: "not_set_up" } as const;
+    expect(readsOnlySaid({ ...unset, pairs_again: true })).toBe(
+      "Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode, then pair again.",
+    );
+    expect(readsOnlySaid(unset)).not.toContain("pair again");
   });
 
   it("says nothing of a phone that approves", () => {

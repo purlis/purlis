@@ -606,13 +606,14 @@ impl Client {
 
     /// **What the page says of this phone's approvals**, in JSON (`Approval` in the page's
     /// `home.ts`): none before the home has shown anything. `gone` says that the phone found its
-    /// approval key ended.
+    /// approval key ended, and `outlasts` that the key in use is one a changed face does not end.
     pub fn approval(
         &self,
         held: HeldKeys,
         biometry: Biometry,
         stands: BiometryStands,
         gone: bool,
+        outlasts: bool,
     ) -> Option<String> {
         let state = self.state();
         state.view.as_ref()?;
@@ -620,6 +621,7 @@ impl Client {
             biometry,
             stands,
             gone,
+            outlasts,
         };
         let shown = approval::shown(state.approves(), &held, phone, state.going());
         serde_json::to_string(&shown).ok()

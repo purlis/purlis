@@ -29,7 +29,7 @@ export const ONLY_READS = "This phone can read here, and can't approve.";
 const WAITING = "Waiting for your computer. Open the list of phones there and press Use this key.";
 
 /** Why the phone is reading only, and what to do about it. */
-export function readsOnlySaid({ unlock, reads_only }: Approval): string | undefined {
+export function readsOnlySaid({ unlock, reads_only, pairs_again }: Approval): string | undefined {
   const name = unlockName({ unlock });
   switch (reads_only) {
     case undefined:
@@ -37,7 +37,7 @@ export function readsOnlySaid({ unlock, reads_only }: Approval): string | undefi
     case "locked":
       return `${name} is locked, so this phone is reading only. Lock your iPhone and unlock it with its passcode, then try again.`;
     case "not_set_up":
-      return `${name} isn't set up, so this phone is reading only. Set it up in Settings, ${name} & Passcode, then pair again.`;
+      return `${name} isn't set up, so this phone is reading only. Set it up in Settings, ${name} & Passcode${pairs_again === true ? ", then pair again" : ""}.`;
     case "off_for_purlis":
       return `purlis may not use ${name}, so this phone is reading only. Allow it in Settings, purlis.`;
     case "none_here":

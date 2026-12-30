@@ -205,6 +205,9 @@ export interface Approval {
     | "no_key"
     /** The new key waits for its press, and the old one is over. */
     | "waiting";
+  /** Whether the phone pairs again once its Face ID or Touch ID is set up, as it has no key to
+   *  approve with then. */
+  pairs_again?: boolean;
   /** The change of an old key for a new one: to be taken, or waiting for the press. */
   step?: "offered" | "waiting";
   /** The last day of the old key it approves with, in seconds. */

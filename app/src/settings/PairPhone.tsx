@@ -172,7 +172,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
 
       {used && phone === null && (
         <p className="pending" role="status" aria-busy="true">
-          A phone scanned the code. Use Face ID or Touch ID on it to go on…
+          A phone scanned the code. If it asks for Face ID or Touch ID, use it to go on…
         </p>
       )}
 
