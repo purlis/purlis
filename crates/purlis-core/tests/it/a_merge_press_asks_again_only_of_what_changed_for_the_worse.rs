@@ -291,7 +291,7 @@ fn a_decision_fact_that_changed_is_asked_of_again_in_one_line_that_says_which() 
             // A required check that failed offers no press at all (#10798).
             let refused = if said == "gate failed" {
                 NotMerged::ChecksFailed {
-                    checks: "gate".to_owned(),
+                    checks: NamedChecks::of(&["gate".to_owned()]),
                     act: LandAs::Merge,
                 }
             } else {
