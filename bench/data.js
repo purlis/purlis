@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798641976345,
+  "lastUpdate": 1798643463057,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93744,6 +93744,48 @@ window.BENCHMARK_DATA = {
             "value": 100.611717,
             "unit": "ms",
             "extra": "median of 5 runs: 99.520, 100.379, 100.612, 101.925, 102.758 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d33601f98705e37d525ea35817a69289a92ccc0f",
+          "message": "An ended chat's build outputs are cleared on the Mac, with no first yes (#10749) (#11074)\n\n* An ended chat's build outputs are cleared on the Mac, with no first yes (#10749)\n\nOnce a chat has ended and its folder's build outputs are unused for an hour,\nthe sweeper clears them whatever the free space, merged or not, and at the\nfloor at once. The folder and its branch stay. The Mac and a runner share one\nrule for which folders' chats ended. Clearing build outputs waits for no yes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The shared rule, its tests and the two ADR amendments of #10749\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* With room on the disk only an ended chat's outputs are cleared\n\nA folder whose commits reached its base goes first while the disk is low, and\nfor no reason of its own: D4.2's clearing with room stays behind #8194's yes.\nThe Mac and a runner have one rule, so Whose goes. A chat that hibernated or\nstopped with the app has not ended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A folder an ended chat left is read again only where that may clear it\n\nA reason that may pass is looked at again an hour later. A folder another chat\nor a task keeps waits for the next chat to end. What another folder links into,\nand the harness's own folder, bring no reading again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The branch a test reads is compared as bytes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* With room on the disk an ended chat's folder loses only target/\n\nWhat still uses a node_modules/ or a dist/, as a dev server in the person's\nown terminal, cannot be seen, so those go only while the disk is low. One rule,\non the Mac and on a runner.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A candidate's outputs carry their kinds\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A one-element slice is borrowed, not cloned, in the sweeper's test\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations\n\nOne break for each test of #10749 that only CI can run. The next commit takes them all out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert the mutations: the tree is ac2e056b7's again\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T14:18:55Z",
+          "tree_id": "a1c2f0cacd0d11982d067bd8589df1d8170035e0",
+          "url": "https://github.com/purlis/purlis/commit/d33601f98705e37d525ea35817a69289a92ccc0f"
+        },
+        "date": 1798643440598,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5982339999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.567, 0.597, 0.598, 0.618, 0.629 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5071935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.407, 16.428, 16.507, 16.531, 16.559 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.978207,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.634, 101.767, 101.978, 102.383, 103.098 ms"
           }
         ]
       }
