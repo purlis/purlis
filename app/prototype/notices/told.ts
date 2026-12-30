@@ -1,0 +1,99 @@
+// PROTOTYPE (#10909), throwaway: never merged. What a terminal has been told since its first screen, kept by its chat, so that
+// going to another workspace and back loses nothing (152 S2). And the one scripted answer of a new chat (152 M5): it reads, edits
+// one file, asks to run the tests, and ends. Interrupted it stops where it is, and the next words go on from there.
+import type { Terminal } from "@xterm/xterm";
+import { get, set, wrote } from "../whole/store";
+import { add, listen, make, q } from "./queue";
+
+const E = "\x1b[", dim = (text: string) => `${E}2m${text}${E}0m`, dot = `${E}32m●${E}0m`;
+/** By chat: all that was written after its first screen, and the words that are not sent yet. */
+export const told = new Map<string, string>();
+export const lines = new Map<string, string>();
+/** Its terminal while it is in sight. */
+export const shown = new Map<string, Terminal>();
+export function tell(id: string, text: string) {
+  told.set(id, (told.get(id) ?? "") + text);
+  shown.get(id)?.write(text);
+}
+/** The scripted answer writes over the empty prompt, and gives the words typed meanwhile back under it. */
+function answer(id: string, text: string) { tell(id, `\r${E}K${text}\r\n\r\n> ${lines.get(id) ?? ""}`); }
+
+/** Where each chat's answer stands, and what waits to come next. */
+const at = new Map<string, { step: number; next?: number; asked?: string }>();
+const isNew = (id: string) => /:new\d+$/.test(id);
+const FILE = "src/theme.ts";
+const change = (id: string, to: object) => set((s) => (s.chats[id] ? { chats: { ...s.chats, [id]: { ...s.chats[id], ...to } } } : {}));
+const hasCode = () => { const code = get().first?.code; return code === undefined || code === "repo" || code === "added"; };
+const STEPS: [number, (id: string) => void][] = [
+  [1200, (id) => answer(id, `${dot} I'll look at how it is done now.\r\n\r\n${dot} Read ${FILE} ${dim("(48 lines)")}`)],
+  [1600, (id) => {
+    answer(id, `${dot} Edit ${FILE}\r\n  ${dim("3 lines added")}`);
+    change(id, { edited: FILE });
+  }],
+  [1400, (id) => {
+    const ask = { ...make("permission", id, get().chats[id].project), command: "npm test", q: "Run `npm test`?", short: "Run npm test" };
+    at.get(id)!.asked = ask.id;
+    answer(id, `${dot} I'd like to run the tests.\r\n  ${dim("npm test")}`);
+    add(ask);
+  }],
+  [2200, (id) => { answer(id, `${dot} 12 passed. The change is on this chat's branch. Read it, or tell me what to do next.`); ends(id); }],
+];
+const ends = (id: string) => { at.set(id, { step: STEPS.length }); change(id, { state: "ended", doing: "Finished just now", news: true }); };
+function goes(id: string) {
+  const now = at.get(id);
+  if (!now || now.step >= STEPS.length) return;
+  clearTimeout(now.next);
+  now.next = window.setTimeout(() => {
+    // Interrupted, ended or stopped: it stays where it is.
+    if (get().chats[id]?.state !== "working") return;
+    const [, does] = STEPS[now.step];
+    now.step += 1;
+    does(id);
+    // After its ask it waits for the answer.
+    if (now.asked === undefined) goes(id);
+  }, STEPS[now.step][0]);
+}
+listen(() => {
+  for (const [id, now] of at) {
+    const end = now.asked === undefined ? undefined : q().ended.find((one) => one.ask.id === now.asked);
+    if (!end) continue;
+    now.asked = undefined;
+    if (/^(Not|No|Denied|Refused)/i.test(end.says) || end.how !== "answered") { answer(id, `${dot} I did not run it. The change is on this chat's branch, untested.`); setTimeout(() => ends(id), 0); } else { change(id, { state: "working", doing: "Running npm test" }); goes(id); }
+  }
+});
+/** The person sent a line. What a chat cannot take yet stays in its prompt. */
+export function sent(id: string): boolean {
+  const { first } = get(), says = lines.get(id) ?? "";
+  if (first?.chat === id && first.harness !== "ready") {
+    if (first.harness === "out") signIn(id);
+    return false;
+  }
+  lines.delete(id);
+  tell(id, "\r\n");
+  if (says.trim() === "") { tell(id, "> "); return true; }
+  wrote(id, says, isNew(id));
+  if (!isNew(id)) return true;
+  tell(id, "\r\n> ");
+  if (!hasCode()) { setTimeout(() => { if (get().chats[id]?.state === "working") { answer(id, `${dot} I can talk it through, but there is no code here to change yet. Add a repo, and I'll begin.`); change(id, { state: "ended", doing: "Finished just now", news: true }); } }, 1800); return true; }
+  if (/\bcommit\b/i.test(says) && get().chats[id]?.edited) { setTimeout(() => { if (get().chats[id]?.state !== "working") return; answer(id, `${dot} Committed 1 file on this chat's branch. Nothing is pushed.`); change(id, { committed: true }); ends(id); }, 1600); return true; }
+  const now = at.get(id);
+  if (!now || now.step >= STEPS.length) at.set(id, { step: 0 });
+  goes(id);
+  return true;
+}
+/** Words written elsewhere (the form, an empty tab's line) and sent. */
+export function sendTo(id: string, says: string) { lines.set(id, says); tell(id, says); sent(id); }
+/** Its own sign-in, begun by Return as its line says. */
+export function signIn(id: string) {
+  if (at.get(id)?.next !== undefined) return;
+  tell(id, `\r${E}KClaude Code opened its sign-in in your browser.\r\n${dim("Waiting for it…")}\r\n\r\n> ${lines.get(id) ?? ""}`);
+  at.set(id, { step: 0, next: window.setTimeout(() => {
+    at.delete(id);
+    set((s) => ({ first: s.first && { ...s.first, harness: "ready" } }));
+    answer(id, "Signed in.");
+  }, 2400) });
+}
+/** Resume of a new chat that was interrupted: its answer goes on. */
+export const goesOn = (id: string) => { if (at.has(id)) { change(id, { state: "working", doing: "Thinking" }); goes(id); } };
+/** The way in begins again: nothing of the last time is left. */
+export function forget() { for (const one of at.values()) clearTimeout(one.next); at.clear(); told.clear(); lines.clear(); }
