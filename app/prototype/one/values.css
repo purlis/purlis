@@ -1,0 +1,22 @@
+/* PROTOTYPE (#10909), throwaway: never merged. The values of the whole page, and there are no others: attack 4's
+   table, which becomes the design system's. A style names one of these; 1 and 2 px are for a line or for the eye's
+   own centre, never a distance. What is measured from something else (a page's end, the traffic lights) is a size. */
+:root {
+  /* Distances */ --d4: 4px; --d8: 8px; --d12: 12px; --d16: 16px; --d24: 24px;
+  /* Letters */ --t12: 12px; --t13: 13px; --t15: 15px; --t18: 18px;
+  /* Lines: 12 on 16, 13 on 18, 13 on 20 for prose; one line of 15 or 18 stands on 20 */ --l16: 16px; --l18: 18px; --l20: 20px;
+  /* Weights */ --w4: 400; --w6: 600;
+  /* Corners */ --r4: 4px; --r6: 6px; --r8: 8px; --r12: 12px;
+  /* Icons */ --i16: 16px; --i12: 12px; --stroke: 1.5;
+  /* Times, all ease-out; the hop is 900 */ --ms100: 100ms; --ms150: 150ms; --ms200: 200ms; --ms2400: 2400ms;
+}
+/* Three greys, three grounds. A theme of one's own keeps what it names. */
+:root[data-calm]:not([data-own-theme]) { --text-quiet: var(--text-muted) !important; --frame-line: var(--border-strong); --chosen-line: #74727f; }
+:root[data-calm="dark"]:not([data-own-theme]):not([data-contrast]) {
+  --surface-base: #141417 !important; --surface-sunken: #141417 !important; --surface-raised: #202026 !important; --surface-overlay: #2d2d33 !important;
+  --frame-line: #55535f;
+}
+:root[data-calm="light"]:not([data-own-theme]) { --chosen-line: #868492; }
+:root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --needs-you-base: #b23c32 !important; --needs-you-text: #ffffff !important; --needs-you-count: #b23c32 !important; --needs-you-count-text: #ffffff !important; }
+:root[data-own-theme] { --frame-line: var(--tree-guide); --chosen-line: color-mix(in srgb, var(--tree-guide) 55%, var(--text-muted)); }
+:root[data-calm][data-contrast="more"] { --frame-line: var(--edge-front); --chosen-line: var(--edge-front) !important; }
