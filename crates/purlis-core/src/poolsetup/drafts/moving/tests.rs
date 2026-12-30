@@ -331,6 +331,6 @@ fn a_damaged_draft_costs_no_pool_its_proof_or_its_skips() {
         .replace_file(&id.file(), b"{")
         .unwrap();
     assert!(unfinished(config.path()).unwrap().is_empty());
-    let kept = read_choices(config.path()).unwrap();
+    let kept = proved::read(config.path()).unwrap();
     assert_eq!(kept.skipped["dev-box"], [StepId::Identity]);
 }
