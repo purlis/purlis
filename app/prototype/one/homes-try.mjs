@@ -19,8 +19,8 @@ const go = async (row) => {
   await wait(900);
 };
 check("no A or B on the bar", await run(() => !/takes you there|shows it here/.test(document.querySelector(".one-bar").textContent)));
-await page.keyboard.press("F2"); await wait(300); await page.keyboard.type("Another name"); await page.keyboard.press("Enter"); await wait(400);
-check("F2 renames the chat in front, and its files and first words stay", await run(() => { const one = document.querySelector(".w-pane[data-front]"), id = window.whole.get().tabs.find((tab) => tab.tree && document.querySelector(".w-tab[data-on]")) && one; return /Another name/.test(id.textContent) && /3 files/.test(id.textContent); }), await run(() => document.querySelector(".w-pane[data-front] .w-pane-head")?.textContent));
+await page.keyboard.press("Meta+k"); await wait(400); await page.keyboard.type("Rename this chat"); await wait(300); await page.keyboard.press("Enter"); await wait(500); await page.keyboard.type("Another name"); await page.keyboard.press("Enter"); await wait(400);
+check("⌘K renames the chat in front, and its files and first words stay", await run(() => { const one = document.querySelector(".w-pane[data-front]"), id = window.whole.get().tabs.find((tab) => tab.tree && document.querySelector(".w-tab[data-on]")) && one; return /Another name/.test(id.textContent) && /3 files/.test(id.textContent); }), await run(() => document.querySelector(".w-pane[data-front] .w-pane-head")?.textContent));
 const said = () => run(() => window.whole.get().result?.says ?? "");
 const wrong = [];
 for (const row of [5, 7, 8, 21, 27, 45, 77, 82, 98, 117, 119, 130, 134, 135, 142]) {

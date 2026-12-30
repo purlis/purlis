@@ -6,7 +6,7 @@ import { wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
 import { frontOf, get, openChat, say, set, showEnd } from "../whole/store";
 import { put as putSettings } from "../settings/state";
-import { MODALS } from "./modals-data";
+import { MODALS } from "./mends";
 
 // ---- A name typed where it stands -----------------------------------------------------------------------------
 type Typed = { css: string; label: string; value: string; taken?: string[]; done: (value: string) => void };

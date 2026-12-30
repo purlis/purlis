@@ -697,3 +697,11 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .sh-page { display: grid; gap: var(--d24); max-inline-size: 720px; padding: var(--d24); }
 .sh-page > footer { display: flex; flex-wrap: wrap; gap: var(--d8); }
 .one-home { font-weight: 600; }
+
+/* A red answer stands 24 px from the main one, and answers that do not fit stand under each other (142). */
+[data-scope="dialog"][data-part="actions"] > [data-scope="button-row"] { flex-wrap: wrap; }
+[data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:last-child) { margin-inline-end: 18px; }
+.sh-list > h3 > small { color: var(--text-muted); font-weight: var(--w4); font-size: var(--t12); }
+.sh-rows details { color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.sh-rows details > summary { inline-size: fit-content; padding-block: var(--d4); cursor: default; }
+.sh-rows details > ul { margin: 0; padding: 0 0 0 var(--d16); list-style: none; }

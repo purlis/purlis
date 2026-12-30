@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
 import { Button } from "../../src/ui/button/Button";
 import { AlertDialog, Dialog } from "../../src/ui/dialog/Dialog";
@@ -18,12 +18,28 @@ import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTermin
 import { discard, KEEP, save } from "./things";
 import { Dot } from "./place";
 import { useAll, useLook } from "./ui";
-import { modalOf, Shaped } from "../one/shapes";
+import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 
-export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
-export const askFor = (dialog: Asked) => { came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
+/** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
+let waits: Asked[] = [], own: Asked | null = null, keyAt = 0, pump = 0;
+addEventListener("keydown", () => { keyAt = performance.now(); }, true);
+export function comeByItself(dialog: Asked) {
+  waits.push(dialog);
+  pump ||= window.setInterval(() => {
+    const s = get();
+    if (s.dialog === null) own = null;
+    if (waits.length === 0) { if (own === null) { clearInterval(pump); pump = 0; } return; }
+    if (s.dialog || s.way || s.palette || s.leaving || performance.now() - keyAt < 1000) return;
+    own = waits.shift()!;
+    set({ dialog: own });
+  }, 300);
+}
+/** A press of the person's own puts the one that came by itself away unanswered; it comes again after. */
+const putAway = () => { if (own && get().dialog === own) { waits = [own, ...waits]; own = null; } };
+export const askFor = (dialog: Asked) => { putAway(); came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
 const close = () => {
   set({ dialog: null });
   setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toTerminal(); }, 60);
@@ -34,10 +50,10 @@ const Choose = ({ label, children }: { label: string; children: ReactNode }) => 
 const all = (list: readonly string[]) => list.map((one) => ({ value: one, label: one }));
 
 const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"], "A shell": [] };
-function Start() {
+function Start({ program = "Claude Code" }: { program?: string }) {
   const [who, setWho] = useState("steward");
-  const [harness, setHarness] = useState("Claude Code");
-  const [model, setModel] = useState("Claude Code's default");
+  const [harness, setHarness] = useState(program);
+  const [model, setModel] = useState(MODELS[program][0] ?? "");
   const [where, setWhere] = useState("mac");
   const words = useDraft("first-words");
   const [branch, setBranch] = useState(true);
@@ -112,6 +128,7 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
     const since = reach(id).filter((one) => !ids.includes(one));
     if (since.length > 0) setTimeout(() => askFor({ is: "stop", id, ids: since, more: true }), 120);
   };
+  const inside = useRef<HTMLDivElement>(null), seen = useEnd(inside);
   const { name, from } = s.chats[id], one = ids.length === 1, only = s.chats[ids[0]];
   const title = more ? `Stop ${chats(ids.length)} more?` : one ? `Stop chat ${only.name}?` : `Stop chat ${name} and everything below it?`;
   const below = ids.filter((each) => each !== id).length;
@@ -119,7 +136,8 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
     : !one ? `${ids.includes(id) ? `${name} and the ${below} ${below === 1 ? "chat" : "chats"} below it end` : `The ${below} chats below ${name} end`}, deepest first. A chat that another chat started gets one short turn first, to write what it did, and the chat that asked is told you stopped it. Nothing outside them is touched. There is no undo.`
       : only.from !== undefined || (only.id !== id && from !== undefined) ? `${only.name} gets one short turn to write what it did, then it ends. The chat that asked is told you stopped it. There is no undo.` : `${only.name} ends. There is no undo.`;
   return (
-    <AlertDialog title={title} onClose={close} description={<p>{line}</p>} main={{ children: one && !more ? "Stop chat" : `Stop ${chats(ids.length)}`, variant: "danger", onPress: stop }}>
+    <AlertDialog title={title} onClose={close} description={<p>{line}</p>} summary={seen ? undefined : `${chats(ids.length)}. ${TO_END}`} main={{ children: one && !more ? "Stop chat" : `Stop ${chats(ids.length)}`, variant: "danger", unavailable: !seen, onPress: () => { if (seen) stop(); } }}>
+      <div ref={inside} hidden />
       {(!one || more) && byPlace(ids).map(([ws, all]) => (
         <section key={ws} className="dg-place-group"><h3>{ws === wsOf(s) ? "Here" : <><Dot ws={ws} /><span>In {ws}</span></>}</h3>
           <ul className="dg-list" aria-label={ws === wsOf(s) ? "Here" : `In ${ws}`}>{all.map((one) => <li key={one}><Mark who={s.chats[one].who} state={s.chats[one].state} theme={theme} /><span>{s.chats[one].name}</span><small>{SAID[s.chats[one].state]}</small></li>)}</ul>
@@ -143,14 +161,14 @@ function End({ id }: { id: string }) {
     stopTree(id, theirs === "stop" ? live.map((one) => one.id) : [id]);
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
-    say(smart ? `${chat.name} wrote its record and closed` : `Closed: ${chat.name}`);
+    say(smart ? `${chat.name} wrote its record and ended` : `Ended: ${chat.name}`);
     toTerminal();
   };
   return (
     <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus="main"
-      description={<p>Ends the program it runs. There is no undo. Smart close first asks the chat to write its session record, and closes it once the record is saved.{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
-      alternative={{ children: "Close", variant: "danger", onPress: () => end() }}
-      main={{ children: "Smart close", onPress: () => end(true) }}>
+      description={<p>Ends the program it runs. There is no undo. Save a record, then end first asks the chat to write its session record, and ends it once the record is saved.{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
+      alternative={{ children: "End now", variant: "danger", onPress: () => end() }}
+      main={{ children: "Save a record, then end", onPress: () => end(true) }}>
       {others.length > 0 && <>
         <RadioGroup aria-label="Chats it started" value={theirs} onChange={setTheirs} className="dg-radios dg-theirs">
           <span className="dg-label" aria-hidden="true">{others.length === 1 ? "1 chat it started is still at work" : `${others.length} chats it started are still at work`}</span>
@@ -168,8 +186,8 @@ function End({ id }: { id: string }) {
 /** A chat works in the folder: it is said before the change goes, not after (53). */
 function DiscardThere({ id, at, file }: { id: string; at: string; file: string }) {
   const { chats, discarded } = useAll();
-  return <AlertDialog title={`Discard this change while ${chats[id].name} works?`} onClose={close} description={<p>Discarding now changes {file} in the folder it works in.</p>}
-    main={{ children: "Discard anyway", variant: "danger", onPress: () => { close(); set({ discarded: [...discarded, at] }); say(`Discarded a change in ${file.split("/").at(-1)}`, { discarded }); } }} />;
+  return <AlertDialog title={`Discard this change while ${chats[id].name} works?`} onClose={close} description={<p>Discarding now changes {file} in the folder it works in. The change is gone then. There is no undo.</p>}
+    main={{ children: "Discard anyway", variant: "danger", onPress: () => { close(); set({ discarded: [...discarded, at] }); say(`Discarded a change in ${file.split("/").at(-1)}`); } }} />;
 }
 
 function NewWorkspace() {
@@ -182,7 +200,9 @@ function NewWorkspace() {
     if (no) return refuse(no);
     name.done();
     close();
-    say(`Made the workspace ${to}`);
+    say(`Made the workspace ${to}, only on this Mac`);
+    // Making it live is a question of its own, with who can read it.
+    setTimeout(() => askFor({ is: "modal", row: 66, name: to! }), 400);
   };
   return (
     <Dialog title="New workspace" subtitle={`In ${PROJECTS[s.project]}`} onClose={close} main={{ children: "Make it", onPress: make }}>
@@ -228,10 +248,10 @@ export function Dialogs() {
       if (answer === of.escape || of.answers[0].words === answer) return;
       if (row === 2) return set({ way: "reopen" });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
-      say(row === 76 ? "Saved all 3" : row === 14 ? `Policy accepted for ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
+      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `${dialog.name ?? "checkout-flow"} is live` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "start" ? <Start program={dialog.harness} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

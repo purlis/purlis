@@ -194,7 +194,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   return (
     <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
       {chat.state === "working"
-        ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
+        ? <Icon aria-label="Interrupt" tooltip={two ? "Ends its turn, keeps the chat" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
         : null}
       <SplitTo id={id} dir="row" tab={tab} />
       <SplitTo id={id} dir="column" tab={tab} />

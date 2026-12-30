@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { set } from "../whole/store";
-import { MODALS } from "./modals-data";
+import { MODALS, MENDED } from "./mends";
 import { Shaped } from "./shapes";
 import { goHome, HOMES } from "./homes";
 
@@ -37,7 +37,7 @@ export function Every() {
       </div>
       <div className="one-every-page">
         <header>
-          <div><button type="button" onClick={() => step(-1)}>Previous</button><button type="button" onClick={() => step(1)}>Next</button><span>{one.row}. {one.shape}. {DECIDED[one.decision.what]}{one.decision.into ? ` into ${one.decision.into}` : ""}</span></div>
+          <div><button type="button" onClick={() => step(-1)}>Previous</button><button type="button" onClick={() => step(1)}>Next</button><span>{one.row}. {one.shape}. {DECIDED[one.decision.what]}{one.decision.into ? ` into ${one.decision.into}` : ""}{MENDED.has(one.row) ? ". Changed after attack 10" : ""}</span></div>
           <div>{ways.map(([is, says]) => <button key={is} type="button" aria-pressed={as === is} onClick={() => { setAs(is); setTurn(turn + 1); }}>{says}</button>)}{HOMES[one.row] && <button type="button" className="one-home" onClick={() => { showEvery(null); goHome(one.row); }}>Show it where it belongs</button>}<button type="button" onClick={() => { showEvery(null); set({ dialog: { is: "modal", row: one.row } }); }}>Open it over the window</button></div>
         </header>
         <div className="one-every-stage" tabIndex={0} role="group" aria-label="The modal">

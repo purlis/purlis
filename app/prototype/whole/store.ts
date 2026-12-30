@@ -64,7 +64,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
@@ -151,7 +151,8 @@ export function say(says: string, undo?: Partial<S>) {
   set({ result: { says, undo, at } });
   // It is said in the pane it was done in: another one has done nothing. What is said may bring a pane to the front itself.
   setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: frontOf(state) } }));
-  setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
+  // A way back stays until the next act: nobody is too slow for it.
+  if (!undo) setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
 }
 const change = (id: string, to: Partial<Chat>) => ({ chats: { ...state.chats, [id]: { ...state.chats[id], ...to } } });
 const putTab = (id: string, to: Partial<Tab>) => state.tabs.map((one) => (one.id === id ? { ...one, ...to } : one));
@@ -338,8 +339,8 @@ export const stopSays = (chat: Chat) => {
 };
 export function stopChat(id: string) {
   const before = { chats: state.chats };
-  set(change(id, { state: "idle", doing: "Stopped by you" }));
-  say(id === frontOf(state) ? "Stopped" : `Stopped: ${state.chats[id].name}`, before);
+  set(change(id, { state: "idle", doing: "Interrupted by you" }));
+  say(id === frontOf(state) ? "Interrupted" : `Interrupted: ${state.chats[id].name}`, before);
   back();
 }
 /** Every chat under this one, however deep. */

@@ -2,7 +2,7 @@
 // the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
-import { askFor } from "./dialogs";
+import { askFor, comeByItself } from "./dialogs";
 import { Goes, modalOf } from "../one/shapes";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CloudDownload, Folder, FolderGit2, FolderOpen, FolderPlus } from "lucide-react";
@@ -57,14 +57,14 @@ const Go = ({ icon, name, says, act }: { icon: ReactNode; name: string; says: st
 
 /** The first thing seen each day (1): the same words, list and two answers as today's dialog, as a page of the way in. */
 function Reopen() {
-  const of = modalOf(1)!, all = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { all.current!.querySelector("button")!.focus(); }, []);
+  const of = modalOf(1)!;
   const go = () => { set({ way: null }); toTerminal(); };
   return (
-    <div onKeyDown={(event) => { if (event.key === "Escape") go(); }}>
-      <Step title={of.title} says={of.lines[0]}>
+    // It starts programs, so Escape does nothing here, and it starts on its title.
+    <div>
+      <Step title={of.title} says={of.lines.join(" ")}>
         <Goes {...of.lists[0]} />
-        <footer ref={all}><Button onPress={go}>Reopen all sessions</Button><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button></footer>
+        <footer><Button onPress={go}>Reopen all sessions</Button><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button></footer>
       </Step>
     </div>
   );
@@ -171,7 +171,7 @@ function Trust({ enter }: { enter: In }) {
       back={["Don't open", () => wayTo("welcome")]} main={<Button variant="grants" onPress={yes}>Open project</Button>}
     >
       <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
-      <p className="wi-judge">{modalOf(11)?.lines[0]}</p>
+      <p className="wi-judge">{modalOf(11)?.after?.[0]}</p>
       <p className="wi-quiet">From {at}</p>
     </Step>
   );
@@ -190,7 +190,8 @@ export function WayIn({ begin }: { begin: () => void }) {
     const chat = tabOf(get())!.focus;
     set((s) => ({ first: { ...first, chat, harness: harness.is }, chats: { ...s.chats, [chat]: { ...s.chats[chat], doing: first.code === "repo" ? "New branch from main" : "New" } } }));
     toTerminal();
-    if (chosen.runs?.length && !local) setTimeout(() => { if (!get().dialog && !get().way) askFor({ is: "modal", row: 14, name: names.project }); }, 2500);
+    // It loosens rules and holds nothing up, so it comes once the first chat has answered, never before.
+    if (chosen.runs?.length && !local) { let worked = false; const timer = setInterval(() => { const now = get().chats[chat]?.state; if (now === undefined) return clearInterval(timer); if (now === "working") worked = true; else if (worked) { clearInterval(timer); setTimeout(() => comeByItself({ is: "modal", row: 14, name: names.project }), 1500); } }, 300); }
   };
   return (
     <div className="wi" role="region" aria-label="The way in">
@@ -210,4 +211,4 @@ export function WayIn({ begin }: { begin: () => void }) {
   );
 }
 /** In the title bar, where "Saved" stands. */
-export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => { if (get().local) { say("Publishing would ask where to"); } }}>Only on this Mac</Button>;
+export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => askFor({ is: "modal", row: 16, name: PROJECTS[0] })}>Only on this Mac</Button>;
