@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798605087942,
+  "lastUpdate": 1798607867198,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -63860,6 +63860,126 @@ window.BENCHMARK_DATA = {
             "value": 130,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 116, 129, 137, 122, 128, 130, 143, 136, 139 ms; worst 143 ms; commit d225043e36bb81f0e43ebda493d6c4571ef9e9d9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c135894ea4f6606386c496f9346013aeb226919d",
+          "message": "The home can carry out a stop pressed in a window (#2226, part 3) (#11012)\n\n* Test: a task that ended with no window there is reported once to its asker (#2226)\n\nRed on purpose: the session host settles the dispatch, and the window that comes back still\nholds the report as owed, so by reading it leaves a second one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task that ended with no window there is reported once to its asker (#2226)\n\nIts session host had ended its record as unreported, and the window that came back still held the\nreport as owed: the launch handed over the host's word, and the program's end made a second one.\nThe window now takes the host's settlement as the task's one end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task's end its host settled is told once in every order (#2226)\n\nReview of #10855. The person's own task, which its host marks as owed to no chat, is still\nreported to its tab. An asker handed the host's word as it came back is woken for it, and a wait\ntakes that word's file back. The claim is made once the record has ended, so a host still settling\nas the window links leaves nothing owed, and a report another handed over meanwhile is taken back.\nA copy kept after the host's mark is named on the record, so it goes with the hand-over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: a wait says it has the report before its copy goes (#2226)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: what a chat's report, stop or end comes to is the core's rule (#2226)\n\nEach rule is a stub here, so its tests fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a chat's report, stop or end comes to moves into the core (#2226)\n\nEach rule is the desktop's own, with what it read of the app now given to it.\nThe desktop calls them. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home settles its chats' ends with no window: tests first, its rule still off (#2226, part 2)\n\nEverything but the four rules the new tests ask for: the home still settles nothing (alone_with\nanswers none), and a report's own rules stand as they were. CI is to see those tests fail here; the\nnext commit turns them on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The files the last commit names (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home settles its chats' ends where no window is, its rules on (#2226, part 2)\n\nThe rules the tests two commits back ask for. The returning window also raises a report its home\ncould hand to no chat, as it does one it took itself, so a blocked task is not lost unseen; the\nrecord's settlement says so (unread).\n\nFixed on the way: the returning window looked for a record written at home by a path that is\nrelative to the project, and a test's stand-in lacked the connection it is asked on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What the home settled is told until a window says it knows it (#2226, part 2)\n\n- A settlement ends by its id alone, never by what the window says the task owes: a task blocked\n  twice, and one waiting on its request, owe the same before and after. A session record written\n  at home is kept until it is known too.\n- A waiting task's report is taken over as a report made while it waits, so it is not asked again.\n- The home is told of each stop and cancel as it is recorded.\n- A task the person started, whose report was read, is flagged and typed for as any other.\n- The home writes a session record only for a window that says it takes one over.\n- The records are read with nothing held that a chat's question waits on, and a window that takes\n  the project waits for no git.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The window's first telling says nothing it knows, so it builds (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test's home is told with the masks beside the facts, so it builds (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a home that writes a record counts the words apart from what it was sent (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The stop rules move to the core, unchanged (#2226, part 3)\n\nWhat decides how a chat's stop, a task's end and a cancel go (the last turn, its lines, the\nstop machine) stood in the app's stopping.rs. It stands in purlis_core::stops now, with its\ntests, so the home can decide by the same code. Nothing else changes: the window presses,\ntypes, ends and tells as before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test names a stop's act where it is now, so it builds (#2226, part 3)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a home needs to carry a stop out, not used yet (#2226, part 3)\n\n- A decider has hands on its own project's chats: it finds the program a chat runs, types into it\n  and ends it, by the program's id.\n- Who carries out a press is decided once for each chat it names, by the press's id.\n- One driver types the last line, keeps the clocks and ends the chat, for the home and a window.\n- The home's own rule for the person's keys, and one reading of a chat for a stop.\n- What a home settles keeps who ended the task and how.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home carries a stop out once a window presses it there (#2226, part 3)\n\nNo window presses one there yet, so nothing changes until the next part.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A stop that ends as its window asks is named once more (#2226, part 3)\n\nThe home reads what is under way before what it settled, so no window hears that a stop is over\nand not what it settled, which would have it say a second word to the chat that asked.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The host's own test window says whether it hears that the home moved (#2226, part 3)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A stop the home carries out goes on by itself, and a window that comes back hears of it (#2226, part 3)\n\nThe home looks at a stop once the board has moved, not as the line comes, and waits for a window that took the project to tell its chats. It says what it settled by the chat's lasting id, keeps the way and the step for the next host, takes every press on a chat it is stopping, and carries out what it took where no thread can be started. A limit ends nothing that is being stopped already, and nothing is typed under a permission ask held in the home. A window with no room for the push that the home moved keeps its link, and what a window tells its home is read off the runtime.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The frames of a stop are recorded, and only the window hears that its home moved (#2226, part 3)\n\nThe relay keeps the new push to the window's own client, as the grants have it. The protocol's record has a press, what the home makes of it, and the push. The CLI's test of a real host expects that it carries stops out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A stop pressed at home is protocol 1.136 (#2226, part 3)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T04:06:41Z",
+          "tree_id": "8f7e8fe799ef50d11acfb353870b9fe41bbf7e65",
+          "url": "https://github.com/purlis/purlis/commit/c135894ea4f6606386c496f9346013aeb226919d"
+        },
+        "date": 1798607842575,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 46, 41, 40, 46, 40, 40, 41, 40, 43 ms; worst 48 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 44, 43, 46, 44, 44, 42, 42, 43, 44 ms; worst 58 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 50, 48, 52, 69, 52, 63, 49, 52, 50 ms; worst 69 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 49, 50, 50, 51, 57, 51, 54, 51, 48 ms; worst 57 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 43, 48, 42, 32, 41, 46, 41, 45 ms; worst 48 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 95,
+            "unit": "ms",
+            "extra": "median of 10 switches: 105, 92, 95, 96, 91, 96, 97, 91, 95, 93 ms; worst 105 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 35, 39, 50, 38, 50, 40, 54, 38, 47 ms; worst 65 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 139, 130, 128, 137, 124, 126, 122, 129, 131 ms; worst 139 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 42, 42, 38, 41, 39, 40, 40, 40 ms; worst 45 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 41, 38, 40, 39, 36, 37, 38, 42 ms; worst 42 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 42, 44, 46, 44, 40, 43, 42, 43 ms; worst 46 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 37, 40, 45, 40, 45, 46, 44, 39, 44 ms; worst 46 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 39, 41, 41, 47, 42, 42, 42, 41, 41 ms; worst 47 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 83,
+            "unit": "ms",
+            "extra": "median of 10 switches: 94, 82, 82, 83, 79, 86, 83, 83, 83, 84 ms; worst 94 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 48, 46, 48, 45, 45, 49, 51, 52 ms; worst 52 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 129, 130, 124, 127, 127, 134, 127, 125, 132 ms; worst 137 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
