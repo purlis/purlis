@@ -9,32 +9,72 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::{Decided, Form, Level, Machine, claude, decide};
+use super::super::grant::{Grants, TEST_HARNESS_TEMP, What};
+use super::super::{
+    Decided, Form, Level, Machine, Made, Person, claude, decide_granted, local, longest_reads_here,
+};
 use super::{PROJECT, listed, machine};
 use crate::harness::Harness;
+use crate::hoststart::read_here_in;
 
 /// The clones in each workspace of the project laid out here, and the branch folders of each clone.
 const CLONES: usize = 3;
 const BRANCH_FOLDERS: usize = 3;
 
+/// `path`, a folder made with those above it.
+fn folder(path: PathBuf) -> PathBuf {
+    std::fs::create_dir_all(&path).expect("a folder");
+    path
+}
+
+/// A clone at `at` with a submodule in its `library` folder: its git folder.
+fn clone_at(at: &Path) -> PathBuf {
+    let git = folder(at.join(".git"));
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("a clone");
+    let module = folder(git.join("modules/library"));
+    std::fs::write(module.join("HEAD"), "ref: refs/heads/main\n").expect("its submodule");
+    let library = folder(at.join("library"));
+    std::fs::write(library.join(".git"), "gitdir: ../.git/modules/library\n")
+        .expect("the submodule's folder");
+    git
+}
+
+/// Whether `rule` is on a submodule's `.git` file, which has a rule of its own: a submodule is at any
+/// depth of its clone, and a glob for `.git` there would hold the clone's git folder whole.
+fn is_a_submodules(rule: &str) -> bool {
+    rule.ends_with("/library/.git)")
+}
+
 /// The settings of a chat in the first workspace of a project of `workspaces` workspaces, as many
-/// personas and as many vaults, whose manifest is `manifest`.
+/// personas and as many vaults, whose manifest is `manifest`. The project is a repository itself and
+/// keeps one more vault outside it, and the chat was granted a folder with clones of its own. The app
+/// holds a tool's folder and program, and listens on a socket.
 fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> claude::Settings {
     let (root, home) = (base.join("project"), base.join("home"));
     let vaults = root.join(crate::names::STATE_DIR.write).join("vaults");
-    let folder = |path: PathBuf| -> PathBuf {
-        std::fs::create_dir_all(&path).expect("a folder");
-        path
-    };
     folder(home.clone());
     folder(vaults.clone());
     std::fs::write(root.join(crate::names::PLANE_MANIFEST.write), manifest).expect("the manifest");
+    clone_at(&root);
+    let outside = folder(base.join("outside")).join("team.json");
+    std::fs::write(&outside, "{}").expect("a vault outside the project");
+    let registry = serde_json::json!({
+        "vaults": { "team": { "provider": "plain-file", "config": { "file": outside } } }
+    });
+    std::fs::write(root.join("vaults.json"), registry.to_string()).expect("the registry");
+    let granted = folder(base.join("granted"));
+    for repo in 0..CLONES {
+        clone_at(&granted.join(format!("own-{repo}")));
+    }
+    TEST_HARNESS_TEMP.with(|roots| roots.set(&[]));
+    local::list_grantable(&root, &granted).expect("listed");
+    let mut chat = Grants::default();
+    chat.add(&What::Write(granted.clone()));
     for n in 0..workspaces {
         let workspace = folder(root.join(format!("workspaces/workspace-{n:03}")));
         std::fs::write(workspace.join("workspace.json"), "{}").expect("its manifest");
         for repo in 0..CLONES {
-            let git = folder(workspace.join(format!("repos/service-{repo}/.git")));
-            std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("a clone");
+            let git = clone_at(&workspace.join(format!("repos/service-{repo}")));
             for piece in 0..BRANCH_FOLDERS {
                 let record = folder(git.join(format!("worktrees/p{piece}")));
                 std::fs::write(record.join("commondir"), "../..\n").expect("its clone");
@@ -51,25 +91,43 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
         std::fs::write(vaults.join(format!("vault-{n:03}.json")), "{}").expect("a vault");
     }
     let on_this_mac = Machine {
-        home: Some(home),
+        home: Some(home.clone()),
         ..machine()
     };
-    let decided = decide(
+    let decided = decide_granted(
         Harness::ClaudeCode,
         &root,
         &on_this_mac,
         &|_| true,
+        &Person {
+            opt_out: None,
+            level_as: None,
+            made: &Made::Window,
+        },
         None,
-        None,
+        &chat,
     );
     let Ok(Some(Decided::Sandboxed(applied))) = decided else {
         panic!("not sandboxed: {decided:?}");
     };
-    let chat = root.join("workspaces/workspace-000/repos/service-0");
-    let Form::ClaudeCode(settings) = applied.form_in(Some(&chat)) else {
+    let at = root.join("workspaces/workspace-000/repos/service-0");
+    let Form::ClaudeCode(settings) = applied.form_in(Some(&at)) else {
         panic!("compiled for Claude Code");
     };
+    // Each is in the settings, so its rules are counted below.
+    assert!(settings.keeps("Read", &outside), "the vault outside");
+    let writes = listed(&settings, "allowWrite");
+    let granted_text = granted.display().to_string();
+    assert!(writes.contains(&granted_text) || writes == ["/"]);
     settings
+        .holding(&[home.join("tools/bin"), home.join("tools/purlis")])
+        .reporting_on(Some(&base.join("run/hooks.sock")))
+}
+
+/// `settings` with the longest-named read-here folder a chat may have, in the home at `base`.
+fn with_a_read_here_folder(settings: &claude::Settings, base: &Path) -> claude::Settings {
+    let spool = read_here_in(&base.join("home/Library/Application Support"));
+    settings.spooling_reads_here(Some(&longest_reads_here(&spool)))
 }
 
 /// Each level, and the manifest of a project whose chats start there.
@@ -86,7 +144,12 @@ fn a_chats_deny_rules_stay_short_however_large_its_project_grows() {
         let [small, large] = [2, 60].map(|workspaces| {
             let dir = tempfile::tempdir().expect("a folder");
             let base = dir.path().canonicalize().expect("resolved");
-            settings_in_a_project_of(workspaces, manifest, &base)
+            let settings = settings_in_a_project_of(workspaces, manifest, &base);
+            println!(
+                "{level:?}, {workspaces} workspaces, no read-here folder: {} bytes",
+                text_of(&settings)
+            );
+            with_a_read_here_folder(&settings, &base)
         });
         println!(
             "{level:?}: {} rules, {} bytes, a sandbox of {} bytes; in a small project {} rules, {} bytes",
@@ -101,11 +164,49 @@ fn a_chats_deny_rules_stay_short_however_large_its_project_grows() {
             "{level:?}: {} bytes",
             text_of(&large)
         );
+        let shared = |settings: &claude::Settings| {
+            let rules = settings.deny.iter();
+            rules.filter(|rule| !is_a_submodules(rule)).count()
+        };
         assert_eq!(
-            large.deny.len(),
-            small.deny.len(),
+            shared(&large),
+            shared(&small),
             "{level:?}: the rules grew with the project"
         );
+    }
+}
+
+/// A project kept in a folder that is itself named `workspaces` is held in its own workspaces, and no
+/// project beside it is.
+#[test]
+fn a_project_in_a_folder_named_workspaces_leaves_the_projects_beside_it_alone() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = folder(
+        dir.path()
+            .canonicalize()
+            .expect("resolved")
+            .join("workspaces"),
+    );
+    let settings = settings_in_a_project_of(2, PROJECT, &base);
+    let clone = base.join("project/workspaces/workspace-001/repos/service-1");
+    for held in [
+        base.join("project/.git/config"),
+        clone.join(".git/config"),
+        clone.join(".git/modules/library/config"),
+        clone.join("library/.git"),
+        base.join("project/workspaces/workspace-001/workspace.json"),
+        base.join("project/workspaces/workspace-001/.worktrees/service-1/p1/.git"),
+    ] {
+        assert!(settings.keeps("Edit", &held), "{} is open", held.display());
+    }
+    for open in [
+        "beside/.git/config",
+        "beside/.git/modules/library/config",
+        "beside/workspace.json",
+        "beside/.worktrees/service-1/p1/.git",
+    ] {
+        let open = base.join(open);
+        assert!(!settings.keeps("Edit", &open), "{} is held", open.display());
     }
 }
 

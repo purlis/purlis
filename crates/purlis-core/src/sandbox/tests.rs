@@ -2791,6 +2791,7 @@ fn this_machine_s_hosts_in_a_file_git_would_commit_grant_nothing() {
 
 fn compiled(denied: Denied, os: Os) -> Compiled {
     Compiled {
+        project: std::path::PathBuf::from("/p"),
         level: Level::Full,
         held: Vec::new(),
         denied,
@@ -4356,9 +4357,8 @@ fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
     )
     .unwrap();
     let settings = claude_settings_in(&root, &root);
-    let path = root.join(".git").display().to_string();
     assert!(
-        !settings.deny.contains(&format!("Edit(/{path})")),
+        !settings.keeps("Edit", root.join(".git")),
         "{:?}",
         settings.deny
     );

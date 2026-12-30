@@ -10,10 +10,12 @@ wrote them for every workspace's manifest and every clone. One project's chats h
 
 1. **The tools have one rule for a path.** A rule on a path holds what is below it, and Claude Code
    matches it in any case. So the `/**` rule beside each, and its copy in both cases, are gone from
-   `permissions.deny`. Measured on 2.1.358 on Linux, for Read, Edit and Write; a test has the real
-   Claude Code answer for the version purlis supports, on Linux and on macOS. This replaces what the
+   `permissions.deny`. Measured on 2.1.358 on Linux, for Read, Edit and Write, and for Grep and Glob,
+   which answer to the Read rules: each refuses a search in a held folder, in any case, and leaves what
+   is held out of one that starts above it. A test has the real Claude Code answer for the version
+   purlis supports, on Linux and on macOS. This replaces what the
    amendment of 2026-12-22 says of the Edit tool, that it minds case.
-2. **What every workspace has is held by one glob** in the project's `workspaces` folder: a workspace's
+2. **What every workspace has is held by one glob** in the project's own `workspaces` folder: a workspace's
    manifest, a branch folder's `.git`, a clone's git `config` and its submodules'.
 3. **A rule another one holds is left out**: one on a path below another's, or on a path a glob
    matches. The `ignore` crate reads the globs, by gitignore's rules, as Claude Code does. Only a rule on

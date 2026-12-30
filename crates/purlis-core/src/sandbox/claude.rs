@@ -7,8 +7,10 @@
 //! Read out of Claude Code 2.1.285's settings schema, and measured live against it on macOS:
 //!
 //! - `sandbox` confines the commands its Bash tool runs. Its Read and Edit tools run in its
-//!   own process, and a `permissions.deny` rule is what holds them, so every denied path is
-//!   written twice: once for the sandbox and once for the tools.
+//!   own process, and a `permissions.deny` rule is what holds them. So the sandbox's lists name
+//!   every denied path, and the tools have rules that hold the same ones: a rule for each path
+//!   but one another rule holds already, and one glob for what each workspace has (#11065,
+//!   [`each_held_once`], [`for_every_workspace`]).
 //! - Its web tools run in its own process too, and are not held to the sandbox's allowed hosts
 //!   (measured: a fetch of an unlisted host succeeded under `strictAllowlist`). No setting
 //!   limits them to a list of hosts, and an allow cannot outrank a deny, so both are denied.
@@ -194,9 +196,11 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     let mut deny_write = Vec::new();
     let mut read_rules = Vec::new();
     let mut edit_rules = Vec::new();
+    // The project's own folder of workspaces, under every name a rule on a path in it is written by.
+    let workspaces = names_for(&compiled.project.join(super::WORKSPACES));
     for (denial, path) in names_of(&compiled.denied.paths) {
         // For the tools once, as written: a rule holds what is below it, in any case.
-        let rule = for_every_workspace(&path);
+        let rule = for_every_workspace(&path, &workspaces);
         if denial.access == Access::ReadWrite {
             read_rules.push(format!("Read(/{rule})"));
         }
@@ -315,7 +319,10 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     // check a chat whose rules pass about 1 MB, so it asked before every command (#8532, #11065).
     for pin in &compiled.denied.git_folder_pins {
         for name in names_for(pin) {
-            edit_rules.push(format!("Edit(/{})", for_every_workspace(&name)));
+            edit_rules.push(format!(
+                "Edit(/{})",
+                for_every_workspace(&name, &workspaces)
+            ));
             deny_write.push(name.display().to_string());
         }
     }
@@ -1276,12 +1283,15 @@ pub(crate) fn uncased(glob: &str) -> String {
 /// all of them, so the rules do not grow with the project (#11065): a workspace's manifest, a branch
 /// folder's `.git`, and a clone's git `config`, its submodules' too. The sandbox's own lists name each
 /// path still, as Claude Code pins only the folders above a plain one.
-fn for_every_workspace(path: &Path) -> String {
+///
+/// `workspaces` is the project's own folder of workspaces, under each of its names. No other folder
+/// called that is taken for it: a project may be kept in one, with projects beside it that are none of
+/// this chat's.
+fn for_every_workspace(path: &Path, workspaces: &[PathBuf]) -> String {
     let whole = || path.display().to_string();
-    let is_workspaces = |at: &Path| at.ends_with(super::WORKSPACES);
     if let Some((folder, git)) = worktrees_folder_of(path) {
         return match folder.parent().and_then(Path::parent) {
-            Some(all) if is_workspaces(all) => {
+            Some(all) if workspaces.iter().any(|own| own == all) => {
                 format!(
                     "{}/*/{}/*/*/{git}",
                     all.display(),
@@ -1291,11 +1301,10 @@ fn for_every_workspace(path: &Path) -> String {
             _ => format!("{}/*/*/{git}", folder.display()),
         };
     }
-    // The nearest `workspaces` folder above, so nothing outside the project is taken in.
-    let Some(all) = path.ancestors().skip(2).find(|at| is_workspaces(at)) else {
-        return whole();
-    };
-    let Ok(below) = path.strip_prefix(all) else {
+    let Some((all, below)) = workspaces
+        .iter()
+        .find_map(|own| Some((own, path.strip_prefix(own).ok()?)))
+    else {
         return whole();
     };
     let all = all.display();
