@@ -17,6 +17,7 @@ fn key(text: &str) -> HostKey {
 fn remote_facts(connect: Connecting) -> Facts {
     Facts {
         engine: Engine::Ready,
+        stopped: None,
         elsewhere: None,
         connect: Some(connect),
         pool: None,
@@ -1004,6 +1005,18 @@ fn a_tls_context_picked_keeps_its_route_its_tls_files_and_its_name_through_the_t
     );
 }
 
+/// **An agent only the person's shell knows is named, with its way out**: an app started from the
+/// Dock isn't given the shell's `SSH_AUTH_SOCK`, so `ssh-add` there changes nothing for purlis.
+#[test]
+fn a_refused_sign_in_says_purlis_may_not_see_the_shells_agent() {
+    let words = said(&Finding::SignInRefused {
+        host: "build-box".into(),
+    });
+    assert!(words.contains("agent only your shell sets"), "{words}");
+    assert!(words.contains("IdentityAgent"), "{words}");
+    assert!(words.contains("~/.ssh/config"), "{words}");
+}
+
 /// A context on this machine's own socket is the local kind; one refused is refused in its own
 /// words, and keeps nothing.
 #[test]
@@ -1415,6 +1428,52 @@ mod trust_only_on_full_success {
             machine_kept(config.path()).is_some_and(|kept| kept.owned && kept.trusted.is_some())
         );
         assert!(read_choices(config.path()).unwrap().declined.is_none());
+    }
+}
+
+/// **A name that can't be used is refused before the machine is contacted** (Trust and create the
+/// pool): neither the trust nor a download runs for a pool that could never be made.
+#[test]
+fn a_name_that_cannot_be_used_is_refused_before_the_machine_is_contacted() {
+    use crate::runners::sshhost::tests::{a_desktop, a_pool, a_runner};
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    crate::runners::sshhost::keep_host_locked(
+        config.path(),
+        &a_pool("box"),
+        &a_runner("box"),
+        &a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    choose_machine(config.path(), Some("ssh://me@nowhere.invalid"), None).unwrap();
+    let chosen = read_choices(config.path()).unwrap().connect.unwrap();
+    // Settings this deep leave no room for a long name's socket beside them.
+    let deep = config.path().join("d".repeat(60)).join("docker-settings");
+    let docker = crate::dockerpool::Docker::at("/nonexistent/docker").with_settings_in(&deep);
+    let long = "a-name-of-forty-letters-which-is-a-lot-x";
+    for (name, says) in [("box", "named box is on this machine"), (long, "too long")] {
+        let asked = super::super::asked::Asked {
+            name: name.to_owned(),
+            image: format!("ghcr.io/purlis/purlis-runner@sha256:{}", "0".repeat(64)),
+            ..Default::default()
+        };
+        let answered = trust_and_create(
+            config.path(),
+            &docker,
+            &chosen,
+            "SHA256:abc",
+            false,
+            &asked,
+            &a_desktop(),
+        );
+        match answered {
+            Err(why) => assert!(why.to_string().contains(says), "{why}"),
+            Ok(found) => panic!("{name}: contacted: {found:?}"),
+        }
+        let kept = read_choices(config.path()).unwrap();
+        assert_eq!(kept.connect.as_ref(), Some(&chosen), "nothing is trusted");
+        assert!(kept.declined.is_none(), "no pool of the name was refused");
     }
 }
 

@@ -411,6 +411,15 @@ pub enum Engine {
     Ready,
 }
 
+/// **Why this machine's Docker isn't used**, in its own words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    /// `docker` ran and said this, or did not answer in its time.
+    Said(String),
+    /// purlis ran no `docker`: where its socket is isn't one purlis uses, for this reason.
+    NotUsed(String),
+}
+
 /// How a pool's runner stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runner {
@@ -541,6 +550,8 @@ pub struct PoolFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub engine: Engine,
+    /// Why this machine's Docker isn't used, where it is [`Engine::NotAnswering`].
+    pub stopped: Option<Stopped>,
     /// Connect's facts, for a pool on another machine (#6266): `None` for this machine's.
     pub connect: Option<connecting::Connecting>,
     /// **Where this machine's Docker points elsewhere** (#6268): the SSH or TLS address its
@@ -726,17 +737,7 @@ fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
                 url: Some(docker_install_page().to_owned()),
             }),
         ),
-        Engine::NotAnswering => Reading::attention(
-            "Docker needs to be running. purlis found it, and it isn't answering. If it is \
-             running, check that your user may use it and that DOCKER_HOST, if you set it, \
-             names a socket on this machine.",
-            action(
-                ActionId::StartDocker,
-                "Open the Docker app",
-                "Opens Docker where purlis can. Otherwise, start it the way you usually do. \
-                 purlis checks again by itself.",
-            ),
-        ),
+        Engine::NotAnswering => stopped_reading(facts.stopped.as_ref()),
         Engine::Elsewhere => Reading::attention(
             "Docker here points at an engine purlis can't tell is on this machine, so purlis \
              makes no runner there and asks it nothing.",
@@ -759,6 +760,37 @@ fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
             ),
         ),
     }
+}
+
+/// **Where, with a Docker here that isn't used**: why, in its own words, and what mends it.
+fn stopped_reading(stopped: Option<&Stopped>) -> Reading {
+    let said = match stopped {
+        Some(Stopped::NotUsed(why)) => {
+            return Reading::attention(
+                format!("purlis found Docker and didn't use it: {why}."),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Looks for Docker again. It changes nothing.",
+                ),
+            );
+        }
+        Some(Stopped::Said(said)) => connecting::shown(said),
+        None => String::new(),
+    };
+    Reading::attention(
+        format!(
+            "Docker needs to be running. purlis found it, and it isn't answering{said}. If it is \
+             running, check that your user may use it and that DOCKER_HOST, if you set it, names \
+             a socket on this machine."
+        ),
+        action(
+            ActionId::StartDocker,
+            "Open the Docker app",
+            "Opens Docker where purlis can. Otherwise, start it the way you usually do. \
+             purlis checks again by itself.",
+        ),
+    )
 }
 
 /// **Where, for a pool on another machine** (ADR 0123 §6): Docker's own command is all it needs
@@ -1560,6 +1592,7 @@ pub fn read_pressed(
     } else {
         Kind::Docker
     };
+    let mut stopped = None;
     let (engine, docker, mut connect) = match (
         kind,
         kept.as_ref()
@@ -1632,11 +1665,15 @@ pub fn read_pressed(
             };
             (engine, None, connect)
         }
-        (_, None) => (
-            engine_of(here),
-            here.docker.cloned(),
-            connecting::Connecting::default(),
-        ),
+        (_, None) => {
+            let (engine, why) = engine_of(here);
+            stopped = why;
+            (
+                engine,
+                here.docker.cloned(),
+                connecting::Connecting::default(),
+            )
+        }
     };
     // Doctor's check of the Docker context a pool's route was read from (ADR 0123 §7, #6268):
     // read fresh, and only for such a pool.
@@ -1765,6 +1802,7 @@ pub fn read_pressed(
     };
     let facts = Facts {
         engine,
+        stopped,
         elsewhere,
         connect: remote.then_some(connect),
         pool,
@@ -1803,13 +1841,24 @@ fn kind_of(
         })
 }
 
-fn engine_of(here: &Here<'_>) -> Engine {
-    match here.docker {
-        None => Engine::Missing,
-        Some(docker) if docker.answers().is_err() => Engine::NotAnswering,
-        Some(_) if here.engine.is_err() => Engine::Elsewhere,
-        Some(_) => Engine::Ready,
+/// How this machine's Docker answers, and why it isn't used where it doesn't.
+fn engine_of(here: &Here<'_>) -> (Engine, Option<Stopped>) {
+    let Some(docker) = here.docker else {
+        return (Engine::Missing, None);
+    };
+    if let Err(why) = docker.answers() {
+        // The run was refused for the very reason the look at its socket was: none was made.
+        let stopped = if here.engine.as_ref().err() == Some(&why.0) {
+            Stopped::NotUsed(why.0)
+        } else {
+            Stopped::Said(why.0)
+        };
+        return (Engine::NotAnswering, Some(stopped));
     }
+    if here.engine.is_err() {
+        return (Engine::Elsewhere, None);
+    }
+    (Engine::Ready, None)
 }
 
 /// **How pool `name`'s runner and its sign-ins stand, read now** (#4483): what Try it picks its
@@ -1826,7 +1875,7 @@ pub fn read_pool(here: &Here<'_>, name: &str) -> Result<PoolFacts, Refused> {
             Err(_) => pool_facts(here, name, Engine::NotAnswering, None),
         };
     }
-    pool_facts(here, name, engine_of(here), here.docker)
+    pool_facts(here, name, engine_of(here).0, here.docker)
 }
 
 /// How the sign-ins of pool `name` stand where its runners are not trusted, or `None` where they

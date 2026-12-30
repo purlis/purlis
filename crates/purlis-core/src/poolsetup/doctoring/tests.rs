@@ -416,6 +416,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
     });
     Facts {
         engine: Engine::Ready,
+        stopped: None,
         elsewhere: None,
         connect: Some(Connecting {
             route: Some(route.to_owned()),
@@ -885,6 +886,34 @@ fn a_download_that_fills_the_disk_is_a_full_disk() {
             registry: "ghcr.io".into()
         })
     );
+}
+
+/// **A download refused for another reason than the network says Docker's own words**: a sign-in
+/// the registry refused, or an image that isn't there, is not mended by reaching it.
+#[test]
+fn a_refused_download_says_what_docker_said() {
+    let stand = Stand::new();
+    stand.gone("inspect");
+    stand.set("pull-exit", "1");
+    let manifest = format!(
+        "Error response from daemon: Head \"https://ghcr.io/v2/purlis/purlis-runner/manifests/sha256:{}\"",
+        "a".repeat(64)
+    );
+    for said in [
+        "unauthorized: authentication required",
+        "denied: requested access to the resource is denied",
+        "manifest unknown",
+    ] {
+        stand.set("pull-said", &format!("{manifest}: {said}\u{7}"));
+        let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+        let words = crate::poolsetup::connecting::said(&found);
+        assert!(words.contains(said), "{words}");
+        assert!(!words.contains('\u{7}'), "{words:?}");
+    }
+    stand.set("pull-said", &"x".repeat(5000));
+    let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+    let words = crate::poolsetup::connecting::said(&found);
+    assert!(words.len() < 700, "{}", words.len());
 }
 
 /// **A download that runs out of its time is said so, not as a registry out of reach** (#8489):

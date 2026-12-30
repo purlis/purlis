@@ -7,6 +7,7 @@ use crate::dockerpool::tests::{FakeDocker, inspected};
 fn facts(engine: Engine) -> Facts {
     Facts {
         engine,
+        stopped: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -637,6 +638,50 @@ fn read_tells_docker_missing_from_docker_not_answering_from_docker_ready() {
         assert_eq!(next(&setup, StepId::Where), expected);
         assert_eq!(setup.pool, None);
     }
+}
+
+/// **What stopped Docker is said in its own words**, and a socket purlis won't use is never called
+/// a Docker that isn't running: opening the Docker app would mend nothing.
+#[test]
+fn read_says_why_docker_is_not_used() {
+    let config = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let silent = a_docker_that_does_not_answer(scripts.path());
+    let where_step = |engine: Result<PathBuf, String>| {
+        let here = Here {
+            config: config.path(),
+            plane: None,
+            docker: Some(&silent),
+            engine,
+            kubectl: Err(NO_KUBECTL),
+        };
+        read(&here, None)
+            .unwrap()
+            .step(StepId::Where)
+            .unwrap()
+            .clone()
+    };
+    let stopped = where_step(Ok("/var/run/docker.sock".into()));
+    assert!(
+        stopped.findings[0].contains("Cannot connect"),
+        "{:?}",
+        stopped.findings
+    );
+    assert_eq!(stopped.next.unwrap().id, ActionId::StartDocker);
+    // purlis's own refusal of the socket: the same words from the run and from the look here.
+    let refusal = silent.answers().unwrap_err().0;
+    let refused = where_step(Err(refusal.clone()));
+    assert!(
+        refused.findings[0].contains(&refusal),
+        "{:?}",
+        refused.findings
+    );
+    assert!(
+        !refused.findings[0].contains("isn't answering"),
+        "{:?}",
+        refused.findings
+    );
+    assert_eq!(refused.next.unwrap().id, ActionId::CheckAgain);
 }
 
 #[test]

@@ -156,6 +156,66 @@ fn the_engine_is_pinned_to_a_socket_no_chat_can_replace_and_never_a_context() {
     assert!(engine(Some(&window), &other_places).is_err());
 }
 
+/// **A running Colima or Lima is found where it keeps its socket**, each machine's folder holding
+/// one, with no link at the system's own place.
+#[test]
+fn colimas_and_limas_own_sockets_are_found_in_the_home() {
+    for at in [
+        ".colima/default/docker.sock",
+        ".colima/work/docker.sock",
+        ".lima/docker/sock/docker.sock",
+    ] {
+        let home_dir = tempfile::tempdir().unwrap();
+        let home = home_dir.path().canonicalize().unwrap();
+        let none = home.join("none.sock");
+        socket_at(&home.join(at));
+        let places = Places {
+            home: Some(&home),
+            tmp: None,
+            runtime: None,
+            system: &none,
+        };
+        assert_eq!(
+            engine(None, &places),
+            Ok(Some(format!("unix://{}", home.join(at).display()))),
+            "{at}"
+        );
+    }
+}
+
+/// **A socket nothing answers at gives way to a live one**: what an engine that is gone left,
+/// a link to nowhere or a socket no one listens on. With none live, the first that is there is
+/// still the one named, so the refusal is about it.
+#[test]
+fn a_dead_socket_gives_way_to_a_live_one_in_the_home() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let system = system_dir.path().join("docker.sock");
+    std::os::unix::fs::symlink(system_dir.path().join("gone.sock"), &system).unwrap();
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    // Docker Desktop's, left by one that ended.
+    let left = home.join(".docker/run/docker.sock");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
+    let refused = engine(None, &places).unwrap_err();
+    assert!(
+        refused.0.contains(&system.display().to_string()),
+        "{refused}"
+    );
+    let colima = home.join(".colima/default/docker.sock");
+    std::fs::create_dir_all(colima.parent().unwrap()).unwrap();
+    let _live = std::os::unix::net::UnixListener::bind(&colima).unwrap();
+    assert_eq!(
+        engine(None, &places),
+        Ok(Some(format!("unix://{}", colima.display())))
+    );
+}
+
 /// **A pool's engine is this machine's only on a local socket** (#2050): a browser login is
 /// filled only on such a pool's runner, so a network engine (`tcp://`, `ssh://`) is refused in
 /// words, as is no engine.

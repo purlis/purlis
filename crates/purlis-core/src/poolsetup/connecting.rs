@@ -1064,7 +1064,7 @@ fn user_or_you(user: &str) -> String {
     }
 }
 
-fn shown(said: &str) -> String {
+pub(super) fn shown(said: &str) -> String {
     if said.trim().is_empty() {
         String::new()
     } else {
