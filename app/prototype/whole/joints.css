@@ -1,26 +1,19 @@
 /* PROTOTYPE (#10909), throwaway: never merged. Where two parts of the window meet, by one rule:
 
-   The desk is one ground with no line on it; the work is a lighter sheet with a quiet line round it and
-   between its panes; and one stronger line goes round what you are on, in a list, a tab and a pane alike.
+   The desk is one ground with no line on it, and one line goes round the work and the tab that opened it,
+   the same line that goes round the row you chose.
 
-   Title bar, rail, side column, status bar: the desk, so nothing between them.
-   Side column and frame: the change of ground, and the frame's quiet line.
-   Two panes: the quiet line. The pane in front: the stronger line, all round, and the lightest ground.
-   Upper and lower part of a column: the one thin line on the desk, for they are two lists. */
-.w-window { --sheet: color-mix(in srgb, var(--front) 45%, var(--desk)); }
-.w-window[data-joints] .w-panes { background: var(--sheet); }
-/* Each pane is outlined over the one pixel between it and the next, and the front one lies on top: so there is
-   one line, never two. Where a pane meets the frame its line is inside, since the frame cuts what is outside. */
-.w-window[data-joints] .w-handle[data-at="panes"] { background: transparent; }
-.w-window[data-joints] .w-pane { outline: 1px solid var(--edge); }
-.w-window[data-joints] .w-pane[data-front] { z-index: 2; outline: var(--pick-wide, 1px) solid var(--pick-line); }
-.w-window[data-joints] .w-pane[data-front]::before { content: ""; position: absolute; z-index: 2; inset: 0; pointer-events: none; border: 0 solid var(--pick-line); }
-.w-window[data-joints] .w-pane[data-edges~="top"]::before { border-block-start-width: var(--pick-wide, 1px); }
-.w-window[data-joints] .w-pane[data-edges~="bottom"]::before { border-block-end-width: var(--pick-wide, 1px); }
-.w-window[data-joints] .w-pane[data-edges~="left"]::before { border-inline-start-width: var(--pick-wide, 1px); }
-.w-window[data-joints] .w-pane[data-edges~="right"]::before { border-inline-end-width: var(--pick-wide, 1px); }
-.w-window[data-joints] .w-pane[data-edges~="top"][data-edges~="left"]::before { border-start-start-radius: var(--round); }
-.w-window[data-joints] .w-pane[data-edges~="top"][data-edges~="right"]::before { border-start-end-radius: var(--round); }
-.w-window[data-joints] .w-pane[data-edges~="bottom"][data-edges~="left"]::before { border-end-start-radius: var(--round); }
-.w-window[data-joints] .w-pane[data-edges~="bottom"][data-edges~="right"]::before { border-end-end-radius: var(--round); }
-.w-window[data-joints] .w-panes::after { z-index: 0; }
+   Title bar, rail, side column, status bar, tabs at rest: nothing between them. They lie on the desk.
+   Side column and frame, status bar and frame: the frame's line.
+   Two panes: a quiet line. All of them have one ground, and the head says which is in front.
+   Upper and lower part of a column: another prototype's part, left as it is here. */
+.w-window[data-joints] .w-panes, .w-window[data-joints] .w-pane { background: var(--front); }
+.w-window[data-joints] .w-panes::after { z-index: 2; box-shadow: inset 0 0 0 var(--pick-wide, 1px) var(--pick-line); }
+/* In front: its name at full strength, with its buttons. The others: a quieter name and no button until the pointer
+   is there, and then only the three dots, so that no cross comes under a pointer that passes. */
+.w-window[data-joints] .w-pane:not([data-front]) .w-pane-buttons > :not([aria-label^="More for"]):not(:has([aria-label^="More for"])) { display: none; }
+.w-window[data-joints] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-words { mask-image: linear-gradient(to left, transparent 32px, #000 52px); }
+.w-window[data-joints] .w-pane:not([data-front]) .w-pane-head .calm-who { opacity: 0.75; }
+/* On trial, and not recommended: the line in the workspace's colour. The keyboard's ring has that colour, so a
+   chosen row looks as if the keyboard were on it. */
+.w-window[data-joints][data-line="accent"] { --pick-line: var(--accent-base); }

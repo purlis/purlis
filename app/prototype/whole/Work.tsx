@@ -17,6 +17,7 @@ import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
+import { Working } from "../calm/Working";
 import { details } from "./quiet";
 import { Joined, Lead, PageIn, pageOf, useTabs } from "./Tabs";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -151,7 +152,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
         groups={[
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
-          { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+          { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ]}
       />
       <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />
@@ -196,17 +197,18 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const peek = ask !== undefined && !s.peeked.includes(ask.id);
   const result = front ? s.result : null;
   // Another pane's own button acts there, and the pane in front stays.
-  const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
+  // A menu of the pane is drawn outside it, though its events come by here: they do not bring the pane to the front.
+  const come = (on: EventTarget, pane: Element) => { if (!pane.contains(on as Element)) return; if (!(two && !front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   return (
     <section
       className="w-pane" data-head={head} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
-      onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}
+      onPointerDownCapture={(event) => come(event.target, event.currentTarget)} onFocusCapture={(event) => come(event.target, event.currentTarget)}
     >
       {head === "none" ? null : inHead ? (
         <header className="w-pane-head" data-tips="below">
           {/* One pane: its tab says who it is, so the head says what it does. */}
           {head === "doing" || (choices.says === "tab" && single)
-            ? <span className="w-pane-words w-now">{chat.doing}</span>
+            ? <span className="w-pane-words w-now">{head === "doing" && chat.state === "working" && <Working alone />}{chat.doing}</span>
             : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Lead chat={chat} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
           {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
           <span className="w-space" />

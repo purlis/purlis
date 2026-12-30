@@ -1,7 +1,7 @@
 /* PROTOTYPE (#10909), throwaway: never merged. Tabs that belong to what they open (`Tabs.tsx`), on
    `.w-window[data-tabs]`: `join`, `inside`, `head`. One shape is made of a tab with no lower line that stands
    on the frame's own upper line and hides it, and two small inner corners where the lines meet. */
-.w-window:is([data-tabs="join"], [data-tabs="inside"], [data-tabs="head"]) { --tab: 32px; --line: var(--pick-wide, 1px); --turn: 8px; --tab-line: var(--edge); --tab-ground: var(--sheet); }
+.w-window:is([data-tabs="join"], [data-tabs="inside"], [data-tabs="head"]) { --tab: 32px; --line: var(--pick-wide, 1px); --turn: 8px; --tab-line: var(--pick-line); --tab-ground: var(--front); }
 .w-window[data-tabs="head"] { --tab: 44px; }
 .w-window[data-tabs="inside"] { --tab: 36px; }
 [data-tabs]:not([data-tabs="as"]) .w-tabs { position: relative; z-index: 3; align-items: flex-end; block-size: calc(var(--tab) + 4px); padding: 0 4px 0 0; }
@@ -13,10 +13,9 @@
 [data-tabs]:not([data-tabs="as"]) .w-tab > button[role="tab"] { position: relative; z-index: 1; block-size: 100%; padding-inline: 10px 28px !important; border-radius: var(--radius-control); outline: none !important; }
 [data-tabs]:not([data-tabs="as"]) .w-tab-close, [data-tabs]:not([data-tabs="as"]) .w-pin { z-index: 2; inset-inline-end: 4px; }
 
-/* The cross takes no room from a name until it is there; then the name fades under it. */
+/* Only the open tab has a cross: none comes under a pointer that passes. Middle press and Delete close the others. */
 .w-window[data-tabs]:not([data-tabs="as"]) .w-tab:not([data-on]):not(:has(> .w-pin)) > button[role="tab"],
 .w-window[data-tabs="head"] .w-tab[data-on]:not([data-split]):not(:has(> .w-pin)) > button[role="tab"] { padding-inline-end: 10px !important; }
-[data-tabs]:not([data-tabs="as"]) .w-tab:not([data-on]):not(:has(> .w-pin)):hover .w-tab-words { mask-image: linear-gradient(to left, transparent 18px, #000 34px); }
 
 /* A tab at rest lies on the desk: no shape until the pointer is on it. */
 [data-tabs]:not([data-tabs="as"]) .w-tab::before { content: ""; position: absolute; inset: 2px 0 calc(var(--line) + 2px); box-sizing: border-box; border-radius: var(--radius-control); }
@@ -24,8 +23,7 @@
 [data-tabs]:not([data-tabs="as"]) .w-tab:not([data-on]):active::before { inset: 3px 1px calc(var(--line) + 3px); background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
 [data-tabs]:not([data-tabs="as"]) .w-tab:has(> [role="tab"]:focus-visible) > [role="tab"]::after { content: ""; position: absolute; inset: 4px 3px; border: 2px solid var(--focus-ring); border-radius: calc(var(--radius-control) - 2px); }
 
-/* The open one: the ground and the line of the pane it stands on. */
-[data-tabs]:not([data-tabs="as"]) .w-tab[data-over="front"] { --tab-line: var(--pick-line); --tab-ground: var(--front); }
+/* The open one: the ground of what is in the frame, and the frame's line, which runs up, round it and on. */
 [data-tabs]:not([data-tabs="as"]) .w-tab[data-on] { z-index: 2; color: var(--text-primary); }
 [data-tabs]:not([data-tabs="as"]) .w-tab[data-on]::before { inset: 0; border: var(--line) solid var(--tab-line); border-block-end: 0; border-radius: var(--radius-control) var(--radius-control) 0 0; background: var(--tab-ground); }
 [data-tabs]:not([data-tabs="as"]) .w-tab[data-on] .w-tab-name { -webkit-text-stroke: 0.4px currentColor; }
@@ -40,11 +38,10 @@
 /* At the very left the tab and the frame have one edge, so the frame has no round corner there. */
 [data-tabs]:not([data-tabs="as"]) .w-work[data-first="true"] .w-tab[data-on]::after { display: none; }
 [data-tabs]:is([data-tabs="join"], [data-tabs="head"]) .w-work[data-first="true"] :is(.w-panes, .w-panes::after) { border-start-start-radius: 0 !important; }
-[data-tabs]:is([data-tabs="join"], [data-tabs="head"]) .w-work[data-first="true"] .w-pane[data-edges~="top"][data-edges~="left"]::before { border-start-start-radius: 0; }
 
 /* ---- B: the tabs are the frame's first line. The line below them is the panes' own upper line. ----------- */
-.w-window[data-tabs="inside"] .w-tabs { block-size: var(--tab); padding: 0; border-radius: var(--round) var(--round) 0 0; background: color-mix(in srgb, var(--sheet) 45%, var(--desk)); }
-.w-window[data-tabs="inside"] .w-tabs::after { content: ""; position: absolute; z-index: 1; inset: 0; border: 1px solid var(--edge); border-block-end: 0; border-radius: inherit; pointer-events: none; }
+.w-window[data-tabs="inside"] .w-tabs { block-size: var(--tab); padding: 0; border-radius: var(--round) var(--round) 0 0; background: color-mix(in srgb, var(--front) 25%, var(--desk)); }
+.w-window[data-tabs="inside"] .w-tabs::after { content: ""; position: absolute; z-index: 1; inset: 0; border: var(--line) solid var(--pick-line); border-block-end: 0; border-radius: inherit; pointer-events: none; }
 .w-window[data-tabs="inside"] .w-strip { block-size: 100%; }
 .w-window[data-tabs="inside"] .w-strip > [role="tablist"] { gap: 0; }
 .w-window[data-tabs="inside"] .w-tab { border-inline-end: 1px solid var(--edge) !important; }
@@ -52,7 +49,6 @@
 .w-window[data-tabs="inside"] .w-tab:first-child[data-on]::before { inset-inline-start: 1px; border-start-start-radius: calc(var(--round) - 1px); }
 .w-window[data-tabs="inside"] .w-tab[data-on]::after, .w-window[data-tabs="inside"] .w-tab[data-on] > button[role="tab"]::before { display: none; }
 .w-window[data-tabs="inside"] :is(.w-panes, .w-panes::after) { border-start-start-radius: 0 !important; border-start-end-radius: 0 !important; }
-.w-window[data-tabs="inside"][data-joints] .w-pane[data-edges~="top"]::before { border-start-start-radius: 0; border-start-end-radius: 0; }
 
 /* ---- C: the tab is the pane's head: its name over what it does; the pane's buttons at the line's end -------- */
 .w-window[data-tabs="head"] .w-tab-words { display: grid; line-height: 16px; }
@@ -96,3 +92,4 @@
 .w-page li[data-is="added"] { background: color-mix(in srgb, var(--terminal-ansi-green) 12%, transparent); }
 .w-page li[data-is="gone"] { background: color-mix(in srgb, var(--terminal-ansi-red) 12%, transparent); }
 .w-page[data-page="note"] { font-family: var(--font-ui); font-size: 14px; line-height: 22px; max-inline-size: 60ch; }
+.w-now > .working { margin-inline-end: 8px; }

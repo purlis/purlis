@@ -40,8 +40,10 @@ try {
     }
     check("no name twice within 60 px, with one, two and four panes", twice.length === 0, twice.join("; "));
 
-    for (const theme of ["dark", "light", "dark-high-contrast"]) {
-      await look({ v: "m", tabs, panes: "1", theme });
+    for (const theme of ["dark", "light", "dark-high-contrast"]) for (const panes of ["1", "2"]) {
+      await look({ v: "m", tabs, panes, theme });
+      // In a split the other pane too: the tab joins the frame, whichever pane is in front.
+      if (panes === "2") await page.locator(".w-pane").nth(1).click({ position: { x: 100, y: 300 } });
       const same = await page.evaluate(() => {
         const css = (on, pseudo) => getComputedStyle(document.querySelector(on), pseudo);
         const row = document.querySelector('.w-window [data-part="root"][data-selected] > [role="gridcell"]');
@@ -49,14 +51,20 @@ try {
         return {
           row: [line(getComputedStyle(row, "::before").boxShadow), getComputedStyle(row, "::before").backgroundColor],
           tab: [css(".w-tab[data-on]", "::before").borderTopColor, css(".w-tab[data-on]", "::before").backgroundColor],
-          pane: [css(".w-pane[data-front]", "::before").borderLeftColor, css(".w-pane[data-front]").backgroundColor],
+          frame: [line(css(".w-panes", "::after").boxShadow), css(".w-pane[data-front]").backgroundColor],
+          others: [...document.querySelectorAll(".w-pane")].map((one) => getComputedStyle(one).backgroundColor).join(),
         };
       });
       // B has no line round its tab, so only its ground is asked.
       const from = tabs === "inside" ? 1 : 0;
-      const all = [same.row, same.tab, same.pane].map((one) => one.slice(from).join(" "));
-      check(`row, tab and front pane: one line and one ground, ${theme}`, new Set(all).size === 1, JSON.stringify(same));
+      const all = [same.row, same.tab, same.frame].map((one) => one.slice(from).join(" "));
+      check(`row, tab and frame: one line and one ground, ${theme}, ${panes}`, new Set(all).size === 1 && new Set(same.others.split(/,(?=rgb)/)).size === 1, new Set(all).size === 1 ? all[0] : JSON.stringify(same));
     }
+    await look({ v: "m", tabs, panes: "2" });
+    await page.locator(".w-pane:not([data-front]) .w-pane-head").hover();
+    await page.locator(".w-tab:not([data-on])").first().hover();
+    const crosses = await page.evaluate(() => [...document.querySelectorAll('.w-pane:not([data-front]) [aria-label="Close the pane"], .w-tab:not([data-on]) .w-tab-close')].filter((one) => one.getBoundingClientRect().width > 0).length);
+    check("no cross under a pointer that passes", crosses === 0, String(crosses));
 
     await look({ v: "m", tabs, panes: "1" });
     const small = await page.evaluate(() => [...document.querySelectorAll(".w-strip button, .w-strip [role=tab]")].map((one) => [one.getAttribute("aria-label"), one.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && Math.min(r.width, r.height) < 24).map(([says]) => says));
@@ -95,6 +103,8 @@ try {
     await last.click();
     await page.waitForTimeout(200);
     check("with 20 tabs, one from the menu comes into view", (await page.locator(".w-tab[data-on] [role=tab]").getAttribute("aria-label")).includes(name.trim()), name);
+    const hands = await page.evaluate(() => { const s = window.whole.get(); const has = (tree) => tree.kind === "chat" ? s.chats[tree.id].state === "needs" : has(tree.a) || has(tree.b); const front = s.chats[document.querySelector(".w-tab[data-on]") ? s.tabs.find((one) => one.id === document.querySelector(".w-tab[data-on]").dataset.tab).focus : ""]; const mine = s.tabs.filter((one) => one.project === front.project && one.ws === front.ws); const shown = [...document.querySelectorAll(".w-tab")].map((one) => one.dataset.tab); return { shown: shown.length, hands: mine.filter((one) => has(one.tree)).length, out: mine.filter((one) => has(one.tree) && shown.includes(one.id)).length }; });
+    check("with 20 tabs, those with a hand stay out while they fit", hands.out >= Math.min(hands.hands, hands.shown - 1), JSON.stringify(hands));
     if (page.troubles.length) check("no trouble in the page", false, page.troubles.splice(0).join(" ").slice(0, 300));
   }
 } finally {

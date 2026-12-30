@@ -2,15 +2,18 @@
 // a persona's mark in a row, a tab or a pane's head, a busy button, a line of words. `working.css`
 // draws it in three ways, by `data-work` on the window: `ring`, `light` and `line`.
 
-/** All of them turn together, however late each was drawn: every one counts from the page's start. */
-const inStep = (on: HTMLElement | null) => {
-  if (on) for (const one of on.getAnimations({ subtree: true })) one.startTime = 0;
-};
+/** One clock for all: every sign counts from the page's start, however late it was drawn, moved from a list
+ *  to a head, or begun again. So it is asked of the animation when it starts, not of the element when made. */
+if (typeof document !== "undefined") document.addEventListener("animationstart", (event) => {
+  const on = event.target as Element;
+  if (!event.animationName.startsWith("working-") && !on.matches(".spinning")) return;
+  for (const one of on.getAnimations({ subtree: true })) if (one.startTime !== 0) one.startTime = 0;
+});
 
 /** `alone`: in a line of words or a button. Else in a mark, which places it. */
 export function Working({ alone = false }: { alone?: boolean }) {
   return (
-    <span className="working" data-alone={alone || undefined} ref={inStep} aria-hidden="true">
+    <span className="working" data-alone={alone || undefined} aria-hidden="true">
       <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.75" /><circle cx="6" cy="6" r="4.75" /></svg>
       <i />
     </span>

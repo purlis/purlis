@@ -24,7 +24,6 @@ try {
         for (let at = 0; at < n; at += 1) row.append(from.cloneNode(true));
         document.querySelector(".w-window").append(row);
         for (const one of row.querySelectorAll(".calm-shape")) one.style.removeProperty("display");
-        for (const one of row.getAnimations({ subtree: true })) one.startTime = 0;
       }, many);
       await page.waitForTimeout(300);
       const from = await metrics();
@@ -33,12 +32,25 @@ try {
       const per = (name) => (((to[name] - from[name]) / SECONDS) * 1000).toFixed(1);
       const turning = await page.evaluate(() => { const all = document.getElementById("many").getAnimations({ subtree: true }); return { n: all.length, starts: new Set(all.map((one) => one.startTime)).size, moves: [...new Set(all.flatMap((one) => one.effect.getKeyframes().flatMap((k) => Object.keys(k)).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k))))].join() }; });
       console.log(`    ${work}, ${many}: ${frames[0]} frames a second, worst ${frames[1]} ms; main thread ${per("TaskDuration")} ms a second, layouts ${to.LayoutCount - from.LayoutCount}`);
-      if (work !== "none") check(`${work}, ${many}: only transform moves, all in step, nothing is laid out`, turning.n === many && turning.starts === 1 && turning.moves === "transform" && to.LayoutCount - from.LayoutCount <= 1, JSON.stringify(turning));
+      if (work !== "none") check(`${work}, ${many}: only ${work === "ring" ? "opacity" : "transform"} changes, all in step, nothing is laid out`, turning.n === many && turning.starts === 1 && turning.moves === (work === "ring" ? "opacity" : "transform") && to.LayoutCount - from.LayoutCount <= 1, JSON.stringify(turning));
     }
     if (work === "none") continue;
     await show(page, { v: "m", work });
     const step = await page.evaluate(() => new Set(document.getAnimations().filter((one) => one.animationName?.startsWith("working-")).map((one) => one.startTime)).size);
     check(`${work}: in the window itself all are in step`, step === 1, `${step} starts`);
+    // A chat that begins later, and one that stops to ask.
+    const row = () => page.evaluate((id) => { const one = document.querySelector(`[data-view="chats"] [data-row="${id}"] .calm-shape`); return { state: one?.dataset.state, ring: !!one?.querySelector(".working")?.getBoundingClientRect().width, starts: new Set(document.getAnimations().filter((all) => all.animationName?.startsWith("working-")).map((all) => all.startTime)).size }; }, later);
+    const turn = (state) => page.evaluate(([id, to]) => window.whole.set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: to } } })), [later, state]);
+    const later = await page.evaluate(() => { const s = window.whole.get(); return [...document.querySelectorAll('[data-view="chats"] [data-row]')].map((one) => one.dataset.row).find((id) => s.chats[id]?.state === "idle"); });
+    await page.waitForTimeout(700);
+    await turn("working");
+    await page.waitForTimeout(150);
+    const began = await row();
+    check(`${work}: one that begins later is in step`, began.ring && began.starts === 1, JSON.stringify(began));
+    await turn("needs");
+    await page.waitForTimeout(50);
+    const asks = await row();
+    check(`${work}: the moment it needs you the sign is gone and the hand is there`, asks.state === "needs" && !asks.ring, JSON.stringify(asks));
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForTimeout(100);
     const still = await page.evaluate(() => ({ moving: document.getAnimations().filter((one) => one.playState === "running").length, there: [...document.querySelectorAll('[data-view="chats"] .working')].every((one) => one.getBoundingClientRect().width > 0) }));

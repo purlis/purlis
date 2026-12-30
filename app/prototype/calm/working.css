@@ -1,16 +1,19 @@
 /* PROTOTYPE (#10909), throwaway: never merged. "Working", in three ways (`Working.tsx`). Only transform
-   moves, so the browser moves a picture it has and draws nothing again. One turn is 2.4 s, and all
+   and opacity change, so the browser moves a picture it has and draws nothing again. One turn is 2.4 s, and all
    of them turn in step. */
 .working { display: none; pointer-events: none; }
 [data-work="ring"], [data-work="light"], [data-work="line"] { --calm-working: var(--calm-grey); }
 :is([data-work="ring"], [data-work="light"], [data-work="line"]) .calm-shape[data-state="working"] > svg { display: none; }
 :is([data-work="ring"], [data-work="light"], [data-work="line"]) .working { display: block; color: var(--text-secondary); }
 @keyframes working-turn { to { transform: rotate(1turn); } }
+@keyframes working-breathe { from { opacity: 1; } to { opacity: 0.65; } }
 @keyframes working-run { from { transform: translateX(-60%); } to { transform: translateX(210%); } }
 
 /* ---- A: an open ring, in the corner where the other marks stand -------------------------------------- */
 [data-work="ring"] .working { inline-size: 100%; block-size: 100%; }
-[data-work="ring"] .working > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; animation: working-turn 2.4s linear infinite; }
+[data-work="ring"] .working > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; rotate: -60deg; animation: working-breathe 2.4s ease-in-out infinite alternate; }
+/* It turns only where the person looks: the front pane's head, and a button just pressed. */
+[data-work="ring"] :is(.w-pane[data-front] .w-pane-head, .w-tab[data-on][data-head], .w-sheet-turns) .working > svg { animation: working-turn 2.4s linear infinite; }
 .working circle { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; }
 /* The whole ring is there, faint, so that it never reads as a letter C; a third of it is lit. */
 .working circle:first-child { opacity: 0.3; }
@@ -51,7 +54,6 @@
 /* Still: an open ring, a half-lit edge, a line part of the way. Not idle, which has none. */
 @media (prefers-reduced-motion: reduce) {
   .working > svg, .working > i { animation: none !important; }
-  [data-work="ring"] .working > svg { transform: rotate(-60deg); }
   [data-work="light"] .working > i { background: conic-gradient(var(--text-primary) 0 50%, transparent 0); }
 }
 @media (forced-colors: active) { .working { color: CanvasText !important; } .working > i { background: CanvasText !important; } }

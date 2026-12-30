@@ -109,7 +109,7 @@ const mendings = {
       await settle(450);
       check(`after ${says} by keyboard, the pane in front has it`, (await focus()) === (await FRONT()), await focus());
     }
-    await page.locator('.w-pane:not([data-front]) [aria-label="Close the pane"]').first().click();
+    await closeOther();
     await settle(450);
     check("after a press on another pane's Close too", (await focus()) === (await FRONT()), await focus());
     await page.locator('[role="tab"][aria-selected="true"]').focus();
@@ -275,6 +275,14 @@ const mendings = {
     page.troubles.length = 0;
   },
 };
+/** In the mix a pane that is not in front has only its three dots. */
+async function closeOther() {
+  const pane = page.locator(".w-pane:not([data-front])").first();
+  if (V !== "m") return pane.locator('[aria-label="Close the pane"]').click();
+  await pane.hover();
+  await pane.locator('button[aria-label^="More for"]').click();
+  await page.locator('[role="menuitem"]', { hasText: "Close the pane" }).click();
+}
 const steps = {
   ...mendings,
   async "tooltips go at once, and the next comes at once"() {
@@ -355,9 +363,9 @@ const steps = {
     check("and there on hover", (await seen()) === "1");
     check("nothing has moved", (await all()) === before);
     const was = await count(".w-pane");
-    await page.locator(`${other} [aria-label="Close the pane"]`).first().click();
+    await closeOther();
     await settle();
-    check("one press closes another pane", (await count(".w-pane")) === was - 1);
+    check("another pane closes, by its button or its three dots", (await count(".w-pane")) === was - 1);
     await page.locator(".w-result button").click();
     await settle();
     check("Undo brings it back", (await count(".w-pane")) === was);

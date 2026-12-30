@@ -65,31 +65,19 @@ export function useTabs(tab: Tab | undefined): { way: string; head: "full" | "do
   return { way: choices.tabs, head: choices.tabs === "as" || !single ? "full" : choices.tabs === "head" ? "none" : "doing" };
 }
 
-/** Which pane the open tab stands on, so that both have one ground and one line, and which of the
- *  frame's edges the front pane meets. Measured, since a split may be anywhere. */
-export function useJoin(on: boolean) {
+/** Whether the open tab is at the very left, where the frame has a round corner: then both have one edge. */
+export function useJoin() {
   useLayoutEffect(() => {
-    if (!on) return undefined;
     const look = () => {
       const frame = document.querySelector<HTMLElement>(".w-panes");
-      const tab = document.querySelector<HTMLElement>(".w-tab[data-on]");
       const work = document.querySelector<HTMLElement>(".w-work");
       if (!frame || !work) return;
-      const f = frame.getBoundingClientRect();
-      const near = (a: number, b: number) => Math.abs(a - b) < 2;
-      const front = document.querySelector<HTMLElement>(".w-pane[data-front]");
-      const p = front?.getBoundingClientRect();
-      if (front && p) front.dataset.edges = [near(p.top, f.top) && "top", near(p.right, f.right) && "right", near(p.bottom, f.bottom) && "bottom", near(p.left, f.left) && "left"].filter(Boolean).join(" ");
-      const t = tab?.getBoundingClientRect();
-      if (tab && t) {
-        const over = p !== undefined && near(p.top, f.top) && t.left >= p.left - 2 && t.right <= p.right + 2;
-        tab.dataset.over = over ? "front" : "rest";
-        work.dataset.first = String(near(t.left, f.left));
-      } else delete work.dataset.first;
+      const tab = document.querySelector<HTMLElement>(".w-tab[data-on]");
+      work.dataset.first = String(tab !== null && Math.abs(tab.getBoundingClientRect().left - frame.getBoundingClientRect().left) < 2);
     };
     look();
     const seen = new ResizeObserver(look);
-    for (const one of document.querySelectorAll(".w-panes, .w-pane, .w-tab")) seen.observe(one);
+    for (const one of document.querySelectorAll(".w-panes, .w-tab")) seen.observe(one);
     return () => seen.disconnect();
   });
 }
@@ -148,10 +136,15 @@ export function Joined({ actions }: { actions?: ReactNode }) {
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, [two]);
-  useJoin(true);
-  // The one in front is always among those shown, and none changes its place for it.
+  useJoin();
+  // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
-  const shown = all.length <= fits ? all : at < fits ? all.slice(0, fits) : [...all.slice(0, fits - 1), all[at]];
+  const hand = (one: Tab) => panesOf(one.tree).some((id) => s.chats[id].state === "needs");
+  const was = useRef<string[]>([]);
+  const rank = (one: Tab) => (one.id === front?.id ? 0 : hand(one) ? 1 : was.current.includes(one.id) ? 2 : 3);
+  const out = new Set([...all].sort((one, two) => rank(one) - rank(two) || all.indexOf(one) - all.indexOf(two)).slice(0, fits).map((one) => one.id));
+  const shown = all.filter((one) => out.has(one.id));
+  useLayoutEffect(() => { was.current = shown.map((one) => one.id); });
   const rest = all.filter((one) => !shown.includes(one));
   const waits = rest.some((one) => panesOf(one.tree).some((id) => ["needs", "stuck", "failed"].includes(s.chats[id].state)));
   const walk = (event: KeyboardEvent) => {
@@ -177,7 +170,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
           const said = panes.length > 1 ? `split, ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${chat.doing}` : ""}, ${pageOf(chat) ?? SAID[chat.state]}`;
           return (
             <span
-              className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
+              className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
               data-dragged={drag?.id === tab.id || undefined} data-before={(drag !== null && drag.before === tab.id) || undefined} data-after={(drag !== null && drag.before === null && tab === shown.filter((one) => one.id !== drag.id).at(-1)) || undefined}
               style={drag?.id === tab.id ? ({ "--by": `${drag.by}px` } as CSSProperties) : undefined} onPointerDown={(event) => take(event, tab.id)}
             >
@@ -187,7 +180,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
                   ? <span className="w-tab-panes">{panes.slice(0, 4).map((id) => <span key={id} data-on={id === tab.focus || undefined}><Lead chat={s.chats[id]} /></span>)}{panes.length > 4 && <small>+{panes.length - 4}</small>}</span>
                   : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
               </button>
-              {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
+              {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : on && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
             </span>
           );
         })}

@@ -50,7 +50,7 @@ export function Shell() {
   const tint = choices.accent === "workspace" && s.project === 0
     ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
-    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-joints={choices.tabs !== "as" || undefined} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} style={tint as CSSProperties}>
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints={choices.tabs !== "as" || undefined} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} style={tint as CSSProperties}>
       <TitleBar />
       <div className="w-body">
         {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" tall={tall} projects={!s.noRail && <Projects />} /></nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" tall={tall} /></nav></>}
