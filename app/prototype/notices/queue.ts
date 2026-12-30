@@ -338,7 +338,8 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
   // For a task and what it starts: kept in the one list of what was allowed, where it is revoked (141).
-  if (/^Allow for this task/.test(says)) putSettings((was) => ({ allowed: [{ id: ask.id, kind: "task" as const, name: get().chats[ask.chat ?? ""]?.name ?? "This project", what: ask.short.replace(/`/g, "") }, ...was.allowed] }));
+const rule = ask.short.replace(/`/g, ""), whose = get().chats[ask.chat ?? ""]?.name ?? "This project";
+  if (/^Allow for (this task|you)/.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : { id: ask.id, kind: "you" as const, name: rule, what: "Every chat of yours in this project" }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
   tellFoot(ran(says), undo);

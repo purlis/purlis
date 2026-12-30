@@ -5,7 +5,8 @@ import { add, make } from "../notices/queue";
 import { wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
 import { frontOf, get, openChat, say, set, showEnd, type Place } from "../whole/store";
-import { put as putSettings } from "../settings/state";
+import { goTo, put as putSettings } from "../settings/state";
+import { naming } from "../whole/things";
 import { MODALS } from "./mends";
 
 // ---- A name typed where it stands -----------------------------------------------------------------------------
@@ -77,6 +78,12 @@ export const renameFile = (id: string, name: string, beside: string[]) => type({
   css: row(id), label: `New name of ${name}`, value: name, taken: beside.filter((one) => one !== name),
   done: (to) => { putFiles({ renamed: { ...files.renamed, [id]: to } }); say(`Renamed to ${to}`, undefined, "explorer"); },
 });
+/** On the vault's own page, in its row. */
+export const renameSecret = (id: string, name: string, beside: string[]) => type({
+  css: `[data-secret="${CSS.escape(id)}"]`, label: `New name of ${name}`, value: name, taken: beside.filter((one) => one !== name),
+  done: (to) => { const { it } = get(); set({ it: { ...it, names: { ...it.names, [id]: to } } }); say(`Renamed to ${to}`, { it }); },
+});
+naming.secret = renameSecret;
 const NEW = "src/basket/ ";
 /** A new row comes in the folder, and its name is typed there; no name, no row. */
 export function newFile() {
@@ -119,8 +126,9 @@ const page = (row: number) => () => openPage("modal", String(row));
 /** `row`: it goes from its list, and Undo puts it back. */
 const undone = (says: string, on?: () => void, place: Place = "foot", row?: string) => () => { on?.(); setTimeout(() => { const { hidden } = get(); if (row) set({ hidden: [...hidden, row] }); say(says, row ? { hidden } : {}, place); }, on ? 400 : 0); };
 const said = (says: string, on?: () => void, place?: Place) => () => { on?.(); setTimeout(() => say(says, undefined, place), on ? 400 : 0); };
+const settled = (id: string) => () => goTo(id);
 const skills = () => openPage("skills", "all");
-const asks = (card: string, words: object) => () => { const id = frontOf(get()); if (id) add({ ...make(card, id), ...words }); };
+const asks = (card: string, words: object) => () => { const s = get(), front = frontOf(s), id = front && !front.startsWith("page:") ? front : s.order.find((one) => s.chats[one].project === s.project && s.chats[one].from === undefined && !one.startsWith("page:")); if (id) add({ ...make(card, id), ...words }); };
 const chatRow = () => { const s = get(), id = s.order.find((one) => s.chats[one].project === s.project && s.chats[one].from === undefined); if (!id) return; showEnd("left", "chats"); setTimeout(() => renameChat(id), 400); };
 const explorer = (act: () => void) => () => { showEnd("left", "explorer"); setTimeout(act, 400); };
 /** `is`: drawn there, or drawn as a page here though it belongs in Settings or on another page. */
@@ -133,7 +141,7 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   10: { where: "The one line of Doctor's page", go: said("Could not read what would move. Nothing was moved", page(8)) },
   15: { where: "A page of the way in", go: () => wayTo("create") },
   21: { where: "A page in a tab", go: page(21) },
-  23: { where: "An ask", go: asks("permission", { command: "claude --model lantern-large", short: "Approve claude-large" }) },
+  23: { where: "An ask", go: asks("permission", { command: "claude --model lantern-large", short: "Approve claude-large", q: "Approve claude-large?", facts: [{ says: "A chat waits to start. This is the whole command." }], inTerminal: false, more: undefined, yes: { says: "Approve", working: "Approving", done: "claude-large is approved", variant: "grants", ms: 90 }, no: { says: "Not now", done: "Not approved" } }) },
   26: { where: "An ask", go: asks("question", { q: "Should the old column stay until the next release?", short: "Should the old column stay?" }) },
   27: { where: "The main area", go: page(27) },
   28: { where: "Typed in its row. F2 there", go: chatRow },
@@ -141,7 +149,7 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   30: { where: "⌘K's second step", go: () => second(30) },
   31: { where: "⌘K's second step", go: () => second(31) },
   32: { where: "⌘K's second step", go: () => second(32) },
-  45: { where: "A page of Settings. Drawn in a tab here", go: page(45) },
+  45: { where: "Settings › Allowed", go: settled("you.allowed") },
   48: { where: "Typed in a new row of Explorer", go: explorer(newFile) },
   49: { where: "Typed in its row. F2 there", go: explorer(() => renameFile("src/basket/price.ts", "price.ts", ["keep.ts", "keep.test.ts", "BasketLine.tsx"])) },
   52: { where: "The one line, where the files were dropped", go: said("2 of 5 files were not imported", () => showEnd("left", "explorer"), "explorer") },
@@ -151,19 +159,22 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   68: { where: "At once, with Undo", go: undone("design-kit is removed from checkout-flow. Nothing is deleted", undefined, "repos", "design-kit") },
   72: { where: "At once, with Undo", go: undone("The branch date-picker-trial is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload"), "repos", "date-picker-trial") },
   77: { where: "The main area", go: page(77) },
-  82: { where: "Settings › Accounts. Drawn in a tab here", go: page(82) },
+  65: { where: "Settings › Workspace › About", go: settled("workspace.about") },
+  82: { where: "Settings › Accounts", go: settled("you.accounts") },
   90: { where: "⌘K's second step", go: () => second(90) },
-  98: { where: "Settings › Pools. Drawn in a tab here", go: page(98) },
-  117: { where: "The persona's page. Drawn in a tab here", go: page(117) },
-  119: { where: "A page of Settings. Drawn in a tab here", go: page(119) },
-  128: { where: "At once, with Undo", go: undone("release-notes is archived", skills, "skills") },
-  129: { where: "At once, with Undo", go: undone("release-notes is deprecated", skills, "skills") },
-  130: { where: "The skill's page. Drawn in a tab here", go: page(130) },
-  134: { where: "Skill studio. Drawn in a tab here", go: page(134) },
-  135: { where: "Skill studio. Drawn in a tab here", go: page(135) },
+  94: { where: "Typed in its row", go: () => { set((was) => ({ it: { ...was.it, vault: "open" } })); openPage("vault", "Lantern staging"); setTimeout(() => renameSecret("CARD_TEST_KEY", "CARD_TEST_KEY", []), 500); } },
+  98: { where: "Settings › Pools", go: () => { settled("you.machine.pools")(); putSettings({ adding: true }); } },
+  100: { where: "The new pool's own tab, Profiles", go: () => { settled("you.machine.pools")(); putSettings((was) => ({ adding: false, removed: was.removed.filter((one) => one !== "harbour"), pool: "harbour", tab: "profiles", inPool: true })); } },
+  117: { where: "The persona's page", go: () => openPage("persona", "reviewer") },
+  119: { where: "Settings › Extensions", go: settled("project.extensions") },
+  128: { where: "At once, with Undo", go: undone("Write release notes is archived", skills, "skills", "Write release notes") },
+  129: { where: "At once, with Undo", go: undone("Write release notes is deprecated", skills, "skills", "deprecated:Write release notes") },
+  130: { where: "The skill's page", go: skills },
+  134: { where: "Skills, How chats get them", go: () => openPage("skills", "all") },
+  135: { where: "Skills, How chats get them", go: () => openPage("skills", "all") },
   138: { where: "The one line, where it was pressed", go: said("This page cannot be pinned") },
-  139: { where: "At once, with Undo", go: undone("Basket report is unpinned from checkout-flow") },
-  142: { where: "Beside the page it shows. Drawn in a tab here", go: page(142) },
+  139: { where: "At once, in one line. Its pin is not drawn, so no Undo", go: said("Basket report is unpinned from checkout-flow. Pin it again on its own page", undefined, "foot") },
+  142: { where: "Beside the page it shows", go: page(142) },
   144: { where: "A line with the second answer", go: said("harbour is kept for you") },
 };
 /** The window has to be free of Settings and of a dialog first. */

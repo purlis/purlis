@@ -172,6 +172,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   // As many as the menu named when it opened: what comes while it is open is not answered by it.
   const [also, setAlso] = useState<readonly Ask[] | null>(null);
   const named = also === null ? same : also.filter((one) => same.some((two) => two.id === one.id));
+  // One of them ends with the task, so the button does not say always.
+  const some = ask.more?.some((one) => /^Allow for this task/.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
   return (
     <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1} aria-label={ask.short}>
@@ -212,8 +214,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
               {ask.more && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
-                  <Button data-reads="" variant="ghost">Always…</Button>
-                  <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; return <MenuItem key={one} id={one}>{n > 0 ? `${one}, and ${n} waiting now` : one}</MenuItem>; })}</Menu>
+                  <Button data-reads="" variant="ghost">{some ? "Allow for…" : "Always…"}</Button>
+                  <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}
             </Answers>

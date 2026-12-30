@@ -154,11 +154,15 @@ export const pageOf = (id: string) => PAGES.find((one) => one.id === id);
 
 /** Every page of Settings, from the app's own catalogue. */
 export type Listed = { id: string; label: string; level: Level; sub: boolean; also: readonly string[] };
-export const LISTED: readonly Listed[] = (["you", "project", "workspace"] as const).flatMap((level) =>
+const FROM_APP: readonly Listed[] = (["you", "project", "workspace"] as const).flatMap((level) =>
   SETTINGS_GROUPS[level].map((one) => ({
     id: one.id, label: one.label, level, also: (one as { also?: readonly string[] }).also ?? [],
     sub: SETTINGS_GROUPS[level].some((other) => other.id !== one.id && one.id.startsWith(`${other.id}.`)),
   })));
+/** Two pages the app has not: what was allowed for longer than once, and what a workspace is for. */
+export const LISTED: readonly Listed[] = FROM_APP.flatMap((one): Listed[] =>
+  one.id === "you.profiles" ? [one, { id: "you.allowed", label: "Allowed", level: "you", sub: false, also: ["rules", "revoke", "approved"] }]
+    : one.id === "workspace.live" ? [{ id: "workspace.about", label: "About", level: "workspace", sub: false, also: ["vision"] }, one] : [one]);
 export const LEVEL_SAYS: Record<Level, { name: string; whose: string }> = {
   you: { name: "You", whose: "You" },
   project: { name: "Project", whose: "Project lantern" },

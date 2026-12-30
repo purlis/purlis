@@ -92,7 +92,7 @@ function face(ask: Ask): Face {
     case "merge": return { line: inRepo(ask.short, ask), title: ask.short, what: `${raw(others[0]?.path.split("/").at(-1) ?? "")} and ${others.length - 1} more files`, grave: "lint failed. It is not a required check", fold: count(all, "file") };
     case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: "main, as of 4be1c07", grave: "release.yml publishes on this tag", fold: "Its commit" };
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
-    case "permission": return ask.risk
+    case "permission": return /^Approve /.test(ask.short) ? { line: `${ask.short}: \`${raw(ask.command!)}\``, title: ask.short, what: raw(ask.command!), code: true } : ask.risk
       ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }
       : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...(long ? harmIn(raw(ask.command!)) : {}) };
     case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends" };

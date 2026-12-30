@@ -45,12 +45,12 @@ await part("reports", async () => {
 });
 await part("a task", async () => {
   await run(() => { const id = Object.values(window.whole.get().chats).find((one) => /basket survive/.test(one.name)).id; window.notices.put({ asks: [], ended: [] }); window.notices.add({ ...window.notices.make("reach", id), until: undefined }); window.whole.showEnd("right", "asks"); window.notices.put({ scope: "project" }); }); await wait(2200);
-  await page.locator('[data-view="asks"]').getByRole("button", { name: "Always…" }).click(); await wait(1900); await shot("task-menu");
+  await page.locator('[data-view="asks"]').getByRole("button", { name: "Allow for…" }).click(); await wait(1900); await shot("task-menu");
   await page.getByRole("menuitem", { name: /Allow for this task and its children/ }).click(); await wait(900);
   await run(() => document.querySelector('[aria-label="Settings"], [aria-label^="Settings"]')?.click()); await wait(900);
-  await page.getByRole("radio", { name: "You" }).or(page.getByRole("button", { name: "You", exact: true })).first().click({ force: true }); await wait(400); await page.getByText("Profiles", { exact: true }).first().click(); await wait(600);
+  await page.getByRole("radio", { name: "You" }).or(page.getByRole("button", { name: "You", exact: true })).first().click({ force: true }); await wait(400); await page.getByText("Allowed", { exact: true }).first().click(); await wait(600);
   const text = await run(() => [...document.querySelectorAll('[data-setting^="allowed:"]')].map((one) => one.textContent)); await shot("revoke");
-  check("a task: the commands and the task's right stand in one list", text.length === 4 && text.some((one) => /api\.example\.com/.test(one)), text.join(" | "));
+  check("a task: the commands and the task's right stand in one list", text.length === 6 && text.some((one) => /api\.example\.com/.test(one)), text.join(" | "));
   await page.getByRole("button", { name: /^Revoke: Make the basket/ }).click(); await wait(300);
   check("a task: Revoke, with Undo", await run(() => [...document.querySelectorAll('[data-setting^="allowed:"]')].filter((one) => /Revoked/.test(one.textContent)).length === 1));
   await run(() => location.reload()); await wait(1500);

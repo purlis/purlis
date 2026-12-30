@@ -227,8 +227,20 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       })()}
       <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
       {/* The head of a tab with one pane: its asker stands here whole, or not at all. */}
-      <span className="w-space">{two && !split && front && <><i /><ForWhom id={front.focus} /></>}</span>
+      <Head id={two && !split && front ? front.focus : undefined} />
       {two && !split && <span className="w-tab-acts" style={{ minInlineSize: `${actRoom(front, room)}px` }}>{actions}</span>}
     </div>
   );
+}
+/** The free room of the strip: the asker of a tab's one pane, whole; else out of sight and out of the keyboard's way. */
+function Head({ id }: { id?: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const look = () => { const one = box.current, name = one?.querySelector<HTMLElement>(".w-for-whom"); if (one) one.toggleAttribute("data-out", name !== null && name !== undefined && name.offsetTop > (one.firstElementChild as HTMLElement).offsetTop + 8); };
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  });
+  return <span className="w-space" ref={box}>{id && <><i /><ForWhom id={id} /></>}</span>;
 }

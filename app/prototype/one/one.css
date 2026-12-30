@@ -765,9 +765,10 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-more-says { align-self: flex-start; margin-block: var(--d12) var(--d4); padding: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); text-decoration: underline; text-underline-offset: 2px; }
 #w-reports-why { margin-block-start: var(--d4); }
 
-/* 148. The letter makes room for the hand: both are whole. */
-.w-project-now:has(> .w-elsewhere) > .w-own { box-sizing: border-box; padding: 0 9px 7px 0; }
-.w-window .w-project-now > .w-elsewhere { inline-size: 14px; block-size: 14px; }
+/* 149. The letter never moves: the hand sits on the icon's outer corner, half of it in the gap of the rail. */
+.w-project-group:not([data-open]) { overflow: visible; }
+
+.w-window .w-project-now > .w-elsewhere { inset: auto -5px -5px auto; inline-size: 14px; block-size: 14px; }
 .w-window .w-project-now > .w-elsewhere .calm-shape { inline-size: 10px !important; block-size: 10px !important; }
 /* Log: one grid and one height, whoever did it. */
 [data-view="updates"] [data-past] svg.lucide-check { flex: none; box-sizing: content-box; margin-inline: 1px 6px !important; }
@@ -780,3 +781,14 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-space > i { inline-size: 1px; block-size: 24px; }
 .w-window .w-space > .w-for-whom { flex: none; line-height: 24px; padding-inline: var(--d8); overflow: visible; }
 .w-window .w-space > .w-for-whom:focus-visible { outline-offset: -2px; }
+/* What does not fit is not there for the keyboard either. */
+.w-space[data-out] > .w-for-whom { visibility: hidden; }
+/* Allowed: Revoke at the right edge, on the line of the name. */
+.sf-settings[data-v="c"] .sf-row:is([data-setting^="allowed:"], [data-setting^="to:"], [data-setting^="extension:"]) > .sf-control { align-items: flex-end; }
+/* A form on the page of what it changes. */
+.pl { display: grid; gap: var(--d12); max-inline-size: 480px; padding-block: var(--d8) var(--d4); }
+.pl p { margin: 0; color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.pl + h3 { margin-block-start: var(--d24); }
+.pl-acts { display: flex; gap: var(--d8); }
+.w-window .pl .w-more-says { justify-self: start; margin: 0; }
+.sf-settings[data-v="c"] .pl-pool { display: block; }

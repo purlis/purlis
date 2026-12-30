@@ -61,7 +61,7 @@ export const Allows = ({ lists }: { lists: Listed[] }) => (
   <dl className="sh-allows">{lists.filter((one) => one.rows.length > 0).map((one) => <div key={one.label}><dt>{one.label}</dt><dd>{one.rows.map((row) => <span key={row.text}>{row.text}{row.says && <small>{row.says}</small>}</span>)}</dd></div>)}</dl>
 );
 
-function OneField({ of, value, to, held, refused }: { of: Field; value: string; to: (value: string) => void; held: boolean; refused?: string }) {
+export function OneField({ of, value, to, held, refused }: { of: Field; value: string; to: (value: string) => void; held: boolean; refused?: string }) {
   const help = of.help || undefined;
   if (of.kind === "tick") return <Checkbox isSelected={value === "on"} isDisabled={held} description={help} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Checkbox>;
   if (of.kind === "switch") return <div><Switch isSelected={value === "on"} isDisabled={held} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Switch>{help && <p className="sh-help">{help}</p>}</div>;

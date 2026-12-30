@@ -14,6 +14,7 @@ import { More } from "../../whole/ui";
 import { LEVEL_SAYS, LISTED, type Level, type Listed } from "../data";
 import { Help, useAim, useDrawn } from "../parts";
 import { goTo, put, useSettings, type S } from "../state";
+import { Placed } from "../../one/placed";
 import { find, otherOf, type Other } from "./find";
 import { drawnOf, pageOfRow, SheetIn, type Place, type Sheet } from "./pages";
 import { needOf, poolOf, POOLS, poolSheets, tabsOf } from "./pools";
@@ -128,6 +129,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
     </header>
   );
   if (finding) return <Results head={head} />;
+  if (pools && s.adding) return <div className="r2-in"><div className="r2-main">{head("Add a pool", "On this machine; its runner is a container of the image, run on your Docker.")}<div className="r2-add"><Button size="sm" variant="ghost" onPress={() => put({ adding: false })}>Back to the pools</Button></div><NewPool /></div></div>;
   if (pool !== undefined) {
     const tabs = tabsOf(s, pool);
     const tab = tabs.some((each) => each.id === s.tab) ? s.tab : "overview";
@@ -228,11 +230,10 @@ function PoolList() {
     </List>
   );
 }
-const AddPool = () => (
-  <div className="r2-add">
-    <Button size="sm" onPress={() => put({ said: "Adding a pool is not drawn here" })}>Add a pool…</Button>
-    <Button size="sm" variant="ghost" onPress={() => put({ said: "Adding a cluster pool is not drawn here" })}>Add a cluster pool…</Button>
-  </div>
+const AddPool = () => <div className="r2-add"><Button size="sm" onPress={() => put({ adding: true })}>Add a pool</Button></div>;
+/** Where the pool will stand; added, its profiles are signed in on its own tab. */
+const NewPool = () => (
+  <section className="sf-group" aria-label="Add a pool"><div className="sf-rows"><div className="sf-row pl-pool"><Placed row={98} fresh sample={{ Name: "harbour" }} said="Added" done={() => put((was) => ({ adding: false, removed: was.removed.filter((one) => one !== "harbour"), pool: "harbour", tab: "profiles", inPool: true, said: "The pool stands. Sign your profiles in on it" }))} /></div></div></section>
 );
 
 // ---- The list of pages ----------------------------------------------------------------------------

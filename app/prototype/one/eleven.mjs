@@ -56,7 +56,7 @@ await part("M5 the place of an ask", async () => {
 });
 await part("M4 what was done", async () => {
   await run(() => location.reload()); await wait(1500);
-  for (const [row, words] of [[68, "design-kit is removed from checkout-flow. Nothing is deleted"], [139, "Basket report is unpinned from checkout-flow"], [57, "Purlis could not open that link: storefront/releases"]]) {
+  for (const [row, words] of [[68, "design-kit is removed from checkout-flow. Nothing is deleted"], [139, "Basket report is unpinned from checkout-flow. Pin it again on its own page"], [57, "Purlis could not open that link: storefront/releases"]]) {
     await tried("Every modal");
     await run((row) => [...document.querySelectorAll(".one-every-rows button")].find((one) => one.querySelector("b").textContent === String(row)).click(), row);
     await page.getByRole("button", { name: "Show it where it belongs" }).click(); await wait(900);

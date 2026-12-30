@@ -21,6 +21,8 @@ export const POOLS: readonly Pool[] = [
     profiles: [{ name: "claude", harness: "Claude Code", signed: true }, { name: "evenings", harness: "Claude Code", signed: false }, { name: "codex", harness: "Codex", signed: true }],
     older: { runner: "purlis-build-box-7c1e", holds: ["storefront: 1 stash, on retire-old-webhook", "parcel-api: 1 commit on no branch, 4f0c2d9"] } },
   { name: "workbench", where: "Docker on this machine", tabs: TABS, profiles: [{ name: "claude", harness: "Claude Code", signed: true }] },
+  // Stands once it is added on this page.
+  { name: "harbour", where: "Docker on this machine", tabs: TABS, profiles: [{ name: "claude", harness: "Claude Code", signed: false }, { name: "codex", harness: "Codex", signed: false }] },
   { name: "team-cluster", where: "A runner in your team's cluster", cluster: true, tabs: TABS, profiles: [{ name: "claude", harness: "Claude Code", signed: true }] },
 ];
 export const poolOf = (name: string) => POOLS.find((one) => one.name === name)!;

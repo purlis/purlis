@@ -8,6 +8,7 @@ import { List, ListRow } from "../../src/ui/list/List";
 import { RowLabel, RowTrail } from "../../src/ui/list/Row";
 import { get, say, set } from "./store";
 import { useAll } from "./ui";
+import { Placed } from "../one/placed";
 
 type Item = { id: string; name: string; says: string; needs?: boolean };
 const BOTH = 640;
@@ -88,11 +89,15 @@ const SKILLS: Record<string, { says: string; what: string; when: string; facts: 
   "Tidy the memory": { says: "Started 3 times", what: "Finds what is said twice and what is no longer true. Removes nothing without a yes.", when: "A person asks to tidy or prune the memory.", facts: [["Started when it should", "6 of 10"], ["Started when it should not", "1 of 8"], ["Used by", "steward"]] },
   "Write release notes": { says: "Never started", what: "Turns merged changes into notes a person reads.", when: "A person asks what a version brought.", facts: [["Started when it should", "Not tested"], ["Used by", "Nobody yet"]] },
 };
-export const Studio = () => (
+const GETS = "How chats get them";
+export const Studio = () => {
+  const { hidden } = useAll();
+  return (
   <ListPage
     label="Skills" first="Tidy the memory"
-    items={Object.entries(SKILLS).map(([id, one]) => ({ id, name: id, says: one.says }))}
+    items={[...Object.entries(SKILLS).filter(([id]) => !hidden.includes(id)).map(([id, one]) => ({ id, name: id, says: hidden.includes(`deprecated:${id}`) ? "Deprecated" : one.says })), { id: GETS, name: GETS, says: "24 listed, 6 hidden" }]}
     page={(id) => {
+      if (id === GETS) return <><h3>Claude Code's skill budget</h3><Placed row={134} lines said="Changed. New chats get it; open chats offer a restart once." /><h3>The router</h3><Placed row={135} lines said="Changed. It is asked at a chat's start." /></>;
       const one = SKILLS[id];
       return (
         <>
@@ -101,6 +106,31 @@ export const Studio = () => (
           <h3>Its last test</h3>
           <dl className="pg-sheet">{one.facts.map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}</dl>
           <div className="lp-acts"><Button size="sm" onPress={() => say(`Testing: ${id}`)}>Test again</Button><Button size="sm" variant="ghost" onPress={() => say("A chat would open with the skill")}>Improve it in a chat</Button></div>
+          <h3>Who looks after it</h3><Placed key={id} row={130} lines said="Saved. People see it here." />
+        </>
+      );
+    }}
+  />
+  );
+};
+
+// ---- The versions of a page that was made, beside the page itself (142) ------------------------------------------------
+const VERSIONS: Record<string, { says: string; rows: [string, string][]; changed: string }> = {
+  "Now": { says: "Regenerated today at 14:02", rows: [["Baskets kept", "1,204"], ["Lost at a reload", "3"], ["Kept a week", "88%"]], changed: "" },
+  "Today at 09:15": { says: "Regenerated", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"], ["Kept a week", "71%"]], changed: "Its data: 3 numbers" },
+  "Yesterday": { says: "Page changed: a wider table", rows: [["Baskets kept", "1,180"], ["Lost at a reload", "41"]], changed: "Its page: one row less. Its data: 2 numbers" },
+};
+export const Versions = () => (
+  <ListPage
+    label="Versions of Basket report" first="Now" items={Object.entries(VERSIONS).map(([id, one]) => ({ id, name: id, says: one.says }))}
+    page={(id) => {
+      const one = VERSIONS[id];
+      return (
+        <>
+          <p>{id === "Now" ? "This is what people see." : `Against now. ${one.changed}.`}</p>
+          <dl className="pg-sheet">{one.rows.map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}</dl>
+          {id !== "Now" && <div className="lp-acts"><Button size="sm" onPress={() => say(`Basket report shows ${id}`)}>Show this version</Button></div>}
+          <p>purlis keeps your last 20 on this machine, never in the project. Earlier pages come from the project's saved history.</p>
         </>
       );
     }}

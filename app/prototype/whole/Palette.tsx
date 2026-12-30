@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { goTo } from "../settings/state";
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
@@ -39,7 +40,7 @@ export function Palette() {
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
     ["Use skill…", "", () => second(31)], ["Open vault…", "", () => second(90)], ["New file", "", () => { showEnd("left", "explorer"); setTimeout(newFile, 300); }],
-    ["Updates", "", () => openPage("modal", "5")], ["About purlis", "", () => openPage("modal", "7")], ["Doctor", "", () => openPage("modal", "8")], ["Extensions", "", () => openPage("modal", "119")],
+    ["Updates", "", () => openPage("modal", "5")], ["About purlis", "", () => openPage("modal", "7")], ["Doctor", "", () => openPage("modal", "8")], ["Extensions", "", () => goTo("project.extensions")],
     ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],

@@ -10,11 +10,12 @@ import { PERSONAS, WORKSPACES } from "../../world";
 import { EXPECTED, PAGES, settingOf, WHY, type Grant, type Level } from "../data";
 import { EXPECTS_SAYS, ExpectedLines } from "../blocks";
 import { Why } from "../parts";
-import { allowExpected, isSet, now, put, save, takeBack, useSettings, type Allowed, type S } from "../state";
+import { allowExpected, isSet, now, put, save, goTo, takeBack, useSettings, type Allowed, type S } from "../state";
 import { BY, ForWhom, LimitRow, LIMITS } from "./limits";
 import { poolSheets, POOLS } from "./pools";
 import { Row, SettingRow, stand, Stays } from "./rows";
 import { THEME_PAGES } from "./theme";
+import { Placed } from "../../one/placed";
 
 export type RowDef = {
   id: string;
@@ -51,27 +52,54 @@ const OWN: Record<string, (s: S) => RowDef[]> = {
 const drawn = PAGES.map((page): Page2 => ({
   id: page.id, label: page.label, level: page.level,
   // Every ceiling is on its own limit's row, so a list of them again says nothing.
-  sheets: (s) => page.sections.filter((one) => !one.blocks.some((block) => block.kind === "locks")).map((one) => ({
+  sheets: (s) => [...page.sections.filter((one) => !one.blocks.some((block) => block.kind === "locks")).map((one) => ({
     title: one.title, says: one.says,
     rows: one.blocks.flatMap((block) => (block.kind === "setting" ? [setting(block.id)] : OWN[block.kind](s))),
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,
-  })),
+  })), ...(page.id === "project.sandbox" ? [{ title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
 }));
 /** One list, one Revoke. A revoked row stays until Settings closes or its Undo, so nothing under the pointer moves. */
-const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children`, set: () => true, draw: () => (
-  <Row id={`allowed:${one.id}`} name={one.name} help={one.kind === "command" ? "purlis may start this command. A changed command asks again." : `${one.what}: this task and the chats it starts.`} across={one.kind === "command" ? <p className="sf-target"><code>{one.what}</code></p> : undefined}>
+const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children rule`, set: () => true, draw: () => (
+  <Row id={`allowed:${one.id}`} name={one.name} help={one.kind === "command" ? undefined : one.what} across={one.kind === "command" ? <p className="sf-target"><code>{one.what}</code></p> : undefined}>
     <Stays of={`allowed:${one.id}`}>{one.gone
       ? <div className="r2-pair"><span className="sf-said">Revoked</span><Button size="sm" variant="ghost" aria-label={`Undo: ${one.name}`} onPress={() => turnAllowed(one.id, false)}>Undo</Button></div>
       : <Button aria-label={`Revoke: ${one.name}, ${one.what}`} onPress={() => turnAllowed(one.id, true)}>Revoke</Button>}</Stays>
   </Row>
 ) });
 const turnAllowed = (id: string, gone: boolean) => put((was) => ({ allowed: was.allowed.map((one) => (one.id === id ? { ...one, gone } : one)), said: gone ? "Revoked. It asks again next time" : "Allowed again" }));
-const PROFILES_PAGE: Page2 = { id: "you.profiles", label: "Profiles", level: "you", sheets: (s) => [
-  { title: "Commands purlis may start", says: "Each profile's command, as you approved it. Revoked, its next start asks you again; a chat already running goes on.", rows: s.allowed.filter((one) => one.kind === "command").map(allowedRow) },
-  { title: "Allowed for a task and its children", says: "A host, a site or a project folder, for one task and the chats it starts. It ends with the task.", rows: s.allowed.filter((one) => one.kind === "task").map(allowedRow) },
+const ALLOWED_PAGE: Page2 = { id: "you.allowed", label: "Allowed", level: "you", sheets: (s) => [
+  { title: "Commands purlis may start", says: "One for each profile. A changed command asks again.", rows: s.allowed.filter((one) => one.kind === "command").map(allowedRow) },
+  { title: "For a task and its children", says: "It ends with the task.", rows: s.allowed.filter((one) => one.kind === "task").map(allowedRow) },
+  { title: "For you, on this machine", says: "Until you revoke it.", rows: s.allowed.filter((one) => one.kind === "you").map(allowedRow) },
 ].filter((one) => one.rows.length > 0) };
+/** The way to it, from the pages where a person looks first. */
+const toAllowed = (id: string, name: string, kinds: readonly Allowed["kind"][]): RowDef => ({ id: `to:${id}`, words: `${name} allowed revoke`, draw: () => <ToAllowed id={id} name={name} kinds={kinds} /> });
+function ToAllowed({ id, name, kinds }: { id: string; name: string; kinds: readonly Allowed["kind"][] }) {
+  const n = useSettings().allowed.filter((one) => kinds.includes(one.kind) && !one.gone).length;
+  return <Row id={`to:${id}`} name={name} help={n === 0 ? "None now." : `${n} now, each with its Revoke.`}><Button aria-label={`Show: ${name}`} onPress={() => goTo("you.allowed")}>Show</Button></Row>;
+}
+const PLACED: readonly Page2[] = [
+  { id: "you.profiles", label: "Profiles", level: "you", sheets: () => [{ title: "What they start", bare: true, rows: [toAllowed("commands", "Commands purlis may start", ["command"])] }] },
+  ALLOWED_PAGE,
+  { id: "you.accounts", label: "Accounts", level: "you", sheets: () => [{ title: "An application of your organization's own", says: "Made by an owner of your organization or group, pinned on this machine. No application yet? An owner makes it once for everyone.", rows: [{ id: "application", words: "application forge host client id owner github gitlab", draw: () => <Row id="application" name="Its forge, and who owns it" across={<Placed row={82} more said="Pinned on this machine. Your next sign-in uses it." />}>{null}</Row> }] }] },
+  { id: "project.extensions", label: "Extensions", level: "project", sheets: () => [
+    { title: "Installed", rows: [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => put({ said: "Your Mac's own window opens, to choose its directory" })}>Add an extension…</Button></div> },
+    { title: "purlis's own themes", rows: ["Purlis Dark", "Purlis Light"].map((one) => ({ id: `own:${one}`, words: `${one} theme`, draw: () => <Row id={`own:${one}`} name={one}><span className="sf-said">Comes with purlis</span></Row> })) },
+  ] },
+  { id: "workspace.about", label: "About", level: "workspace", sheets: () => [{ title: "What it is for", says: "Its chats read it, and a fork inherits it.", rows: [{ id: "vision", words: "vision what it is for workspace.md charter", draw: () => <Row id="vision" name="The vision of checkout-flow" across={<Placed row={65} said="Saved in workspace.md. New chats read it." />}>{null}</Row> }] }] },
+];
+function Extension() {
+  const [gone, setGone] = useState(false);
+  return (
+    <Row id="extension:harbour" name="Harbour theme" help="Drawing: Harbour" across={<p className="sf-target"><code>/work/extensions/harbour</code></p>}>
+      <Stays of="extension:harbour">{gone
+        ? <div className="r2-pair"><span className="sf-said">Removed</span><Button size="sm" variant="ghost" onPress={() => setGone(false)}>Undo</Button></div>
+        : <div className="r2-pair"><Button onPress={() => put({ said: "What it may do opens beside it" })}>Review</Button><Button onPress={() => setGone(true)}>Remove</Button></div>}</Stays>
+    </Row>
+  );
+}
 export const DRAWN: readonly Page2[] = [
-  ...drawn, ...THEME_PAGES, PROFILES_PAGE,
+  ...drawn, ...THEME_PAGES, ...PLACED,
   { id: "you.machine.pools", label: "Pools", level: "you", sheets: (s) => poolSheets(s, s.pool, s.tab) },
 ];
 export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
@@ -80,13 +108,13 @@ export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
 export type Place = { page: Page2; under?: { pool: string; tab: string; says: string }; sheet: Sheet };
 export function everyPlace(s: S): Place[] {
   return [
-    ...[...drawn, ...THEME_PAGES, PROFILES_PAGE].flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
+    ...[...drawn, ...THEME_PAGES, ...PLACED].flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
     ...POOLS.filter((one) => !s.removed.includes(one.name)).flatMap((one) => one.tabs.flatMap((tab) => poolSheets(s, one.name, tab.id).map((sheet) => ({ page: DRAWN.at(-1)!, under: { pool: one.name, tab: tab.id, says: `${one.name}, ${tab.label}` }, sheet })))),
   ];
 }
 /** The page a row that was refused is on, so the list can mark it. */
 export const pageOfRow = (id: string) =>
-  id.startsWith("allowed:") ? "you.profiles" : id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
+  id.startsWith("allowed:") ? "you.allowed" : id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
     : PAGES.find((page) => page.sections.some((one) => one.blocks.some((block) => (block.kind === "setting" ? block.id === id : block.kind === id))))?.id;
 
 // ---- A sheet --------------------------------------------------------------------------------------
