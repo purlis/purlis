@@ -1362,9 +1362,10 @@ function Answer({
             : (row, action) => {
                 if (action.asks_first) {
                   setAsking({ row, action });
-                  return;
+                  return undefined;
                 }
-                void act(row, action, false).then((refused) => {
+                // Handed back, so its button holds until the program has answered (#10930).
+                return act(row, action, false).then((refused) => {
                   if (refused !== undefined) setActed({ said: refused });
                 });
               }
@@ -1505,7 +1506,7 @@ export function AnsweredBlocks({
   /** A refusal to say beside a row, in the core's words: a Land's (#474). */
   besideRow?: (row: PanelRow) => string | undefined;
   /** Run one of the extension's actions a row offers; `undefined` for charter's own views. */
-  onAct?: (row: PanelRow, action: RowAction) => void;
+  onAct?: (row: PanelRow, action: RowAction) => void | Promise<void>;
   /** Why an extension's row actions are off: a read-only project's sentence (#826). */
   actsOff?: string;
   /** The catalogue, for charter's own views only: an extension's rows run no charter verb. */

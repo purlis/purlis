@@ -1,8 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **R-010, R-237**: a chat's finish 59 min ago, or something directly in the output changed 59
-//! min ago, keeps it; both at exactly 60 min clear it. A time in the future keeps it too.
+//! **R-010, R-237**: a chat's finish 59 min ago, or something in the output changed 59 min ago,
+//! keeps it; both at exactly 60 min clear it. A time in the future keeps it too. Of a `target/`,
+//! what changed as deep as a build writes counts (#8207): one that has built before touches
+//! nothing directly in it.
 
 use purlis_core::sweep::clearing::{InUse, NotCleared};
 
@@ -47,8 +49,14 @@ fn build_outputs_used_in_the_last_hour_are_kept() {
     }
     assert_eq!(at(59, 60).refused, kept(InUse::Changed));
 
-    // What changes far below it is not directly in it.
-    std::fs::write(target.join("debug/deps/deep"), "x").unwrap();
-    let cleared = at(60, 60);
+    // A build writes only deep in it, half an hour after the rest was written: it is in use.
+    let deep = target.join("debug/deps/deep");
+    std::fs::write(&deep, "x").unwrap();
+    std::fs::File::open(&deep)
+        .unwrap()
+        .set_modified(bench.since_changed(&target, 30).into())
+        .unwrap();
+    assert_eq!(at(89, 60).refused, kept(InUse::Changed), "deep in it");
+    let cleared = at(90, 60);
     assert_eq!(cleared.entries, [target], "{cleared:?}");
 }

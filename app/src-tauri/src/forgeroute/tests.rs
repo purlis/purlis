@@ -228,10 +228,11 @@ impl Recorded for FakeRecorded {
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        open: &[purlis_core::reopen::Chat],
     ) -> purlis_core::forge::createdbranches::AtMerge {
         use purlis_core::forge::createdbranches::{AtMerge, Standing};
         if let Some(real) = self.real.get() {
-            return real.standing(project, chat, head);
+            return real.standing(project, chat, head, open);
         }
         AtMerge::unvouched(
             self.own_tip(project, chat, head.host, head.repo_id, head.branch)
@@ -5548,8 +5549,9 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
 /// route of the app does ([`owning_by_the_record`]), and the same whether the forge deletes the
 /// head once merged or keeps it.
 fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outcome {
-    let [deleted, kept] =
-        [true, false].map(|deletes| enqueue_where_the_forge(deletes, recorded, project, chat));
+    let [deleted, kept] = [true, false].map(|deletes| {
+        enqueue_where_the_forge(deletes, recorded, project, chat, Arc::new(Vec::new))
+    });
     assert_eq!(
         matches!(kept, Outcome::Forward(_)),
         matches!(deleted, Outcome::Forward(_)),
@@ -5558,12 +5560,14 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
     deleted
 }
 
-/// [`enqueue_as`], on a forge that `deletes` the head once merged or keeps it.
+/// [`enqueue_as`], on a forge that `deletes` the head once merged or keeps it, where the window
+/// has `open_chats`.
 fn enqueue_where_the_forge(
     deletes: bool,
     recorded: &Arc<FakeRecorded>,
     project: &Path,
     chat: &str,
+    open_chats: OpenChats,
 ) -> Outcome {
     use purlis_core::forge::proxy::{
         CredentialError, CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef,
@@ -5608,6 +5612,7 @@ fn enqueue_where_the_forge(
         &recorded,
         project,
         chat,
+        open_chats,
     );
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
         .expect("a repo")
@@ -5661,6 +5666,9 @@ impl HeldSinks for AskedHere {
         _: Arc<dyn SessionOfRun>,
         _: Arc<ForgeProxy>,
     ) -> Option<Arc<dyn PushGate>> {
+        None
+    }
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
         None
     }
 }
@@ -5823,7 +5831,8 @@ fn a_merge_of_another_chats_head_says_whose_it_is_and_why_it_is_not_this_chats()
         );
         let ends = format!("Held whatever `guards.merge` says: {why}");
         for deletes in [true, false] {
-            let out = enqueue_where_the_forge(deletes, &recorded, &project, "me");
+            let out =
+                enqueue_where_the_forge(deletes, &recorded, &project, "me", Arc::new(Vec::new));
             assert!(
                 matches!(&out, Outcome::Held(held) if held.said.ends_with(&ends)),
                 "{case}, deletes: {deletes}: {out:?}"
@@ -5941,7 +5950,7 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
                 request: None,
                 base_ref: None,
             };
-            match scene.recorded.standing(&project, chat, &head).standing {
+            match scene.recorded.standing(&project, chat, &head, &[]).standing {
                 Standing::RunningTask(tip) => Some(tip),
                 _ => None,
             }
@@ -5951,12 +5960,13 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
         for other in ["grandparent", "sibling", "stranger"] {
             assert_eq!(merges(other), None, "{other}; pool: {on_a_pool}");
         }
-        // The merge itself, through the closures a route is given: the parent's alone goes on.
-        for (who, carried) in [("parent", true), ("grandparent", false), ("sibling", false)] {
+        // The merge itself, through the closures a route is given: the parent's alone goes on, to
+        // the vouch it has none of.
+        for (who, goes_on) in [("parent", true), ("grandparent", false), ("sibling", false)] {
             let out = enqueue_as(&scene.recorded, &project, who);
-            assert_eq!(
-                matches!(out, Outcome::Forward(_)),
-                carried,
+            assert!(
+                matches!(&out, Outcome::Held(held)
+                    if held.said.contains("has no ready vouch") == goes_on),
                 "{who}; pool: {on_a_pool}: {out:?}"
             );
         }
@@ -5973,9 +5983,11 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
     }
 }
 
-/// **One merge opens the dispatch records, the record of created branches and the record of
-/// vouches once each** (R-006, R-007, #10639, #10655), vouched or not, carried or held, in a project that has run hundreds of tasks: of the dispatch
-/// records only the one that says whose task pushed the head, and none of the others.
+/// **One merge opens the dispatch records, the record of created branches, the record of vouches
+/// and the store of closed chats once each at most, and asks the window for its open chats once**
+/// (R-006, R-007, #10639, #10655, #10660), vouched or not, carried, held or refused, in a project
+/// that has run hundreds of tasks: of the dispatch records only the one that says whose task
+/// pushed the head, and none of the others.
 #[test]
 fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
     use purlis_core::dispatchrecord::{
@@ -6050,6 +6062,7 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
             fast_forward_only: false,
         }],
     );
+    let open: Arc<Mutex<Vec<purlis_core::reopen::Chat>>> = Arc::default();
     let merges = |who: &str| {
         // The store's summary of what ended, as the next read of the store writes it.
         let _ = dispatchrecord::latest_for(&project, &ChatRef::default());
@@ -6057,8 +6070,20 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
             dispatchrecord::reads::taken(),
             createdbranches::reads::taken(),
             requestvouch::reads::taken(),
+            purlis_core::chatrecords::reads::taken(),
         );
-        let out = enqueue_where_the_forge(true, &scene.recorded, &project, who);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let open_chats: OpenChats = {
+            let (open, asked) = (open.clone(), asked.clone());
+            Arc::new(move || {
+                asked.fetch_add(1, Ordering::SeqCst);
+                lock(&open).clone()
+            })
+        };
+        let out = enqueue_where_the_forge(true, &scene.recorded, &project, who, open_chats);
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{who}: the open chats");
+        let closed = purlis_core::chatrecords::reads::taken();
+        assert!(closed <= 1, "{who}: the closed chats, read {closed} times");
         (
             matches!(out, Outcome::Forward(_)),
             dispatchrecord::reads::taken(),
@@ -6069,17 +6094,21 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
 
     // Carried, how many dispatch records were opened, how often the created branches were, and
     // how often the vouches.
-    assert_eq!(merges("parent"), (true, 1, 1, 1), "its running task's head");
+    assert_eq!(
+        merges("parent"),
+        (false, 1, 1, 1),
+        "its running task's head"
+    );
     assert_eq!(
         merges("stranger"),
         (false, 1, 1, 1),
         "held, the task running"
     );
     assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
-    assert_eq!(merges("parent"), (true, 1, 1, 1), "its ended task's head");
+    assert_eq!(merges("parent"), (false, 1, 1, 1), "its ended task's head");
     assert_eq!(merges("stranger"), (false, 1, 1, 1), "held, the task ended");
-    // A chat's own head needs no dispatch record at all.
-    assert_eq!(merges("child"), (true, 0, 1, 1), "its own head");
+    // Of a chat's own head it is asked who gave the chat its task.
+    assert_eq!(merges("child"), (false, 1, 1, 1), "its own head");
 
     // Vouched by the chat that gave the task, and by one of another lineage, both open: whether
     // each may vouch is judged from the same one opening of the record of the task.
@@ -6105,15 +6134,7 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
         serde_json::to_string_pretty(&record).unwrap(),
     )
     .unwrap();
-    purlis_core::reopen::write(
-        &project,
-        &purlis_core::reopen::Record {
-            chats: vec![mine(parent), mine(other)],
-            dealt: 9,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    *lock(&open) = vec![mine(parent), mine(other), mine(child)];
     scene.recorded.record_created(
         &project,
         child,
@@ -6126,6 +6147,8 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
             fast_forward_only: false,
         }],
     );
+    assert_eq!(merges(parent), (false, 1, 1, 1), "not vouched");
+    assert_eq!(merges(child), (false, 1, 1, 1), "its own, not vouched");
     for chat in [other, parent] {
         requestvouch::record(
             config.path(),
@@ -6718,6 +6741,9 @@ impl HeldSinks for PlanesMergeWaits {
         number: u64,
     ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         crate::forgewiring::merge_waits_in(&self.0, project, host, port, repo, number)
+    }
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        None
     }
 }
 

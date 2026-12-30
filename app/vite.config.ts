@@ -12,6 +12,7 @@ import type { Plugin } from "vite";
 import { generate, NOTICES_FILE, render } from "../tools/third-party-notices.mjs";
 import { withTheFamilies } from "./src/ui/stylesheets.ts";
 import { keyedOnClasses } from "./src/ui/partClasses.ts";
+import { privacyNotice } from "./privacyNotice.plugin.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -129,6 +130,7 @@ export default defineConfig(async ({ command }) => ({
     familyStylesheets(),
     tailwind(),
     ownLicence(),
+    privacyNotice(),
     thirdPartyNotices(),
   ],
   // Each part's classes beside its attributes, and every rule keyed on them (#4351,

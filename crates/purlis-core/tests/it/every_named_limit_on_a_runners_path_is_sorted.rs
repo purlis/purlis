@@ -44,7 +44,9 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
     "crates/purlis-core/src/profilestore/sign_in",
+    "crates/purlis-core/src/runnertaint.rs",
     "app/src-tauri/src/hostedsessions.rs",
+    "app/src-tauri/src/hostedsessions/pooltrust.rs",
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
@@ -267,6 +269,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_CHANGED",
         Security,
         "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/runnertaint.rs",
+        "WITHDRAWN_WITHIN",
+        Security,
+        "how long after a lost start its runner's mark may still be withdrawn; past it the mark stays (#10845)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions/pooltrust.rs",
+        "ASKED_AGAIN_AFTER",
+        Internal,
+        "how purlis waits or looks: the gaps between two asks of what a lost start did (#10845)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",

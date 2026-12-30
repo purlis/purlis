@@ -94,6 +94,8 @@ const OFFERED: SmartCloseOffer = { available: true, why: null, close_first: fals
 function core(
   offer: SmartCloseOffer = OFFERED,
   next?: () => number,
+  /** What the core says to an end, when it refuses it. */
+  refusesEnd?: string,
 ): { asked: { cmd: string; args: unknown }[] } {
   const asked: { cmd: string; args: unknown }[] = [];
   let opened = 0;
@@ -111,6 +113,7 @@ function core(
       if (cmd === "start_chat") return { session: next?.() ?? ++opened };
       if (cmd === "smart_close_offer") return offer;
       if (cmd === "smart_close") return "sent";
+      if (cmd === "close_session" && refusesEnd !== undefined) throw refusesEnd;
       if (cmd === "smart_closing") return [];
       return null;
     },
@@ -409,7 +412,25 @@ describe("a chat wrapping up", () => {
     // Ended as End… ends it: its pane stays, on the ended band (#5019).
     expect(await screen.findByRole("status", { name: /ended/i })).toBeInTheDocument();
     expect(asked(log, "close_session")).toEqual([{ plane: PLANE, session: 1 }]);
-    expect(keptOpenNotice(1)).toBeNull();
+    await waitFor(() => expect(keptOpenNotice(1)).toBeNull());
+  });
+
+  it("says in that Notice why End chat was refused, and the pane does not say it ended (#10931)", async () => {
+    const why = "purlis could not end chat 1: its session host does not answer.";
+    core(OFFERED, undefined, why);
+    render(<App />);
+    await openAChat();
+    await step(1, "kept_open", PLANE, { path: "sessions/a.md", title: "A" });
+    await waitFor(() => expect(keptOpenNotice(1)).not.toBeNull());
+    await showNotices();
+
+    await userEvent.click(
+      within(keptOpenNotice(1) as HTMLElement).getByRole("button", { name: "End chat" }),
+    );
+
+    await waitFor(() => expect(keptOpenNotice(1)).toHaveTextContent(why));
+    expect(screen.queryByRole("status", { name: /ended/i })).toBeNull();
+    expect(tabOf("steward 1")).toBeDefined();
   });
 
   it("puts that Notice away on Dismiss and closes nothing", async () => {

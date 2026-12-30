@@ -1211,11 +1211,12 @@ mod hosted {
         /// chat ran, or may have run, on one of them without the sandbox, as this machine keeps
         /// it or this window holds it. None where none did.
         fn untrusted(&self, pool: &str) -> Option<String> {
-            let kept = self.connection.runners_config().is_some_and(|config| {
-                purlis_core::runnertaint::pool_ran_unsandboxed(&config, pool)
-            });
+            let config = self.connection.runners_config();
+            let kept = config
+                .as_ref()
+                .is_some_and(|config| purlis_core::runnertaint::pool_ran_unsandboxed(config, pool));
             (kept || self.connection.untrusts(pool))
-                .then(|| purlis_core::runnertaint::refused_on(pool))
+                .then(|| purlis_core::runnertaint::refused_on(config.as_deref(), pool))
         }
 
         /// **Ends every browser the window started on pool `pool`** (D-2050-28), once a chat ran,

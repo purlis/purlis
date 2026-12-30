@@ -1,6 +1,11 @@
 {
   "extends": "../../app/tsconfig.json",
-  "include": [".", "../../app/node_modules/vite/client.d.ts", "../../app/.storybook/virtual.d.ts"],
+  "include": [
+    ".",
+    "../../app/node_modules/vite/client.d.ts",
+    "../../app/.storybook/virtual.d.ts",
+    "../../app/src/privacyText.d.ts"
+  ],
   "exclude": ["node_modules"],
   "references": []
 }

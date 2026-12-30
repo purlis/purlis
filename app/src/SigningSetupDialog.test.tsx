@@ -89,6 +89,8 @@ let held: Promise<void> | undefined;
 let addAnswers: "added" | "needs_permission";
 /** Whether GitHub's public list has the key yet. */
 let listed: boolean;
+/** Why asking GitHub for that list is refused, where it is. */
+let listRefused: string | undefined;
 /** What Check answers. */
 let checked: SigningCheck;
 /** The account's verified addresses. */
@@ -135,6 +137,7 @@ beforeEach(() => {
   addAnswers = "added";
   shownRefused = undefined;
   listed = false;
+  listRefused = undefined;
   checked = VERIFIED;
   emails = {
     emails: [
@@ -185,6 +188,7 @@ beforeEach(() => {
       case "signing_add_key":
         return addAnswers;
       case "signing_key_listed":
+        if (listRefused !== undefined) throw listRefused;
         return listed;
       case "signing_key_shown":
         if (shownRefused !== undefined) throw shownRefused;
@@ -343,6 +347,33 @@ describe("SigningSetupDialog", () => {
     expect(dialog).toHaveTextContent("Waiting for it to appear on octocat");
     listed = true;
     await userEvent.click(within(dialog).getByRole("button", { name: "I've added it" }));
+    expect(await within(dialog).findByText("Verified on GitHub ✓")).toBeTruthy();
+  });
+
+  it("says on I've added it that the key is not there yet, or why GitHub could not be asked (#10931)", async () => {
+    state = structuredClone(ON);
+    addAnswers = "needs_permission";
+    render(<SigningSetupDialog onClose={vi.fn()} />);
+    const dialog = await theDialog();
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: "I'll add it myself" }),
+    );
+    const added = await within(dialog).findByRole("button", { name: "I've added it" });
+    expect(dialog).not.toHaveTextContent("doesn't list it yet");
+
+    await userEvent.click(added);
+    await waitFor(() => expect(dialog).toHaveTextContent("GitHub doesn't list it yet."));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    listRefused = "purlis could not reach github.com.";
+    await userEvent.click(added);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(listRefused);
+    expect(dialog).not.toHaveTextContent("doesn't list it yet");
+    // It goes on waiting, and the next press asks again.
+    expect(dialog).toHaveTextContent("Waiting for it to appear on octocat");
+    listRefused = undefined;
+    listed = true;
+    await userEvent.click(added);
     expect(await within(dialog).findByText("Verified on GitHub ✓")).toBeTruthy();
   });
 

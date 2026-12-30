@@ -3433,8 +3433,10 @@ fn an_ended_chat_resumed_keeps_its_id_and_the_lineage_it_was_dispatched_in() {
 fn a_closed_chat_reopens_with_its_root_only_where_purlis_knows_that_chat() {
     let plane = a_sandboxed_plane();
     let chats = restartable_chats_of(plane.path(), Pretend::default());
+    // In a conversation of its own, as two chats are: one that goes on in it is taken for it.
+    let its_own = "1b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e";
     let top = chats
-        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .start(&a_chat_in_with(plane.path(), Some(its_own)), SIZE)
         .expect("starts");
     let top_id = chats.recorded_chat(top).expect("open").identity.id;
     chats.close(top).expect("closes");
@@ -7450,6 +7452,7 @@ fn left_running_in(plane: &std::path::Path, chat: Chat) -> Record {
                 run: Some(OLD_RUN.to_owned()),
                 resumed_from: None,
                 root: None,
+                copied_from: Vec::new(),
             },
             cwd: Some(plane.to_path_buf()),
             ..chat
@@ -8064,6 +8067,7 @@ fn a_chat_put_back_after_a_relaunch_keeps_its_id_and_begins_a_reopen_run() {
         run: Some(OLD_RUN.to_owned()),
         resumed_from: None,
         root: None,
+        copied_from: Vec::new(),
     };
 
     let open = chats.put_back_here(
@@ -15725,7 +15729,7 @@ fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_i
                 prompt_key: None,
             },
         );
-        lock(&chats.started_here).insert(session, std::time::Instant::now());
+        lock(&chats.started_here).insert(session, StartedHere::now());
     }
     let began = |session| chats.began_its_conversation_here(session);
     assert!(!began(1), "a resume");

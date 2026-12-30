@@ -486,9 +486,11 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
     assert_eq!(come_to(&vouched, &spelled), ready(CHAT));
 
     let elsewhere = "0".repeat(40);
-    for (what, other) in [
+    let earlier = || Vouched::EarlierHead(SHA.to_owned());
+    for (what, comes_to, other) in [
         (
             "another commit",
+            earlier(),
             HeadToMerge {
                 sha: &elsewhere,
                 ..head()
@@ -496,6 +498,7 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "the same commit on another request",
+            Vouched::Nobody,
             HeadToMerge {
                 request: Some(13),
                 ..head()
@@ -503,6 +506,7 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "a base changed since",
+            Vouched::BaseChanged,
             HeadToMerge {
                 base_ref: Some("release"),
                 ..head()
@@ -510,6 +514,7 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "a base spelled in another case",
+            Vouched::BaseChanged,
             HeadToMerge {
                 base_ref: Some("Main"),
                 ..head()
@@ -517,6 +522,7 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "no request read",
+            Vouched::Nobody,
             HeadToMerge {
                 request: None,
                 ..head()
@@ -524,6 +530,7 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "no base read",
+            Vouched::Nobody,
             HeadToMerge {
                 base_ref: None,
                 ..head()
@@ -531,13 +538,14 @@ fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_bas
         ),
         (
             "an empty base read",
+            Vouched::BaseChanged,
             HeadToMerge {
                 base_ref: Some(""),
                 ..head()
             },
         ),
     ] {
-        assert_eq!(come_to(&vouched, &other), Vouched::Nobody, "{what}");
+        assert_eq!(come_to(&vouched, &other), comes_to, "{what}");
     }
     let config = holding(format!("{}\n", vouched[0]));
     let no_project = at_merge(config.path(), None, &head(), &|_| true);
@@ -637,4 +645,82 @@ fn a_record_that_does_not_read_comes_to_unread_at_its_line_whatever_else_it_hold
     };
     assert_eq!(come(&baseless, Some(PROJECT)), unread);
     assert_eq!(come(&head(), None), unread);
+}
+
+/// `line`, at the commit `sha`.
+fn line_at(chat: &str, verdict: &str, sha: &str) -> String {
+    line(chat, verdict).replace(SHA, sha)
+}
+
+/// #10660: which earlier head is named, where no *ready* counts for the one merged.
+#[test]
+fn the_last_ready_not_taken_back_for_this_request_is_the_one_an_earlier_head_names() {
+    let (one, two) = ("1".repeat(40), "2".repeat(40));
+    let at = |sha: &str| Vouched::EarlierHead(sha.to_owned());
+    for (what, lines, comes_to) in [
+        (
+            "the later of two",
+            vec![line_at(CHAT, "ready", &one), line_at(CHAT, "ready", &two)],
+            at(&two),
+        ),
+        (
+            "the later was taken back",
+            vec![
+                line_at(CHAT, "ready", &one),
+                line_at(CHAT, "ready", &two),
+                line_at(CHAT, "not ready", &two),
+            ],
+            at(&one),
+        ),
+        (
+            "never a ready",
+            vec![line_at(CHAT, "not ready", &one)],
+            Vouched::Nobody,
+        ),
+        (
+            "another request's",
+            vec![line_at(CHAT, "ready", &one).replace(r#""request":12"#, r#""request":13"#)],
+            Vouched::Nobody,
+        ),
+        (
+            "a not ready at the head itself stands above it",
+            vec![line_at(CHAT, "ready", &one), line(CHAT, "not ready")],
+            not_ready(CHAT),
+        ),
+    ] {
+        assert_eq!(come_to(&lines, &head()), comes_to, "{what}");
+    }
+}
+
+/// On Windows a writer's lock refuses every other handle's read, and it is let go in moments.
+#[test]
+fn a_read_a_writer_stops_is_tried_again_for_a_while_and_any_other_failure_is_not() {
+    let is_locked = |why: &io::Error| why.to_string() == "locked";
+    // A file whose first `times` reads fail, and how often it was read.
+    let read_after = |times: usize, held: &dyn Fn(&io::Error) -> bool, within: Duration| {
+        let tries = std::cell::Cell::new(0);
+        let read = read_past_a_writer(
+            &|| {
+                tries.set(tries.get() + 1);
+                if tries.get() > times {
+                    Ok(b"read".to_vec())
+                } else {
+                    Err(io::Error::other("locked"))
+                }
+            },
+            held,
+            within,
+        );
+        (read.map_err(|why| why.to_string()), tries.get())
+    };
+    let long = Duration::from_secs(60);
+    assert_eq!(read_after(2, &is_locked, long), (Ok(b"read".to_vec()), 3));
+    // Held for longer than the wait, it is said to be unreadable.
+    let (read, _) = read_after(usize::MAX, &is_locked, Duration::from_millis(30));
+    assert_eq!(read, Err("locked".to_owned()));
+    assert_eq!(
+        read_after(1, &|_| false, long),
+        (Err("locked".to_owned()), 1),
+        "not tried again"
+    );
 }
