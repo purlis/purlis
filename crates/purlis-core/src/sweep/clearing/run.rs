@@ -385,7 +385,7 @@ fn candidate(
     open: &OpenNow,
     events: &dyn Fn() -> io::Result<Vec<Event>>,
     now: Timestamp,
-) -> Result<(Candidate, Vec<PathBuf>), InUse> {
+) -> Result<(Candidate, Vec<(PathBuf, Kind)>), InUse> {
     let folder = &one.folder;
     let unread = || InUse::NotKnown("its build outputs were not read".to_owned());
     let ignored = with.ignored.get(folder).ok_or_else(unread)?;
@@ -440,7 +440,7 @@ fn candidate(
         let below = path.strip_prefix(&root).ok().and_then(Path::to_str);
         let bytes = below.and_then(|below| with.sizes.output(folder, below));
         candidate.bytes = candidate.bytes.saturating_add(bytes.unwrap_or(0));
-        paths.push(path);
+        paths.push((path, kind));
     }
     if paths.is_empty() {
         return Err(InUse::Changed);
