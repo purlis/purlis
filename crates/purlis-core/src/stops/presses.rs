@@ -140,11 +140,12 @@ impl Presses {
     ///
     /// **All of a press that is new to the home is one side's**, so its chats end deepest first:
     /// where one is the window's, so are the others, but for a chat the home is stopping already,
-    /// which stays the home's. That one is not begun again, as it is not all that was pressed,
-    /// unless it is to end now.
+    /// which stays the home's.
     ///
-    /// **A limit never presses twice**: a chat the home is stopping already goes on as it was, since
-    /// only the person's second press ends one there and then.
+    /// **Only an end now presses more on a chat the home is stopping.** One asked for a report goes on
+    /// as it was: a window that has not heard of that stop asks for what the chat is writing already.
+    /// Where a chat below it begins to stop, it is begun with that one, as it may have it to wait for.
+    /// A limit presses nothing more on it at all.
     pub fn asked<'a>(
         &mut self,
         press: &Press,
@@ -183,11 +184,14 @@ impl Presses {
         for (one, (_, taken, _, _)) in press.chats.iter().zip(&judged) {
             self.answered.insert(key(press, one), *taken);
         }
+        let takes = |(_, taken, new, _): &&(u32, Taken, bool, bool)| *new && *taken == Taken::Here;
+        let fresh = judged.iter().filter(takes).any(|(.., here)| !here);
+        let limit = matches!(press.whose, Whose::Limit { .. });
+        let more = !limit && (fresh || press.way == Way::Now);
         let begins = judged
             .iter()
-            .filter(|(_, taken, new, _)| *new && *taken == Taken::Here)
-            .filter(|(.., here)| !(*here && matches!(press.whose, Whose::Limit { .. })))
-            .filter(|_| !split || press.way == Way::Now)
+            .filter(takes)
+            .filter(|(.., here)| !here || more)
             .map(|(chat, ..)| *chat)
             .collect();
         let answers = judged

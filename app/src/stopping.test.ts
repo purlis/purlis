@@ -44,6 +44,9 @@ describe("a stop the session host has not answered for (#2226)", () => {
     expect([...held].sort()).toEqual([2, 3]);
     for (const phase of ["stopping", "stopped", "still_waiting"] as const)
       expect([...notAnswered(held, { ...step, phase })]).toEqual([3]);
+    // A step that changes nothing gives the same set back, so the page is not drawn again.
+    expect(notAnswered(held, step)).toBe(held);
+    expect(notAnswered(held, { ...step, session: 9, phase: "stopping" })).toBe(held);
   });
 
   it("is said to be running perhaps, with what ends it", () => {

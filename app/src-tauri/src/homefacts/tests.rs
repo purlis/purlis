@@ -77,6 +77,27 @@ fn a_stop_that_cannot_be_told_is_tried_again_after_a_growing_time_a_minute_at_mo
 }
 
 #[test]
+fn a_new_press_or_a_new_home_is_tried_again_soon_however_long_the_last_tellings_failed() {
+    let told = HomeTold::default();
+    let failed = || {
+        (0..8).for_each(|_| told.went(false));
+        assert_eq!(told.state().failed, 8);
+    };
+    failed();
+    told.pressed();
+    assert_eq!(told.state().failed, 0);
+    failed();
+    told.tell_through(Arc::new(|_, _| Err("it is starting".to_owned())));
+    assert_eq!(told.state().failed, 0);
+    // A change of the chats alone is told as before, and what fails after is still counted.
+    failed();
+    told.changed();
+    assert_eq!(told.state().failed, 8);
+    told.went(true);
+    assert_eq!(told.state().failed, 0);
+}
+
+#[test]
 fn a_press_of_accept_is_told_even_where_no_chat_changed() {
     let mut said = Said::default();
     let project = ProjectFacts::default();

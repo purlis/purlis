@@ -38,10 +38,11 @@ on either side.
   home answers with no word of stops, so the window carries each stop out. Neither takes a chat as
   stopped for a field it does not know.
 - **The same press twice has one effect.** The home answers a press it has with how far it is: no
-  second line, no second Escape, no new clock. Another press by the person on a chat that is
-  stopping has an id of its own, and ends the chat there and then, as today. A limit's press on such
-  a chat does nothing more, as today. A task below it that is not stopping yet gets an
-  ordinary stop.
+  second line, no second Escape, no new clock. **Only a press that says now ends a chat that is
+  stopping.** The person's second press says so: the window that drew the chat as stopping asked
+  them whether to end it now. A press for a report, the person's or a limit's, does nothing more on
+  such a chat: a window that opened again and has not heard of the stop asks for what the chat is
+  writing already. A task below it that is not stopping yet gets an ordinary stop.
 - **What the home said it took is carried out.** Where it can start no thread for it, it does so before
   it answers, and a clock that no thread waits for is looked at as the home is next told something.
 
@@ -52,15 +53,18 @@ on either side.
 - **It is the window's only once a home says that it did not take it, or no home is left.**
 - **A home that a window has not heard from yet may be stopping the chat already**, so a press goes to
   it too. One that carries out no stop gives it back as it first answers. Where it has not answered at
-  all in 10 seconds the window begins the stop, and gives way once a home says that it is stopping
-  that run: it types nothing more, and closes the chat as the home says that it is over.
+  all in 10 seconds the stop is the window's, which types nothing, as that home was told and may have
+  typed the line: the chat ends as its turn does, or at the deadline of the press. The window begins
+  the stop as its own only where no home was told, or for an end now. It gives way once a home says that
+  it is stopping that run, also where that answer comes as the window takes the stop over.
 - **The last press of a chat is what holds for it.** An answer to an earlier one that leaves the chat to
   the window waits for the answer to the last. An end now that no home can speak for is the window's.
 - **The window draws "stopping" from the press on**, as it did. After 10 seconds with no answer the
   person is told that the stop has not been taken yet, and that pressing again ends the chat now, and
-  the chat is drawn as stopping no more until a home says that it is.
+  the chat is drawn as stopping no more until a home says that it is, or the window goes on with the
+  stop. The next stop of it is an end now, a task's too, and each question says so.
 - **A home that cannot be told is tried again after a growing time**, a minute at most, as each try tells
-  it every chat. A new press is told at once.
+  it every chat. A new press is told at once, and it and a new home are tried again soon.
 - **"Now" waits 2 seconds at most for an answer.** The home ends each chat, so that its word is said
   first. The window sends the end of each program itself a tenth of a second after the answer, where the
   home has not ended it by then, or after 2 seconds with no answer. Where an earlier press on the chat was

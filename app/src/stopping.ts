@@ -25,6 +25,7 @@ export function stepped(was: ReadonlySet<number>, step: ChatStop): ReadonlySet<n
 /** Folds one step into the chats whose stop the session host has not answered for (#2226): the
  *  next step of one, whatever it says, is an answer. */
 export function notAnswered(was: ReadonlySet<number>, step: ChatStop): ReadonlySet<number> {
+  if (was.has(step.session) === (step.phase === "unanswered")) return was;
   const now = new Set(was);
   if (step.phase === "unanswered") now.add(step.session);
   else now.delete(step.session);
@@ -131,7 +132,7 @@ export function stopTitle(asked: StopAsked): string {
 export function stopSays(asked: StopAsked): string {
   const { name, under } = asked;
   if (asked.already && asked.unanswered && !asked.below)
-    return `${name} was asked to stop, and purlis's session host has not answered. This ends it now. There is no undo.`;
+    return `${askedAndNotAnswered(name)} This ends it now. There is no undo.`;
   if (asked.already && !asked.below)
     return asked.waitingOn > 0
       ? `${name} is being stopped, and is waiting for the ${asked.waitingOn === 1 ? "1 chat" : `${asked.waitingOn} chats`} below it to end. This ends it now, without waiting for them. There is no undo.`
@@ -143,6 +144,11 @@ export function stopSays(asked: StopAsked): string {
   return asked.dispatched
     ? `${name} gets one short turn to write what it did, then it ends. The chat that asked is told you stopped it. There is no undo.`
     : `${name} ends. There is no undo.`;
+}
+
+/** What a question says of chat `name` whose stop the session host has not answered for. */
+export function askedAndNotAnswered(name: string): string {
+  return `${name} was asked to stop, and purlis's session host has not answered.`;
 }
 
 /** What the person is told of chat `name` when the session host has not answered for its stop. */

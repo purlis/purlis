@@ -67,6 +67,15 @@ fn held<'a>(from: &'a HandedFrom, program: Option<&'a str>) -> Open<'a> {
     }
 }
 
+/// `open`, which the home is stopping.
+fn stopped_here(open: Open<'_>) -> Open<'_> {
+    Open {
+        stopping: true,
+        here: true,
+        ..open
+    }
+}
+
 /// What a home that holds task 7 alone answers for it, asked `press` for the first time.
 fn answers(press: &Press, open: &Open<'_>) -> Taken {
     let (answers, begins) =
@@ -85,9 +94,13 @@ fn a_press_asked_twice_begins_once() {
     assert_eq!(first, (vec![(TASK, Taken::Here)], vec![TASK]));
     let again = presses.asked(&one, open);
     assert_eq!(again, (vec![(TASK, Taken::Here)], vec![]));
-    // The person's second press is another, and begins: it ends the chat there and then.
-    let second = press("two", Whose::Person, vec![the_task()]);
-    assert_eq!(presses.asked(&second, open).1, vec![TASK]);
+    // The person's end now is another, and begins: it ends the chat there and then.
+    let second = Press {
+        way: Way::Now,
+        ..press("two", Whose::Person, vec![the_task()])
+    };
+    let here = |_| Some(stopped_here(held(&from, Some("run-1"))));
+    assert_eq!(presses.asked(&second, here).1, vec![TASK]);
 }
 
 #[test]
@@ -140,15 +153,9 @@ fn a_press_made_before_its_chat_had_a_lasting_id_finds_the_same_run() {
 }
 
 #[test]
-fn a_limit_presses_nothing_more_on_a_chat_the_home_is_stopping() {
+fn only_an_end_now_presses_more_on_a_chat_the_home_is_stopping() {
     let from = from_3();
-    let stopping = |_| {
-        Some(Open {
-            stopping: true,
-            here: true,
-            ..held(&from, Some("run-1"))
-        })
-    };
+    let stopping = |_| Some(stopped_here(held(&from, Some("run-1"))));
     let reached = Reached::Tokens {
         limit: 5_000,
         used: 6_000,
@@ -157,9 +164,31 @@ fn a_limit_presses_nothing_more_on_a_chat_the_home_is_stopping() {
     let taken = vec![(TASK, Taken::Here)];
     let asked = Presses::default().asked(&limit, stopping);
     assert_eq!(asked, (taken.clone(), vec![]));
+    // A window that has not heard of the stop asks for a report: it is asked for already.
     let person = press("two", Whose::Person, vec![the_task()]);
     let asked = Presses::default().asked(&person, stopping);
+    assert_eq!(asked, (taken.clone(), vec![]));
+    let now = Press {
+        way: Way::Now,
+        ..person
+    };
+    let asked = Presses::default().asked(&now, stopping);
     assert_eq!(asked, (taken, vec![TASK]));
+}
+
+#[test]
+fn a_stop_of_a_chat_and_of_one_below_it_begins_both_where_only_the_first_is_being_stopped() {
+    let from = from_3();
+    // Chat 7 is being stopped, and chat 8 below it is not: 7 may have 8 to wait for.
+    let open = |chat| {
+        Some(if chat == TASK {
+            stopped_here(held(&from, Some("run-1")))
+        } else {
+            chat_8(&from)
+        })
+    };
+    let begins = Presses::default().asked(&both(Way::Report), open).1;
+    assert_eq!(begins, vec![OTHER, TASK]);
 }
 
 /// Chat 8, which task 7 dispatched, and task 7 above it.

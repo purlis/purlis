@@ -7,7 +7,8 @@
 //!
 //! **Only a home that says so, or that carries out no stop at all, leaves a chat to the window.** One
 //! that says nothing is asked again by the same id, and after [`SAID_UNANSWERED_AFTER`] the person is
-//! told: their next press ends the chat now.
+//! told: their next press ends the chat now. One that never said anything is waited for no longer than
+//! that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -43,7 +44,7 @@ pub enum Next {
     Taken { chat: u32 },
     /// The window stops these itself, together, deepest first.
     ToTheWindow { chats: Vec<u32>, way: Way },
-    /// Another home may have typed a line into it. The window types none, and ends it as its turn
+    /// A home may have typed a line into it. The window types none, and ends it as its turn
     /// ends, or once `left` has passed.
     GoesOn { chat: u32, left: Duration },
     /// The home has ended it, or that run of it is gone.
@@ -383,14 +384,15 @@ impl Asked {
     }
 
     /// The home there has never answered this window: a press it has left unanswered for
-    /// [`SAID_UNANSWERED_AFTER`] is the window's, unless a home that was heard was told it.
+    /// [`SAID_UNANSWERED_AFTER`] is the window's, unless a home that was heard was told it. The home may
+    /// have taken it all the same, so where it was told it the window types nothing.
     fn no_home_was_heard(&mut self, now: Instant) -> Vec<Next> {
         let due = |sent: &&Sent| {
             let home = sent.press.home.as_deref();
             home.is_none_or(|home| home == NOT_HEARD_FROM)
                 && now.saturating_duration_since(sent.asked) >= SAID_UNANSWERED_AFTER
         };
-        let given_back: Vec<(Vec<u32>, Way)> = self
+        let given_back: Vec<(Vec<u32>, Way, bool)> = self
             .presses
             .iter()
             .filter(due)
@@ -401,12 +403,21 @@ impl Asked {
                     one.is_some_and(|one| one.press == sent.press.id && one.home.is_none())
                 };
                 let chats = sent.press.chats.iter().map(|one| one.chat);
-                (chats.filter(of).collect(), sent.press.way)
+                let typed = sent.told.is_some() && sent.press.way == Way::Report;
+                (chats.filter(of).collect(), sent.press.way, typed)
             })
             .collect();
         let mut next = Vec::new();
-        for (chats, way) in given_back {
-            self.is_the_window_s(chats, way, &mut next);
+        for (chats, way, typed) in given_back {
+            if !typed {
+                self.is_the_window_s(chats, way, &mut next);
+                continue;
+            }
+            for chat in chats {
+                let left = self.chats.get(&chat).map(|one| one.left(now));
+                self.leaves(chat);
+                next.extend(left.map(|left| Next::GoesOn { chat, left }));
+            }
         }
         next
     }

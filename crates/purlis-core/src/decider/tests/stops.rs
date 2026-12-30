@@ -762,8 +762,8 @@ fn a_limit_does_not_end_at_once_a_task_that_is_being_stopped() {
     a_moment();
     assert_eq!((stage.ended(), stage.typed()), (vec![], typed));
 
-    // The person's second press ends it, as ever.
-    stage.presses(&press_of("three", Way::Report, &[TASK]));
+    // The person's end now ends it, as ever.
+    stage.presses(&press_of("three", Way::Now, &[TASK]));
     until("its end", || !stage.ended().is_empty());
 }
 
@@ -939,6 +939,27 @@ fn a_task_the_home_is_stopping_is_pressed_again_by_a_window_that_has_not_told_of
     let answers = stage.home.pressed(ANOTHER, &now).expect("its window's");
 
     assert_eq!(answers, vec![(TASK, Taken::Here)]);
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn a_stop_pressed_by_a_window_that_has_not_heard_of_the_home_s_ends_nothing_early() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = asked_and_its_window_on_another_link(root);
+    // The task writes its report, and the window that opened again has not heard of the stop.
+    let told = whole_of(vec![a_chat(ASKER), a_task(Owed::Due)]);
+    tell_from(ANOTHER, &*stage.home, told);
+
+    let report = press_of("two", Way::Report, &[TASK]);
+    let answers = stage.home.pressed(ANOTHER, &report).expect("its window's");
+
+    assert_eq!(answers, vec![(TASK, Taken::Here)]);
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+    assert_eq!(stage.typed().len(), 1);
+    // It ends as the turn it was given does.
+    stage.says(TASK, Event::Stop);
     until("its end", || !stage.ended().is_empty());
 }
 

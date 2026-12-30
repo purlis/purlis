@@ -307,6 +307,8 @@ struct Tells {
     stops: Option<(u64, StopsHere)>,
     /// The last teller whose home answered.
     heard: Option<u64>,
+    /// How many tellings in a row have failed, since the last press or the last new home.
+    failed: u32,
     /// Wakes the thread that tells it.
     wake: Option<mpsc::SyncSender<()>>,
 }
@@ -388,6 +390,8 @@ impl HomeTold {
             let mut state = self.state();
             state.next += 1;
             state.teller = Some((state.next, teller));
+            // What the one before it failed at says nothing of this one.
+            state.failed = 0;
         }
         self.changed();
     }
@@ -437,6 +441,23 @@ impl HomeTold {
         }
     }
 
+    /// **The person pressed a stop the home is to be told of** (#2226): it is told at once, and where
+    /// that fails it is tried again soon, however long the tellings before it had failed.
+    pub(crate) fn pressed(&self) {
+        self.state().failed = 0;
+        self.changed();
+    }
+
+    /// The home was told, or could not be. How long the next telling waits goes by it.
+    fn went(&self, told: bool) {
+        let mut state = self.state();
+        state.failed = if told {
+            0
+        } else {
+            state.failed.saturating_add(1)
+        };
+    }
+
     /// **The home said that what it holds moved** (#2226): it is asked what, though this window has
     /// nothing new to tell it. Returns at once, as [`Self::changed`] does.
     pub(crate) fn moved(&self) {
@@ -445,6 +466,7 @@ impl HomeTold {
     }
 
     /// **Whether the home of now carries a stop out itself** (#2226), as it last said.
+    #[cfg(test)]
     pub(crate) fn stops_chats(&self) -> bool {
         self.state().stops_there().is_some()
     }
@@ -504,8 +526,10 @@ impl HomeTold {
                 let _learned = learned;
                 let mut said = Said::default();
                 let mut unknown = Unknown::new();
-                let mut failed = 0;
                 loop {
+                    let Some(failed) = told.upgrade().map(|told| told.state().failed) else {
+                        return;
+                    };
                     // A home that takes masks relies on them only while this window says so.
                     let again = said.gives.ended().map(|_| SAID_AGAIN_EVERY);
                     // And while it stops a chat this window asked it to, it is asked how that stands.
@@ -526,11 +550,8 @@ impl HomeTold {
                     if held.stopping().asks_the_home_in() != Some(Duration::ZERO) {
                         std::thread::sleep(TOLD_AFTER);
                     }
-                    failed = if told.tell(&held, &mut said, &mut unknown) {
-                        0
-                    } else {
-                        failed.saturating_add(1)
-                    };
+                    let holds = told.tell(&held, &mut said, &mut unknown);
+                    told.went(holds);
                 }
             });
         if let Err(why) = spawned {

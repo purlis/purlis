@@ -433,14 +433,32 @@ fn a_press_no_home_was_ever_heard_to_answer_is_the_window_s_after_ten_seconds() 
     let _ = asked.tells(None, at);
     assert_eq!(asked.looks(after(at, 9), false), vec![]);
 
+    // The home was told, and may have typed its line: the window types none.
+    let left = LAST_TURN - Duration::from_secs(10);
     assert_eq!(
         asked.looks(after(at, 10), false),
-        vec![Next::ToTheWindow {
-            chats: vec![TASK, PARENT],
-            way: Way::Report,
-        }]
+        vec![
+            Next::GoesOn { chat: TASK, left },
+            Next::GoesOn { chat: PARENT, left },
+        ]
     );
     assert!(asked.is_empty());
+
+    // An end now types nothing, whoever was told, and one no home was told is typed by nobody else.
+    for (way, told) in [(Way::Now, true), (Way::Report, false)] {
+        asked.asks(press("now", way, &[TASK, PARENT]), at);
+        if told {
+            let _ = asked.tells(None, at);
+        }
+        assert_eq!(
+            asked.looks(after(at, 10), false),
+            vec![Next::ToTheWindow {
+                chats: vec![TASK, PARENT],
+                way,
+            }]
+        );
+        assert!(asked.is_empty());
+    }
 
     // Of a home that was heard, the person is told.
     asked.asks(press("two", Way::Report, &[TASK]), at);

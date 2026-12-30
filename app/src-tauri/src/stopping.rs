@@ -601,7 +601,10 @@ fn record(
         }
         // **A task being stopped is not stopped a second time**: it has its one short turn,
         // and asking again for its report must not be what cuts that turn. Close now is the
-        // way to end it without waiting.
+        // way to end it without waiting. But where the person was told that its home did not answer,
+        // they were told that stopping it again ends it now (#2226).
+        let unanswered = held.stopping().asked().said_unanswered(session);
+        let way = if a_task && unanswered { Way::Now } else { way };
         if a_task && way == Way::Report && held.stopping().is_stopping(session) {
             return Ok(Vec::new());
         }
@@ -792,7 +795,7 @@ fn asks_the_home(held: &Held, press: Press) {
     });
     held.stopping().asked().asks(press, Instant::now());
     watches(held);
-    held.hooks().home().changed();
+    held.hooks().home().pressed();
     if let Some((press, chats, waits)) = ends {
         ends_behind(held, press, chats, waits);
     }
@@ -874,6 +877,13 @@ fn carries_on(held: &Held, next: Vec<Next>, home: Option<&str>) {
             Next::ToTheWindow { chats, way } => {
                 // Recorded under the lock a report is taken under, as a press is.
                 let _deciding = held.chats().deciding();
+                let chats = given_back(held, chats);
+                if way == Way::Report {
+                    // The person may have been told that nobody had answered for them.
+                    chats
+                        .iter()
+                        .for_each(|chat| held.tell_stop(*chat, StopPhase::Stopping));
+                }
                 let started = started_of(held);
                 let acts = stopping.stops().takes_back(
                     &chats,
@@ -885,8 +895,14 @@ fn carries_on(held: &Held, next: Vec<Next>, home: Option<&str>) {
                 asks = true;
             }
             Next::GoesOn { chat, left } => {
+                let _deciding = held.chats().deciding();
+                if given_back(held, vec![chat]).is_empty() {
+                    continue;
+                }
                 let number = stopping.stops().goes_on_here(chat);
                 if let (Some(number), Some(held)) = (number, held.weak().upgrade()) {
+                    // As above.
+                    held.tell_stop(chat, StopPhase::Stopping);
                     look_later(&held, chat, number, left, Clock::LastTurn);
                 }
             }
@@ -928,6 +944,17 @@ fn carries_on(held: &Held, next: Vec<Next>, home: Option<&str>) {
     }
 }
 
+/// Those of `chats`, which the home was found to leave to this window, that it was not asked to stop
+/// again since, and that it has not said since that it is stopping. Under the caller's hold of the lock
+/// a stop is recorded under.
+fn given_back(held: &Held, chats: Vec<u32>) -> Vec<u32> {
+    let asked = held.stopping().asked();
+    chats
+        .into_iter()
+        .filter(|chat| !asked.holds(*chat))
+        .collect()
+}
+
 /// `home` is stopping `found`, which this window did not ask it to: a stop from before this window
 /// held the project. It is drawn, and is over when the home says so. Nothing for a chat that runs
 /// another program here, or whose end this window has decided.
@@ -941,12 +968,18 @@ fn goes_on_with(held: &Held, found: purlis_core::decider::StopUnderWay, home: &s
     }
     // Under the lock a stop is recorded under, so no press of it begins meanwhile.
     let _deciding = held.chats().deciding();
+    // Asked of the home again since it said so: that press says how it stands.
+    if held.stopping().asked().holds(chat) {
+        return;
+    }
     cancels_give_way(held, &[chat]);
     cancels_stand_down(held, &[chat]);
     let started = started_of(held);
     {
         let mut stops = held.stopping().stops();
-        if !stops.gives_way_to_the_home(chat) {
+        // One left to the home still is the home's, though it was about to be this window's: it had
+        // not answered for so long, and has now.
+        if !stops.is_at_home(chat) && !stops.gives_way_to_the_home(chat) {
             if stops.stopping(chat) {
                 return;
             }
@@ -987,6 +1020,34 @@ pub(crate) fn end_task_in_a_test(
     below: bool,
 ) -> Result<(), String> {
     end_a_task(held, session, way, below)
+}
+
+/// The home of `held` has left `chats` unanswered for so long that they are this window's, and before
+/// they are, `meanwhile` happens.
+#[cfg(test)]
+pub(crate) fn given_back_late_in_a_test(held: &Held, chats: Vec<u32>, meanwhile: impl FnOnce()) {
+    for chat in &chats {
+        held.stopping().asked().leaves(*chat);
+    }
+    meanwhile();
+    let goes_on = |chat: &u32| Next::GoesOn {
+        chat: *chat,
+        left: Duration::ZERO,
+    };
+    let mut next: Vec<Next> = chats.iter().map(goes_on).collect();
+    next.push(Next::ToTheWindow {
+        chats,
+        way: Way::Report,
+    });
+    carries_on(held, next, None);
+}
+
+/// The person was told that no home answered for the stop of any chat pressed until now.
+#[cfg(test)]
+pub(crate) fn said_unanswered_in_a_test(held: &Held) {
+    let later = Instant::now() + purlis_core::stops::asked::SAID_UNANSWERED_AFTER;
+    let next = held.stopping().asked().looks(later, true);
+    carries_on(held, next, None);
 }
 
 /// Records the person's end of task `session` and carries nothing out: the moment between a
@@ -1689,6 +1750,10 @@ pub struct TaskEnding {
     pub below: Vec<String>,
     /// It is being stopped already.
     pub stopping: bool,
+    /// The session host has not answered for that stop, as the person was told: ending it ends it now
+    /// (#2226). Absent where it has, or where it is not being stopped.
+    #[specta(optional)]
+    pub unanswered: Option<bool>,
     /// Its report is settled: it reported, or purlis said in its place that it went without
     /// one. Ending it then tells the chat that asked nothing more.
     pub reported: bool,
@@ -1734,6 +1799,7 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
     };
     let keyed = held.tasks().ledger().keyed(session);
     let settled = from.report != purlis_core::reopen::Owed::Due;
+    let unanswered = held.stopping().asked().said_unanswered(session);
     let request = from.report.request();
     let waits = request.is_some();
     let can_merge = waits
@@ -1750,6 +1816,7 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
             .map(|why| why.say(&name)),
         below: crate::handoff::running_below(held, session),
         stopping: held.stopping().is_stopping(session),
+        unanswered: unanswered.then_some(true),
         reported: settled,
         name,
     })

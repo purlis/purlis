@@ -746,6 +746,35 @@ describe("where purlis may not type into the task", () => {
         .map((button) => button.textContent),
     ).toEqual(["Cancel", "Close now"]);
   });
+
+  it("asks whether to close now a task whose stop nobody answered for, whichever way was pressed (#2226)", async () => {
+    const { tree, asked } = await drawn({ 5: { stopping: true, unanswered: true } });
+
+    await menuOf(tree, "sweep");
+    await userEvent.click(screen.getByRole("menuitem", { name: STOP_IT }));
+
+    const said =
+      "sweep was asked to stop, and purlis's session host has not answered. Close it now?";
+    const step = await screen.findByRole("group", { name: said });
+    await userEvent.click(within(step).getByRole("button", { name: "Close it" }));
+    await waitFor(() =>
+      expect(ends(asked)).toEqual([{ plane: PLANE, session: 5, way: "now", below: false }]),
+    );
+  });
+
+  it("says in the question that nobody answered for the stop of a task mid-turn (#2226)", async () => {
+    const { tree } = await drawn({ 5: { working: true, stopping: true, unanswered: true } });
+
+    await menuOf(tree, "sweep");
+    await userEvent.click(screen.getByRole("menuitem", { name: STOP_IT }));
+
+    const question = await screen.findByRole("alertdialog", { name: "Stop task 'sweep'?" });
+    expect(question.textContent).toContain(
+      "sweep was asked to stop, and purlis's session host has not answered.",
+    );
+    expect(question.textContent).not.toContain("one short turn");
+    expect(within(question).queryByRole("button", { name: "Stop and get its report" })).toBeNull();
+  });
 });
 
 describe("a task with tasks of its own still working", () => {

@@ -24472,6 +24472,11 @@ export type TaskEnding = {
 	/**  It is being stopped already. */
 	stopping: boolean,
 	/**
+	 *  The session host has not answered for that stop, as the person was told: ending it ends it now
+	 *  (#2226). Absent where it has, or where it is not being stopped.
+	 */
+	unanswered?: boolean | null,
+	/**
 	 *  Its report is settled: it reported, or purlis said in its place that it went without
 	 *  one. Ending it then tells the chat that asked nothing more.
 	 */
