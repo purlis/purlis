@@ -1615,3 +1615,24 @@ async fn a_project_left_while_a_chat_starts_in_it_is_let_go_of_only_once_nothing
         home.comes_to(usize::from(!fails)).await;
     }
 }
+
+/// A project left while a chat is being started in it is still the one held: a window that opens it
+/// meanwhile finds the hook channel that chat is heard at, and opens no second one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_that_opens_a_project_left_while_a_chat_starts_in_it_finds_its_one_channel() {
+    let home = a_home().started_with_its_project();
+    let (starter, window) = (home.linked().await, home.linked().await);
+    let composed = home.composes.waits();
+    let start = tokio::spawn(async move { starts(&starter).await });
+    home.composes.has_begun(1).await;
+
+    let path = home.path.clone();
+    window.call(Command::LeaveHome { path }).await.unwrap();
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+    assert_eq!(home.channels.open(), 1);
+
+    composed.0.open();
+    start.await.unwrap().unwrap();
+    assert_eq!(window.programs_of(PROJECT).await.unwrap().len(), 1);
+    assert_eq!(home.channels.open(), 1);
+}
