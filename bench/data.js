@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798636784661,
+  "lastUpdate": 1798637681735,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93534,6 +93534,48 @@ window.BENCHMARK_DATA = {
             "value": 101.297884,
             "unit": "ms",
             "extra": "median of 5 runs: 99.753, 101.178, 101.298, 101.497, 101.781 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "15ccdf8f1220d3dceacdd1e3f98740a273cb60a5",
+          "message": "A vouch's comment is screened as a person would read it (#11025) (#11073)\n\n* Tests for the classes the vouch comment's screen still lets through (#11025)\n\nTests only, and they fail: lookalike and encoded paths, home paths without\ntheir first slash, paths from a Windows variable, and a bot's name after a\nletter. The posted list names no folder as one that passes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2YEM1C6WWPY2JVXAE9PWKV\nPurlis-Persona: steward\n\n* The vouch comment's screen reads a text as a person would (#11025)\n\nEach text is read as written, then with its lookalike and encoded forms\nundone. Home paths without their first slash, paths from a Windows variable\nand a bot's name after a letter are refused. It only adds refusals. The doc\ncomment no longer says which folders are posted on purpose.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2YEM1C6WWPY2JVXAE9PWKV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T11:56:07Z",
+          "tree_id": "4b6c831132a4e838312797f1efc1a9de0db4da37",
+          "url": "https://github.com/purlis/purlis/commit/15ccdf8f1220d3dceacdd1e3f98740a273cb60a5"
+        },
+        "date": 1798637660381,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5623775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.562, 0.562, 0.578, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.341815500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.265, 16.342, 16.349, 16.432 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.573558,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.755, 100.848, 101.574, 102.436, 102.722 ms"
           }
         ]
       }
