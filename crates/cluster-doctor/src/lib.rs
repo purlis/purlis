@@ -372,7 +372,8 @@ impl Kernels {
         match read.iter().find(|(_, kernel)| kernel.is_none()) {
             Some((node, _)) => Kernels::NotChecked(format!(
                 "node {} names a kernel that can't be read, \"{}\"",
-                node.name, node.kernel
+                shown(&node.name),
+                shown(&node.kernel)
             )),
             None => Kernels::Hold { nodes: nodes.len() },
         }
@@ -409,7 +410,7 @@ fn named(nodes: &[&Node]) -> String {
     let first: Vec<String> = nodes
         .iter()
         .take(NODES_NAMED)
-        .map(|node| format!("{} ({})", node.name, node.kernel))
+        .map(|node| format!("{} ({})", shown(&node.name), shown(&node.kernel)))
         .collect();
     let more = nodes.len().saturating_sub(NODES_NAMED);
     let first = first.join(", ");
@@ -418,6 +419,24 @@ fn named(nodes: &[&Node]) -> String {
     } else {
         format!("{first} and {more} more")
     }
+}
+
+/// The most characters shown of what a node says of itself.
+const NODE_SAID: usize = 100;
+
+/// `said`, a node's own word, as it is shown: printable ASCII, so it can't write a line of its own
+/// or move a terminal's cursor.
+fn shown(said: &str) -> String {
+    said.chars()
+        .take(NODE_SAID)
+        .map(|c| {
+            if c == ' ' || c.is_ascii_graphic() {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 /// The major and minor of a kernel's release, `5.15.0-1064-oracle`.

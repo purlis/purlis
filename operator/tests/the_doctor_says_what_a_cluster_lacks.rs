@@ -600,6 +600,21 @@ fn a_cluster_whose_every_node_is_older_than_linux_6_12_lacks_it() {
     assert!(line.contains("node image"), "{line}");
 }
 
+/// A node names its own kernel, so its words can't write a line of doctor's.
+#[test]
+fn a_kernels_name_is_cleaned_before_it_is_printed() {
+    for kernel in [
+        "5.15.0\u{1b}[2J\nok: every node",
+        "odd\u{1b}[2J\nok: every node",
+    ] {
+        let mut cluster = ready();
+        cluster.nodes = Ok(vec![node("a", kernel)]);
+        let said = run(&cluster).to_string();
+        assert!(said.contains("?[2J?ok: every node"), "{said}");
+        assert!(!said.contains('\u{1b}'), "{said}");
+    }
+}
+
 #[test]
 fn a_cluster_with_some_older_nodes_says_which_and_lacks_nothing() {
     let mut cluster = ready();
