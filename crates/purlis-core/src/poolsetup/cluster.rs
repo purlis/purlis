@@ -1141,7 +1141,7 @@ pub(super) fn pool_kept(
         return Ok(None);
     };
     let kept = runners::cluster_runner_for(here.config, name)?;
-    let runner = if kept.is_some() {
+    let mut runner = if kept.is_some() {
         Runner::Running
     } else {
         Runner::None
@@ -1162,7 +1162,19 @@ pub(super) fn pool_kept(
                 kept,
                 &crate::pools::vouched_now,
             ) {
-                Err(why) => SignIns::CannotTell(crate::shown::short(&why)),
+                // One asleep is vouched for by no one, which is no reason to doubt whose it is.
+                Err(why) => match cluster
+                    .kubectl(kubectl)
+                    .all_within(READ_WITHIN)
+                    .resting(&kept.claimed.namespace, &kept.claimed.name)
+                {
+                    Some(crate::clusterpool::Resting::Asleep) => {
+                        runner = Runner::Asleep;
+                        SignIns::NotAsked
+                    }
+                    Some(crate::clusterpool::Resting::ComingBack) => SignIns::ComingBack,
+                    None => SignIns::CannotTell(crate::shown::short(&why)),
+                },
                 Ok(judged) => {
                     let mut read = Vec::new();
                     let mut unread = None;

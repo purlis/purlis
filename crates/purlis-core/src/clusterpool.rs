@@ -1755,6 +1755,16 @@ impl Kubectl {
         .map(|_| comes_back)
     }
 
+    /// Whether the runner of the Claim `namespace`/`name` is asleep, or on its way back
+    /// ([`resting_of`]); `None` where it is neither, or the Claim could not be read. Only shown,
+    /// and it wakes nothing.
+    pub fn resting(&self, namespace: &str, name: &str) -> Option<Resting> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(resting_of)
+    }
+
     /// **What the Claim `namespace`/`name` says of its deletion** (#3981), where its operator gave
     /// notice: when, in its words. Data, never read to decide.
     pub fn deletion_notice(&self, namespace: &str, name: &str) -> Result<Option<String>, Refused> {
@@ -2459,6 +2469,30 @@ pub fn suspended_for_being_idle(held: &serde_json::Value) -> bool {
                         && one.get("reason").and_then(serde_json::Value::as_str) == Some("Idle")
                 })
             })
+}
+
+/// How a runner that isn't serving, and is only resting, stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resting {
+    /// Suspended for being idle, until its desktop asks for it.
+    Asleep,
+    /// Its desktop asked, and it isn't back yet.
+    ComingBack,
+}
+
+/// [`Resting`] of the runner of the Claim `held`.
+pub fn resting_of(held: &serde_json::Value) -> Option<Resting> {
+    let asked = run_again_word(held);
+    if suspended_for_being_idle(held) {
+        // The word is the suspension's own time, so one for an earlier suspension says nothing.
+        return Some(if asked.is_some() && asked == idle_since(held) {
+            Resting::ComingBack
+        } else {
+            Resting::Asleep
+        });
+    }
+    (asked.is_some() && statement_of(held).is_none() && stage_of(held).is_some())
+        .then_some(Resting::ComingBack)
 }
 
 /// **Where a runner on its way has got to** (#3709), in the words Pool setup uses: no Claim, pod or

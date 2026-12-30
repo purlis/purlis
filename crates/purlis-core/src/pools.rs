@@ -3794,6 +3794,23 @@ pub fn run_cluster_runner_again(
     }
 }
 
+/// **The person wakes the cluster pool `name`'s sleeping runner**, on Pool setup's own button: the
+/// word a chat's start there writes ([`run_cluster_runner_again`]), with why it could not be
+/// written said rather than logged. A runner awake is left as it is.
+pub fn wake_cluster_runner(
+    config_root: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+) -> Result<(), Refused> {
+    let (pool, kept) = runners::cluster_runner_for(config_root, name)?.ok_or_else(|| {
+        Refused::Other(format!("no cluster pool named {name} is on this machine"))
+    })?;
+    pool.kubectl(kubectl)
+        .run_again_if_idle(&kept.claimed.namespace, &kept.claimed.name)
+        .map(drop)
+        .map_err(|why| Refused::Other(why.to_string()))
+}
+
 /// [`before_cluster_link`], for a link built for the runner `reached` names
 /// ([`runners::ClusterKept::reached`]): refused unless that is the runner kept under `name` now.
 pub fn before_cluster_link_to(

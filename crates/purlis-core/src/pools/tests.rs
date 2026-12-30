@@ -2872,6 +2872,45 @@ mod cluster {
         .unwrap();
     }
 
+    /// **Sign-ins says a sleeping cluster runner is asleep, and wakes it**: no one vouches for one
+    /// asleep, which read as a runner purlis couldn't confirm as the person's.
+    #[test]
+    fn a_sleeping_cluster_runner_is_said_asleep_on_sign_ins_and_woken_from_there() {
+        use crate::poolsetup::{ActionId, StepId};
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added(config.path(), &cluster);
+        runners::set_cluster_owned(config.path(), "team", true).unwrap();
+        crate::poolsetup::choose_cluster(config.path(), "team").unwrap();
+        let since = "2026-12-30T10:00:00Z";
+        cluster.write(
+            "claim.json",
+            &serde_json::json!({"status": {"conditions": [
+                {"type": "Ready", "status": "False", "reason": "Idle"},
+                {"type": "Idle", "status": "True", "reason": "Idle", "lastTransitionTime": since},
+                {"type": "KeyPublished", "status": "False", "reason": "NotVouched"},
+            ]}})
+            .to_string(),
+        );
+        let kubectl = cluster.kubectl();
+        let here = crate::poolsetup::Here {
+            config: config.path(),
+            plane: None,
+            docker: None,
+            engine: Err("this test asks no Docker".into()),
+            kubectl: Ok(&kubectl),
+        };
+        let setup = crate::poolsetup::read(&here, Some("team")).unwrap();
+        let step = setup.step(StepId::Signins).unwrap();
+        assert!(step.findings[0].contains("is asleep"), "{step:?}");
+        assert_eq!(step.next.as_ref().unwrap().id, ActionId::WakeRunner);
+        assert!(!cluster.calls().contains("patch"), "a look wakes nothing");
+
+        wake_cluster_runner(config.path(), &kubectl, "team").unwrap();
+        let calls = cluster.calls();
+        let woken = calls.lines().find(|call| call.contains("patch claims"));
+        assert!(woken.unwrap().contains(since), "{calls}");
+    }
+
     /// **Only the cluster's word that a fresh runner is gone lets its work be given up** (#4569).
     #[test]
     fn a_fresh_runner_is_lost_only_where_its_claim_is_gone() {
