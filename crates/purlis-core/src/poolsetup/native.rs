@@ -56,7 +56,7 @@ pub fn create(
     desktop: &Pinned,
     asset: FindAsset,
 ) -> Result<(), Refused> {
-    sshhost::name_free(config, asked.name.trim())?;
+    sshhost::name_usable(config, asked.name.trim())?;
     let Met {
         ssh,
         settings_in,
@@ -97,9 +97,10 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
 }
 
 /// **The host key the machine at `on` shows**, for the person to check there before they confirm
-/// it for a pool named `name`. Nothing is kept.
+/// it for a pool named `name`, which is refused before the machine is met where no pool may have it.
+/// Nothing is kept.
 pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused> {
-    let _ = (config, name);
+    sshhost::name_usable(config, name.trim())?;
     met(on, None).map(|met| met.key)
 }
 

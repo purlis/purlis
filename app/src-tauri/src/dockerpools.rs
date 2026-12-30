@@ -198,21 +198,22 @@ pub struct NativeHostKey {
     pub algorithm: String,
 }
 
-/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
+/// pool named `name`: a name no new pool may have is refused before the machine is met. The
 /// window's alone, as a pool's add is.
 #[tauri::command]
 #[specta::specta]
-pub async fn native_host_key(on: String) -> Result<NativeHostKey, String> {
+pub async fn native_host_key(name: String, on: String) -> Result<NativeHostKey, String> {
     #[cfg(unix)]
     {
         crate::answer("native_host_key", "reading a machine's key", move || {
-            crate::nativehosts::key_shown(&on)
+            crate::nativehosts::key_shown(&config_root()?, &name, &on)
         })
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = on;
+        let _ = (name, on);
         Err(NOT_HERE.to_owned())
     }
 }
