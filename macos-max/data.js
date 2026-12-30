@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798599517472,
+  "lastUpdate": 1798601046430,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -63620,6 +63620,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 122, 123, 125, 125, 104, 127, 123, 128, 128 ms; worst 130 ms; commit c7f514417d6d6f115169f09540ef1426c8dc6de1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "65e31393c1887bc58123295bf2d77cf91aaf9725",
+          "message": "Usage data is asked about once, with a real sample and the privacy notice (#10707) (#10960)\n\n* The privacy notice is one file, read offline in the app (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The core says whether to ask about Usage data, and shows a real sample (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* Usage data is asked about once: beside the reports for someone new, by a Notice for everyone else (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* A no keeps the IDs it deleted in this window, so what was sent can still be deleted (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* A kept answer is never asked again, a held Esc closes one layer, and the notice says only what is so (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The phone page's build knows the privacy notice too (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The privacy notice is a stop of the keyboard's, so the arrows scroll it (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: open the usage data dialogs in the token test, picture whole pages\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: keep the unanswered story unanswered, add the dialogs' pictures\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: add the unanswered question's pictures\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* fix: show setup steps in the usage data sample\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* fix: match the generated client's comment\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T01:41:54Z",
+          "tree_id": "ed4ec1a34b553fc031a53e8366d9de0ab229e3cf",
+          "url": "https://github.com/purlis/purlis/commit/65e31393c1887bc58123295bf2d77cf91aaf9725"
+        },
+        "date": 1798601022671,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 40, 43, 41, 39, 41, 42, 44, 40 ms; worst 47 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 42, 44, 46, 42, 43, 44, 41, 41, 47 ms; worst 52 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 54, 51, 48, 50, 48, 48, 47, 52, 46 ms; worst 54 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 52, 50, 49, 51, 50, 52, 50, 52 ms; worst 52 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 40, 42, 42, 34, 39, 41, 40, 50 ms; worst 50 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 92.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 99, 88, 94, 92, 89, 92, 94, 93, 93, 91 ms; worst 99 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 39, 48, 41, 43, 52, 44, 42, 45, 49 ms; worst 52 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 114, 135, 128, 127, 125, 125, 144, 119, 131 ms; worst 144 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 39, 41, 41, 40, 40, 42, 43, 44 ms; worst 47 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 40, 40, 40, 38, 39, 39, 37, 42 ms; worst 42 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 42, 42, 42, 45, 43, 44, 42, 45 ms; worst 45 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 40, 45, 40, 44, 41, 43, 40, 44 ms; worst 45 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 51, 42, 45, 43, 43, 43, 45, 44 ms; worst 51 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82,
+            "unit": "ms",
+            "extra": "median of 10 switches: 93, 81, 80, 87, 82, 81, 85, 82, 82, 84 ms; worst 93 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 62, 45, 47, 53, 50, 50, 38, 47, 38, 44 ms; worst 62 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 121, 127, 129, 109, 116, 140, 135, 129, 128 ms; worst 140 ms; commit 65e31393c1887bc58123295bf2d77cf91aaf9725, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
