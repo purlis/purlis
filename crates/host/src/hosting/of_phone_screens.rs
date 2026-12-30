@@ -26,7 +26,7 @@ impl Fed for ScreenShown {
     const LAST_WORDS: Option<Duration> = None;
 
     fn no_window() -> Self {
-        Self::OpenOnYourComputer {}
+        Self::OpenOnYourComputer { from_before: false }
     }
 
     fn gone() -> Self {
@@ -66,8 +66,8 @@ impl Hosting {
             chat,
             run,
             Instead {
-                no_chat: ScreenShown::OpenOnYourComputer {},
-                no_window: ScreenShown::OpenOnYourComputer {},
+                no_chat: ScreenShown::OpenOnYourComputer { from_before: false },
+                no_window: ScreenShown::OpenOnYourComputer { from_before: false },
             },
             |one| one.screens,
             |asked| {
@@ -138,7 +138,7 @@ fn for_a_phone(screen: PhoneScreen) -> Option<ScreenShown> {
             ScreenShown::TooLarge {}
         }
         PhoneScreen::Shown { rows, .. } if holds_a_control(&rows) => {
-            ScreenShown::OpenOnYourComputer {}
+            ScreenShown::OpenOnYourComputer { from_before: false }
         }
         PhoneScreen::Shown {
             rows,
@@ -154,7 +154,9 @@ fn for_a_phone(screen: PhoneScreen) -> Option<ScreenShown> {
             }),
             learned,
         },
-        PhoneScreen::OpenOnYourComputer {} => ScreenShown::OpenOnYourComputer {},
+        PhoneScreen::OpenOnYourComputer { from_before } => {
+            ScreenShown::OpenOnYourComputer { from_before }
+        }
         PhoneScreen::TooLarge {} => ScreenShown::TooLarge {},
         PhoneScreen::Gone {} => ScreenShown::Gone {},
     })
@@ -214,7 +216,7 @@ mod tests {
         );
         assert_eq!(
             shown(vec!["a\u{1b}[31mb".into()], 80),
-            ScreenShown::OpenOnYourComputer {}
+            ScreenShown::OpenOnYourComputer { from_before: false }
         );
     }
 }

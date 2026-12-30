@@ -1894,7 +1894,10 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
-        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: false } => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: true } => {
+            serde_json::json!({ "masked": false, "fromBefore": true })
+        }
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
         Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
     };
@@ -1922,7 +1925,10 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
             }
             said.to_string()
         }
-        ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: false } => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: true } => {
+            r#"{"is":"withheld","fromBefore":true}"#.to_owned()
+        }
         ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
         ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }
