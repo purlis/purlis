@@ -125,6 +125,23 @@ describe("the answer about usage data in Settings", () => {
       ).toBeInTheDocument();
     });
 
+  it("claims nothing of what is sent when a no cannot be kept over what was never read", async () => {
+    const core = open({
+      usage: standing("yes"),
+      unread: "It is locked.",
+      fails: "The disk is full.",
+    });
+    await screen.findAllByText(/It is locked/);
+    await userEvent.click(radio("Don't send"));
+    expect(await screen.findByText("The disk is full.")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is sent/)).not.toBeInTheDocument();
+
+    core.unread = undefined;
+    fireEvent.focus(window);
+
+    expect(await screen.findByText(/The disk is full\. Usage data is still on/)).toBeVisible();
+  });
+
   it("names whom this build sends to, not a company of its own", async () => {
     const terms = { company: "Example Company", recipient: "a recording", notice: 2 };
     const question = { asks: true, terms, sample: USAGE_SAMPLE };
@@ -156,7 +173,7 @@ describe("the answer about usage data in Settings", () => {
     open({ unread: "The file is not readable." });
     expect(await screen.findAllByText(/The file is not readable\./)).not.toHaveLength(0);
     expect(screen.queryByText("Nothing is waiting to be sent.")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Nothing has been sent/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/lists no sends/)).not.toBeInTheDocument();
   });
 });
 
@@ -228,7 +245,7 @@ describe("what waits and what was sent", () => {
   it("says so when nothing waits and nothing was sent", async () => {
     open({ usage: standing("yes") });
     expect(await screen.findByText("Nothing is waiting to be sent.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing has been sent from this computer.")).toBeInTheDocument();
+    expect(screen.getByText("This computer lists no sends.")).toBeInTheDocument();
   });
 
   it("shows a sample's exact bytes before any answer", async () => {
@@ -278,7 +295,7 @@ describe("having what was sent deleted", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText("Nothing is waiting to be sent.")).toBeInTheDocument();
     // What was sent did leave: only the list of it is gone.
-    expect(screen.queryByText(/Nothing has been sent/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/lists no sends/)).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(ID);
     expect(button()).toBeDisabled();
     // Held in memory alone: the window's own stores never had them.
@@ -377,6 +394,11 @@ describe("the privacy notice", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Privacy notice" });
     expect(within(dialog).getByText(/This is a draft/)).toBeInTheDocument();
+  });
+
+  it("is still there where no sample could be made", async () => {
+    open({ usage: standing("yes", false, { question: null }) });
+    expect(await screen.findByRole("button", READ)).toBeInTheDocument();
   });
 
   it("is not there in a build with no recipient, since its text is a draft", async () => {

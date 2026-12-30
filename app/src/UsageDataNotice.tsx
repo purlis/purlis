@@ -6,7 +6,7 @@ import type { UsageDataQuestion } from "./bindings";
 import { Notice } from "./Notice";
 import { useReportConsent } from "./reportAnswers";
 import { answerUsageData, useReadAgainInFront, useUsageData } from "./usageDataAnswers";
-import { AskingDialog, notKeptSays, UsageDataRow } from "./UsageDataQuestion";
+import { AskingDialog, notKeptSays, TERMS_CHANGED_SAYS, UsageDataRow } from "./UsageDataQuestion";
 
 /**
  * **Someone who already answered about reports, asked about Usage data once** (#10707, spec
@@ -47,7 +47,7 @@ export function UsageDataNotice() {
         {usage.trouble !== undefined
           ? notKeptSays(usage.trouble, usage.standing)
           : again
-            ? "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again."
+            ? TERMS_CHANGED_SAYS
             : "purlis can send usage data, if you say so. Nothing is sent now, and your answers about reports stay as they are."}
       </Notice>
       {choosing && (

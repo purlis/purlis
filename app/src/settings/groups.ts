@@ -298,7 +298,7 @@ export type LiveSetting = Named & {
      * **Held by another level** (#5696): the level whose value this row cannot change, in a word
      * or two (`label`: Project), and why, in a sentence (`says`). Drawn as the row's badge, with
      * the sentence in its tooltip and as the control's description; the control is drawn
-     * read-only. Absent, nothing holds the row.
+     * read-only, or with only what the level leaves in reach. Absent, nothing holds the row.
      */
     heldBy?: Badge;
   };

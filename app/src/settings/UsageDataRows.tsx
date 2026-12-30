@@ -13,7 +13,7 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
 import { answerUsageData, forgetDeletedIds } from "../usageDataAnswers";
-import { UsageDataChoice } from "../UsageDataQuestion";
+import { TERMS_CHANGED_SAYS, UsageDataChoice } from "../UsageDataQuestion";
 import type { RowIds } from "./components";
 import { when } from "./SentReports";
 import { useUsageDataHere } from "./usageDataHere";
@@ -57,12 +57,12 @@ function whyNot(standing: UsageDataStanding): { title: string; says: string } | 
   if (standing.sends !== "yes" && !standing.question)
     return {
       title: "Usage data cannot be turned on now",
-      says: "purlis could not make the sample it shows of what would be sent, so it takes no yes. Start purlis again to try again.",
+      says: "purlis could not make the sample it shows of what would be sent, so it takes no yes. Open Settings again to try again.",
     };
   if (standing.sends === "other_terms")
     return {
       title: "Choose again",
-      says: "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again.",
+      says: TERMS_CHANGED_SAYS,
     };
   return undefined;
 }
@@ -178,7 +178,6 @@ export function UsageDataSample({ ids }: { ids: RowIds }) {
       {open && sample !== undefined && (
         <Dialog
           title="What usage data sends"
-          size="wide"
           onClose={() => setOpen(false)}
           cancel={{ children: "Close" }}
         >
@@ -271,7 +270,7 @@ export function UsageDataSends({ ids }: { ids: RowIds }) {
               ? "The list of what was sent could not be deleted."
               : standing?.sends === "said_no"
                 ? "Don't send keeps no list of what was sent."
-                : "Nothing has been sent from this computer."
+                : "This computer lists no sends."
           }
         />
       )}
@@ -306,13 +305,7 @@ function Bytes({
   onClose: () => void;
 }) {
   return (
-    <Dialog
-      title={title}
-      description={says}
-      size="wide"
-      onClose={onClose}
-      cancel={{ children: "Close" }}
-    >
+    <Dialog title={title} description={says} onClose={onClose} cancel={{ children: "Close" }}>
       <CodeBlock label="Its exact bytes" text={bytes} />
     </Dialog>
   );

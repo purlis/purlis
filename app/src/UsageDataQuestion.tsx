@@ -39,13 +39,19 @@ export const USAGE_SAYS = `${WHAT}, under a random ID for this device.`;
 export const addressSays = ({ recipient }: UsageDataTerms) =>
   `Usage data goes to ${recipient}, which sees your IP address when purlis connects. It is not stored, and not used to find where you are.`;
 
+/** Why a yes given before does not hold now. */
+export const TERMS_CHANGED_SAYS =
+  "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again.";
+
 /** Why an answer could not be kept (`trouble`), and what that leaves: the answer before it. */
 export function notKeptSays(trouble: string, standing: UsageDataStanding | undefined): string {
   const why = `${trouble.replace(/\.$/, "")}.`;
-  if (standing?.sends === "yes")
+  // Never read, so a yes may stand: nothing is claimed of it.
+  if (!standing) return why;
+  if (standing.sends === "yes")
     return `${why} Usage data is still on, and purlis goes on sending it until a Don't send is kept.`;
   // What stops these is not the answer, and choosing again starts nothing.
-  if (standing?.sends === "do_not_track" || standing?.sends === "no_recipient")
+  if (standing.sends === "do_not_track" || standing.sends === "no_recipient")
     return standing.answer?.yes
       ? `${why} Nothing is sent now, but your earlier yes still stands.`
       : `${why} Nothing is sent.`;

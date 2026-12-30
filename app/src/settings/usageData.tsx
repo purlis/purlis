@@ -3,7 +3,7 @@
 
 import { PRIVACY_NOTICE } from "../PrivacyNotice";
 import { NEVER_SENT } from "../ReportConsent";
-import { hasARecipient, useUsageData } from "../usageDataAnswers";
+import { hasARecipient, useHasARecipient, useUsageData } from "../usageDataAnswers";
 import { addressSays, notKeptSays, USAGE_SAYS, usageSays } from "../UsageDataQuestion";
 import { USAGE_DATA_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
@@ -90,9 +90,7 @@ const privacyNotice: LiveSetting = {
   label: PRIVACY_NOTICE,
   help: "What purlis sends when you say yes, who receives it, and how to have it deleted.",
   writes: "nothing",
-  useShown: function useHasARecipient() {
-    return !!useUsageData().standing?.question;
-  },
+  useShown: useHasARecipient,
   absent: () => !hasARecipient(),
   useControl: () => ({ grouped: true, control: (ids) => <ReadPrivacyNotice ids={ids} /> }),
 };

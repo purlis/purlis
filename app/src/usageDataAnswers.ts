@@ -45,7 +45,8 @@ const FRESH: HeldUsageData = {
 };
 
 let held: HeldUsageData = FRESH;
-/** What stood when the last answer could not be kept: `trouble` is about that alone. */
+/** What stood when the last answer could not be kept, once that was read: `trouble` is about that
+ *  alone. */
 let stood: string | undefined;
 let latest: Promise<void> | undefined;
 /** Counts the readings, so an older one never speaks over a newer one or over an answer. */
@@ -96,12 +97,19 @@ async function readNow(): Promise<void> {
     known: true,
     unread: undefined,
     // Another window was answered since: what this one could not keep is no longer the matter.
-    ...(markOf(standing) === stood ? {} : { trouble: undefined }),
+    ...(stood === undefined || markOf(standing) === stood ? {} : { trouble: undefined }),
   });
+  stood ??= markOf(standing);
 }
 
+const recipientIn = ({ standing }: HeldUsageData): boolean =>
+  standing !== undefined && standing.sends !== "no_recipient";
+
 /** Whether this build has somewhere to send Usage data, as far as the core has said. */
-export const hasARecipient = (): boolean => !!held.standing?.question;
+export const hasARecipient = (): boolean => recipientIn(held);
+
+/** {@link hasARecipient}, for what is drawn. */
+export const useHasARecipient = (): boolean => recipientIn(useUsageData());
 
 /** What this machine holds of Usage data, read from the core the first time it is asked for. */
 export function useUsageData(): HeldUsageData {
@@ -159,7 +167,7 @@ async function keep(yes: boolean, mine: number): Promise<void> {
   unkept -= 1;
   // A newer answer speaks for itself.
   if (unkept > 0) return;
-  stood = markOf(held.standing);
+  stood = held.standing && markOf(held.standing);
   become({ choosing: undefined, trouble: kept.status === "error" ? kept.error : undefined });
 }
 
