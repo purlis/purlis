@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use super::Mount;
-use crate::reposmodel::{ClearedSum, Disk, DiskNotice, Pressure};
+use crate::reposmodel::{ClearedSum, Disk, DiskNotice, Pressure, WaitingTask};
 use crate::sweep::{Folder, Limits};
 
 /// **The disks, as last read.**
@@ -40,6 +40,9 @@ pub struct Disks {
     read: BTreeMap<u64, Reading>,
     /// What the last clearing under each filesystem's pressure cleared, by device.
     cleared: BTreeMap<u64, Sum>,
+    /// The tasks waiting for each filesystem, by device, oldest first (D5, #8208). It is read, and
+    /// shown, whether or not a folder is on it yet.
+    waiting: BTreeMap<u64, Vec<WaitingTask>>,
 }
 
 /// What one clearing under pressure cleared on one filesystem.
@@ -91,7 +94,35 @@ impl Disks {
             names: BTreeMap::new(),
             read: BTreeMap::new(),
             cleared: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         }
+    }
+
+    /// **The tasks that wait for disk now**, each on the filesystem its folder would be cut on, in
+    /// the order they began to wait: they take the place of the ones known. Whether any moved.
+    pub fn wait(&mut self, tasks: impl IntoIterator<Item = (Mount, WaitingTask)>) -> bool {
+        let mut waiting: BTreeMap<u64, Vec<WaitingTask>> = BTreeMap::new();
+        for (mount, task) in tasks {
+            self.names.entry(mount.device).or_insert(mount.name);
+            waiting.entry(mount.device).or_default().push(task);
+        }
+        let moved = self.waiting != waiting;
+        self.waiting = waiting;
+        self.keep_only_what_is_held();
+        moved
+    }
+
+    /// The filesystems a task waits for, each once: its device, and where to read it.
+    pub fn waited_for(&self) -> BTreeMap<u64, PathBuf> {
+        self.waiting
+            .keys()
+            .filter_map(|device| Some((*device, self.names.get(device)?.clone())))
+            .collect()
+    }
+
+    /// Whether a task waits for the filesystem on `device`.
+    pub fn is_waited_for(&self, device: u64) -> bool {
+        self.waiting.contains_key(&device)
     }
 
     /// The ones of `folders` whose filesystem is not named yet.
@@ -115,7 +146,17 @@ impl Disks {
     /// `folder` is gone: a filesystem that holds no folder any more is no longer shown.
     pub fn forget(&mut self, folder: &Folder) {
         self.placed.remove(folder);
-        let holding: BTreeSet<u64> = self.placed.values().copied().collect();
+        self.keep_only_what_is_held();
+    }
+
+    /// Lets go of each filesystem that holds no folder and that no task waits for.
+    fn keep_only_what_is_held(&mut self) {
+        let holding: BTreeSet<u64> = self
+            .placed
+            .values()
+            .chain(self.waiting.keys())
+            .copied()
+            .collect();
         self.read.retain(|device, _| holding.contains(device));
         self.names.retain(|device, _| holding.contains(device));
         self.cleared.retain(|device, _| holding.contains(device));
@@ -145,10 +186,12 @@ impl Disks {
         true
     }
 
-    /// The filesystems holding folders, each once: its device, and where to read it.
+    /// The filesystems holding folders, or that a task waits for, each once: its device, and
+    /// where to read it.
     pub fn mounts(&self) -> BTreeMap<u64, PathBuf> {
         self.placed
             .values()
+            .chain(self.waiting.keys())
             .filter_map(|device| Some((*device, self.names.get(device)?.clone())))
             .collect()
     }
@@ -214,7 +257,11 @@ impl Disks {
     /// Whether any filesystem holding folders is under pressure: the measure queue's pace
     /// (design §5.2).
     pub fn under_pressure(&self) -> bool {
-        self.read.values().any(|read| read.pressure.is_on())
+        self.placed.values().any(|device| {
+            self.read
+                .get(device)
+                .is_some_and(|read| read.pressure.is_on())
+        })
     }
 
     /// **Each filesystem under pressure** (D4.2, #8207), as last read.
@@ -252,7 +299,7 @@ impl Disks {
                 size_bytes: bytes(read.size),
                 read_at: read.at,
                 pressure: read.pressure.clone(),
-                waiting_for_disk: Vec::new(),
+                waiting_for_disk: self.waiting.get(device).cloned().unwrap_or_default(),
                 hysteresis: bytes(self.limits.on_disk(read.size).step),
                 cleared: self.cleared.get(device).map(|sum| ClearedSum {
                     folders: sum.folders,

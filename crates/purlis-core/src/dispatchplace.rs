@@ -577,6 +577,10 @@ pub struct Repo {
     /// The branch its remote has already that the worktree is to stand on, where the dispatch
     /// named one (#10313): nothing is cut from anywhere then.
     pub on: Option<String>,
+    /// **The branch `piece`'s worktree was on when its task began to wait for disk** (#8208),
+    /// by [`stands_on`]: the task is cut from it though that worktree has gone since. `None` for a
+    /// task cut at once, which reads the worktree itself.
+    pub branch: Option<String>,
 }
 
 /// The repo a chat standing at `cwd` works in: the clone it stands in or below, or the clone
@@ -612,6 +616,7 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
                 piece: Some(found.piece),
                 from_default: false,
                 on: None,
+                branch: None,
             },
         );
     }
@@ -632,6 +637,7 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
             piece: None,
             from_default: false,
             on: None,
+            branch: None,
         },
     )
 }
@@ -690,6 +696,7 @@ fn clone_of_workspace(root: &Path, ws: &str, named: Option<&str>) -> Result<Repo
             piece: None,
             from_default: true,
             on: None,
+            branch: None,
         },
     )
 }
@@ -1140,17 +1147,45 @@ fn has_origin(clone: &Path) -> Result<bool, String> {
 /// folder the chat writes. A worktree on no branch, one whose folder is gone, or none at all:
 /// `None`, and the task is cut from the clone's HEAD as before. A repo the asking chat does
 /// not stand in is cut as `purlis worktree add` cuts instead ([`cut`], #3903).
+///
+/// **A task that waited for disk is cut from the branch it was to be cut from** ([`Repo::branch`],
+/// #8208), where its asking chat's worktree has gone meanwhile: never quietly from HEAD, which
+/// lacks that chat's commits. A branch that has gone too fails the cut, which says so.
 fn start_of(root: &Path, repo: &Repo) -> Option<worktree::Start> {
     let piece = repo.piece.as_deref()?;
-    let listed = worktree::list(root, &repo.workspace, &repo.repo).ok()?;
-    let found = listed
-        .into_iter()
-        .find(|listed| listed.piece == piece && listed.prunable.is_none())?;
-    Some(worktree::Start {
-        branch: found.branch?,
-        tree: Some(found.path),
-        at: None,
+    let stands = worktree::list(root, &repo.workspace, &repo.repo)
+        .ok()
+        .and_then(|listed| {
+            listed
+                .into_iter()
+                .find(|listed| listed.piece == piece && listed.prunable.is_none())
+        })
+        .and_then(|found| {
+            Some(worktree::Start {
+                branch: found.branch?,
+                tree: Some(found.path),
+                at: None,
+            })
+        });
+    stands.or_else(|| {
+        Some(worktree::Start {
+            branch: repo.branch.clone()?,
+            tree: None,
+            at: None,
+        })
     })
+}
+
+/// **The branch a task of `repo` would be cut from now**, where its asking chat stands in a
+/// worktree of it: what [`Repo::branch`] keeps while the task waits for disk (#8208).
+/// Read as the cut reads it, in a clone checked first; `None` where it could not be.
+pub fn stands_on(root: &Path, repo: &Repo, isolation: &git::Isolated) -> Option<String> {
+    repo.piece.as_ref()?;
+    crate::gitbroker::in_a_checked_clone(root, &repo.workspace, &repo.repo, isolation, || {
+        start_of(root, repo).map(|start| start.branch)
+    })
+    .ok()
+    .flatten()
 }
 
 /// Takes back a worktree whose chat did not start, by the route it was cut

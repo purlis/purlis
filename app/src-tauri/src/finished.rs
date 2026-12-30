@@ -318,7 +318,8 @@ pub(crate) fn listed(held: &Held) -> Vec<FinishedTask> {
 /// ended, or is no task.
 pub(crate) fn finish_of(record: &Record, session: u32) -> Option<crate::asknotify::Finish> {
     let how = Finished::of(record)?;
-    let failed = record.did_not_start
+    // One cancelled before it started did not fail (#8208).
+    let failed = (record.did_not_start && how != Finished::Cancelled)
         || matches!(
             how,
             Finished::Failed
