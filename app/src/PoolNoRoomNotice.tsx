@@ -14,8 +14,7 @@ import { Notice } from "./Notice";
  */
 export function PoolNoRoomNotice({ onOpenPool }: { onOpenPool: (pool: string) => void }) {
   const [pools, setPools] = useState<readonly PoolNoRoom[]>([]);
-  const [putAway, setPutAway] = useState<readonly string[]>([]);
-  const [none, setNone] = useState(false);
+  const [putAway, setPutAway] = useState<readonly number[]>([]);
 
   useEffect(() => {
     let gone = false;
@@ -24,11 +23,7 @@ export function PoolNoRoomNotice({ onOpenPool }: { onOpenPool: (pool: string) =>
         .poolsNoRoom()
         .then((answer) => {
           // A core that answers nothing has no Notice to draw.
-          if (!gone && answer.status === "ok") {
-            const found = answer.data ?? [];
-            setPools((now) => (found.length === 0 ? [] : [...now, ...found]));
-            setNone(Array.isArray(answer.data) && found.length === 0);
-          }
+          if (!gone && answer.status === "ok") setPools(answer.data ?? []);
         })
         .catch(() => undefined);
     read();
@@ -43,26 +38,16 @@ export function PoolNoRoomNotice({ onOpenPool }: { onOpenPool: (pool: string) =>
 
   return (
     <>
-      {none && (
-        <Notice
-          cause="pool-no-room:none"
-          tone="trouble"
-          label="No room"
-          onDismiss={() => setNone(false)}
-        >
-          Every pool had room.
-        </Notice>
-      )}
       {pools
-        .filter((one) => !putAway.includes(one.pool))
+        .filter((one) => !putAway.includes(one.refusal))
         .map((one) => (
           <Notice
-            key={`${one.pool}:${one.refusal}`}
+            key={one.pool}
             cause={`pool-no-room:${one.pool}`}
             tone="trouble"
             label={`No room on ${one.pool}`}
-            link={{ label: "Open pool", onPress: () => onOpenPool(one.said) }}
-            onDismiss={() => setPutAway((now) => [...now, one.pool])}
+            link={{ label: "Open pool", onPress: () => onOpenPool(one.pool) }}
+            onDismiss={() => setPutAway((now) => [...now, one.refusal])}
           >
             {one.said}
           </Notice>

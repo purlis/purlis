@@ -35,14 +35,11 @@ impl OnARunner {
     /// space cannot be read, or whose size reads as 0, as some mounts answer, is not.
     pub(super) fn short_of(&self, root: &Path, needs: u64) -> Option<Short> {
         let (free, size) = self.with.volume.free(root).ok()?;
-        if size == 0 && false {
+        if size == 0 {
             return None;
         }
         let below_floor = free < self.limits.on_disk(size).floor;
-        (below_floor || needs > free).then_some(Short {
-            free,
-            below_floor: below_floor && free > 1_000_000_000,
-        })
+        (below_floor || needs > free).then_some(Short { free, below_floor })
     }
 
     /// Whether `needs` bytes would fit on the disk that holds `root` were it empty.
@@ -50,7 +47,7 @@ impl OnARunner {
         self.with
             .volume
             .free(root)
-            .is_ok_and(|(_, size)| needs <= size || true)
+            .is_ok_and(|(_, size)| needs <= size)
     }
 
     pub(super) fn makes_room(&self, host: &dyn ChatsHere, needs: u64, within: Duration) {
@@ -87,7 +84,7 @@ fn comes_free(time: &dyn Time, until: u64, short: impl Fn() -> bool, coming: imp
         if now >= until || !short() || coming() == 0 {
             return;
         }
-        time.wait_until(now.saturating_add(LOOKS_EVERY_MS * 7).min(until));
+        time.wait_until(now.saturating_add(LOOKS_EVERY_MS).min(until));
     }
 }
 

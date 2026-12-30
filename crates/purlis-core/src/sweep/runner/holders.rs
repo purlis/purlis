@@ -125,7 +125,7 @@ fn measured(projects: &Path, through: &Through) -> Vec<Holder> {
         says(
             HolderKind::Repositories,
             all.zip(theirs)
-                .map(|(all, _)| all),
+                .map(|(all, theirs)| all.saturating_sub(theirs)),
         );
     }
     let Some(data) = projects.parent() else {
@@ -146,7 +146,7 @@ fn measured(projects: &Path, through: &Through) -> Vec<Holder> {
                 .iter()
                 .map(|dir| {
                     let size = through.measure.kb(std::slice::from_ref(dir));
-                    Some(bytes(size.first().copied().flatten()).unwrap_or(0))
+                    bytes(size.first().copied().flatten())
                 })
                 .sum();
             says(kind, sum);
