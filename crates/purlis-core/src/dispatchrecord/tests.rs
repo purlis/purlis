@@ -4509,3 +4509,31 @@ fn a_fix_reported_with_no_window_there_is_owed_no_more() {
     assert!(!owes_the_fix());
     assert!(read(root, &id).unwrap().running());
 }
+
+#[test]
+fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
+    // #8208: cancelled while it waited for disk, so its asking chat never waits on it.
+    let (_d, root) = project();
+    let id = mint();
+
+    cancelled_before_its_start(
+        &root,
+        id.clone(),
+        opened_before_the_cut(),
+        "The chat that dispatched it cancelled it.",
+        jiff::Timestamp::now(),
+    )
+    .expect("written");
+
+    let record = read(&root, &id).expect("its record");
+    assert!(!record.running() && record.did_not_start);
+    assert_eq!(Finished::of(&record), Some(Finished::Cancelled));
+    assert_eq!(
+        record.report.map(|report| (report.outcome, report.text)),
+        Some((
+            Outcome::Cancelled,
+            "The chat that dispatched it cancelled it.".to_owned()
+        ))
+    );
+    assert!(running(&root).is_empty(), "nothing is left to settle");
+}

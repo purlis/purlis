@@ -344,6 +344,9 @@ pub enum Waited {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
     },
+    /// **The task waits for disk** (#8208), and no chat has started for it. Answered at once, with
+    /// what it `needs` in the core's words ([`crate::diskwait::needs_said`]).
+    ForDisk { needs: String },
 }
 
 /// **The chat number of a task whose number is not known to be its own** (#1485, #3900,
@@ -460,7 +463,8 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_secs: Option<u64>,
     /// **No chat has started for it yet** (#9842): it waits on the person's answer about the
-    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
+    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number. Or it
+    /// waits for disk (#8208), under the number it was dealt, which a wait and a cancel take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_to_start: bool,
     /// **The number a finished task's chat had** (#10458), where `chat` is 0: what its asking
@@ -3264,7 +3268,7 @@ pub fn list_text(rows: &[Row]) -> String {
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
             // No chat has started for it yet, so it has no number (#9842).
-            (false, _) if row.waits_to_start => match row.waiting {
+            (false, NO_NUMBER_KNOWN) if row.waits_to_start => match row.waiting {
                 // What its asking chat cancels it by (#9940).
                 Some(waiting) => {
                     format!(

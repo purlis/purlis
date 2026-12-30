@@ -508,7 +508,9 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
                 .now(&logs)
         }),
         device: Arc::new(|| {
-            purlis_core::machine::known_device_id(&purlis_core::machine::config_root()?)
+            // Read only: a test build with no store of its own has no id, and no yes.
+            let config = purlis_core::machine::config_root_read_in(&purlis_core::envvar::var)?;
+            purlis_core::machine::known_device_id(&config)
         }),
         told: Arc::new(move |cleared| {
             let Some(held) = told.upgrade() else {
@@ -699,6 +701,11 @@ fn measure_worker(
                     held.repos_model_moved();
                 }
             })
+        }),
+        // A disk a task waits for was read (#8208): where it has room, one starts.
+        room: Some({
+            let held = Arc::downgrade(held);
+            Arc::new(move |room| crate::diskwait::resumes(&held, room))
         }),
         // Linux's watch covers only the folders git knows (`branchwatch.rs`): the timer too.
         timer_fallback: cfg!(target_os = "linux"),
