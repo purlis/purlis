@@ -508,7 +508,9 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
                 .now(&logs)
         }),
         device: Arc::new(|| {
-            purlis_core::machine::known_device_id(&purlis_core::machine::config_root()?)
+            // Read only: a test build with no store of its own has no id, and no yes.
+            let config = purlis_core::machine::config_root_read_in(&purlis_core::envvar::var)?;
+            purlis_core::machine::known_device_id(&config)
         }),
         told: Arc::new(move |cleared| {
             let Some(held) = told.upgrade() else {
