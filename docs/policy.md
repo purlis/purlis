@@ -159,7 +159,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | A held merge says its rule, who pushed the head and what chats said of it | yes (#10656) |
 | The `vouch` tool, its record and its comment on the request | yes (#10645, #10648), but no merge needs a vouch yet |
 | Every carried merge needs a *ready* vouch | no: #10660, #10661 |
-| No merge into a branch another chat's record holds | no: #10663 |
+| No merge into a branch another chat's record holds | yes (#10663) |
 | `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
 | A task waits on its request | no: #10659 |
 | No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
@@ -185,7 +185,8 @@ yet* is not checked today**, so a merge that fails only that one is carried:
 4. **For a chat above the head owner**: lineage is allowed, every dispatch record between the two
    reads, and the branch is one purlis cut for that lineage. *Not built yet (#10669):* on GitLab, the
    project is known to have no merge train.
-5. *Not built yet (#10663):* it goes into no branch another chat's record holds.
+5. **It goes into no branch another chat's record holds**, one of its own tasks' included. A
+   protected or integration base keeps the rule it had, whoever pushed it.
 6. *Not built yet (#10668):* it does not set `jump`, and a chat above the head owner does not ask
    GitLab to delete the source branch.
 
@@ -215,7 +216,8 @@ forge's to say.
   - lineage denied;
   - a record of pushes purlis can't read;
   - an enforcement log or Inbox updates purlis can't write.
-  - *Not built yet:* a base another chat holds (#10663), a merge train (#10669), and a record of
+  - a base another chat's record holds, or whose record purlis can't read;
+  - *Not built yet:* a merge train (#10669), and a record of
     vouches purlis can't read (#10660).
 - **One exception. *Not built yet (#10661)***, and it matters only once a merge needs a vouch: a chat
   you started yourself that merges its own head has no chat above it to vouch. With no vouch, its

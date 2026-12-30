@@ -17,11 +17,15 @@ use purlis_core::secrets::keyring::Secret;
 use super::*;
 use crate::forgeroute::owning_by_the_record;
 
+mod into_a_base;
+
 /// Where the forge says request 12 stands.
 #[derive(Clone)]
 struct Stands {
     sha: String,
     base: &'static str,
+    /// Whether the forge's own rules protect the base: an error where they could not be read.
+    protected: Result<bool, String>,
 }
 
 impl Stands {
@@ -29,6 +33,7 @@ impl Stands {
         Self {
             sha: sha.to_owned(),
             base: "main",
+            protected: Ok(false),
         }
     }
 }
@@ -110,8 +115,16 @@ impl World {
         let recorded: Arc<dyn Recorded> =
             Arc::new(ConfirmedRecorded::new(self.config.path().to_owned()));
         let stance = PolicyMergeStance::reading(|| purlis_core::enforcement::Mode::Log, |_, _| {});
+        let (base, protected) = (stands.base, stands.protected.clone());
         let proxy = owning_by_the_record(
             ForgeProxy::new(Box::new(SignedIn), Box::new(stands.clone()))
+                .with_forge_rules(Arc::new(move |_, _, branch| {
+                    if branch == base {
+                        protected.clone()
+                    } else {
+                        Ok(false)
+                    }
+                }))
                 .with_held(Box::new(Asks(Arc::clone(&asks))))
                 .with_merge_stance(Arc::new(stance)),
             &recorded,

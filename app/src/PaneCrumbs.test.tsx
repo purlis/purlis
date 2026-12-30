@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { ListedChat } from "./chatsTree";
 import { PaneCrumbs } from "./PaneCrumbs";
@@ -115,6 +116,36 @@ describe("a pane's breadcrumb", () => {
     expect(screen.queryByRole("button", { name: "deep" })).toBeNull();
     expect(screen.getByText("deep").getAttribute("aria-current")).toBe("page");
   });
+
+  it.each(["{Enter}", "a pointer"])(
+    "is at rest again once the name the keyboard is on becomes the one shown, by %s",
+    async (press) => {
+      // The button goes with the focus on it, and React says no blur for it.
+      function Pane() {
+        const [shown, setShown] = useState(12);
+        const upTo = path.findIndex((chat) => chat.session === shown) + 1;
+        return (
+          <PaneCrumbs crumbs={{ path: path.slice(0, upTo), elsewhere: null }} onShow={setShown} />
+        );
+      }
+      render(<Pane />);
+      const open = () => document.querySelector(".crumb-path")?.hasAttribute("data-keyboard");
+      await userEvent.tab();
+      await userEvent.tab();
+      const talk = screen.getByRole("button", { name: "talk" });
+      expect(document.activeElement).toBe(talk);
+      await waitFor(() => expect(open()).toBe(true));
+
+      if (press === "{Enter}") await userEvent.keyboard(press);
+      else await userEvent.click(talk);
+
+      expect(screen.getByText("talk").getAttribute("aria-current")).toBe("page");
+      expect(talk.isConnected).toBe(false);
+      // Past the frame the key's own look is taken in.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await waitFor(() => expect(open()).toBe(false));
+    },
+  );
 
   it("draws a chat on the path that has ended as a name and no way, and the state it is handed", () => {
     render(

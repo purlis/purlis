@@ -61,6 +61,7 @@ import { IconButton } from "./ui/button/Button";
 import { PanelTitle, panelRoot, resizablePanelRoot } from "./ui/panel/Panel";
 import { ActivityBarFrame } from "./ui/activity/ActivityItem";
 import { Measured } from "./slowLog";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 
 /**
  * **The window, drawn from the arrangement** (ADR 0038, and `regions.ts` for why the
@@ -694,7 +695,15 @@ function ViewHost({
   return createPortal(
     <HeadActions.Provider value={actions}>
       {/* What the view costs to draw, by its name, for a stall to name (`slowLog.ts`, H9). */}
-      <Measured id={view}>{children}</Measured>
+      <Measured id={view}>
+        {/* Every view is drawn here, so every one has a boundary of its own (#10944). */}
+        <DrawingBoundary
+          of={view}
+          instead={(again, at) => <DrawingBroke what="view" onAgain={again} at={at} />}
+        >
+          {children}
+        </DrawingBoundary>
+      </Measured>
     </HeadActions.Provider>,
     host,
   );

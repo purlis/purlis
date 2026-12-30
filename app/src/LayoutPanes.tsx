@@ -1260,6 +1260,8 @@ export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
   return (
     <DrawingBoundary
       of={JSON.stringify([tab, layout])}
+      // A pane that throws as it is closed is caught here, and the panes that stay are fine.
+      redraws
       instead={(again, at) => {
         // The keyboard follows into what is drawn: Show it again goes as it is pressed.
         const show = (pane: number) => () => {

@@ -5,12 +5,12 @@
 //! GraphQL APIs (version `2022-11-28`) spell it. Each request is built once, as a
 //! [`Call`], and sent by whichever transport the backend was built over.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::backend::{
-    About, Asker, BranchRules, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
-    PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier, Unavailable,
-    UnknownWhy, Visibility, WorkItems,
+    About, Asker, BaseRules, BranchRules, Caller, Capabilities, Capability, Fork, Issues,
+    NewWorkItem, Owner, PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier,
+    Unavailable, UnknownWhy, Visibility, WorkItems,
 };
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
@@ -766,6 +766,24 @@ fn review_of(listed: &Value) -> Option<Review> {
     })
 }
 
+impl GitHub {
+    /// `branch` as GitHub shows it to any reader, its classic protection's required checks among
+    /// what it says; `None` where there is no such branch.
+    fn branch_shown(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<Option<Value>, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let (owner, name) = (quote(owner), quote(name));
+        let api = format!("repos/{owner}/{name}/branches/{}", quote(branch));
+        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        self.0
+            .found(caller, &api, &checks::reading_required(path, branch), gone)
+    }
+}
+
 impl Requests for GitHub {
     fn open_or_update(
         &self,
@@ -934,6 +952,25 @@ impl Requests for GitHub {
 
     fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
         lock::facts(&self.0, caller, path, publishing)
+    }
+
+    /// **Both facts of one read** (#10800): the lock reads every ruleset's detail and the classic
+    /// protection, which name the required checks too. What it could not read, or could not match
+    /// to the branch, is asked of GitHub as [`Requests::required_checks`] asks it, so a lock that
+    /// is unread (a sign-in without admin) leaves the required checks as well known as before.
+    fn base_rules(&self, caller: &Caller, path: &str, branch: &str) -> BaseRules {
+        let (lock, requiring) = lock::facts_and_requiring(&self.0, caller, path, branch);
+        let required = match (requiring.rules, requiring.classic) {
+            (Some(rules), Some(classic)) => {
+                let classic = classic.map(|protection| json!({ "protection": protection }));
+                Ok(checks::github_required(&rules, classic.as_ref()))
+            }
+            (Some(rules), None) => self
+                .branch_shown(caller, path, branch)
+                .map(|shown| checks::github_required(&rules, shown.as_ref())),
+            (None, _) => self.required_checks(caller, path, branch),
+        };
+        BaseRules { lock, required }
     }
 
     /// **Whether a merge into `branch` is gated** (Q248): by a rule GitHub's rulesets give the
@@ -1773,10 +1810,8 @@ impl Requests for GitHub {
         if rules.len() >= RULES_PER_PAGE {
             return unreadable("GitHub gave a full page of rules, and purlis reads only one");
         }
-        let api = format!("{repo}/branches/{}", quote(branch));
-        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
-        let branch = self.0.found(caller, &api, &doing, gone)?;
-        Ok(checks::github_required(rules, branch.as_ref()))
+        let shown = self.branch_shown(caller, path, branch)?;
+        Ok(checks::github_required(rules, shown.as_ref()))
     }
 
     fn annotations(

@@ -246,7 +246,9 @@ impl Schedule {
     /// Whether a run `trigger` causes may ask the forge (design §3.3's table).
     fn freshness(&self, trigger: Trigger) -> Freshness {
         match trigger {
-            Trigger::ProjectOpened | Trigger::SettingChanged => Freshness::CacheOnly,
+            Trigger::ProjectOpened | Trigger::SettingChanged | Trigger::DiskWait => {
+                Freshness::CacheOnly
+            }
             Trigger::Timer if !self.shown => Freshness::CacheOnly,
             Trigger::Timer
             | Trigger::PrMergeSeen(_)

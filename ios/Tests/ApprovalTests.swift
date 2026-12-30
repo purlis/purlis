@@ -38,14 +38,19 @@ private final class TakesAKey: Client, @unchecked Sendable {
     private(set) var proof: Data?
     private(set) var signature: Data?
     private(set) var forgotten: [String] = []
+    /// Whether it was last told that the key in use is one a changed face does not end.
+    private(set) var outlasts: Bool?
 
     override func connect(linkKey: Data) throws -> Data { Data() }
     override func closed() -> LinkEnded { .wentAway }
     override func tick() -> ClientStep { ClientStep(send: Data(), events: []) }
     override func answers() -> String { "[]" }
     override func approval(
-        held: HeldKeys, biometry: Biometry, stands: BiometryStands, gone: Bool
-    ) -> String? { nil }
+        held: HeldKeys, biometry: Biometry, stands: BiometryStands, gone: Bool, outlasts: Bool
+    ) -> String? {
+        self.outlasts = outlasts
+        return nil
+    }
     override func keys(held: HeldKeys) -> KeysNow {
         KeysNow(signs: .signing, forgetSigning: false, forgetNext: false)
     }
@@ -217,6 +222,21 @@ final class ApprovalTests: XCTestCase {
         return key.isValidSignature(signature, for: bytes)
     }
 
+    func testOnePromptCoversBothKeysOfTheStep() async throws {
+        let (linker, pinned, next) = try linkedWithANextKey()
+        let old = try XCTUnwrap(try kept().signing)
+
+        let came = await linker.signatures(
+            [(Data([1]), next), (Data([2]), old)], of: pinned.keys, reason: "Make a new key")
+
+        guard case .made(let made) = came else { return XCTFail("\(came)") }
+        XCTAssertEqual(made.count, 2)
+        XCTAssertEqual(person.asked, ["Make a new key"])
+        XCTAssertEqual(enclave.unlocks.count, 2)
+        let unlock = try XCTUnwrap(person.given.first)
+        XCTAssertTrue(enclave.unlocks.allSatisfy { $0 === unlock })
+    }
+
     func testChangingTheKeyAsksOnceForBothSignaturesAndKeepsTheOldKey() async throws {
         let pinned = try keys.pair(try aside())
         let old = try XCTUnwrap(try kept().signing)
@@ -288,6 +308,43 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(try kept(), ApprovalKeys(signing: next))
         XCTAssertThrowsError(try keys.publicKey(.signing, of: pinned.keys), "the old key was kept")
         XCTAssertNoThrow(try keys.publicKey(.approval, of: pinned.keys))
+    }
+
+    func testTheOldKeyStaysWhileTheComputerHasNotSaidOnThisLinkThatItIsOver() throws {
+        let (linker, pinned, next) = try linkedWithANextKey()
+        let old = try XCTUnwrap(try kept().signing)
+
+        linker.settle(KeysNow(signs: .next, forgetSigning: false, forgetNext: false))
+
+        XCTAssertEqual(try kept(), ApprovalKeys(signing: old, next: next))
+        XCTAssertNoThrow(try keys.publicKey(old.slot, of: pinned.keys))
+        XCTAssertNoThrow(try keys.publicKey(next.slot, of: pinned.keys))
+    }
+
+    func testNoKeyGoesWhereThePhoneCouldNotKeepTheChange() throws {
+        final class Flag { var on = false }
+        let refuses = Flag()
+        keys.readPins = {
+            refuses.on ? errSecInteractionNotAllowed : SecItemCopyMatching($0, &$1)
+        }
+        let (linker, pinned, next) = try linkedWithANextKey()
+        let old = try XCTUnwrap(try kept().signing)
+        refuses.on = true
+        for now in [
+            KeysNow(signs: .next, forgetSigning: true, forgetNext: false),
+            KeysNow(signs: nil, forgetSigning: true, forgetNext: false),
+            KeysNow(signs: .signing, forgetSigning: false, forgetNext: true),
+        ] {
+            linker.settle(now)
+            XCTAssertNoThrow(try keys.publicKey(old.slot, of: pinned.keys), "\(now)")
+            XCTAssertNoThrow(try keys.publicKey(next.slot, of: pinned.keys), "\(now)")
+        }
+
+        refuses.on = false
+        XCTAssertEqual(try kept(), ApprovalKeys(signing: old, next: next))
+        linker.settle(KeysNow(signs: .next, forgetSigning: true, forgetNext: false))
+        XCTAssertEqual(try kept(), ApprovalKeys(signing: next))
+        XCTAssertThrowsError(try keys.publicKey(old.slot, of: pinned.keys))
     }
 
     func testANewKeyTheComputerDroppedGoesAndTheOldOneStays() throws {
@@ -424,11 +481,13 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(enclave.count, 0)
     }
 
-    func testAPairingSaysLockedOnlyWhereFaceIDIsLocked() {
-        XCTAssertEqual(Pairer.unusable(.locked), "unlock_locked")
-        for stands in [BiometryStands.ready, .notSetUp, .offForPurlis, .noneHere, .unavailable] {
-            XCTAssertEqual(Pairer.unusable(stands), "unlock_unavailable", "\(stands)")
-        }
+    func testAPairingSaysWhyFaceIDCouldNotBeUsed() {
+        let said: [(BiometryStands, String)] = [
+            (.locked, "unlock_locked"), (.notSetUp, "unlock_not_set_up"),
+            (.offForPurlis, "unlock_off"), (.noneHere, "unlock_none_here"),
+            (.unavailable, "unlock_unavailable"), (.ready, "unlock_unavailable"),
+        ]
+        for (stands, word) in said { XCTAssertEqual(Pairer.unusable(stands), word, "\(stands)") }
     }
 
     func testAPairingTheComputerPutInTheOldOnesPlaceTakesItHereToo() throws {
@@ -446,6 +505,26 @@ final class ApprovalTests: XCTestCase {
     }
 
     // MARK: What the page is told
+
+    func testOnlyAKeyFromBeforeApprovalKeysOutlastsAChangedFace() throws {
+        let pinned = try keys.pair(try aside())
+        let client = TakesAKey(noHandle: Client.NoHandle())
+        _ = link(with: client)
+        XCTAssertEqual(client.outlasts, true)
+
+        // iOS deletes it with the passcode.
+        person.found.hasPasscode = false
+        let withNoPasscode = TakesAKey(noHandle: Client.NoHandle())
+        _ = link(with: withNoPasscode)
+        XCTAssertEqual(withNoPasscode.outlasts, false)
+        person.found.hasPasscode = true
+
+        let next = try giveANextKey(pinned)
+        try keys.changeApprovals(of: pinned.keys) { $0 = ApprovalKeys(signing: next) }
+        let withAnApprovalKey = TakesAKey(noHandle: Client.NoHandle())
+        _ = link(with: withAnApprovalKey)
+        XCTAssertEqual(withAnApprovalKey.outlasts, false)
+    }
 
     func testWhatGivingTheNewKeyCameToIsSaidInTheComputersWords() {
         let given = Linker.keyGiven(["class": "done", "outcome": ["done": [String: Any]()]])

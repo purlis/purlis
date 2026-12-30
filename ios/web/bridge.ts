@@ -85,7 +85,13 @@ export type PairingEnded =
   | "unlock_cancelled"
   /** Face ID or Touch ID is locked. */
   | "unlock_locked"
-  /** Face ID or Touch ID can't be used now, for another reason. */
+  /** The phone has it, and none is set up. */
+  | "unlock_not_set_up"
+  /** The person turned it off for purlis. */
+  | "unlock_off"
+  /** The phone has neither. */
+  | "unlock_none_here"
+  /** Face ID or Touch ID can't be used now, for no reason above. */
   | "unlock_unavailable"
   /** The phone has neither set up, and the computer's purlis is too old to pair it so. */
   | "home_needs_update"

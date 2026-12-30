@@ -14,7 +14,8 @@
 //!
 //! **Rulesets.** `rulesets` and `rulesets/{id}` answer only once a test asked for them with
 //! [`Rules::protect`] or [`Rules::lift`]: one ruleset of the repository that restricts creating,
-//! updating and deleting the branches it names, with an empty bypass list.
+//! updating and deleting the branches it names, and one for each base that requires checks, with
+//! that rule alone. Each has an empty bypass list.
 
 use serde_json::{Value, json};
 
@@ -24,8 +25,11 @@ use crate::{FakeForge, Reply};
 const BRANCH: &str = "branches/branches#get-a-branch";
 const RULESET: &str = "repos/rules#get-a-repository-ruleset";
 
-/// The one ruleset's id.
+/// The id of the ruleset that restricts branches.
 const RULESET_ID: u64 = 41;
+
+/// The id of the first base's ruleset of required checks; the next base's is one more.
+const CHECKS_RULESET_ID: u64 = 42;
 
 /// **A test's hold on the rules of the base branches** ([`FakeForge::rules`]).
 pub struct Rules<'a>(&'a FakeForge);
@@ -135,6 +139,11 @@ impl FakeForge {
     pub(super) fn required_checks_rule(&self, branch: &str) -> Option<Value> {
         let model = self.model();
         let required = model.github.checks_required.get(branch)?;
+        let nth = model
+            .github
+            .checks_required
+            .keys()
+            .position(|b| b == branch)?;
         let checks: Vec<Value> = required
             .iter()
             .map(|name| json!({"context": name, "integration_id": ci::APP_ID}))
@@ -143,7 +152,7 @@ impl FakeForge {
             "type": "required_status_checks",
             "ruleset_source_type": "Repository",
             "ruleset_source": "acme/app",
-            "ruleset_id": RULESET_ID,
+            "ruleset_id": CHECKS_RULESET_ID + nth as u64,
             "parameters": {
                 "strict_required_status_checks_policy": false,
                 "do_not_enforce_on_create": false,
@@ -177,18 +186,22 @@ impl FakeForge {
     pub(super) fn rulesets_list(&self, req: &Req<'_>) -> Option<Reply> {
         let named = self.model().github.rulesets.clone()?;
         let _ = req.query.get("includes_parents");
-        let listed = if named.is_empty() {
-            Vec::new()
-        } else {
-            vec![json!({
-                "id": RULESET_ID,
-                "name": "protected branches",
+        let one = |id: u64, name: &str| {
+            json!({
+                "id": id,
+                "name": name,
                 "target": "branch",
                 "source_type": "Repository",
                 "source": "acme/app",
                 "enforcement": "active",
-            })]
+            })
         };
+        let checked = self.model().github.checks_required.len() as u64;
+        let listed = (!named.is_empty())
+            .then(|| one(RULESET_ID, "protected branches"))
+            .into_iter()
+            .chain((0..checked).map(|nth| one(CHECKS_RULESET_ID + nth, "required checks")))
+            .collect();
         Some(req.page(listed))
     }
 
@@ -196,21 +209,36 @@ impl FakeForge {
     pub(super) fn ruleset_get(&self, id: u64, req: &Req<'_>) -> Option<Reply> {
         let named = self.model().github.rulesets.clone()?;
         let _ = req.query.get("includes_parents");
-        if id != RULESET_ID || named.is_empty() {
+        let checked = id.checked_sub(CHECKS_RULESET_ID).and_then(|nth| {
+            let model = self.model();
+            let nth = usize::try_from(nth).ok()?;
+            model.github.checks_required.keys().nth(nth).cloned()
+        });
+        let (name, include, rules) = if let Some(branch) = checked {
+            let rule = self.required_checks_rule(&branch)?;
+            let rule = json!({"type": rule["type"], "parameters": rule["parameters"]});
+            ("required checks", vec![branch], json!([rule]))
+        } else if id == RULESET_ID && !named.is_empty() {
+            (
+                "protected branches",
+                named.into_iter().collect(),
+                json!([{"type": "creation"}, {"type": "update"}, {"type": "deletion"}]),
+            )
+        } else {
             return Some(not_found(RULESET));
-        }
-        let include: Vec<String> = named.iter().map(|b| format!("refs/heads/{b}")).collect();
+        };
+        let include: Vec<String> = include.iter().map(|b| format!("refs/heads/{b}")).collect();
         Some(answer(
             200,
             &json!({
-                "id": RULESET_ID,
-                "name": "protected branches",
+                "id": id,
+                "name": name,
                 "target": "branch",
                 "source_type": "Repository",
                 "source": "acme/app",
                 "enforcement": "active",
                 "conditions": {"ref_name": {"include": include, "exclude": []}},
-                "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
+                "rules": rules,
                 "bypass_actors": [],
                 "current_user_can_bypass": "never",
             }),

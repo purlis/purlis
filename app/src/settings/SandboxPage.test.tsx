@@ -423,6 +423,90 @@ describe("Settings › Project › Sandbox", () => {
     expect(within(page).queryByRole("button", { name: "Turn the sandbox on" })).toBeNull();
   });
 
+  // #10942: a button that goes away on its own press never leaves the keyboard on the page's body.
+  describe("the keyboard's place, once the button pressed is gone", () => {
+    /** Presses `name` from the keyboard, as a person who came to it with Tab does. */
+    async function pressed(page: HTMLElement, name: string) {
+      const button = await within(page).findByRole("button", { name });
+      act(() => button.focus());
+      expect(button).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(within(page).queryByRole("button", { name })).toBeNull());
+      expect(document.activeElement, "the focus fell to the page's body").not.toBe(document.body);
+    }
+
+    it("is the Sandbox setting after Turn the sandbox on, and Tab goes on from there", async () => {
+      core({ shared: [], sandbox: state({ on: false, said: null }) });
+      const page = await atSandbox();
+      await pressed(page, "Turn the sandbox on");
+
+      const setting = within(page).getByRole("group", { name: "Sandbox" });
+      await waitFor(() => expect(setting).toHaveTextContent("On for everyone in this project."));
+      expect(setting).toHaveFocus();
+      await userEvent.tab();
+      expect(within(setting).getByRole("button", { name: "Change your level" })).toHaveFocus();
+    });
+
+    it("is what the project expects after Allow on this machine", async () => {
+      const { allowed } = core({
+        sandbox: state({
+          expects: {
+            asked: false,
+            locked: null,
+            items: [
+              {
+                what: "service",
+                target: "com.example.helper",
+                named: "com.example.helper",
+                says: "It is a service on this machine; purlis can't tell what it does.",
+                refused: null,
+              },
+            ],
+          },
+        }),
+      });
+      const page = await atSandbox();
+      await pressed(page, "Allow on this machine");
+
+      await waitFor(() => expect(allowed).toHaveLength(1));
+      const setting = within(page).getByRole("group", { name: "This project expects" });
+      await waitFor(() => expect(setting).toHaveTextContent("Allowed on this machine"));
+      expect(setting).toHaveFocus();
+    });
+
+    it("is the persona's hosts after their Allow", async () => {
+      core({
+        sandbox: state({
+          persona_hosts: [
+            {
+              persona: "qa",
+              hosts: ["qa.example"],
+              reached: ["qa.example"],
+              tools: [],
+              digest: "d2",
+              allowed: false,
+              default: false,
+              waiting: false,
+            },
+          ],
+        }),
+      });
+      const page = await atSandbox();
+      await pressed(page, "Allow for qa chats");
+
+      expect(within(page).getByRole("group", { name: "qa's hosts" })).toHaveFocus();
+    });
+
+    it("is Internet access after its Undo, on the first of its boxes", async () => {
+      core();
+      const page = await atSandbox();
+      await userEvent.click(within(page).getByRole("checkbox", { name: "Package registries" }));
+      await pressed(page, "Undo");
+
+      expect(within(page).getByRole("checkbox", { name: "AI providers" })).toHaveFocus();
+    });
+  });
+
   // R1 (2026-10-13): on by default, so the one thing the committed file ever says is `false`.
   it("draws certificate checks on while the file does not set them, and writes false to turn them off", async () => {
     const { sent } = core();

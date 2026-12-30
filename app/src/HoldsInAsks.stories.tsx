@@ -44,6 +44,7 @@ const hold = (session: number, since: number, offered = false): Shown => ({
       app_unchecked: false,
       waiting: [],
       failed: [],
+      unknown: [],
       other_red: [],
       changed: null,
       question: 1,

@@ -54,6 +54,7 @@ const FACTS: MergeShown = {
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -432,6 +433,33 @@ describe("a held merge on its chat's pane", () => {
     );
     expect(notice().textContent).toContain(
       "Since you were asked, its checks went from PASSED to RUNNING.",
+    );
+  });
+
+  it("names a required check that failed, and says a re-run brings the press back (#10798)", () => {
+    core();
+    const failed: Shown = {
+      ...showing({ checks: "FAILED", by_required: true, failed: ["gate", "web"] }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[failed]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      `Required checks FAILED as of ${clock(READ_AT)}. Failed: gate, web. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.`,
+    );
+  });
+
+  it("names a required check whose state purlis can't tell, and says it asks again (#10798)", () => {
+    core();
+    const unknown: Shown = {
+      ...showing({ checks: "UNKNOWN", unknown: ["gate"] }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[unknown]} />);
+
+    expect(notice().textContent).toContain(
+      "purlis can't tell whether these required checks passed: gate. It asks the forge again by itself.",
     );
   });
 

@@ -59,12 +59,13 @@ pub const PREFIX: &str = "purlis-runner-";
 pub const DEVICE_LABEL: &str = "purlis.device";
 
 /// Whether the container `name` is one that serves the runner named `runner` by its label
-/// (the sign-in carry's `-copy`, the read's `-read`, the conversations' `-carry` or the seed's
-/// `-seed`, [`Made::copy_container`], [`Made::read_container`], [`Made::carry_container`],
-/// [`Made::seed_container`]), not a runner's own.
+/// (the sign-in carry's `-copy`, the read's `-read`, the conversations' `-carry`, the seed's
+/// `-seed` or the clearing's `-clear`, [`Made::copy_container`], [`Made::read_container`],
+/// [`Made::carry_container`], [`Made::seed_container`], [`Made::clear_container`]), not a
+/// runner's own.
 /// Where its runner label is unknown, a name that ends so is taken for one.
 fn serves_a_runner(name: &str, runner: Option<&str>) -> bool {
-    let Some(base) = ["-copy", "-read", "-seed", "-carry"]
+    let Some(base) = ["-copy", "-read", "-seed", "-carry", "-clear"]
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
     else {
@@ -3302,6 +3303,7 @@ pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 *
 pub const READS_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 mod asked;
+pub mod clearing;
 pub mod kernel;
 pub use asked::Confinement;
 pub mod contract;
@@ -5193,6 +5195,9 @@ impl Docker {
         }
         let engine = read.engine?;
         checked_on(inspected, made, engine, false)?;
+        let image = inspected.pointer("/0/Image");
+        // No clearing of its home runs from here until the runner does (#10754).
+        let held = self.held_for_a_start(made, image.and_then(serde_json::Value::as_str))?;
         let volume = read.volume;
         let id = made.container.as_str().to_owned();
         {
@@ -5200,7 +5205,9 @@ impl Docker {
                 purlis_session_protocol::steps::Name::RunnerStart,
             )
             .under(purlis_session_protocol::steps::Name::ContainerCheck);
-            started.ended(self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED))?;
+            let ran = self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED);
+            self.runs_now(made, held, ran.is_ok());
+            started.ended(ran)?;
         }
         // Started here and not as it was made once it runs: it is stopped again, and not linked.
         let after = self.read_for_check(made, Some(engine), Some(volume));
@@ -5330,6 +5337,7 @@ impl Docker {
                 format!("{container}-read"),
                 format!("{container}-seed"),
                 format!("{container}-carry"),
+                clearing::clear_container_of(&volume),
             ],
         )?;
         self.remove_home_volume_if_free(&container, &volume, &mut removed)?;
@@ -5679,6 +5687,8 @@ impl Docker {
             &format!("runner {}'s container {id}", made.runner.name()),
             &format!("docker container rm --force {id}"),
         );
+        // A clearing of its home still mounts it (#10754).
+        self.clearing_stopped(made);
         let volume = made.runner.volume();
         let volume_gone = self.removed_or_gone(
             &["volume", "rm", "--force", &volume],
