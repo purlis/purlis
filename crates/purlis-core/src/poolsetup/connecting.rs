@@ -1664,6 +1664,7 @@ pub fn trust_chosen_for(
     image: Option<&crate::dockerpool::Image>,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
     let docker = &docker.recording_pulls_in(config);
+    let on = (config, super::drafts::current(config)?);
     if crate::tlsroute::is_tcp(&chosen.route) {
         let Some(files) = &chosen.tls else {
             return Ok(Err(Finding::Here(crate::sshroute::PLAIN_TCP.to_owned())));
@@ -1684,7 +1685,7 @@ pub fn trust_chosen_for(
             .map(|()| remote)
         });
         return match checked {
-            Ok(remote) => super::trusted_tls_read_from(config, &remote, files).map(Ok),
+            Ok(remote) => super::trusted_tls_read_from(on, &remote, files).map(Ok),
             Err(finding) => Ok(Err(finding)),
         };
     }
@@ -1702,7 +1703,7 @@ pub fn trust_chosen_for(
             .map(|()| remote)
         });
     match checked {
-        Ok(remote) => super::trusted(config, &remote).map(Ok),
+        Ok(remote) => super::trusted(on, &remote).map(Ok),
         Err(finding) => Ok(Err(finding)),
     }
 }
@@ -1769,7 +1770,7 @@ fn create_on_the_trusted(
         docker_context: chosen.docker_context.clone(),
         ..asked.clone()
     };
-    let made = super::asked::create(config, docker, &asked, desktop)?;
+    let made = super::asked::create_in_setup(config, docker, &asked, desktop)?;
     if made == super::asked::Created::Added {
         // Which pool setup goes on with: the pool stands whatever this says, so a failure here is
         // never reported as a refusal of the add.

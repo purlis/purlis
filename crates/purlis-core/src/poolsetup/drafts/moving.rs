@@ -11,7 +11,9 @@
 
 use sha2::{Digest, Sha256};
 
-use super::super::{CHOICES_FILE, Choices, counted_from_chats, kept_pools, pool_of, read_choices};
+use super::super::{
+    CHOICES_FILE, Choices, counted_from_chats, kept_pools, pool_of, proved, read_kept,
+};
 use super::*;
 
 /// The setup's keys. The rest of the file is about pools, or a newer purlis's, and stays.
@@ -47,27 +49,32 @@ pub(super) fn moved(config: &Path) -> Result<(), Refused> {
     }
     let kept = kept_pools(config)?;
     // Before the pool it made is forgotten, which is the one not counted as tried.
-    let choices = counted_from_chats(config, read_choices(config)?)?;
+    let choices = read_kept(config)?;
+    let mut proved = proved::Proved::of(&choices);
+    counted_from_chats(config, &mut proved, choices.pool.as_deref())?;
     let id = id_of(&raw);
     for key in SETUP {
         raw.remove(key);
     }
-    if !choices.tried.is_empty() {
-        raw.insert("tried".to_owned(), json!(choices.tried));
-    }
-    put(
-        &mut raw,
-        "tried_from_chats",
-        choices.tried_from_chats.map(|at| json!(at)),
-    );
+    proved.put_into(&mut raw);
 
+    let machine = choices.connect.clone();
     if pool_of(&choices, &kept).is_none()
         && was_chosen(&choices)
         && !folder(config).join(id.file()).exists()
     {
-        write(config, &id, &to_json(&draft_of(id.clone(), choices)))?;
+        let mut draft = draft_of(id.clone(), choices);
+        // The one started last is the one Pool setup is on, which this is.
+        let last = listed(config).drafts.iter().map(Draft::started).max();
+        draft.started = draft.started.max(last.map_or(0, |last| last + 1));
+        write(config, &id, &to_json(&draft))?;
     }
-    write_raw(config, &raw)
+    write_raw(config, &raw)?;
+    // A machine no draft took is discarded, with what was kept of its trust.
+    if let Some(machine) = &machine {
+        copies::forget(config, machine);
+    }
+    Ok(())
 }
 
 /// Whether the person was setting a pool up. The operator's image and a machine alone are what
@@ -127,10 +134,10 @@ fn id_of(raw: &Map<String, Value>) -> DraftId {
     DraftId(format!("moved-{hex}"))
 }
 
-/// The file's own keys, known or not. It is held to its form by [`read_choices`].
-fn read_raw(config: &Path) -> Result<Map<String, Value>, Refused> {
+/// The file's own keys, known or not. It is held to its form by [`read_kept`].
+pub(in super::super) fn read_raw(config: &Path) -> Result<Map<String, Value>, Refused> {
     // Refused in its own words where it can't be read or isn't in the form.
-    read_choices(config)?;
+    read_kept(config)?;
     let text = match purlis_same_user::read_private_file(&old_file(config)) {
         Ok(text) => text,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
@@ -144,9 +151,12 @@ fn read_raw(config: &Path) -> Result<Map<String, Value>, Refused> {
         .map_err(|why| Refused::Other(format!("your Pool setup choices: {why}")))
 }
 
-fn write_raw(config: &Path, raw: &Map<String, Value>) -> Result<(), Refused> {
-    let said =
-        |why: String| Refused::Other(format!("your Pool setup choices could not be moved: {why}"));
+pub(in super::super) fn write_raw(config: &Path, raw: &Map<String, Value>) -> Result<(), Refused> {
+    let said = |why: String| {
+        Refused::Other(format!(
+            "your Pool setup choices could not be written: {why}"
+        ))
+    };
     let text = serde_json::to_string_pretty(raw).map_err(|why| said(why.to_string()))?;
     PrivateDirectory::open(&crate::machine::dir(config))
         .and_then(|folder| folder.replace_file(CHOICES_FILE, format!("{text}\n").as_bytes()))

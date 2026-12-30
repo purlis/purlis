@@ -28,7 +28,8 @@ use serde_json::{Map, Value, json};
 
 use purlis_same_user::PrivateDirectory;
 
-mod moving;
+mod copies;
+pub(super) mod moving;
 
 use super::declined::Declined;
 use super::{Chosen, Kind, MadeKey, admin};
@@ -127,6 +128,11 @@ pub enum WorkKind {
 }
 
 impl Draft {
+    /// One with no answer yet, on no file.
+    pub(super) fn new() -> Draft {
+        Draft::empty(DraftId::new(), now())
+    }
+
     fn empty(id: DraftId, started: u64) -> Draft {
         Draft {
             id,
@@ -142,6 +148,16 @@ impl Draft {
             refused: None,
             pool: None,
         }
+    }
+
+    /// Whether its answers are those of `other`, whichever draft each is.
+    pub(super) fn has_the_answers_of(&self, other: &Draft) -> bool {
+        let (one, other) = (to_json(self), to_json(other));
+        KEYS.iter().all(|key| one.get(*key) == other.get(*key))
+    }
+
+    fn is_blank(&self) -> bool {
+        self.has_the_answers_of(&Draft::empty(self.id.clone(), 0))
     }
 
     #[must_use]
@@ -180,13 +196,31 @@ pub struct Drafts {
 /// (`moving`). It never waits on the pools' lock.
 #[must_use]
 pub fn all(config: &Path) -> Drafts {
-    let mut found = Drafts::default();
-    if let Err(why) = moving::moved(config) {
+    let moved = moving::moved(config);
+    let mut found = listed(config);
+    if let Err(why) = moved {
         found.not_read.push(NotRead {
             path: moving::old_file(config),
             why: why.to_string(),
         });
     }
+    found.not_read.sort_by(|a, b| a.path.cmp(&b.path));
+    found
+}
+
+/// **The draft Pool setup is on**, while the window shows one: the one started last. Refused where
+/// none can be read and a file is there that couldn't be, so it is never taken for none.
+pub fn current(config: &Path) -> Result<Option<Draft>, Refused> {
+    let mut found = all(config);
+    match (found.drafts.pop(), found.not_read.into_iter().next()) {
+        (None, Some(not_read)) => Err(Refused::Other(not_read.why)),
+        (draft, _) => Ok(draft),
+    }
+}
+
+/// [`all`], as the folder holds them.
+fn listed(config: &Path) -> Drafts {
+    let mut found = Drafts::default();
     let folder = folder(config);
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
@@ -232,7 +266,6 @@ pub fn all(config: &Path) -> Drafts {
     found
         .drafts
         .sort_by(|a, b| (a.started, &a.id).cmp(&(b.started, &b.id)));
-    found.not_read.sort_by(|a, b| a.path.cmp(&b.path));
     found
 }
 
@@ -241,7 +274,7 @@ pub fn start(
     config: &Path,
     with: impl FnOnce(&mut Draft) -> Result<(), Refused>,
 ) -> Result<Draft, Refused> {
-    let mut draft = Draft::empty(DraftId::new(), now());
+    let mut draft = Draft::new();
     with(&mut draft)?;
     hold_no_credential(&mut draft)?;
     let _locked = lock(config);
@@ -273,6 +306,60 @@ pub fn change(
     Ok(draft)
 }
 
+/// **Keeps `draft`, edited from `shown`**: each answer that differs between the two, and no other,
+/// so what changed on file since in another answer stands. Refused, with nothing written, where one
+/// that differs has changed on file too. With no `shown`, none was there: one that is there by now
+/// is refused.
+pub(super) fn save(config: &Path, shown: Option<&Draft>, mut draft: Draft) -> Result<(), Refused> {
+    hold_no_credential(&mut draft)?;
+    let _locked = lock(config);
+    let Some(shown) = shown else {
+        if draft.is_blank() {
+            return Ok(());
+        }
+        if !listed(config).drafts.is_empty() {
+            return Err(moved_since_shown());
+        }
+        return write(config, &draft.id, &to_json(&draft));
+    };
+    let on_file = load(config, &shown.id)?;
+    let (before, after, seen) = (to_json(&on_file.draft), to_json(&draft), to_json(shown));
+    let mut wanted = before.clone();
+    for key in KEYS {
+        let (was, is) = (before.get(key), after.get(key));
+        if seen.get(key) == is || was == is {
+            continue;
+        }
+        if was != seen.get(key) {
+            return Err(moved_since_shown());
+        }
+        wanted.remove(key);
+        put(&mut wanted, key, is.cloned());
+    }
+    if wanted == before {
+        return Ok(());
+    }
+    write(config, &shown.id, &merged(&on_file.raw, &before, &wanted))
+}
+
+/// **Starts `next` in the place of the draft `shown`**, which is then discarded: `next` is written
+/// first, so what it carries over is never no draft's.
+pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(), Refused> {
+    hold_no_credential(&mut next)?;
+    let started = next.started.max(shown.started + 1);
+    next.started = started;
+    {
+        let _locked = lock(config);
+        if load(config, &shown.id)?.draft != *shown {
+            return Err(moved_since_shown());
+        }
+        if !next.is_blank() {
+            write(config, &next.id, &to_json(&next))?;
+        }
+    }
+    discard(config, shown)
+}
+
 /// **Discards the draft `shown`**, and with it everything it owns. Refused where any answer is
 /// not the one shown; one already gone is discarded.
 pub fn discard(config: &Path, shown: &Draft) -> Result<(), Refused> {
@@ -285,7 +372,11 @@ pub fn discard(config: &Path, shown: &Draft) -> Result<(), Refused> {
         Err(FileRefused::Said(why)) => return Err(Refused::Other(why)),
     }
     std::fs::remove_file(&path)
-        .map_err(|why| Refused::Other(format!("the pool draft could not be discarded: {why}")))
+        .map_err(|why| Refused::Other(format!("the pool draft could not be discarded: {why}")))?;
+    if let Some(machine) = &shown.machine {
+        copies::forget(config, machine);
+    }
+    Ok(())
 }
 
 /// **Does `work` with the draft `shown` saying it is under way**: written before it starts, with a
@@ -400,7 +491,7 @@ fn folder(config: &Path) -> PathBuf {
 
 /// The drafts' own lock. Nothing is done under it but reading and writing their files, and the
 /// pools' lock is never taken inside it.
-fn lock(config: &Path) -> crate::machine::Lock {
+pub(super) fn lock(config: &Path) -> crate::machine::Lock {
     crate::machine::Lock::named(config, LOCK)
 }
 

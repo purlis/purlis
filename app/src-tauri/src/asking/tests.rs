@@ -4307,16 +4307,17 @@ fn pool_setups_ready_ask_is_one_in_its_own_project_and_gone_once_answered() {
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),
     );
-    use purlis_core::poolsetup::{admin, choose_cluster};
+    use purlis_core::poolsetup::{admin, choose_cluster, drafts};
     choose_cluster(config.path(), "kind-team").unwrap();
     admin::asked(config.path(), Some(project.path()), 1).unwrap();
     assert!(pool_setup_ready(project.path(), config.path()).is_none());
     // As the background recheck marks it, once the admin has given what was missing.
-    let file = purlis_core::machine::dir(config.path()).join("pool-setup.json");
-    let mut held: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    held["admin"]["ready"] = 2.into();
-    std::fs::write(&file, held.to_string()).unwrap();
+    let draft = drafts::current(config.path()).unwrap().expect("a draft");
+    drafts::change(config.path(), &draft, |draft| {
+        draft.admin.as_mut().expect("the wait").ready = Some(2);
+        Ok(())
+    })
+    .unwrap();
 
     let shown = pool_setup_ready(project.path(), config.path()).expect("the ready Ask");
     assert_eq!(shown.source, AskSource::PoolSetup);

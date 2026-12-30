@@ -1798,7 +1798,7 @@ pub async fn pool_setup_create(
                 .map(steps::starting);
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let desktop = machine.desktop_made()?.pinned();
-            let made = asked::create(&machine.config, &machine.docker, &asked, &desktop)
+            let made = asked::create_in_setup(&machine.config, &machine.docker, &asked, &desktop)
                 .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
             Ok(PoolSetupCreated {
                 breaks: match made {

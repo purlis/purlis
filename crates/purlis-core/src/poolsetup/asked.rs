@@ -467,11 +467,13 @@ pub fn create(
     asked: &Asked,
     desktop: &Pinned,
 ) -> Result<Created, Refused> {
+    // The draft it is asked in, before the add: one discarded during it is not brought back.
+    let draft = super::drafts::current(config).ok().flatten();
     let made = make(config, docker, asked, desktop);
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     match asked.pool() {
         Ok(pool) => super::declined::kept_after(
-            config,
+            (config, draft),
             pool.name(),
             asked.on.as_deref().unwrap_or_default(),
             made,
@@ -526,6 +528,24 @@ fn make(
         super::forget_machine(config)?;
     }
     Ok(Created::Added)
+}
+
+/// **[`create`], as Pool setup makes the pool**: the draft says the add is under way for as long as
+/// it takes. `purlis pool add` is no draft's, and calls [`create`].
+pub fn create_in_setup<'a>(
+    on: impl Into<super::On<'a>>,
+    docker: &Docker,
+    asked: &Asked,
+    desktop: &Pinned,
+) -> Result<Created, Refused> {
+    let on = on.into();
+    let choices = on.choices()?;
+    super::under_way(
+        on.config,
+        &choices,
+        super::drafts::WorkKind::AddPool,
+        || create(on.config, docker, asked, desktop),
+    )?
 }
 
 #[cfg(test)]
