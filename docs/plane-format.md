@@ -372,6 +372,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/arrived/<chat>.json` — what can run later and has appeared in a chat's folders](#apparrivedchatjson--what-can-run-later-and-has-appeared-in-a-chats-folders)
   - [`app/chat-records/closed.json` — every chat that closed, by its number](#appchat-recordsclosedjson--every-chat-that-closed-by-its-number)
   - [`app/chat-records/dealt.json` — the highest number the project's home dealt](#appchat-recordsdealtjson--the-highest-number-the-projects-home-dealt)
+  - [`app/chat-records/home.json` — the chats the project's home started](#appchat-recordshomejson--the-chats-the-projects-home-started)
   - [`app/chat-screens/<ULID>.screen` — a dispatched task's last screen](#appchat-screensulidscreen--a-dispatched-tasks-last-screen)
   - [`app/chat-screens/.lock`](#appchat-screenslock)
   - [`app/hibernated-screens/<ULID>.screen` — a hibernated chat's kept screen](#apphibernated-screensulidscreen--a-hibernated-chats-kept-screen)
@@ -493,8 +494,8 @@ amended by V5, and ruled by V37 and D-FR24). It is written before the code that 
 
 **Settled by X31 and V5:**
 
-- **An additive change keeps `schema`.** A new optional key, file or section that an older
-  purlis can ignore safely does not bump anything.
+- **An additive change keeps `schema`.** A new optional key, file or section that an older purlis
+  can ignore safely does not bump anything.
 - **A reader keeps what it does not know.** A purlis that rewrites a file keeps every key,
   section and line it does not understand, in place. `charter.toml` is edited as text, one key
   at a time ([`charter.toml`](#chartertoml), *Encoding details*), and `workspace.json` is
@@ -9031,6 +9032,30 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Git:** gitignored (under `/.charter/`).
 - **Written by:** `crates/purlis-core/src/homenumbers.rs`.
 
+### `app/chat-records/home.json` — the chats the project's home started
+- **What:** each chat a session host started in this project as its home, by the chat's names, with
+  no window (#10618, ADR 0134), until that chat is closed: what lets a window that opens the
+  project later take each back, and end none of them. A file of its own because
+  [`app/reopen.json`](#appreopenjson) is written whole by the window alone.
+- **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on the
+  folder that `closed.json` is written under: `{"v": 1, "chats": [...]}`. Each chat has `id` (a
+  ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
+  `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd` and `sandbox` (`on`, `off` or
+  `none`). A `sandbox` that is missing, or is another word, is not known: such a chat is never
+  started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
+- **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
+  again once it did, and as the chat fails to start or is closed: a chat that cannot be kept is not
+  started. Read by a window as it opens the project: a chat it names that still runs, by its
+  number and run, and that `app/reopen.json` does not name is taken back as it runs. No program it
+  names is ended for having no tab. **One that cannot be read, holds an id or a number twice, or is
+  of another version is never written over**: the window then ends no chat left running, takes none
+  back by it, and says so on the project's row. Opened from the project's root following no link.
+  Denied a sandboxed chat's reading and writing under every harness, as the rest of the folder is.
+- **Tier:** Clone state — lost, a window that opens the project ends the chats its home started, as
+  any it does not know.
+- **Git:** gitignored (under `/.charter/`).
+- **Written by:** `crates/purlis-core/src/homechats.rs`.
+
 ### `app/chat-screens/<ULID>.screen` — a dispatched task's last screen
 - **What:** what a dispatched task's chat showed as it closed (#6214, parent #5820; the
   person's ruling of 2026-11-11), which *Read it* on its closed chat's card opens read-only.
@@ -9117,8 +9142,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   **Never a value**: the values themselves are known only in memory, as a keyed digest
   (`secrets::handedto`), and here only as prints and seals under the plane's key.
 - **Format:** one JSON object per line, `{"chat": "<ULID>", "vault": "<vault>", "key": "<key>",
-  "nonce": "<32 hex>", "shown": [...], "seal": "<64 hex>"}`, and `"form"` where the value was handed
-  in another form than as read: `"dotenv-escaped"`, as a dotenv file holds it; `{"tunnelled":
+  "nonce": "<32 hex>", "shown": [...], "seal": "<64 hex>"}`, with `"run": "<ULID>"` where the
+  process that wrote it knew which run of the chat the value was handed in (#10618; an older line
+  names none), and `"form"` where the value was handed in another form than as read: `"dotenv-escaped"`, as a dotenv file holds it; `{"tunnelled":
   {"port": <n>, "pgsslmode": <mode or null>, "reads_hostaddr": <bool>, "escaped": <bool>}}`, pointed
   at a tunnel on the loopback's port `<n>` (#1667); or `"unrepeatable"`, a one-time code or a minted
   token, made once. `form` is a record of how the chat was handed it; nothing reads it to mask.
@@ -9131,29 +9157,35 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   the seal (purpose `a value handed to a chat, v2`) of the chat's id, the vault, the key, the nonce
   and the form. `nonce` is 16 bytes drawn at random as the line is written. The line's `seal`
   (purpose `a line naming what a chat was handed`) covers the chat's id, the vault, the key, the
-  nonce and `[<entry>, <shown>]` as JSON. **`chat` is the id (ULID) of the chat the line was written
+  nonce, `[<entry>, <shown>]` as JSON and, where the line names one, the run. **`chat` is the id (ULID) of the chat the line was written
   for, in clear, and every seal covers it** (#7129). Two chats may have had one number (#10618), so
   the file holds the lines of each, and a screen of that number is masked by all of them, each
   looked for under the id of the chat it names. Every seal is `HMAC-SHA256` of its parts, each ended
   by a NUL, under a key derived from `fingerprint.key` for its purpose alone (`fingerprint::seal`):
   no use without the plane's key, which no sandboxed chat reads. A value handed again in the same
-  form is not named again by the process that named it, though the window and the session host, or a
+  form and the same run is not named again by the process that named it, though the window and the session host, or a
   launch after a crash, each name it once more. Written whole through a temp file (mode 0600, its
   folder 0700) under an `flock` of the folder, since the window and the session host both write it,
   and read through no link.
 - **Status:** **internal** — **purlis only**. Written by the app before it hands a chat a value, for
-  every chat. As the chat closes for good its own lines go, and the file with the last one; another
-  chat's lines stay, and so does a line that cannot be told. A value whose entry cannot be named
-  here is not handed: the chat is told so, and a chat whose profile's sign-in cannot be is ended as
-  it starts. Denied a sandboxed chat's reading and writing under every harness: a chat that rewrote
-  its own would choose what its kept screen is masked with. **Collected at the project's open**
-  (`secrets::handedto::on_open`, from `retention::on_open`) once last written 30 days or more
-  before, but a chat's the reopen record will bring back. A file that does not read, a line in it
-  that does not, and a line whose own seal is not purlis's as it stands and for the chat it names
-  (edited, of an earlier shape, sealed under a key since made again, or one purlis did not write),
-  or that the plane has no key to check, leave that task's screen not kept. A write keeps every
-  line: one it cannot check stays, and keeps the screen not kept. A chat with no id is handed
-  nothing. A window of a screen is masked only where its print matches and it seals the same.
+  every chat. As its window closes the chat for good its own lines go, and the file with the last
+  one; another chat's lines stay, and so does a line that cannot be told. As a run of it is over at
+  the project's home, the lines of that run go, with those of the runs that home knows came before
+  it and those that name no run: a line of a later run stays, as a window may have started the chat
+  again under its number already (#10618). A start that failed takes off its own. A value whose
+  entry cannot be named here is not handed: the chat is told so, and a chat whose profile's sign-in
+  cannot be is ended as it starts. Denied a sandboxed chat's reading and writing under every
+  harness: a chat that rewrote its own would choose what its kept screen is masked with. **Collected
+  at the project's open** (`secrets::handedto::on_open`, from `retention::on_open`) once last
+  written 30 days or more before, but a chat's the reopen record will bring back. A file that does
+  not read, a line in it that does not, and a line whose own seal is not purlis's as it stands and
+  for the chat it names (edited, of an earlier shape, sealed under a key since made again, or one
+  purlis did not write), or that the plane has no key to check, leave that task's screen not kept. A
+  write keeps every line: one it cannot check stays, and keeps the screen not kept. **A file that
+  does not parse is neither written over nor taken off as its chat closes**, so until it is
+  collected a chat given that number later is handed nothing either, and is told so. A chat with no
+  id is handed nothing. A window of a screen is masked only where its print matches and it seals the
+  same.
 - **Tier:** Clone state — names of vault entries only; lost, a task a crash left keeps its
   screen with what was handed before the crash unmasked, and nothing else is lost.
 - **Git:** gitignored (under `/.charter/`).

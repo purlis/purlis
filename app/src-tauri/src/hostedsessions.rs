@@ -9501,7 +9501,23 @@ impl SessionHost for HostedSessions {
         if self.link().is_err() || self.left_unread.load(Ordering::SeqCst) {
             return;
         }
-        let left: Vec<HeldProgram> = lock(&self.left).drain().map(|(_, left)| left).collect();
+        // What the project's home on this machine started is never the window's to end (#10618). Read
+        // after the host said what it holds: each is kept there before its program runs.
+        let may_end = if self.on_a_runner {
+            None
+        } else {
+            match purlis_core::homechats::may_end(&self.root) {
+                Ok(may_end) => Some(may_end),
+                Err(why) => {
+                    tracing::warn!("purlis: {why}, so no chat left in the session host is ended");
+                    return;
+                }
+            }
+        };
+        let left: Vec<HeldProgram> = lock(&self.left)
+            .extract_if(|_, left| may_end.as_ref().is_none_or(|may| may(&left.program)))
+            .map(|(_, left)| left)
+            .collect();
         self.closes_left(left);
     }
 

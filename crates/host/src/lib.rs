@@ -127,7 +127,7 @@ pub use hearing::{
     AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
 };
 #[cfg(unix)]
-pub use home::{Homes, Left};
+pub use home::{ChatAtHome, Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,

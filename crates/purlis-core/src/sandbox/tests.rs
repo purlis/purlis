@@ -1165,6 +1165,17 @@ fn every_harness_denies_a_chat_the_records_of_closed_chats() {
     );
 }
 
+/// #10618: the chats a project's home started (`homechats`) are denied the same way: a chat that
+/// wrote there would choose what a window takes back, and what it leaves running.
+#[test]
+fn every_harness_denies_a_chat_the_record_of_the_homes_chats() {
+    every_harness_denies_a_chat_the_store(
+        crate::chatrecords::DIR_NAME,
+        crate::homechats::FILE_NAME,
+        crate::chatrecords::dir,
+    );
+}
+
 /// #6309: the names of what each chat was handed (`secrets::handedto`) are denied the same way:
 /// a chat that rewrote its own would choose what its kept screen is masked with after a crash.
 #[test]

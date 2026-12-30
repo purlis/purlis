@@ -829,6 +829,9 @@ pub(crate) struct Reopening {
     read: bool,
     /// Why the record was refused, where it was: the project then says it failed (#5322).
     refused: Option<String>,
+    /// Why the chats the project's home started could not be read, where they could not (#10618):
+    /// said on the project's row, though the record's own chats are back.
+    homes_unread: Option<String>,
     /// The task chats left out of the put back, having finished: the session host still runs
     /// one the window that went did not quit, and its screen is kept before it closes (#6504).
     finished: Vec<reopen::Chat>,
@@ -2084,6 +2087,25 @@ impl Held {
                 }
             }
         };
+        // **What the project's home started while no window was there is taken back as it runs**
+        // (#10618), after what the record names, which never held it: matched by its run, so never
+        // another chat of its number. Where the record was refused it runs on, and is taken back by
+        // the Retry that reads it.
+        let mut record = record;
+        let mut homes_unread = None;
+        if refused.is_none() {
+            // Asked of the host only where the home's file names a chat the record does not.
+            let left = std::cell::LazyCell::new(|| self.chats.sessions().runs_left());
+            let runs = |chat: &reopen::Chat| {
+                chat.number
+                    .zip(chat.identity.run.clone())
+                    .is_some_and(|its| left.contains(&its))
+            };
+            match purlis_core::homechats::to_take_back(&self.root, &record, runs) {
+                Ok(mut homes) => record.chats.append(&mut homes),
+                Err(why) => homes_unread = Some(why),
+            }
+        }
         // A task that had reported when the app quit is not started again: it is a finished
         // row from its dispatch record (#1485). Before anything is put back.
         let (record, mut finished) =
@@ -2119,6 +2141,7 @@ impl Held {
             wanted,
             read,
             refused,
+            homes_unread,
             finished,
         }
     }
@@ -2137,6 +2160,7 @@ impl Held {
             wanted,
             read,
             refused,
+            homes_unread,
             finished,
         } = reopening;
         // The project's app state follows where its record came from (#3718), before any chat
@@ -2213,7 +2237,14 @@ impl Held {
         // The limits' clock looks now, not at its next round: a session already past its
         // token limit says so at once (#1545).
         crate::overlimit::put_back(&self.id);
-        match refused {
+        // The home's file unread is said on the project's row, though its own chats are back.
+        let unread = homes_unread.map(|why| {
+            format!(
+                "{why}, so none of them was taken back and none was ended. Repair or remove that \
+                 file, then open the project again."
+            )
+        });
+        match refused.or(unread) {
             Some(error) => crate::projectready::ProjectOutcome::Failed { error },
             None => crate::projectready::ProjectOutcome::Ready {
                 back: u32::try_from(back).unwrap_or(u32::MAX),
@@ -6859,13 +6890,17 @@ impl Planes {
     fn put_back(&self, held: &Arc<Held>, begun: Reopening) {
         let ready = Arc::clone(&self.ready);
         let put_back = move |held: &Held, begun: Reopening| {
-            let outcome = held.finish_reopen(begun, STARTING);
-            *lock_put_back(held) = match &outcome {
-                crate::projectready::ProjectOutcome::Ready { wanted, .. } => {
-                    PutBack::Done { wanted: *wanted }
+            // By the window's own record alone: its chats are back whatever the home's file says,
+            // and a Retry never puts them back twice.
+            let put_back = if begun.refused.is_some() {
+                PutBack::Unread
+            } else {
+                PutBack::Done {
+                    wanted: u32::try_from(begun.wanted).unwrap_or(u32::MAX),
                 }
-                crate::projectready::ProjectOutcome::Failed { .. } => PutBack::Unread,
             };
+            let outcome = held.finish_reopen(begun, STARTING);
+            *lock_put_back(held) = put_back;
             if held.chats_are_back() {
                 held.who_is_open_is_known();
             }

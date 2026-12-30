@@ -395,6 +395,15 @@ impl Homes for HomeOf {
     fn deals(&self, _: &Path, _: u32, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
+    fn starts(&self, _: &Path, _: &purlis_host::ChatAtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn began(&self, _: &Path, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn is_over(&self, _: &Path, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn leave(&self, path: &Path) -> Left {
         Left {
             root: path.to_owned(),

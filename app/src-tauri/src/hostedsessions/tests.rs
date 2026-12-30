@@ -2596,6 +2596,44 @@ fn what_no_put_back_reattached_is_closed_and_what_it_did_runs_on() {
     assert_eq!(back.sessions.running(), [1]);
 }
 
+/// #10618: a chat the project's home started is never ended for having no tab here, and where which
+/// those are cannot be read, none is.
+#[test]
+fn what_the_projects_home_started_is_never_ended_for_having_no_tab() {
+    use purlis_core::homechats;
+    for unreadable in [false, true] {
+        let host = Comeback::new();
+        let first = host.window();
+        for number in [1, 2] {
+            first
+                .sessions
+                .open(Some(number), &a_shell("true"), &|_| {})
+                .unwrap();
+        }
+        let (homes, left) = (host.runs.ran()[0].1.clone(), host.runs.ran()[1].1.clone());
+        let id = lock(&first.sessions.running)[&1].id.clone();
+        first.crashes();
+        let entry = serde_json::json!({
+            "v": if unreadable { 99 } else { 1 },
+            "chats": [{"id": id, "number": 1, "began": true, "sandbox": "on"}],
+        });
+        let file = homechats::path(&host.root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, entry.to_string()).unwrap();
+
+        let back = host.window();
+        assert!(back.sessions.left_running(1), "the premise");
+        back.sessions.close_what_was_not_reattached();
+
+        if !unreadable {
+            until("the one nobody knows is ended", || left.seen().stopped);
+        }
+        assert!(!homes.seen().stopped);
+        assert_eq!(back.sessions.left_running(2), unreadable);
+        assert!(back.sessions.left_running(1), "to be taken back later");
+    }
+}
+
 #[test]
 fn a_chats_confinement_is_reattached_and_its_proxy_heard_by_the_window_that_came_back() {
     use purlis_core::sandbox::egress::{PLAIN_PORTS, Refusals, TUNNEL_PORTS};

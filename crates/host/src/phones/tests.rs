@@ -3025,6 +3025,15 @@ impl crate::Homes for HomeOfItsProject {
     fn deals(&self, _: &std::path::Path, _: u32, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
+    fn starts(&self, _: &std::path::Path, _: &crate::ChatAtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn began(&self, _: &std::path::Path, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn is_over(&self, _: &std::path::Path, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn leave(&self, path: &std::path::Path) -> crate::Left {
         crate::Left {
             root: path.to_owned(),

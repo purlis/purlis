@@ -750,3 +750,75 @@ fn a_project_whose_record_is_refused_does_not_know_its_chats_without_a_program()
     assert_eq!(held.without_a_program(), None);
     planes.let_go_of_all();
 }
+
+/// The home's file in the project at `root`: chat 7, in the run `its-run`.
+#[cfg(unix)]
+fn a_home_started_chat_seven(root: &Path, version: u32) {
+    let file = purlis_core::homechats::path(root);
+    std::fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
+    let kept = serde_json::json!({"v": version, "chats": [{
+        "id": "01K6W0RKER000000000000000A", "number": 7, "run": "its-run", "began": true,
+        "harness": "/bin/sh", "sandbox": "on",
+    }]});
+    std::fs::write(file, kept.to_string()).expect("the home's file");
+}
+
+/// #10618: a chat the project's home started while no window was there comes back beside the
+/// record's own, by its number and its run, and one that does not run is not started.
+#[cfg(unix)]
+#[test]
+fn a_chat_the_projects_home_started_is_taken_back_as_it_runs_and_never_started() {
+    for (run, back) in [(Some("its-run"), 2), (Some("another-run"), 1), (None, 1)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = a_plane_with_chats(&dir.path().join("plane"), 1);
+        a_home_started_chat_seven(&root, 1);
+        let host = Pretend::default();
+        if let Some(run) = run {
+            host.leaves_running(7, None);
+            host.left_in_run(7, run);
+        }
+        let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+        let plane = approve_and_open(&planes, &root);
+        until("the project to say it is ready", || {
+            !told.lock().unwrap().is_empty()
+        });
+        assert_eq!(
+            told.lock().unwrap()[0].outcome,
+            ProjectOutcome::Ready { back, wanted: back },
+            "{run:?}"
+        );
+        let open = planes.held(&plane).expect("it is held").chats().open_now();
+        assert_eq!(open.len(), back as usize, "{run:?}");
+        planes.let_go_of_all();
+    }
+}
+
+/// Where the home's file cannot be read, the record's own chats are back, the row says why, and a
+/// Retry puts none back twice.
+#[cfg(unix)]
+#[test]
+fn a_homes_file_that_cannot_be_read_is_said_and_a_retry_puts_no_chat_back_twice() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
+    a_home_started_chat_seven(&root, 99);
+    let (planes, told) = telling_ready(planes_on(
+        &[&Pretend::default()],
+        &dir.path().join("config"),
+    ));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say why", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let said = told.lock().unwrap()[0].outcome.clone();
+    assert!(
+        matches!(&said, ProjectOutcome::Failed { error } if error.contains("home.json")),
+        "{said:?}"
+    );
+    let held = planes.held(&plane).expect("it is held");
+    assert_eq!(held.chats().open_now().len(), 2);
+
+    planes.retry_project(&plane).expect("it is held");
+
+    assert_eq!(held.chats().open_now().len(), 2);
+    planes.let_go_of_all();
+}

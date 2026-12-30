@@ -388,6 +388,18 @@ impl purlis_host::Homes for Homes {
         crate::homenumbers::keep(path, number, chat)
     }
 
+    fn starts(&self, path: &Path, chat: &purlis_host::ChatAtHome) -> Result<(), String> {
+        crate::homechats::starting(path, crate::homechats::HomeChat::of(chat))
+    }
+
+    fn began(&self, path: &Path, id: &str) -> Result<(), String> {
+        crate::homechats::began(path, id)
+    }
+
+    fn is_over(&self, path: &Path, id: &str) -> Result<(), String> {
+        crate::homechats::forget(path, id)
+    }
+
     fn leave(&self, path: &Path) -> Left {
         // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
         let by_its_folder = projectgate::project_at(path).ok();
