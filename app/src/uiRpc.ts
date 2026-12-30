@@ -12777,8 +12777,8 @@ export type PlaneSaving = {
 	/**  The newest [`JOURNAL_SHOWN`] saves, newest first. */
 	journal: SaveEntry[],
 	/**
-	 *  Each file the save is blocked in by what looks like a credential: its path, line and
-	 *  kind, and what was matched with the value hidden; `null` when that is not why.
+	 *  Each changed file the save holds back: its path, line and kind, and what was matched with
+	 *  the value hidden; `null` when there is none. None of them is in `changed`.
 	 */
 	secrets?: SecretAt[] | null,
 	/**
@@ -15462,7 +15462,7 @@ export type RepoSaving = {
 	stage: string,
 	/**  The branch the clone is on; `null` on none. */
 	branch: string | null,
-	/**  Files a save would take. */
+	/**  Files changed in it. A save takes all but the scan's allowlist. */
 	changed: number,
 	/**  Commits the remote's copy of the branch lacks; `null` for a branch never pushed. */
 	ahead: number | null,
@@ -17307,19 +17307,18 @@ export type SearchedPart = {
 	hit: boolean,
 };
 
-/**  One changed file the next save would refuse for what looks like a credential. */
+/**  One changed file the next save would hold back, and why. */
 export type SecretAt = {
 	/**  From the top of the project. */
 	path: string,
-	/**  The line the value starts on; `null` for one read only through the file's escapes. */
-	line: number | null,
-	/**  The kind of value, in the scan's words. */
-	kind: string,
-	/**
-	 *  What the scan matched, with the value hidden (`token = ********`); `null` when there is
-	 *  nothing to show. Never the value.
-	 */
-	shown: string | null,
+	/**  `value`, `allowlist`, `link`, `outside` or `unreadable`: which way out it has. */
+	reason: string,
+	/**  The reason, as a clause. */
+	why: string,
+	/**  The name it is still saved under, where it was moved or renamed. */
+	was: string | null,
+	/**  Every value in it that looks like a secret; empty for any reason but `value`. */
+	findings: SecretFound[],
 };
 
 /**  An entry of a vault named in a Secret ask (#5075): the person's to read, never a chat's. */
@@ -17346,6 +17345,21 @@ export type SecretFilled = {
 	label: string,
 	/**  A 2FA code the seed under `key` made (#5118), not the value itself. */
 	code: boolean,
+};
+
+/**  One value in a held file that looks like a secret. Never the value. */
+export type SecretFound = {
+	/**  The line the value starts on; `null` for one read only through the file's escapes. */
+	line: number | null,
+	/**  The kind of value, in the scan's words. */
+	kind: string,
+	/**  `definite` for a key's own format, `guess` for a name and a value. */
+	certainty: string,
+	/**
+	 *  What the scan matched, with the value hidden (`token = ********`); `null` when there is
+	 *  nothing to show.
+	 */
+	shown: string | null,
 };
 
 /**  **The line a Secret ask's Remember writes** (#5240): shown whole before it is ticked for. */

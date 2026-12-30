@@ -2198,6 +2198,36 @@ pub fn run_status_writing_index(dir: &Path, tuning: Tuning) -> Option<Result<Run
     }))
 }
 
+/// Drops the untracked cache the index at `dir` holds, so the next [`run_status_writing_index`]
+/// builds it from the folders as they are.
+///
+/// **For a save that leaves an untracked file behind.** git trusts a folder it remembers only
+/// where the index is newer than the folder, to the second, and every write of the index carries
+/// the memory on. So a file made in the second the last cache was written, in a folder nothing
+/// touches after, is lost to every status once a later second's `add` or `commit` has written the
+/// index again. A file that save commits is tracked, and needs no cache to be seen.
+///
+/// A move of the project onto other commits writes the index the same way, over whatever is
+/// unsaved. **Git commands a person runs by hand do too, and are out of scope here**: what they
+/// carry on stands until the folder changes, or until this runs again.
+///
+/// The operator's `core.untrackedCache=keep` is left alone: nothing would build that cache again.
+pub fn forget_untracked_cache(dir: &Path, tuning: Tuning) {
+    if !tuning.untracked_cache {
+        return;
+    }
+    let ours = run(
+        dir,
+        &["config", "--type=bool", "--get", "core.untrackedCache"],
+        READ,
+    )
+    // Exit 1 is a key set nowhere; `keep` is no boolean, and git refuses it.
+    .is_ok_and(|said| said.code == Some(1) || said.line().trim() == "true");
+    if ours {
+        let _ = run(dir, &["update-index", "--no-untracked-cache"], WRITES_INDEX);
+    }
+}
+
 /// `run`, counted in the test build's [`tally`]: one git process in `dir` from before it is
 /// spawned until it has been waited for. In the shipped build it is `run` itself.
 fn counted<T>(dir: &Path, args: &[&str], run: impl FnOnce() -> T) -> T {

@@ -139,7 +139,21 @@ pub fn message_checked(repo: &Path, message: &str) -> Scan {
         && found.found.iter().any(|finding| finding.line > cut)
     {
         let held = held_by_the_change(repo);
-        found.drop_where(|finding| finding.line > cut && held.contains(&finding.fingerprint));
+        // A diff shows a key's lines with a mark in front, and maybe not all of them, so a key
+        // there is one the repository holds when each run of material shown is one it holds.
+        let shown: std::collections::HashSet<usize> = secretshape::private_keys(message)
+            .iter()
+            .filter(|key| {
+                let mut runs = key.runs().peekable();
+                runs.peek().is_some() && runs.all(|run| held.contains(&run))
+            })
+            .map(|key| *key.lines.start())
+            .collect();
+        found.drop_where(|finding| {
+            finding.line > cut
+                && (held.contains(&finding.fingerprint)
+                    || (finding.rule == secretshape::PRIVATE_KEY && shown.contains(&finding.line)))
+        });
     }
     through_the_allowlist(repo, found)
 }
@@ -227,6 +241,11 @@ fn held_by_the_change(repo: &Path) -> std::collections::HashSet<String> {
             if text.len() as u64 > PROBE_MOST {
                 continue;
             }
+            held.extend(
+                secretshape::private_keys(&text)
+                    .iter()
+                    .flat_map(|key| key.runs().collect::<Vec<_>>()),
+            );
             for line in text.lines() {
                 held.extend(
                     on_line(line)
@@ -320,15 +339,34 @@ fn through_the_allowlist(repo: &Path, found: Read) -> Scan {
     through(allowlist_at(repo, "HEAD").unwrap_or_default(), found)
 }
 
+/// The repository's allowlist as it is at `HEAD`, with charter's own entries: what the project
+/// save and its standing ask too (ADR 0141), so one committed entry
+/// answers in every scan and one not committed in none.
+pub(crate) fn allowlist_at_head(repo: &Path) -> Allowlist {
+    allowlist_in(repo, "HEAD")
+}
+
+/// [`allowlist_at_head`], as the commit or tree `rev` has it.
+pub(crate) fn allowlist_in(repo: &Path, rev: &str) -> Allowlist {
+    Allowlist::of(Allowlist::parse(
+        &allowlist_at(repo, rev).unwrap_or_default(),
+    ))
+}
+
 /// The text of the repository's allowlist at `rev`, or `None` when `rev` has none or git could
 /// not show it. The purlis name wins when `rev` has it (RN-2a, V93e); the old one is read only
 /// when it does not.
 fn allowlist_at(repo: &Path, rev: &str) -> Option<String> {
+    allowlist_file_at(repo, rev).map(|(_, text)| text)
+}
+
+/// [`allowlist_at`], with the name the allowlist has there.
+pub(crate) fn allowlist_file_at(repo: &Path, rev: &str) -> Option<(&'static str, String)> {
     scanallow::spellings().find_map(|file| {
         git::run_in_hook(repo, &["show", &format!("{rev}:{file}")], git::READ)
             .ok()
             .filter(|run| run.code == Some(0))
-            .map(|run| String::from_utf8_lossy(&run.out).into_owned())
+            .map(|run| (file, String::from_utf8_lossy(&run.out).into_owned()))
     })
 }
 
@@ -414,12 +452,13 @@ pub(crate) fn in_large_file(repo: &Path, path: &str, text: &[u8]) -> Scan {
                 line: at + 1,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(value),
+                masked: secretshape::masked_value(leak.rule, value),
                 fingerprint: scanallow::fingerprint(value),
             });
             read.twin.push(twin.map(|other| first + other));
         }
     }
+    keys_of(&mut read, 0, path, &text, |_| true);
     through_the_allowlist(repo, read)
 }
 
@@ -455,7 +494,7 @@ fn in_message(where_: &str, message: &str) -> Read {
                 line: n + 1,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(&value),
+                masked: secretshape::masked_value(leak.rule, &value),
                 fingerprint: scanallow::fingerprint(&value),
             });
             read.twin.push(
@@ -464,6 +503,7 @@ fn in_message(where_: &str, message: &str) -> Read {
             );
         }
     }
+    keys_of(&mut read, 0, where_, message, |_| true);
     read
 }
 
@@ -1408,13 +1448,19 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
                     line: at,
                     rule: leak.rule,
                     kind: leak.kind,
-                    masked: secretshape::masked(value),
+                    masked: secretshape::masked_value(leak.rule, value),
                     fingerprint: scanallow::fingerprint(value),
                 });
                 read.twin.push(twin.map(|other| first + other));
             }
             let seen = found.into_iter().map(|(leak, value, _)| (leak.rule, value));
-            file.hunk.push(added.to_owned());
+            if file.of_a_key.is_empty() {
+                file.first = first;
+            }
+            file.shows(added);
+            if file.may_be_of_a_key(added) {
+                file.of_a_key.push(at);
+            }
             file.step(
                 &mut run,
                 &mut read,
@@ -1429,7 +1475,7 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
             at += 1;
         } else if let Some(unchanged) = unchanged {
             let part = if removed { Part::Seam } else { Part::Unchanged };
-            file.hunk.push(unchanged.to_owned());
+            file.shows(unchanged);
             file.step(
                 &mut run,
                 &mut read,
@@ -1462,6 +1508,12 @@ struct NewFile {
     hunk: Vec<String>,
     /// The file's new lines, once a run has needed one the diff does not show.
     lines: Option<Vec<String>>,
+    /// The added lines that may be of a private key ([`secretshape::may_be_of_a_key`]), in
+    /// order, and where in the findings the first of them stood.
+    of_a_key: Vec<usize>,
+    first: usize,
+    /// Whether a new line so far may be a private key's header.
+    header: bool,
 }
 
 impl NewFile {
@@ -1492,6 +1544,44 @@ impl NewFile {
             .as_ref()
             .and_then(|lines| lines.get(n - 1))
             .cloned())
+    }
+
+    /// Whether new line `n`, `text`, which the change adds, may be of a private key. **A key's
+    /// header stands above its material**: where the diff shows the file from its first line and
+    /// no header is among the lines so far, material alone is of no key, and the file is not read.
+    fn may_be_of_a_key(&self, text: &str) -> bool {
+        (self.header || self.hunk_start > 1) && secretshape::may_be_of_a_key(text)
+    }
+
+    /// New line `text` of the hunk, kept.
+    fn shows(&mut self, text: &str) {
+        self.header |= text.contains("PRIVATE KEY");
+        self.hunk.push(text.to_owned());
+    }
+
+    /// The private keys the change adds a line of, into `read`: read from the file's new text,
+    /// since a diff can show a key's header without its material, or new material under a header
+    /// that was there. The file is read only when an added line may be of a key.
+    fn keys(
+        &mut self,
+        read: &mut Read,
+        commit: &str,
+        new_text: &mut NewText,
+    ) -> Result<(), String> {
+        let Some(path) = self.path.clone().filter(|_| !self.of_a_key.is_empty()) else {
+            return Ok(());
+        };
+        let text = match &self.lines {
+            Some(lines) => lines.join("\n"),
+            None => new_text(commit, &path)?,
+        };
+        let added = &self.of_a_key;
+        keys_of(read, self.first, &path, &text, |key| {
+            // The first added line at or past the header is on the key, or none is.
+            let at = added.partition_point(|line| line < key.lines.start());
+            added.get(at).is_some_and(|line| key.lines.contains(line))
+        });
+        Ok(())
     }
 
     /// Line `n`, a new line that is `part`, into `run`: joined to it while the run is open,
@@ -1610,6 +1700,7 @@ impl NewFile {
     ) -> Result<(), String> {
         self.fill(run, read, at, usize::MAX, commit, new_text)?;
         run.flush(read);
+        self.keys(read, commit, new_text)?;
         *self = NewFile::default();
         Ok(())
     }
@@ -1632,12 +1723,14 @@ fn seen_alone(text: &str) -> std::vec::IntoIter<(&'static str, String)> {
 
 /// What `added` holds as written, then what it spells through its escapes, in the order they
 /// stand on the line: each with its value, and — for one read as written — the index of the
-/// finding its escapes make it (see [`Read::twin`]).
+/// finding its escapes make it (see [`Read::twin`]). A private key as written is left out: its
+/// line shows its header and not whose key it is, so the whole text is asked ([`keys_of`]).
 fn on_line(added: &str) -> Vec<(secretshape::Leak, String, Option<usize>)> {
     let mut found: Vec<(secretshape::Leak, String, bool)> = secretshape::leaks(added)
         .into_iter()
+        .filter(|leak| leak.rule != secretshape::PRIVATE_KEY)
         .map(|leak| {
-            let value = added[leak.span.clone()].to_owned();
+            let value = secretshape::value_of(added, &leak);
             (leak, value, false)
         })
         .chain(
@@ -1673,6 +1766,37 @@ fn on_line(added: &str) -> Vec<(secretshape::Leak, String, Option<usize>)> {
         .zip(twins)
         .map(|((leak, value, _), twin)| (leak, value, twin))
         .collect()
+}
+
+/// The private keys `text` holds as written that `of` picks, into `read` as findings at `path`:
+/// each by the fingerprint of its material, as the save names it, so one allowlist entry
+/// answers for one key in every scan. One already found from `first` on, through its line's
+/// escapes, is not named again.
+fn keys_of(
+    read: &mut Read,
+    first: usize,
+    path: &str,
+    text: &str,
+    of: impl Fn(&secretshape::PrivateKey) -> bool,
+) {
+    for key in secretshape::private_keys(text).iter().filter(|key| of(key)) {
+        let fingerprint = key.fingerprint();
+        if read.found[first..]
+            .iter()
+            .any(|one| one.fingerprint == fingerprint && one.path == path)
+        {
+            continue;
+        }
+        read.found.push(Finding {
+            path: path.to_owned(),
+            line: *key.lines.start(),
+            rule: key.rule,
+            kind: key.kind,
+            masked: secretshape::masked_value(key.rule, ""),
+            fingerprint,
+        });
+        read.twin.push(None);
+    }
 }
 
 /// What a line of a joined run is to the change being scanned.
@@ -1763,7 +1887,7 @@ impl Joined {
                 line,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(&value),
+                masked: secretshape::masked_value(leak.rule, &value),
                 fingerprint: scanallow::fingerprint(&value),
             });
             read.twin.push(None);
@@ -3996,5 +4120,184 @@ mod tests {
         assert!(in_diff_alone(diff).is_err());
         let deleted = "diff --git a/x b/y\nBinary files a/x and /dev/null differ\n";
         assert!(in_diff_alone(deleted).is_ok());
+    }
+}
+
+/// **One private key has one fingerprint in every scan** (ADR 0141, #10574): over its material,
+/// so an entry for one key lets that key through a commit and a push, and no other key with the
+/// same header.
+#[cfg(test)]
+mod private_key_tests {
+    use super::*;
+    use crate::testgit;
+
+    fn header() -> String {
+        ["-----BEGIN ", "PRIVATE KEY-----"].concat()
+    }
+
+    /// A made-up key whose material is told apart by `mark`.
+    fn pem(mark: &str) -> String {
+        let end = header().replace("BEGIN", "END");
+        let line = format!("MIIEvQIBADANBgkqhkiG9w0{mark}").repeat(2);
+        format!("{}\n{line}\n{line}\n{end}\n", header())
+    }
+
+    fn print_of(text: &str) -> String {
+        let keys = secretshape::private_keys(text);
+        assert_eq!(keys.len(), 1);
+        keys[0].fingerprint()
+    }
+
+    fn entry(fingerprint: &str) -> String {
+        format!("[[allow]]\nfingerprint = \"{fingerprint}\"\nreason = \"a test server's key\"\n")
+    }
+
+    /// A repository holding `allowlist` and `notes.md` at `HEAD`.
+    fn repo(allowlist: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = base.join("work");
+        let made = testgit::run(
+            &base,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                "--separate-git-dir",
+                &base.join("work.git").display().to_string(),
+                &repo.display().to_string(),
+            ],
+        );
+        assert!(made.ok(), "{}", made.err);
+        testgit::run(&repo, &["config", "user.name", "t"]);
+        testgit::run(&repo, &["config", "user.email", "t@example.invalid"]);
+        std::fs::write(repo.join(scanallow::FILE), allowlist).unwrap();
+        std::fs::write(repo.join("notes.md"), "notes\n").unwrap();
+        commit(&repo, "one");
+        (dir, repo)
+    }
+
+    fn commit(repo: &Path, message: &str) -> String {
+        testgit::run(repo, &["add", "-A"]);
+        let made = testgit::run(repo, &["commit", "-q", "-m", message]);
+        assert!(made.ok(), "{}", made.err);
+        testgit::run(repo, &["rev-parse", "HEAD"])
+            .out
+            .trim()
+            .to_owned()
+    }
+
+    /// What the commit scan refuses of `text` staged as `file`, then what the push scan refuses
+    /// of the commit made of it.
+    fn refused_by_both(repo: &Path, file: &str, text: &str) -> (Vec<Finding>, Vec<Finding>) {
+        let before = testgit::run(repo, &["rev-parse", "HEAD"])
+            .out
+            .trim()
+            .to_owned();
+        std::fs::write(repo.join(file), text).unwrap();
+        testgit::run(repo, &["add", "-A"]);
+        let staged = checked(repo).unwrap().refused;
+        let head = commit(repo, "two");
+        let update = format!("refs/heads/main {head} refs/heads/main {before}\n");
+        let sent = pushed_within(repo, &update, &[], None).unwrap().refused;
+        (staged, sent)
+    }
+
+    #[test]
+    fn one_entry_lets_one_key_through_a_commit_and_a_push_and_no_other_with_its_header() {
+        let (_dir, repo) = repo(&entry(&print_of(&pem("BAQEFAASC"))));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+        assert_eq!((staged, sent), (vec![], vec![]));
+
+        let (staged, sent) = refused_by_both(&repo, "b.pem", &pem("Zz9EFAASC"));
+        for found in [staged, sent] {
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!((found[0].path.as_str(), found[0].line), ("b.pem", 1));
+            assert_eq!(found[0].rule, secretshape::PRIVATE_KEY);
+            assert_eq!(found[0].fingerprint, print_of(&pem("Zz9EFAASC")));
+        }
+    }
+
+    /// The file's text, for a diff that must not need it.
+    fn unread(_: &str, _: &str) -> Result<String, String> {
+        Err("the file was read".to_owned())
+    }
+
+    #[test]
+    fn material_is_looked_up_in_its_file_only_where_a_header_may_stand_above_it() {
+        let line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(2);
+        let shown = |start: usize, above: &str| {
+            format!(
+                "diff --git a/k b/k\n--- a/k\n+++ b/k\n@@ -{start} +{start},2 @@\n {above}\n+{line}\n"
+            )
+        };
+        // The diff shows every line above it, and none is a header.
+        let read = in_diff(&shown(1, "notes"), &mut unread).unwrap();
+        assert_eq!(read.found, Vec::new());
+        // A header the diff shows, and one that may stand above what it shows.
+        for (start, above) in [(1, header()), (2, line.clone())] {
+            let whole = format!("{}\n{line}\n{line}\n", header());
+            let mut asked = 0;
+            let read = in_diff(&shown(start, &above), &mut |_, _| {
+                asked += 1;
+                Ok(whole.clone())
+            })
+            .unwrap();
+            assert_eq!(asked, 1, "from line {start}");
+            assert_eq!(read.found.len(), 1, "from line {start}: {:?}", read.found);
+            assert_eq!(read.found[0].fingerprint, print_of(&whole));
+        }
+    }
+
+    #[test]
+    fn an_entry_made_from_the_header_line_alone_lets_no_key_through() {
+        let (_dir, repo) = repo(&entry(&scanallow::fingerprint(&header())));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+
+        assert_eq!((staged.len(), sent.len()), (1, 1));
+    }
+
+    #[test]
+    fn new_material_under_a_header_that_was_there_is_a_new_key() {
+        let (_dir, repo) = repo(&entry(&print_of(&pem("BAQEFAASC"))));
+        refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("Zz9EFAASC"));
+
+        assert_eq!((staged.len(), sent.len()), (1, 1));
+        // And a line beside a key that was there names no key again.
+        let text = format!("# the key\n{}", pem("Zz9EFAASC"));
+        assert_eq!(refused_by_both(&repo, "a.pem", &text), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_header_quoted_in_a_document_is_no_finding() {
+        let (_dir, repo) = repo("");
+        let text = format!("It starts with\n\n{}\n\nand then the key.\n", header());
+
+        assert_eq!(refused_by_both(&repo, "doc.md", &text), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_key_in_a_message_is_refused_and_one_a_verbose_commit_shows_is_not() {
+        let (_dir, repo) = repo("");
+        let scan = message_checked(&repo, &format!("Add it\n\n{}", pem("BAQEFAASC")));
+        assert_eq!(scan.refused.len(), 1, "{:?}", scan.refused);
+        assert_eq!(scan.refused[0].line, 3);
+
+        std::fs::write(repo.join("a.pem"), pem("BAQEFAASC")).unwrap();
+        testgit::run(&repo, &["add", "a.pem"]);
+        let cut = "# ------------------------ >8 ------------------------";
+        let shown = |text: &str| {
+            let lines: String = text.lines().map(|line| format!("+{line}\n")).collect();
+            format!("Add it\n{cut}\n{lines}")
+        };
+        let held = message_checked(&repo, &shown(&pem("BAQEFAASC")));
+        assert_eq!(held.refused, []);
+        let other = message_checked(&repo, &shown(&pem("Zz9EFAASC")));
+        assert_eq!(other.refused.len(), 1, "{:?}", other.refused);
     }
 }

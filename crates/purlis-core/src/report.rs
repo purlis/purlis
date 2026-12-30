@@ -210,12 +210,12 @@ impl Known {
         let lines: Vec<&str> = text.split('\n').collect();
         let mut kinds: Vec<Option<&'static str>> = lines
             .iter()
-            .map(|line| crate::secretshape::kind_as_read(None, line))
+            .map(|line| crate::secretshape::kind_to_hide(line))
             .collect();
         // Then lines a backslash joins to the next, which read as one (a TOML `"""` string):
         // a credential split across them is no line's own. The whole text is asked once
         // first, so text with nothing in it costs no more; each line is in one run at most.
-        if crate::secretshape::kind_as_read(None, text).is_some() {
+        if crate::secretshape::kind_to_hide(text).is_some() {
             let mut start = 0;
             for at in 0..lines.len() {
                 if at + 1 < lines.len() && crate::secretshape::joins_the_next_line(lines[at]) {
@@ -223,7 +223,7 @@ impl Known {
                 }
                 if at > start
                     && let Some(kind) =
-                        crate::secretshape::kind_as_read(None, &lines[start..=at].join("\n"))
+                        crate::secretshape::kind_to_hide(&lines[start..=at].join("\n"))
                 {
                     kinds[start..=at].iter_mut().for_each(|one| {
                         one.get_or_insert(kind);

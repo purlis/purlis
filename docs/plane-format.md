@@ -390,6 +390,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`plane-push.json`](#plane-pushjson)
   - [`save-branch.json`](#save-branchjson)
   - [`save-journal.jsonl`](#save-journaljsonl)
+  - [`held-files.json`](#held-filesjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -3948,15 +3949,20 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
     all of them, and a line is never *added* over an untracked file of the operator's in a
     sibling tree (`charter/workspace.py:3718`–`3734`).
 
-### `.charter-scan-allow.toml` — the commit scan's allowlist (any repository)
+### `.charter-scan-allow.toml` — the secret scans' allowlist (any repository)
 
 - **Format:** TOML at the top of a repository.
   - `[[allow]]` tables. Each has a required `reason`, and either:
     - a `rule`, an id `purlis scan --explain` prints (`email`, `forge-token`, …), with
       `paths`. `paths` is a list of globs from the repository's top: `*` stays within one
       directory and `**` crosses them. It is required for a rule entry; the whole repository is
-      `paths = ["**"]`.
+      `paths = ["**"]`. Two more ids name what only a project's save, its standing and the
+      write-time check look for, and `purlis scan` does not: `credential-assignment` (a name
+      such as `password` with a value) and `jwt`.
     - a `fingerprint`: `sha256:` and the hex SHA-256 of one key's value, with optional `paths`.
+      A private key's is made from its key material, without its header, line breaks or
+      indentation, and is the same in every scan. One made from a header line alone matches
+      nothing.
       Personal data is never let through by fingerprint, because the value can be recovered
       from its hash by guessing. Those rules take `paths`. They are `email`, `card-number`,
       `us-ssn`, `iban`, `uk-nino`, `ca-sin`, `in-aadhaar`, `de-steuer-id`, `es-dni`,
@@ -3977,10 +3983,26 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
 - **Status:** **stable** (SQ-17, ADR 0074 as amended).
 - **Tier:** Plane — committed, in a plane. In any other repository it is committed to that
   repository and reviewed like its code, and that repository as a whole stays tier None.
-- **Written by:** the operator, by hand, in a commit made outside a chat. purlis never writes
-  it. `purlis scan --explain` prints the entry that would let a finding through.
-- **Read by:** `purlis_core::diffscan::checked` and `purlis scan`, **as it is at `HEAD`**
-  (`git show HEAD:.charter-scan-allow.toml`), never from the working tree or the index.
+- **Written by:** the operator, by hand, in a commit made outside a chat, or by purlis when the
+  person marks one value in one file *Not a secret* (ADR 0141,
+  `purlis_core::planegit::heldacts`; no window offers it yet): that adds a
+  `fingerprint` entry with that file as its `paths` and `marked not a secret in purlis` as its
+  `reason`, and the person can have that entry taken out again. Each is a commit of the committed file
+  with that one entry added or removed, never of the working copy, and is the person's own act.
+  purlis writes it for nothing else, and no chat can ask for it. `purlis scan --explain` prints the entry
+  that would let a finding through.
+- **Read by:** `purlis_core::diffscan::checked`, `purlis scan`, a project's save and its
+  standing, **as it is at `HEAD`** (`git show HEAD:.charter-scan-allow.toml`), never
+  from the working tree or the index. A chat's `pre-push` reads the remote's copy (ADR 0074). Each
+  value found in a file is asked about on its own, so an allowed one never answers for another.
+- **Saved by:** no save, of the project or of a repo. Every save, the window's Save included, holds a
+  change to it back, names it and saves the rest: an edit, a new file, its removal and a move, under
+  either name. The person commits an edit of their own with git, from their own terminal. A change
+  that arrives in the remote's commits comes in with them.
+- **Merged:** as a set of entries. A save that brings in the remote's changes keeps what either side
+  has, less what either took out, so two machines that each add an entry have nothing to settle.
+  Where both changed `[builtin]`, the remote's stands; a side that is not TOML gives way to the
+  other. It is never settled by hand in a resolve folder.
 - **Git:** committed. A chat's `pre-commit` refuses a commit that changes it, including a move
   (`--no-renames`). The Bash guard refuses a chat's `git revert` of a commit that changed it, and
   `git merge --ff-only` onto one. A merge commit may bring it as it was committed elsewhere.
@@ -10087,9 +10109,42 @@ rewritten.
     `merge` line carries it on unchanged, so the wait for a commit's checks is never
     measured from a look; null otherwise
   - `ms`: the duration
-  - `outcome`: one of `saved`, `committed`, `pushed`, `pr-open`, `blocked`, `offline`,
+  - `outcome`: one of `saved`, `committed`, `pushed`, `pr-open`, `held`, `blocked`, `offline`,
     `skipped`, `failed`
-  - `detail`: git's or the forge's own words
+  - `detail`: git's or the forge's own words. `every changed file is held back` where a plane's
+    save was `held`: it had nothing else to commit, and nothing failed
+  - `held`: for the plane, the files the save held back (ADR 0141), one object each: `path`,
+    `reason` (`value`, `allowlist`, `link`, `outside` or `unreadable`), `was` (the name it is still
+    committed under, where it was moved, or null) and `found`, every value in it that looks like a
+    secret, each with its `line` (a number, or null), `kind` (the scan's words) and `certainty`
+    (`definite` or `guess`). Never the value. A save of named files
+    alone carries on the entries of the files it did not look at. Null on a line whose save stopped
+    before it looked. An empty list when none; absent on a line an older build wrote
+
+### `held-files.json`
+
+- **Format:** one JSON object, `{"version": 1, "files": [{"path": …, "reason": …}]}`, rewritten whole
+  and only when it changes.
+- **Status:** **internal**. The files purlis holds back from a save for a value in them (ADR 0141),
+  from when one is first seen: `path` from the top of the project, and `reason`, `value` or
+  `unreadable`. Never the value, a line of the file or anything made from either. A file here that
+  can no longer be read as text stays held, and so does one of the same file name where the file
+  here is gone, so a move does not let it go. `purlis workspace rename` moves its entries to the
+  workspace's new name. A file leaves the list once a look read it and found nothing the allowlist
+  does not let through, or once it is gone. An allowlist entry does not clear one that cannot be
+  read, and a read that failed clears nothing: a binary that belongs in the project is committed
+  from the person's own terminal.
+- **Compatibility:** a key this build does not know is kept, on the file and on each entry. A file of
+  a newer `version` is read and never written. One that is not JSON of this shape is written again
+  from the journal's list and what is held now.
+- **Tier:** Clone state — rebuilt from the files as they are, except for one that can no longer be
+  read. Deleted ⇒ the newest `held` list of [`save-journal.jsonl`](#save-journaljsonl) stands in.
+- **Written by:** `crates/purlis-core/src/planegit/heldbefore.rs`, from every look at the project's
+  standing, every save and a workspace's rename, under the state folder's lock and from what is
+  there then. A look takes out only what was there when it began.
+- **Read by:** the standing, a save, and Continue in a resolve folder.
+- **Git:** gitignored (under `/.charter/`). No save stages it, nor counts it as unsaved work, where a
+  project's `.gitignore` lacks that line.
 
 ### `resolve/` — a save's resolve folder
 

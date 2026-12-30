@@ -824,7 +824,29 @@ brief, and the `PostToolUse` hook after a memory or ref is written, which warns 
 refuses. Each answer is a **kind**, never the text it matched: an AgentMail key, a
 JWT, a PEM private key, an AWS access key, or a **credential assignment**, which is a
 `password`, `passwd`, `api_key`, `apikey`, `secret` or `token` followed by `:` or `=` and six
-non-blank characters.
+non-blank characters. A kind with a format of its own (all but the assignment) is a **definite**
+finding, and an assignment is a **guess**.
+
+**What is written like a secret and is none is let through** (ADR 0141):
+
+- hyphenated words behind `sk-`, as a page's name may be (`sk-11-org.md` and longer). A key behind `sk-`
+  holds a random run, and is refused;
+- a PEM header quoted in prose. A header is a private key when key material follows it, or when
+  it ends the text;
+- after `token` or `secret`, a plain word, a colour's name or code, or prose
+  (`token:"comment"`, `token: rotated every week`). After `password`, `passwd`, `api_key` and
+  `apikey` a word is still refused, since people choose words as passwords;
+- after any of those names, Markdown's own punctuation (`` `token:`/`password=` ``) and a
+  placeholder, which is a form no real value has: `<your password>`, `${NAME}`, `{{ name }}`,
+  a row of stars or of `x`, and the marks `UNVERIFIED` and `REDACTED` in capitals. `changeme` and
+  `example` are words, so they are refused after `password`.
+
+A value let through does not speak for the next one: where the key after it is `value`, `val`,
+`data`, `content` or `text`, that key's value is asked as the first key's
+(`token: "none", value: "…"`).
+
+What only hides a secret, on a phone's screen, in the app's log or in a report, still hides all
+of these.
 
 **Naming where a credential lives is not a credential assignment.** The brief refusal tells
 you to do exactly that, and the rule used to refuse the answer whenever it was one word:

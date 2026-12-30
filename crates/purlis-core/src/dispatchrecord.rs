@@ -443,8 +443,8 @@ pub struct Said {
     pub unread: bool,
     /// **Its text reads like a credential, or holds a value purlis knows to be a secret, and
     /// was not kept** (#1520): `text` is empty and always was. Decided as the message is taken
-    /// ([`said_by`]), by the rule a session record is refused by
-    /// ([`crate::secretshape::kind_as_read`]) and by the vault values and forge tokens this
+    /// ([`said_by`]), by whatever a session record is refused by
+    /// ([`crate::secretshape::kind_to_hide`]) and by the vault values and forge tokens this
     /// process holds ([`holds_a_secret`]), so a secret one chat hands another is never written
     /// to the store. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1063,13 +1063,13 @@ pub fn said(
 }
 
 /// **Whether a message's `text` holds a secret, and so is kept without it** (#1520): it reads
-/// like a credential ([`crate::secretshape::kind_as_read`], the rule a session record is refused
-/// by), or it holds a value purlis knows to be one, whatever its shape: a vault value this
+/// like a credential ([`crate::secretshape::kind_to_hide`], which hides whatever a session record
+/// is refused by), or it holds a value purlis knows to be one, whatever its shape: a vault value this
 /// process read or stored ([`crate::secrets::seen`]), or a forge token it holds
 /// ([`crate::applog::holds_a_value_kept_out`]). **Fails closed**: where a vault value could not
 /// be remembered, every message is kept without its text.
 pub(crate) fn holds_a_secret(text: &str) -> bool {
-    crate::secretshape::kind_as_read(None, text).is_some()
+    crate::secretshape::kind_to_hide(text).is_some()
         || crate::secrets::seen::holds(text)
         || crate::applog::holds_a_value_kept_out(text)
 }

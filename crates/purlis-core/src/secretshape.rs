@@ -182,13 +182,17 @@ enum Rule {
     Assignment,
 }
 
+/// The id of the rule for a private key, whose finding is read from the text under its header
+/// ([`private_keys`]).
+pub const PRIVATE_KEY: &str = "private-key";
+
 impl Rule {
     /// The rule's stable id, what an allowlist entry names.
     fn id(self) -> &'static str {
         match self {
             Self::AgentMail => "agentmail-key",
             Self::Jwt => "jwt",
-            Self::PrivateKey => "private-key",
+            Self::PrivateKey => PRIVATE_KEY,
             Self::AwsKey => "aws-access-key",
             Self::Assignment => "credential-assignment",
         }
@@ -205,6 +209,9 @@ impl Rule {
 /// front of its match, which [`secret_kind`] asks rather than the engine. Only the keyword
 /// rule has one.
 type Check = (Rule, &'static str, String, bool);
+
+/// The credential-assignment rule's words.
+const ASSIGNMENT_LABEL: &str = "credential assignment";
 
 /// The kinds, in the order they are asked. Python's `_SECRET_CHECKS`: the label of the FIRST
 /// rule that hits anywhere in the text wins, not the earliest hit in the text.
@@ -236,7 +243,7 @@ fn checks() -> [Check; 5] {
         ),
         (
             Rule::Assignment,
-            "credential assignment",
+            ASSIGNMENT_LABEL,
             assignment_pattern(&format!(r"{NOT_SPACE}{{6}}[^\n]*")),
             true,
         ),
@@ -832,6 +839,824 @@ fn looks_like_a_value(text: &str) -> bool {
     (count >= 8 && letter && digit) || (count >= 24 && token)
 }
 
+/// Where `rule`'s pattern `rx` matches a credential in `text`, each match that
+/// [`holds_its_key`], in order.
+fn shapes_in<'t>(
+    rule: Rule,
+    rx: &'t Regex,
+    text: &'t str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 't {
+    rx.find_iter(text)
+        .filter(move |hit| holds_its_key(rule, text, hit.end()))
+        .map(|hit| hit.range())
+}
+
+/// Each bare token behind an issuer's prefix in `text` ([`prefixed_token`]) but words behind
+/// `sk-` ([`is_words_behind_sk`]), in order.
+fn tokens_in(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    prefixed_token()
+        .captures_iter(text)
+        .filter_map(|caps| caps.name("token"))
+        .filter(|hit| !is_words_behind_sk(hit.as_str()))
+        .map(|hit| hit.range())
+}
+
+/// Whether a match of `rule` ending at `end` is a credential: always, but for a PEM header,
+/// which is one only with key material after it ([`key_material_after`]).
+fn holds_its_key(rule: Rule, text: &str, end: usize) -> bool {
+    rule != Rule::PrivateKey || key_material_after(&text[end..])
+}
+
+/// How far after a PEM header its key material is looked for: past an encrypted key's own
+/// headers, and a dozen lines of base64.
+const KEY_MATERIAL_WITHIN: usize = 1024;
+
+/// The shortest run of base64 that is key material. A key is written in lines of 64 or more; a
+/// word in prose that long, in both cases and with a digit, is not one.
+const KEY_MATERIAL_RUN: usize = 20;
+
+/// The length from which a run of capitals and small letters alone is a key's material: longer
+/// than any name in prose, and shorter than a line of a PEM.
+const KEY_MATERIAL_LETTERS: usize = 40;
+
+/// Whether what follows a PEM header is a private key's material (ADR 0141): before its `END`
+/// line, a run of [`KEY_MATERIAL_RUN`] or more base64 characters with a capital, a small letter
+/// and a digit, `+` or `/` among them. However the lines are broken, indented, quoted or
+/// escaped, the runs are there.
+///
+/// **A header with nothing after it answers yes**: a scan that reads a line at a time sees a
+/// key's header alone, and cannot say that the next line is prose.
+fn key_material_after(rest: &str) -> bool {
+    if rest.trim().is_empty() {
+        return true;
+    }
+    key_runs(before_the_next_mark(head_of(rest, KEY_MATERIAL_WITHIN)))
+        .next()
+        .is_some()
+}
+
+/// `text` up to the next PEM mark in it, an `END` line's or another header's.
+fn before_the_next_mark(text: &str) -> &str {
+    let end = text.find("-----END").unwrap_or(text.len());
+    &text[..text[..end].find("-----BEGIN").unwrap_or(end)]
+}
+
+/// The runs of base64 in `text` that read as a private key's material: [`KEY_MATERIAL_RUN`]
+/// characters or more, with a capital, a small letter and a digit, `+` or `/` among them, or
+/// [`KEY_MATERIAL_LETTERS`] or more with a capital and a small letter. A `+` in front is left out,
+/// so a line a diff adds is the run its file holds.
+fn key_runs(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
+        .map(|run| run.trim_start_matches('+'))
+        .filter(|run| {
+            run.len() >= KEY_MATERIAL_RUN
+                && run.bytes().any(|b| b.is_ascii_uppercase())
+                && run.bytes().any(|b| b.is_ascii_lowercase())
+                && (run.len() >= KEY_MATERIAL_LETTERS
+                    || run
+                        .bytes()
+                        .any(|b| b.is_ascii_digit() || matches!(b, b'+' | b'/')))
+        })
+}
+
+/// A private key a text holds as written: its header, and the material under it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PrivateKey {
+    /// The rule and kind every scan names it by.
+    pub rule: &'static str,
+    pub kind: &'static str,
+    /// Its lines, from 1: the header's, and the last its material was read from.
+    pub lines: std::ops::RangeInclusive<usize>,
+    /// Each run of its material: private, since a caller only asks whether it is the same.
+    runs: Vec<String>,
+    value: String,
+}
+
+impl PrivateKey {
+    /// Its fingerprint, over its material ([`key_material`]): the one every scan names it by, so
+    /// an allowlist entry lets one key through all of them and no other key with its header.
+    pub fn fingerprint(&self) -> String {
+        crate::scanallow::fingerprint(&self.value)
+    }
+
+    /// Each run of its material, by hash.
+    pub fn runs(&self) -> impl Iterator<Item = String> + '_ {
+        self.runs
+            .iter()
+            .map(|run| crate::scanallow::fingerprint(run))
+    }
+}
+
+/// **Every private key `text` holds as written**, in order: a PEM header with key material after
+/// it. What a scan that reads a line at a time asks the whole text, since a line shows a key's
+/// header and not whose key it is.
+pub fn private_keys(text: &str) -> Vec<PrivateKey> {
+    let mut out = Vec::new();
+    // Counted on from the last key, so a text of many is read once.
+    let (mut at, mut line) = (0, 1);
+    let lines_in = |part: &str| part.bytes().filter(|b| *b == b'\n').count();
+    for &(rule, kind, ref rx, _) in compiled() {
+        if rule != Rule::PrivateKey {
+            continue;
+        }
+        for span in shapes_in(rule, rx, text) {
+            line += lines_in(&text[at..span.start]);
+            at = span.start;
+            let body = key_body(&text[span.start..]);
+            out.push(PrivateKey {
+                rule: rule.id(),
+                kind,
+                lines: line..=line + lines_in(body.trim_end()),
+                runs: key_runs(body).map(str::to_owned).collect(),
+                value: key_material(&text[span.start..]),
+            });
+        }
+    }
+    out
+}
+
+/// Whether `line` may be a line of a private key: its header, however it is spelled, or a run of
+/// its material with nothing beside it but punctuation and a `\\n`.
+pub fn may_be_of_a_key(line: &str) -> bool {
+    if line.contains("PRIVATE KEY") {
+        return true;
+    }
+    let Some(run) = key_runs(line).next() else {
+        return false;
+    };
+    let at = run.as_ptr() as usize - line.as_ptr() as usize;
+    let beside = |part: &str| {
+        !part
+            .replace("\\n", "")
+            .replace("\\r", "")
+            .contains(|c: char| c.is_alphanumeric())
+    };
+    beside(&line[..at]) && beside(&line[at + run.len()..])
+}
+
+/// The start of `text`, at most `most` bytes, ending between two characters.
+fn head_of(text: &str, most: usize) -> &str {
+    let mut to = text.len().min(most);
+    while !text.is_char_boundary(to) {
+        to -= 1;
+    }
+    &text[..to]
+}
+
+/// Whether `token`, a match of [`prefixed_token`], is `sk-` and hyphenated words, such as a
+/// link's name (`sk-` and `11-org-skill-trust`), and no key (ADR 0141): three or more parts between its
+/// hyphens, each a plain word ([`reads_as_a_word`]), a number of up to four digits, or up to
+/// three letters and up to three digits (`v2`, `w4`); and two or more of them words of three
+/// letters or more.
+///
+/// Every key an issuer writes behind `sk-` holds a random run, whose part is none of these: it
+/// has a capital, or a longer mix of letters and digits. A UUID's hyphens part it as words are
+/// parted, and its eight and twelve hex digits are such a mix.
+fn is_words_behind_sk(token: &str) -> bool {
+    let Some(body) = token.strip_prefix("sk-") else {
+        return false;
+    };
+    let parts = || body.split('-').filter(|part| !part.is_empty());
+    let short = |part: &str| {
+        let letters = part.bytes().take_while(u8::is_ascii_lowercase).count();
+        let most = if letters == 0 { 4 } else { 3 };
+        letters <= 3
+            && (1..=most).contains(&(part.len() - letters))
+            && part.bytes().skip(letters).all(|b| b.is_ascii_digit())
+    };
+    let word = |part: &str| part.bytes().all(|b| b.is_ascii_lowercase()) && reads_as_a_word(part);
+    parts().count() >= 3
+        && parts().all(|part| word(part) || short(part))
+        && parts().filter(|part| part.len() >= 3 && word(part)).count() >= 2
+}
+
+/// The most letters of one word. A longer run of letters is a literal, not a word.
+const WORD_MAX: usize = 14;
+
+/// Whether `word` reads as a word a person writes: letters only, up to [`WORD_MAX`], in small
+/// letters, capitals or with a capital first; and of four letters or more, with a vowel and no
+/// more than four consonants together. A run of random letters fails one of these nearly always.
+fn reads_as_a_word(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    let small_after = bytes.iter().skip(1).all(u8::is_ascii_lowercase);
+    let capitals = bytes.iter().all(u8::is_ascii_uppercase);
+    if !(1..=WORD_MAX).contains(&bytes.len())
+        || !bytes.iter().all(u8::is_ascii_alphabetic)
+        || !(small_after || capitals)
+    {
+        return false;
+    }
+    let (mut run, mut longest, mut vowel) = (0, 0, false);
+    for b in bytes {
+        if b"aeiouy".contains(&b.to_ascii_lowercase()) {
+            vowel = true;
+            run = 0;
+        } else {
+            run += 1;
+            longest = longest.max(run);
+        }
+    }
+    bytes.len() < 4 || (vowel && longest <= 4)
+}
+
+/// Whether `name` is a plain word, a colour's name or a design token's: up to eight parts
+/// between `-` and `.`, each [`reads_as_a_word`], half of them or more of four letters or more,
+/// with a shade (`50`, `100` … `950`) allowed at its end (`blue-500`); and no issuer's prefix in
+/// front. Four or more parts of four letters each are how an app password is written, and are
+/// not words.
+fn reads_as_words(name: &str) -> bool {
+    let mut parts: Vec<&str> = name.split(['-', '.']).collect();
+    let shade = |part: &str| {
+        matches!(part.len(), 2 | 3)
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && !part.starts_with('0')
+            && (part.ends_with("50") || part.ends_with("00"))
+    };
+    if parts.len() >= 2 && parts.last().is_some_and(|last| shade(last)) {
+        parts.pop();
+    }
+    let long = parts.iter().filter(|part| part.len() >= 4).count();
+    (1..=8).contains(&parts.len())
+        && parts.iter().all(|part| reads_as_a_word(part))
+        && long * 2 >= parts.len()
+        && !(parts.len() >= 4 && parts.iter().all(|part| part.len() == 4))
+        && !CREDENTIAL_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+/// Whether `value` is a colour as a style writes it: `#` and three, four, six or eight hex
+/// digits, or a custom property's name, alone or in `var(…)`.
+fn is_a_colour(value: &str) -> bool {
+    if let Some(hex) = value.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let name = value
+        .strip_prefix("var(")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(value);
+    name.strip_prefix("--").is_some_and(reads_as_words)
+}
+
+/// The marks a writer leaves where a value is not written (#3221), in capitals only. Any other
+/// word (`changeme`, `example`) may be a weak password, so it is not one of them.
+const PLACEHOLDERS: [&str; 2] = ["UNVERIFIED", "REDACTED"];
+
+/// Whether `value`, with nothing round it, is a form no real value has: a mark of
+/// [`PLACEHOLDERS`]; `<…>` with words inside; a mask of three or more of one of `*`, `•`, `.`,
+/// `…` or `x`; or a variable in capitals (`$NAME`, `${NAME}`).
+fn is_a_placeholder(value: &str) -> bool {
+    if PLACEHOLDERS.contains(&value) {
+        return true;
+    }
+    if let Some(inner) = value.strip_prefix('<').and_then(|v| v.strip_suffix('>')) {
+        return !inner.is_empty()
+            && inner.len() <= VARIABLE_NAME_MAX
+            && inner
+                .split([' ', '-', '_'])
+                .all(|word| word == "…" || reads_as_a_word(word));
+    }
+    if let Some(first) = value.chars().next()
+        && matches!(first, '*' | '•' | '.' | '…' | 'x' | 'X')
+        && value.chars().all(|c| c == first)
+        && value.chars().count() >= 3
+    {
+        return true;
+    }
+    value
+        .strip_prefix("${")
+        .and_then(|inner| inner.strip_suffix('}'))
+        .or_else(|| value.strip_prefix('$'))
+        .is_some_and(|name| {
+            (2..=VARIABLE_NAME_MAX).contains(&name.len())
+                && name.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                && name.bytes().filter(u8::is_ascii_digit).count() <= CODE_WORD_DIGITS_MAX
+                && !CREDENTIAL_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        })
+}
+
+/// `value` without one pair of Markdown's emphasis, a code span's backticks or square brackets
+/// round it.
+fn unemphasised(value: &str) -> &str {
+    for (open, close) in [
+        ("**", "**"),
+        ("__", "__"),
+        ("*", "*"),
+        ("_", "_"),
+        ("`", "`"),
+        ("[", "]"),
+    ] {
+        if let Some(inner) = value
+            .strip_prefix(open)
+            .and_then(|rest| rest.strip_suffix(close))
+            && !inner.is_empty()
+        {
+            return inner;
+        }
+    }
+    value
+}
+
+/// Whether any word of `text` reads as a value ([`looks_like_a_value`]).
+fn any_reads_as_a_value(text: &str) -> bool {
+    text.split(crate::memstore::is_python_space)
+        .any(looks_like_a_value)
+}
+
+/// The most of a line read beside a value to say that nothing on it reads as one. What is past
+/// it is still asked for an assignment of its own.
+const BESIDE_MAX: usize = 512;
+
+/// The marks that may close a value: a sentence's, a list's and a quote's.
+const CLOSING: [char; 8] = [',', '.', ';', ':', ')', '}', '"', '\''];
+
+/// How many bytes of the value at `at`, assigned to the keyword at `key`, are read and hold no
+/// credential (ADR 0141), or `None` when they may:
+///
+/// - **after any key**, a placeholder ([`is_a_placeholder`]), alone, in one pair of quotes or
+///   brackets, or in Markdown's emphasis (`**UNVERIFIED**`); and the backtick that closes a code
+///   span the keyword is in (`` `token:` ``);
+/// - **after `token` or `secret` only**, words ([`reads_as_words`]) and colours
+///   ([`is_a_colour`]). A weak password is a word, so a `password` key stays strict, and an API
+///   key's with it.
+///
+/// **What stands beside it on its line must not read as a value** ([`looks_like_a_value`]),
+/// nor may anything be written straight after it but closing marks; after a `password`'s
+/// placeholder no word may follow at all. The line is read on from its end, so it excuses no
+/// assignment after it. Nor may a key that only says it holds a value, written next, hold one
+/// that could be this key's ([`a_value_key_carries_one`]).
+fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Option<usize> {
+    let value = head_of(&text[at..], BESIDE_MAX);
+    let value = &value[..value.find('\n').unwrap_or(value.len())];
+    if closes_a_code_span(text, key.start, at, value) {
+        return Some(1);
+    }
+    let named = &text[key];
+    let lenient = ["token", "secret"]
+        .iter()
+        .any(|word| named.eq_ignore_ascii_case(word));
+    // A password may start with a `$`, so after its key a bare `$NAME` is a variable only where the
+    // name is a credential's own ([`is_a_variable_name`]).
+    let of_a_password = ["password", "passwd"]
+        .iter()
+        .any(|word| named.eq_ignore_ascii_case(word));
+    let stands_for_one = |one: &str| {
+        is_a_placeholder(one)
+            && (!of_a_password
+                || one
+                    .strip_prefix('$')
+                    .is_none_or(|name| name.starts_with('{') || is_a_variable_name(name)))
+    };
+    let passes = |one: &str| {
+        stands_for_one(one)
+            || stands_for_one(unemphasised(one))
+            || (lenient && (reads_as_words(one) || is_a_colour(one)))
+    };
+    let first = value.chars().next()?;
+    let quoted = matches!(first, '"' | '\'');
+    let end = if quoted {
+        let end = quoted_end(value, 0)?;
+        passes(&value[1..end - 1]).then_some(end)?
+    } else if first == '<' {
+        let end = value.find('>')? + 1;
+        passes(&value[..end]).then_some(end)?
+    } else {
+        let word = &value[..value
+            .find(crate::memstore::is_python_space)
+            .unwrap_or(value.len())];
+        // As it is first: a mask is made of what closes a sentence, and a code span's backticks
+        // are a pair before the last of them is the sentence's.
+        let bare = word.trim_end_matches(CLOSING);
+        let spanned = bare.trim_end_matches('`').trim_end_matches(CLOSING);
+        [word, bare, spanned]
+            .into_iter()
+            .find(|one| passes(one))?
+            .len()
+    };
+    let after = &value[end..];
+    if a_value_key_carries_one(after, passes) {
+        return None;
+    }
+    let closed = after.trim_start_matches(|c: char| CLOSING.contains(&c) || matches!(c, ']' | '`'));
+    let marked = closed.len() < after.len();
+    // A quoted value ends at its quote: a minified line goes straight on after a comma.
+    // Beside a password's placeholder, what goes on may hold the password under any name. A date
+    // is none.
+    if quoted && after.starts_with([',', ';', ')', ']', '}']) {
+        let beside = after
+            .split(|c: char| {
+                crate::memstore::is_python_space(c)
+                    || matches!(
+                        c,
+                        '"' | '\'' | ',' | ':' | ';' | '{' | '}' | '[' | ']' | '(' | ')'
+                    )
+            })
+            .any(|word| looks_like_a_value(word) && !is_a_date(word));
+        return (lenient || !beside).then_some(end);
+    }
+    let spaced = closed
+        .chars()
+        .next()
+        .is_none_or(crate::memstore::is_python_space);
+    let next = closed.trim_start();
+    let joined = next.starts_with(['+', '.', '&', '|', '?', '=', ':'])
+        || next.strip_prefix("or").is_some_and(|rest| {
+            rest.trim_start_matches([' ', '\t'])
+                .starts_with(['"', '\'', '`'])
+        });
+    let worded = !lenient && !marked && next.starts_with(char::is_alphanumeric);
+    (spaced && !joined && !worded && !any_reads_as_a_value(next)).then_some(end)
+}
+
+/// Whether `word` is a day, or a day and what a split at `:` leaves of its time:
+/// `2026-12-28T10`.
+fn is_a_date(word: &str) -> bool {
+    static ONCE: OnceLock<Regex> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        Regex::new(
+            r"\A(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])(?:[Tt](?:[01]\d|2[0-3])(?:[0-5]\d){0,2}(?:\.\d{1,9})?[Zz]?)?\z",
+        )
+        .expect("a pattern this module wrote")
+    })
+    .is_match(word)
+}
+
+/// A key that says only that it holds a value, next on the line: its name, in quotes or not, and
+/// its separator.
+fn value_key() -> &'static Regex {
+    static ONCE: OnceLock<Regex> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        Regex::new(&format!(
+            "(?i)\\A(?:{BLANK}|[,;])*[\"'`]?(?:value|val|data|content|text)[\"'`]?{BLANK}*[:=]{BLANK}*"
+        ))
+        .expect("a pattern this module wrote")
+    })
+}
+
+/// Whether the next key in `after`, what follows a value that is no credential, only says that it
+/// holds a value ([`value_key`]) and holds one that could be the first key's:
+/// `token: "none", value: "…"`. Each such key in a row is asked. What `passes` after the first
+/// key passes here, and so do a value under six characters, a name, code, a reference and prose.
+fn a_value_key_carries_one(after: &str, passes: impl Fn(&str) -> bool) -> bool {
+    let mut rest = after;
+    while let Some(key) = value_key().find(rest) {
+        let value = &rest[key.end()..];
+        let quoted = value.starts_with(['"', '\'']);
+        let (one, end) = if quoted {
+            // One that does not close within what is read is asked as far as it is read.
+            quoted_end(value, 0).map_or((&value[1..], value.len()), |end| (&value[1..end - 1], end))
+        } else {
+            let end = value
+                .find(|c: char| {
+                    crate::memstore::is_python_space(c) || matches!(c, ',' | ';' | ')' | ']' | '}')
+                })
+                .unwrap_or(value.len());
+            (&value[..end], end)
+        };
+        let prose = one.contains(crate::memstore::is_python_space);
+        let harmless = one.chars().count() < 6
+            || passes(one)
+            || variable_name_len(one).is_some()
+            || (!quoted && code_expression_len(one).is_some())
+            || names_where_a_credential_lives(one);
+        // Code goes unquoted in more shapes than are read as code, so there only a value that
+        // reads as one counts.
+        if !harmless && (any_reads_as_a_value(one) || (quoted && !prose)) {
+            return true;
+        }
+        rest = &value[end..];
+    }
+    false
+}
+
+/// Whether `value`, at `at`, is the backtick that closes a code span the keyword at `key` is in,
+/// straight after the `:` or `=` (`` `token:` ``), with a blank or a mark after it and nothing on
+/// its line that reads as a value.
+fn closes_a_code_span(text: &str, key: usize, at: usize, value: &str) -> bool {
+    let Some(rest) = value.strip_prefix('`') else {
+        return false;
+    };
+    let mut from = key.saturating_sub(BESIDE_MAX);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    let before = &text[from..key];
+    let before = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
+    before.matches('`').count() % 2 == 1
+        && text[..at].ends_with([':', '='])
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|c| crate::memstore::is_python_space(c) || "/,.;:)]|".contains(c))
+        && !any_reads_as_a_value(rest)
+}
+
+/// How sure a finding is (ADR 0141): what decides how loudly it is said and what purlis's own
+/// tools refuse, never whether a save holds its file back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Certainty {
+    /// A keyword and a value: a credential, or a word that stands where one would.
+    Guess,
+    /// A key's own format: an issuer's prefix, an AWS key, a signed token, a private key with
+    /// its material.
+    Definite,
+}
+
+impl Certainty {
+    fn of(rule: Rule) -> Self {
+        if rule == Rule::Assignment {
+            Self::Guess
+        } else {
+            Self::Definite
+        }
+    }
+
+    /// The word a journal and a window's data say it with.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Guess => "guess",
+            Self::Definite => "definite",
+        }
+    }
+}
+
+/// One credential a text holds, of every one it holds ([`sightings`]). Never its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sighting {
+    /// The rule's stable id, what an allowlist entry names.
+    pub rule: &'static str,
+    /// The kind, in the words [`found`] names it with.
+    pub kind: &'static str,
+    pub certainty: Certainty,
+    /// The 1-based line it starts on, or `None` for one read only through the text's escapes.
+    pub line: Option<usize>,
+    /// What it matched, with the value hidden ([`found_and_shown`]), beside its line.
+    pub shown: Option<String>,
+    /// The value's fingerprint, as an allowlist entry names it ([`crate::scanallow`]).
+    ///
+    /// An assignment's value is what its quotes hold, or the rest of its line; a private key's is
+    /// its material, however its lines are broken, so an entry for one key is never one for the
+    /// next key in its file.
+    pub fingerprint: String,
+}
+
+/// **Every credential `text` holds**, as written and then as it reads through its escapes, for a
+/// caller that judges each one: an allowed value never answers for another in the same file.
+///
+/// It asks [`found_as_read`]'s rules, and the vendors' own formats a push asks too
+/// ([`vendor_hits`]); the first is the one that names. A value the text shows as written is not named again for an escape.
+pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
+    let mut out: Vec<Sighting> = Vec::new();
+    let mut seen: std::collections::HashSet<(&'static str, String)> =
+        std::collections::HashSet::new();
+    // Counted on from the last hit where the next is after it, so a file of many is read once.
+    let (mut at, mut line) = (0, 1);
+    for one in every_hit(text) {
+        if one.hit.span.start < at {
+            (at, line) = (0, 1);
+        }
+        line += text.as_bytes()[at..one.hit.span.start]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        at = one.hit.span.start;
+        seen.insert((one.rule, one.value.clone()));
+        out.push(Sighting {
+            rule: one.rule,
+            kind: one.hit.label,
+            certainty: one.certainty,
+            line: Some(line),
+            shown: Some(shown_of(text, &one.hit)),
+            fingerprint: crate::scanallow::fingerprint(&one.value),
+        });
+    }
+    let mut read_as = |hits: Vec<EveryHit>| {
+        for one in hits {
+            if seen.insert((one.rule, one.value.clone())) {
+                out.push(Sighting {
+                    rule: one.rule,
+                    kind: one.hit.label,
+                    certainty: one.certainty,
+                    line: None,
+                    shown: None,
+                    fingerprint: crate::scanallow::fingerprint(&one.value),
+                });
+            }
+        }
+    };
+    for read in form
+        .map(|form| parsed_texts(form, text))
+        .unwrap_or_default()
+    {
+        read_as(every_hit(&read));
+    }
+    for read in readings(text) {
+        read_as(every_hit(&read));
+    }
+    for read in joined_readings(text) {
+        read_as(every_joined_hit(&read));
+    }
+    for read in web_readings(text) {
+        read_as(every_hit(&read));
+    }
+    out
+}
+
+/// One of [`every_hit`]: the hit, its rule, and the value a fingerprint names.
+struct EveryHit {
+    rule: &'static str,
+    certainty: Certainty,
+    hit: Hit,
+    value: String,
+}
+
+/// Every hit of [`secret_at`]'s rules and then [`token_at`]'s in `text`, by rule in their order
+/// and, within one, along the text: the first is the one [`found`] names.
+fn every_hit(text: &str) -> Vec<EveryHit> {
+    let mut out = keys_hit(text, |out| {
+        out.extend(assignments_in(text, Reach::Refused).map(|one| EveryHit {
+            rule: Rule::Assignment.id(),
+            certainty: Certainty::Guess,
+            value: assigned_value(&text[one.value..one.span.end]),
+            hit: Hit {
+                label: ASSIGNMENT_LABEL,
+                span: one.span,
+                key: Some(one.key),
+            },
+        }));
+    });
+    out.extend(tokens_in(text).map(|span| EveryHit {
+        rule: FORGE_TOKEN.0,
+        certainty: Certainty::Definite,
+        value: text[span.clone()].to_owned(),
+        hit: Hit {
+            label: FORGE_TOKEN.1,
+            span,
+            key: None,
+        },
+    }));
+    vendor_hits(text, &mut out);
+    out
+}
+
+/// Adds to `out` each vendor shape ([`GITLEAKS`]) in `text` that no key's own rule names already:
+/// a save holds back whatever its own push would refuse (ADR 0141). A line is asked only the rules
+/// whose marker it holds ([`vendor_keywords`]).
+fn vendor_hits(text: &str, out: &mut Vec<EveryHit>) {
+    let (keywords, rule_of) = vendor_keywords();
+    if !keywords.is_match(text) {
+        return;
+    }
+    let known = out.len();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let mut rules: Vec<usize> = keywords
+            .matches(line)
+            .iter()
+            .map(|keyword| rule_of[keyword])
+            .collect();
+        rules.sort_unstable();
+        rules.dedup();
+        for rule in rules {
+            let (id, label, rx) = &gitleaks()[rule];
+            for caps in rx.captures_iter(line) {
+                let hit = the_finding(&caps);
+                let span = start + hit.start()..start + hit.end();
+                let named = out[..known].iter().any(|one| {
+                    one.rule != Rule::Assignment.id()
+                        && one.hit.span.start < span.end
+                        && span.start < one.hit.span.end
+                });
+                if !named {
+                    out.push(EveryHit {
+                        rule: id,
+                        certainty: Certainty::Definite,
+                        value: text[span.clone()].to_owned(),
+                        hit: Hit {
+                            label,
+                            span,
+                            key: None,
+                        },
+                    });
+                }
+            }
+        }
+        start += line.len();
+    }
+}
+
+/// [`every_hit`] of a reading that joins lines, as [`joined_kind`] reads one: an assignment only
+/// where a `"""` string opens its value.
+fn every_joined_hit(read: &str) -> Vec<EveryHit> {
+    let mut out = keys_hit(read, |out| {
+        out.extend(opened_assignments(read).into_iter().map(|value| {
+            let line = &read[value.clone()];
+            EveryHit {
+                rule: Rule::Assignment.id(),
+                certainty: Certainty::Guess,
+                value: assigned_value(line),
+                hit: Hit {
+                    label: ASSIGNMENT_LABEL,
+                    span: value,
+                    key: None,
+                },
+            }
+        }));
+    });
+    out.extend(tokens_in(read).map(|span| EveryHit {
+        rule: FORGE_TOKEN.0,
+        certainty: Certainty::Definite,
+        value: read[span.clone()].to_owned(),
+        hit: Hit {
+            label: FORGE_TOKEN.1,
+            span,
+            key: None,
+        },
+    }));
+    vendor_hits(read, &mut out);
+    out
+}
+
+/// The hits in `text` of each rule of [`checks`], with `assignments` adding the
+/// credential-assignment rule's where it stands among them.
+fn keys_hit(text: &str, assignments: impl Fn(&mut Vec<EveryHit>)) -> Vec<EveryHit> {
+    let mut out = Vec::new();
+    for &(rule, label, ref rx, _) in compiled() {
+        if rule == Rule::Assignment {
+            assignments(&mut out);
+            continue;
+        }
+        out.extend(shapes_in(rule, rx, text).map(|span| EveryHit {
+            rule: rule.id(),
+            certainty: Certainty::of(rule),
+            value: if rule == Rule::PrivateKey {
+                key_material(&text[span.start..])
+            } else {
+                text[span.clone()].to_owned()
+            },
+            hit: Hit {
+                label,
+                span,
+                key: None,
+            },
+        }));
+    }
+    out
+}
+
+/// The most of a private key read for its fingerprint: a 16,384-bit RSA key is under 13 KiB.
+const KEY_MAX: usize = 16 << 10;
+
+/// The private key that starts `text` with its header, up to the next PEM mark, or to
+/// [`KEY_MAX`] where there is none.
+fn key_body(text: &str) -> &str {
+    const OPENS: &str = "-----BEGIN";
+    let near = head_of(text, KEY_MAX);
+    // Its own header starts it, so the next mark is looked for past that one's opening.
+    let own = if near.starts_with(OPENS) {
+        OPENS.len()
+    } else {
+        0
+    };
+    &near[..own + before_the_next_mark(&near[own..]).len()]
+}
+
+/// The private key that starts `text` with its header, as its fingerprint names it: its base64
+/// alone, up to its `END` line, so the same key reads the same with its lines broken, indented
+/// or written as `\n`.
+fn key_material(text: &str) -> String {
+    key_body(text)
+        .replace("\\n", "")
+        .replace("\\r", "")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect()
+}
+
+/// The most of an unquoted value its fingerprint reads. A credential further along the line is a
+/// finding of its own.
+const ASSIGNED_MAX: usize = 1024;
+
+/// The value a line assigns, from where it starts, as its fingerprint names it: what a pair of
+/// quotes holds when the assignment ends there, else the rest of the line.
+fn assigned_value(line: &str) -> String {
+    if line.starts_with(['"', '\''])
+        && let Some(end) = quoted_end(line, 0)
+        && end > 2
+    {
+        let after = line[end..].trim_start_matches([' ', '\t']);
+        if after.is_empty() || after.starts_with([',', ';', ')', ']', '}', '\r']) {
+            return line[1..end - 1].to_owned();
+        }
+    }
+    crate::memstore::py_rstrip(head_of(line, ASSIGNED_MAX)).to_owned()
+}
+
 /// What a rule matched: its label, where, and for a credential assignment its keyword, which
 /// is all of the match a caller may show.
 struct Hit {
@@ -856,17 +1681,17 @@ pub fn secret_kind(text: &str) -> Option<&'static str> {
 /// [`secret_kind`], with where the match that decided it is — the one walk both answer from,
 /// so the kind and where it is can never disagree.
 fn secret_at(text: &str) -> Option<Hit> {
-    for (rule, label, rx, _) in compiled() {
+    for &(rule, label, ref rx, _) in compiled() {
         let hit = match rule {
             Rule::Assignment => assignment_at(text).map(|(span, key)| Hit {
                 label,
                 span,
                 key: Some(key),
             }),
-            // A rule with no value to ask about hits at its first match.
-            _ => rx.find(text).map(|found| Hit {
+            // A rule with no value to ask about hits at its first match that holds its key.
+            _ => shapes_in(rule, rx, text).next().map(|span| Hit {
                 label,
-                span: found.range(),
+                span,
                 key: None,
             }),
         };
@@ -890,13 +1715,48 @@ fn secret_at(text: &str) -> Option<Hit> {
 /// - a value that is a variable's name ([`variable_name_len`]) or a code expression
 ///   ([`code_expression_len`]) is stepped over, and the line is read on from the end of it, so
 ///   an assignment after it is still asked;
+/// - a value that is a placeholder, Markdown's punctuation or, after a `token` or `secret` key,
+///   words ([`no_credential_len`]) is stepped over the same way;
 /// - a value that names where a credential lives ([`names_where_a_credential_lives`]) is the
 ///   whole rest of its line, and the walk carries on from there.
 ///
 /// Walked with [`assignment_head`], so stepping on never reads a line's tail twice.
 fn assignment_at(text: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-    let head = assignment_head();
+    assignments_in(text, Reach::Refused)
+        .next()
+        .map(|one| (one.span, one.key))
+}
+
+/// One credential assignment: where it is, to the end of its line, its keyword, and where its
+/// value starts.
+struct Assignment {
+    span: std::ops::Range<usize>,
+    key: std::ops::Range<usize>,
+    value: usize,
+}
+
+/// Each credential assignment of `text`, in order ([`assignment_at`] is the first). After one,
+/// the walk goes on from the character after its value's first, so an assignment inside the rest
+/// of its line is one of its own.
+fn assignments_in(text: &str, reach: Reach) -> impl Iterator<Item = Assignment> + '_ {
     let mut at = 0;
+    // The end of the last line read, so a line of many assignments is measured once.
+    let mut line_end = 0;
+    std::iter::from_fn(move || {
+        let one = next_assignment(text, at, reach, &mut line_end)?;
+        at = after_one_char(text, one.value);
+        Some(one)
+    })
+}
+
+/// The first assignment of `text` at or after `at`.
+fn next_assignment(
+    text: &str,
+    mut at: usize,
+    reach: Reach,
+    known_end: &mut usize,
+) -> Option<Assignment> {
+    let head = assignment_head();
     while at <= text.len() {
         let caps = head.captures_at(text, at)?;
         let whole = caps.get(0).expect("group 0 is always set on a match");
@@ -931,9 +1791,20 @@ fn assignment_at(text: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<
             at = value.start() + placeholder;
             continue;
         }
-        let line_end = text[value.start()..]
-            .find('\n')
-            .map_or(text.len(), |n| value.start() + n);
+        let key = caps.name("key").expect("the rule has a key group").range();
+        if reach == Reach::Refused
+            && let Some(named) = no_credential_len(text, key.clone(), value.start())
+        {
+            // At least one character, so this always advances.
+            at = value.start() + named;
+            continue;
+        }
+        if *known_end < value.start() {
+            *known_end = text[value.start()..]
+                .find('\n')
+                .map_or(text.len(), |n| value.start() + n);
+        }
+        let line_end = *known_end;
         // `rstrip` before the reference test, as Python does: the value runs to the end of the
         // line and a reference does not include the spaces after it — and `rstrip` takes the
         // four separator controls `trim_end` leaves behind, which used to make a plain
@@ -945,8 +1816,11 @@ fn assignment_at(text: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<
             at = line_end;
             continue;
         }
-        let key = caps.name("key").expect("the rule has a key group");
-        return Some((whole.start()..line_end, key.range()));
+        return Some(Assignment {
+            span: whole.start()..line_end,
+            key,
+            value: value.start(),
+        });
     }
     None
 }
@@ -1005,26 +1879,22 @@ pub fn token_kind(text: &str) -> Option<&'static str> {
 
 /// [`token_kind`], with where the match that decided it is.
 fn token_at(text: &str) -> Option<Hit> {
-    for (rule, label, rx, _) in compiled() {
+    for &(rule, label, ref rx, _) in compiled() {
         if rule.is_a_key()
-            && let Some(hit) = rx.find(text)
+            && let Some(span) = shapes_in(rule, rx, text).next()
         {
             return Some(Hit {
                 label,
-                span: hit.range(),
+                span,
                 key: None,
             });
         }
     }
-    let token = prefixed_token();
-    token
-        .captures(text)
-        .and_then(|caps| caps.name("token"))
-        .map(|hit| Hit {
-            label: FORGE_TOKEN.1,
-            span: hit.range(),
-            key: None,
-        })
+    tokens_in(text).next().map(|span| Hit {
+        label: FORGE_TOKEN.1,
+        span,
+        key: None,
+    })
 }
 
 /// A form of document a file can be read in as well as scanned as text, known by its name.
@@ -1063,28 +1933,43 @@ impl Structured {
 /// and by the settings editors of what is typed into them (#1304), so the two refuse the same
 /// documents.
 pub fn parsed_kind(form: Structured, text: &str) -> Option<&'static str> {
-    let mut strings = Vec::new();
-    match form {
-        Structured::Json => {
-            let doc = serde_json::from_str(text).ok()?;
-            json_strings(&doc, &mut strings);
-            either(&crate::pyjson::dumps_indent2_unicode(&doc), &strings)
-        }
-        Structured::Toml => {
-            let table = text.parse::<toml::Table>().ok()?;
-            toml_strings(&table, &mut strings);
-            either(&toml::to_string(&table).ok()?, &strings)
-        }
-    }
+    parsed_texts(form, text)
+        .iter()
+        .find_map(|one| secret_kind(one))
 }
 
-/// [`secret_kind`] of the document as written out again, then of each of its strings on its
-/// own (D-1295-6). The whole document first, so a key and its value still read as an
+/// The document as written out again, then each of its strings on its own (D-1295-6), or
+/// nothing for a text that does not parse as `form`. The whole document first, so a key and its value still read as an
 /// assignment; then each string, where an escaped control character is the character it
 /// spells — the writers keep `\n` and `\t` as two characters, and the letter after the
 /// backslash would otherwise hide the start of what follows it.
-fn either(read: &str, strings: &[&str]) -> Option<&'static str> {
-    secret_kind(read).or_else(|| strings.iter().find_map(|one| secret_kind(one)))
+fn parsed_texts(form: Structured, text: &str) -> Vec<String> {
+    let mut strings = Vec::new();
+    let whole = match form {
+        Structured::Json => {
+            let Ok(doc) = serde_json::from_str(text) else {
+                return Vec::new();
+            };
+            json_strings(&doc, &mut strings);
+            let whole = crate::pyjson::dumps_indent2_unicode(&doc);
+            return owned(whole, &strings);
+        }
+        Structured::Toml => {
+            let Ok(table) = text.parse::<toml::Table>() else {
+                return Vec::new();
+            };
+            toml_strings(&table, &mut strings);
+            toml::to_string(&table).map(|whole| owned(whole, &strings))
+        }
+    };
+    whole.unwrap_or_default()
+}
+
+/// `whole`, then each of `strings`.
+fn owned(whole: String, strings: &[&str]) -> Vec<String> {
+    std::iter::once(whole)
+        .chain(strings.iter().map(|one| (*one).to_owned()))
+        .collect()
 }
 
 /// Every key and string value of a JSON document, in document order.
@@ -1150,16 +2035,16 @@ pub fn decoded_kind(form: Option<Structured>, text: &str) -> Option<&'static str
 
 /// [`secret_kind`] of a reading whose lines ending in a backslash were joined to the next: each
 /// rule in [`checks`]'s order, the credential-assignment rule only where its value starts after
-/// a TOML-like `= """` opener ([`opened_assignment_at`]), then the bare token rule (#1346).
+/// a TOML-like `= """` opener ([`opened_assignments`]), then the bare token rule (#1346).
 ///
 /// The join is TOML's, and only a basic `"""` string reads a line-ending backslash as one, so an
 /// assignment the join completes is one whose `"""` string the join is inside of. A value
 /// after `:` or a bare `=` is a Markdown hard break or prose (D-1315-6), and stays unread here.
 fn joined_kind(read: &str) -> Option<&'static str> {
-    for (rule, label, rx, _) in compiled() {
+    for &(rule, label, ref rx, _) in compiled() {
         let hit = match rule {
-            Rule::Assignment => opened_assignment_at(read),
-            _ => rx.is_match(read),
+            Rule::Assignment => !opened_assignments(read).is_empty(),
+            _ => shapes_in(rule, rx, read).next().is_some(),
         };
         if hit {
             return Some(label);
@@ -1168,10 +2053,11 @@ fn joined_kind(read: &str) -> Option<&'static str> {
     token_at(read).map(|hit| hit.label)
 }
 
-/// Whether `read` holds a credential assignment, as [`secret_at`] reads one, whose value is a
-/// `"""` string: a keyword, `=` and `"""`, with the assignment rule's own boundary in front and
-/// its own exemption for a value that names where a credential lives.
-fn opened_assignment_at(read: &str) -> bool {
+/// Each credential assignment of `read`, as [`secret_at`] reads one, whose value is a `"""`
+/// string: where its value is, to the end of its line. A keyword, `=` and `"""`, with the
+/// assignment rule's own boundary in front and its own exemption for a value that names where a
+/// credential lives.
+fn opened_assignments(read: &str) -> Vec<std::ops::Range<usize>> {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     let opener = ONCE.get_or_init(|| {
         Regex::new(
@@ -1185,16 +2071,11 @@ fn opened_assignment_at(read: &str) -> bool {
         )
         .expect("a pattern this module wrote")
     });
-    let Some((_, _, assignment, _)) = compiled()
-        .iter()
-        .find(|(rule, ..)| *rule == Rule::Assignment)
-    else {
-        return false;
-    };
-    let mut at = 0;
+    let mut out = Vec::new();
+    let (mut at, mut line_end) = (0, 0);
     while at <= read.len() {
         let Some(open) = opener.find_at(read, at) else {
-            return false;
+            break;
         };
         at = after_one_char(read, open.start());
         if !python_boundary_before(read, open.start()) {
@@ -1202,21 +2083,25 @@ fn opened_assignment_at(read: &str) -> bool {
         }
         // The assignment rule itself, from the keyword: the opener is its separator, so it
         // matches here or nowhere, and its value is read as it would be on one line.
-        let Some(caps) = assignment.captures_at(read, open.start()) else {
+        let Some(caps) = assignment_head().captures_at(read, open.start()) else {
             continue;
         };
         let whole = caps.get(0).expect("group 0 is always set on a match");
         if whole.start() != open.start() {
             continue;
         }
-        let names_a_place = caps.name("value").is_some_and(|value| {
-            names_where_a_credential_lives(crate::memstore::py_rstrip(value.as_str()))
-        });
-        if !names_a_place {
-            return true;
+        let value = caps
+            .name("value")
+            .expect("the rule has a value group")
+            .start();
+        if line_end < value {
+            line_end = read[value..].find('\n').map_or(read.len(), |n| value + n);
+        }
+        if !names_where_a_credential_lives(crate::memstore::py_rstrip(&read[value..line_end])) {
+            out.push(value..line_end);
         }
     }
-    false
+    out
 }
 
 /// [`found`] in `text` as written — its kind, and the line it starts on — then
@@ -1231,6 +2116,41 @@ pub fn found_as_read(
         return Some((Some(found.line), found.kind));
     }
     decoded_kind(form, text).map(|kind| (None, kind))
+}
+
+/// The kind of credential `text` may hold, for a caller that hides it and refuses nothing: a log,
+/// a report, a kept message. [`kind_as_read`], and what the same patterns match with none of the
+/// words, placeholders, links and quoted headers it lets through, since hiding one costs
+/// nothing ([`Reach::Masked`]).
+pub fn kind_to_hide(text: &str) -> Option<&'static str> {
+    kind_as_read(None, text)
+        .or_else(|| wide_kind(text))
+        .or_else(|| readings(text).iter().find_map(|read| wide_kind(read)))
+        .or_else(|| {
+            joined_readings(text).iter().find_map(|read| {
+                // An assignment a join completes is read as [`joined_kind`] reads it.
+                wide_key(read)
+            })
+        })
+        .or_else(|| web_readings(text).iter().find_map(|read| wide_kind(read)))
+}
+
+/// The first of the patterns `text` matches, an assignment included ([`kind_to_hide`]).
+fn wide_kind(text: &str) -> Option<&'static str> {
+    wide_key(text).or_else(|| {
+        assignments_in(text, Reach::Masked)
+            .next()
+            .map(|_| ASSIGNMENT_LABEL)
+    })
+}
+
+/// The first of the patterns with a format of their own that `text` matches ([`kind_to_hide`]).
+fn wide_key(text: &str) -> Option<&'static str> {
+    compiled()
+        .iter()
+        .find(|(rule, _, rx, _)| *rule != Rule::Assignment && rx.is_match(text))
+        .map(|(_, kind, _, _)| *kind)
+        .or_else(|| prefixed_token().is_match(text).then_some(FORGE_TOKEN.1))
 }
 
 /// [`token_kind`] of `text` as written, then of each reading with its escapes decoded
@@ -1646,26 +2566,30 @@ fn spelled(rest: &str) -> Option<(char, usize)> {
 /// any character is its own, so a value read as written never answers for a longer one its
 /// escapes spell.
 pub fn escaped_leaks(line: &str) -> Vec<(Leak, String)> {
-    escaped_leaks_beside(line, || leaks(line))
+    escaped_leaks_beside(line, Reach::Refused, || leaks(line))
 }
 
 /// [`escaped_leaks`], given what [`leaks`] answers for `line` as written, which it asks only
 /// when `line` holds an escape to read: without a backslash there is no reading but the line
 /// itself, and nothing is found that the line as written does not already show.
-fn escaped_leaks_beside(line: &str, as_written: impl FnOnce() -> Vec<Leak>) -> Vec<(Leak, String)> {
+fn escaped_leaks_beside(
+    line: &str,
+    reach: Reach,
+    as_written: impl FnOnce() -> Vec<Leak>,
+) -> Vec<(Leak, String)> {
     if !line.contains('\\') {
         return Vec::new();
     }
     // A set, so a line of many values is still read in one pass.
     let mut seen: std::collections::HashSet<(&'static str, String)> = as_written()
         .into_iter()
-        .map(|leak| (leak.rule, line[leak.span].to_owned()))
+        .map(|leak| (leak.rule, value_of(line, &leak)))
         .collect();
     let mut out = Vec::new();
     let apart = mapped_readings(line, true, Joins::Kept);
     for (read, map) in apart.into_iter().chain(with_joins(line, true)) {
-        for leak in leaks(&read) {
-            let value = read[leak.span.clone()].to_owned();
+        for leak in kept(every_leak(&read, reach)) {
+            let value = value_of(&read, &leak);
             if !seen.insert((leak.rule, value.clone())) {
                 continue;
             }
@@ -1674,6 +2598,26 @@ fn escaped_leaks_beside(line: &str, as_written: impl FnOnce() -> Vec<Leak>) -> V
         }
     }
     out
+}
+
+/// The value `leak` found in `text`, as its fingerprint names it: what it matched, or a private
+/// key's material ([`key_material`]).
+pub fn value_of(text: &str, leak: &Leak) -> String {
+    if leak.rule == Rule::PrivateKey.id() {
+        key_material(&text[leak.span.start..])
+    } else {
+        text[leak.span.clone()].to_owned()
+    }
+}
+
+/// `value` of a finding of `rule`, [`masked`]: a private key by its header's words, since what
+/// its fingerprint names is the key.
+pub fn masked_value(rule: &str, value: &str) -> String {
+    if rule == Rule::PrivateKey.id() {
+        "-----BEGIN … PRIVATE KEY-----".to_owned()
+    } else {
+        masked(value)
+    }
 }
 
 /// A credential [`found`] in a text: its kind, and the 1-based line it starts on. Never the
@@ -1704,10 +2648,7 @@ pub fn found_and_shown(text: &str) -> Option<(Found, String)> {
         .iter()
         .filter(|b| **b == b'\n')
         .count();
-    let shown = match &hit.key {
-        Some(key) => format!("{} = {HIDDEN}", &text[key.clone()]),
-        None => masked(&text[hit.span.clone()]),
-    };
+    let shown = shown_of(text, &hit);
     Some((
         Found {
             kind: hit.label,
@@ -1717,30 +2658,12 @@ pub fn found_and_shown(text: &str) -> Option<(Found, String)> {
     ))
 }
 
-/// What a project save refuses a file for, as a window says it: the kind, the line when the
-/// text as written spells it, and what it matched with the value hidden ([`found_and_shown`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Read {
-    pub kind: &'static str,
-    pub line: Option<usize>,
-    pub shown: Option<String>,
-}
-
-/// [`found_as_read`], with what the text as written matched ([`found_and_shown`]). A finding
-/// read only through the text's escapes has no line and nothing to show.
-pub fn read_and_shown(form: Option<Structured>, text: &str) -> Option<Read> {
-    if let Some((found, shown)) = found_and_shown(text) {
-        return Some(Read {
-            kind: found.kind,
-            line: Some(found.line),
-            shown: Some(shown),
-        });
+/// What `hit` matched in `text`, with its value hidden ([`found_and_shown`]).
+fn shown_of(text: &str, hit: &Hit) -> String {
+    match &hit.key {
+        Some(key) => format!("{} = {HIDDEN}", &text[key.clone()]),
+        None => masked(&text[hit.span.clone()]),
     }
-    decoded_kind(form, text).map(|kind| Read {
-        kind,
-        line: None,
-        shown: None,
-    })
 }
 
 /// One thing a commit's added line would publish: its kind, and where on the line it is.
@@ -1758,6 +2681,13 @@ pub struct Leak {
 
 /// The forge-prefix rule, by its id and its words.
 const FORGE_TOKEN: (&str, &str) = ("forge-token", "a token by its forge's prefix");
+
+/// Whether `id` names a rule an allowlist entry can cover: one of [`leak_rules`], or one only a
+/// project save asks (`credential-assignment`, `jwt`).
+pub fn is_a_rule(id: &str) -> bool {
+    leak_rules().iter().any(|(rule, _)| *rule == id)
+        || checks().iter().any(|(rule, ..)| rule.id() == id)
+}
 
 /// Every rule [`leaks`] asks, by the id an allowlist entry names it with and the words a
 /// refusal uses for it, in the order they are asked. `charter scan --explain` prints this.
@@ -2751,7 +3681,7 @@ fn a_bsn(candidate: &str) -> bool {
 /// What an agent's diff is checked with before it is committed (SQ-16). **Not** the plane
 /// save's rule ([`found`]): that one refuses `password: String`, which is ordinary code.
 pub fn leaks(line: &str) -> Vec<Leak> {
-    kept(every_leak(line))
+    kept(every_leak(line, Reach::Refused))
 }
 
 /// [`leaks`]' answer from every hit on its line: in order, the earlier of two overlapping kept.
@@ -2775,14 +3705,14 @@ fn kept(mut all: Vec<Leak>) -> Vec<Leak> {
 /// keeps the earlier of two overlapping hits whole, which can leave the tail of the later one
 /// outside every span.
 pub fn leak_spans(line: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
-    spans_of(line, every_leak(line))
+    spans_of(line, every_leak(line, Reach::Masked))
 }
 
 /// Every stretch of `text` that is a credential by its shape alone: [`leak_spans`] with none of
 /// the personal-data rules, for a text whose lines were joined, where the end of one line beside
 /// the start of the next would read as an address or a number nobody wrote.
 pub fn key_spans(text: &str) -> Vec<std::ops::Range<usize>> {
-    joined(impersonal_leaks(text, true))
+    joined(impersonal_leaks(text, true, Reach::Masked))
         .into_iter()
         .map(|(span, _)| span)
         .collect()
@@ -2827,7 +3757,7 @@ pub fn leak_spans_whole_and_by_line(text: &str) -> Vec<(std::ops::Range<usize>, 
                 },
             )
         }));
-        let mut all = impersonal_leaks(line, true);
+        let mut all = impersonal_leaks(line, true, Reach::Masked);
         all.extend(personal.into_iter().map(|(_, leak)| leak));
         by_line.push(
             spans_of(line, all)
@@ -2840,7 +3770,7 @@ pub fn leak_spans_whole_and_by_line(text: &str) -> Vec<(std::ops::Range<usize>, 
     // In the order the whole text's own search finds them: by rule, then along the text. The sort
     // is stable, and each line's hits are already in that order.
     whole_personal.sort_by_key(|(rule, _)| *rule);
-    let mut whole = impersonal_leaks(text, true);
+    let mut whole = impersonal_leaks(text, true, Reach::Masked);
     whole.extend(whole_personal.into_iter().map(|(_, leak)| leak));
     let mut spans = spans_of(text, whole);
     spans.extend(by_line.into_iter().flatten());
@@ -2851,7 +3781,7 @@ pub fn leak_spans_whole_and_by_line(text: &str) -> Vec<(std::ops::Range<usize>, 
 fn spans_of(line: &str, mut all: Vec<Leak>) -> Vec<(std::ops::Range<usize>, &'static str)> {
     // What the escaped readings are measured against is the same hits, kept as [`leaks`]
     // keeps them, so no rule is asked of the line twice.
-    let escaped = escaped_leaks_beside(line, || kept(all.clone()));
+    let escaped = escaped_leaks_beside(line, Reach::Masked, || kept(all.clone()));
     all.extend(escaped.into_iter().map(|(leak, _)| leak));
     joined(all)
 }
@@ -2870,16 +3800,28 @@ fn joined(mut all: Vec<Leak>) -> Vec<(std::ops::Range<usize>, &'static str)> {
 }
 
 /// Every hit of every rule [`leaks`] runs, overlaps and all, in no order.
-fn every_leak(line: &str) -> Vec<Leak> {
-    every_leak_of(line, true)
+fn every_leak(line: &str, reach: Reach) -> Vec<Leak> {
+    every_leak_of(line, true, reach)
+}
+
+/// What a caller does with a hit, which says whether the rules are asked as ADR 0141 narrowed
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// It refuses what it finds: words behind `sk-` and a PEM header with no key under it are
+    /// let through.
+    Refused,
+    /// It hides what it finds on a screen or in a log, where hiding a name costs nothing: every
+    /// match of the patterns.
+    Masked,
 }
 
 /// [`every_leak`]. When `prefiltered`, a vendor rule is asked only of a line that holds one of
 /// its keywords ([`vendor_keywords`]) and a personal-data rule only of a line [`pii_set`] says
 /// it matches; otherwise every rule is asked of every line, which is what a test holds the
 /// prefilter to.
-fn every_leak_of(line: &str, prefiltered: bool) -> Vec<Leak> {
-    let mut all = impersonal_leaks(line, prefiltered);
+fn every_leak_of(line: &str, prefiltered: bool, reach: Reach) -> Vec<Leak> {
+    let mut all = impersonal_leaks(line, prefiltered, reach);
     all.extend(
         personal_leaks(line, prefiltered)
             .into_iter()
@@ -2890,21 +3832,27 @@ fn every_leak_of(line: &str, prefiltered: bool) -> Vec<Leak> {
 
 /// The hits on `line` of every rule but the personal-data ones ([`personal_leaks`]): the
 /// credential shapes, the forge prefixes and the vendor shapes, in that order.
-fn impersonal_leaks(line: &str, prefiltered: bool) -> Vec<Leak> {
+fn impersonal_leaks(line: &str, prefiltered: bool, reach: Reach) -> Vec<Leak> {
+    let wide = reach == Reach::Masked;
     let mut all: Vec<Leak> = Vec::new();
-    for (rule, kind, rx, _) in compiled() {
+    for &(rule, kind, ref rx, _) in compiled() {
         if rule.is_a_key() {
-            all.extend(rx.find_iter(line).map(|hit| Leak {
-                rule: rule.id(),
-                kind,
-                span: hit.range(),
-            }));
+            all.extend(
+                rx.find_iter(line)
+                    .filter(|hit| wide || holds_its_key(rule, line, hit.end()))
+                    .map(|hit| Leak {
+                        rule: rule.id(),
+                        kind,
+                        span: hit.range(),
+                    }),
+            );
         }
     }
     all.extend(
         prefixed_token()
             .captures_iter(line)
             .filter_map(|caps| caps.name("token"))
+            .filter(|hit| wide || !is_words_behind_sk(hit.as_str()))
             .map(|hit| Leak {
                 rule: FORGE_TOKEN.0,
                 kind: FORGE_TOKEN.1,
@@ -3030,7 +3978,7 @@ mod tests {
             ("aws AKIAIOSFODNN7EXAMPLE", "AWS access key"),
             ("password: hunter2is", "credential assignment"),
             ("API_KEY=abcdefgh", "credential assignment"),
-            ("  Token : 'sixchars'", "credential assignment"),
+            ("  Token : 'six4chars'", "credential assignment"),
         ] {
             assert_eq!(secret_kind(text), Some(kind), "{text}");
         }
@@ -3394,8 +4342,7 @@ mod variable_name_tests {
             "SUMMER_2024",
             "CHANGE_ME_NOW",
             "HUNTER_TWO",
-            // One word, however it reads.
-            "PASSWORD",
+            // One word with a number after it.
             "TOKEN1234",
             // A word that is a number alone: a password in capitals, not a name.
             "ADMIN_PASS_2024",
@@ -3515,6 +4462,367 @@ mod variable_name_tests {
     }
 }
 
+/// The false positives ADR 0141 item 8 lets through, each beside a real secret of its shape that
+/// is still caught (#10574). Every credential is put together here, so no line spells one.
+#[cfg(test)]
+mod narrowed_tests {
+    use super::{found_as_read, kind_as_read, leaks, secret_kind, token_kind};
+
+    const ASSIGNMENT: Option<&str> = Some("credential assignment");
+    const FORGE: Option<&str> = Some("a token by its forge's prefix");
+    const PEM: Option<&str> = Some("private key (PEM)");
+
+    fn clean(text: &str) {
+        assert_eq!(kind_as_read(None, text), None, "{text}");
+        assert_eq!(found_as_read(None, text), None, "{text}");
+    }
+
+    fn header() -> String {
+        ["-----BEGIN ", "PRIVATE KEY-----"].concat()
+    }
+
+    /// A line of base64 as a key holds one, made up.
+    fn material() -> String {
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(2)
+    }
+
+    #[test]
+    fn a_link_that_starts_with_sk_and_is_words_is_no_key() {
+        for words in [
+            "11-org-skill-trust-is-asked-once",
+            "2-skills-studio-drafts",
+            "w4-the-lockfile-names-its-source",
+        ] {
+            let slug = format!("sk-{words}");
+            for text in [
+                format!("- [Skills]({slug}.md) and more"),
+                format!("see [[{slug}]]"),
+            ] {
+                clean(&text);
+                assert_eq!(token_kind(&text), None, "{text}");
+                assert!(leaks(&text).is_empty(), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_behind_sk_is_still_caught_in_every_format_its_issuers_write() {
+        let mixed = "aB3dE5gH7kM9pQ2rS4tU";
+        for body in [
+            mixed.repeat(2),
+            format!("proj-{}_{}-{}", mixed, mixed, mixed),
+            format!("ant-api03-{mixed}-{mixed}_{mixed}AA"),
+            format!("or-v1-{}", "3f9a0c7e".repeat(8)),
+            "3f9a0c7e".repeat(4),
+            // A UUID, whose hyphens part it as words are parted.
+            ["lf-3f9a0c7e-1b2d-4e5f", "-8a9b-0c1d2e3f4a5b"].concat(),
+            // Words in front of the run excuse nothing.
+            format!("my-team-master-{mixed}"),
+        ] {
+            let text = format!("the deploy uses sk-{body} now");
+            assert_eq!(secret_kind(&text), FORGE, "{text}");
+            assert_eq!(token_kind(&text), FORGE, "{text}");
+            assert!(!leaks(&text).is_empty(), "{text}");
+        }
+        // And a real one after a link on its line.
+        let text = format!("sk-{} sk-{}", "11-org-skill-trust", mixed.repeat(2));
+        assert_eq!(secret_kind(&text), FORGE);
+        assert!(!leaks(&text).is_empty());
+    }
+
+    #[test]
+    fn a_pem_header_quoted_in_prose_is_no_key() {
+        let header = header();
+        let end = header.replace("BEGIN", "END");
+        for text in [
+            format!("The scan looks for `{header}` in a staged file.\n"),
+            format!("A file with {header} at its top\nis refused, whatever its name is.\n"),
+            format!("{header}\n…\n{end}\n"),
+            format!("{header}\n<your key>\n{end}\n"),
+        ] {
+            clean(&text);
+            assert_eq!(token_kind(&text), None, "{text}");
+        }
+        assert!(leaks(&format!("looks for `{header}` in a file")).is_empty());
+    }
+
+    #[test]
+    fn a_private_key_is_still_caught_however_it_is_written() {
+        let (header, line) = (header(), material());
+        for text in [
+            format!("{header}\n{line}\n{line}\n"),
+            format!("{header}\r\n{line}\r\n"),
+            format!("key: |\n    {header}\n    {line}\n"),
+            format!("> {header}\n> {line}\n"),
+            format!("{{\"key\": \"{header}\\n{line}\\n\"}}"),
+            format!("KEY='{header} {line}'"),
+            format!("{header}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n{line}\n"),
+            // A header in prose does not excuse the key under it.
+            format!(
+                "`{header}` is refused.\n\n{}\n{header}\n{line}\n",
+                "x ".repeat(900)
+            ),
+        ] {
+            assert_eq!(secret_kind(&text), PEM, "{text}");
+            assert_eq!(token_kind(&text), PEM, "{text}");
+        }
+        // A scan that reads a line at a time sees the header alone, with nothing after it to say
+        // it is prose.
+        assert!(!leaks(&header).is_empty());
+        assert_eq!(secret_kind(&format!("{header}\n")), PEM);
+    }
+
+    #[test]
+    fn a_line_of_a_key_that_is_letters_alone_is_its_material_and_a_name_in_prose_is_not() {
+        let letters = "MIIEvQIBADANBgkq".repeat(4);
+        assert_eq!(secret_kind(&format!("{}\n{letters}\n", header())), PEM);
+        let name = "thePrivateKeyHeaderIsRefused";
+        clean(&format!("`{}` {name} by every scan.\n", header()));
+    }
+
+    #[test]
+    fn a_word_a_colour_or_prose_after_a_token_or_secret_key_is_no_credential() {
+        for text in [
+            // Design tokens, as a minified bundle writes them.
+            "{token:\"comment\",foreground:\"6272a4\"},{token:\"string.quoted\",x:1}",
+            "[{token:\"color.background.brand\"},{token:'blue-500'}]",
+            "{token:\"#ff00aa\",b:2}",
+            "{token:\"var(--color-text)\"}",
+            "{token:\"--color-text\"}",
+            "token: primary",
+            "token: Turquoise",
+            // Prose.
+            "token: rotated every week by the deploy job",
+            "Secret: nobody outside the team knows, so ask first",
+        ] {
+            clean(text);
+        }
+    }
+
+    #[test]
+    fn a_value_after_a_token_or_secret_key_is_still_caught() {
+        let app_password = ["abcd", "efgi", "ijkl", "mnop"].join("-");
+        let letters = "qzxkvjwpqzxkvjwp";
+        let mixed = "XkQlMnPrStVwYzAb";
+        for value in [
+            "\"hunter2is\"".to_owned(),
+            "x9f2k1m7".to_owned(),
+            "blue-501".to_owned(),
+            "6272a4".to_owned(),
+            app_password,
+            letters.to_owned(),
+            format!("\"{letters}\""),
+            mixed.to_owned(),
+            // A word with a value beside it.
+            "\"comment\" + \"hunter2is\"".to_owned(),
+            "rotated x9f2k1m7".to_owned(),
+            "rotated last week to x9f2k1m7".to_owned(),
+            "comment,x9f2k1m7".to_owned(),
+        ] {
+            for key in ["token", "secret"] {
+                let text = format!("{key}: {value}");
+                assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+            }
+        }
+        // A word excuses nothing after it on its line.
+        let text = "{token:\"comment\",password:\"hunter2is\"}";
+        assert_eq!(secret_kind(text), ASSIGNMENT);
+    }
+
+    #[test]
+    fn a_value_under_a_key_that_only_says_value_is_the_key_befores() {
+        let random = ["x9f2", "k1m7Qz"].concat();
+        let letters = "qzxkvjwpqzxkvjwp";
+        for next in ["value", "val", "data", "content", "text", "Value"] {
+            for text in [
+                format!("token: \"none\", {next}: \"{random}\""),
+                format!("{{token:\"none\",{next}:\"{letters}\"}}"),
+                // In quotes, what is spelled like code is a value.
+                format!("{{token:\"none\",{next}:\"theme.x9f2k1\"}}"),
+                format!("token: 'none', '{next}': '{random}'"),
+                format!("token = \"none\"; {next} = \"{random}\""),
+                format!("secret: primary, {next}: {random}"),
+                format!("password: \"********\", {next}: \"letmein\""),
+                // Behind another such key that holds nothing.
+                format!("token: \"none\", {next}: \"primary\", data: \"{random}\""),
+            ] {
+                assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+            }
+            for text in [
+                format!("{{token:\"comment\",{next}:\"primary\"}}"),
+                format!("{{token:\"comment\",{next}:\"#ff00aa\",x:1}}"),
+                format!("{{token:\"comment\",{next}:\"42\"}},{{x:1}}"),
+                format!("{{token:\"comment\",{next}:42,b:1234567}}"),
+                format!("{{token:\"comment\",{next}:\"the colour of a comment\"}}"),
+                format!("{{token:\"comment\",{next}:theme.colors.comment}}"),
+                format!("password: \"********\", {next}: \"********\""),
+            ] {
+                clean(&text);
+            }
+        }
+        // Another key's value is not the first one's.
+        clean(&format!("{{token:\"none\",id:\"{random}\"}}"));
+    }
+
+    #[test]
+    fn a_word_after_a_password_or_an_api_key_is_still_a_credential() {
+        for key in ["password", "passwd", "api_key", "apikey"] {
+            for value in [
+                "letmein",
+                "sunshine",
+                "\"turquoise\"",
+                "blue-500",
+                "#ff00aa",
+                // Words people leave in place of a password, and use as one.
+                "changeme",
+                "\"changeme\"",
+                "**changeme**",
+                "example",
+                "[example]",
+                "redacted",
+                "Unverified",
+            ] {
+                let text = format!("{key}: {value}");
+                assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_punctuation_and_a_placeholder_are_no_credential_after_any_key() {
+        // Both lines #3221 was refused for.
+        clean("the scan's rules (AWS key, AgentMail key, `token:`/`password=` assignment)");
+        clean("Default VNC password: **UNVERIFIED**.");
+        for key in ["password", "token", "secret", "api_key"] {
+            for value in [
+                "**UNVERIFIED**",
+                "REDACTED",
+                "[REDACTED]",
+                "<your password>",
+                "<password>",
+                "xxxxxxxx",
+                "\"XXXXXXXX\"",
+                "{{ password }}",
+                "\"{{ password }}\"",
+                "********",
+                "\"********\"",
+                "……………………",
+                "$PGPASS",
+                "${VAULT_VALUE}",
+            ] {
+                clean(&format!("{key}: {value}"));
+                clean(&format!("{key}={value}"));
+            }
+            clean(&format!("the `{key}:`/`x` shape"));
+        }
+    }
+
+    #[test]
+    fn after_a_password_a_dollar_word_and_a_value_beside_a_placeholder_are_caught() {
+        let random = ["x9f2", "k1m7Qz"].concat();
+        // The key is bare in each: the rule reads no key written in quotes.
+        for text in [
+            "password: '$UMMER24'".to_owned(),
+            "password: **$UMMER24**".to_owned(),
+            format!("password: \"REDACTED\", \"actual\": \"{random}\""),
+            format!("{{password:\"********\",actual:\"{random}\"}}"),
+        ] {
+            assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+        }
+        for text in [
+            "password: '$DB_PASSWORD'",
+            "password: '${VAULT_VALUE}'",
+            "{password:\"********\",port:8080,user:\"admin\"}",
+        ] {
+            clean(text);
+        }
+    }
+
+    #[test]
+    fn a_date_beside_a_masked_password_is_no_value_and_an_api_key_may_name_a_variable() {
+        for beside in [
+            "2026-12-28",
+            "2026-12-28T10:00:00Z",
+            "2026-12-28T10:00:00.123+04:00",
+            "20261228T100000Z",
+        ] {
+            clean(&format!("{{password:\"********\",created:\"{beside}\"}}"));
+        }
+        clean("api_key: $MY_THING");
+        clean("apikey: '$MY_THING'");
+        let random = ["x9f2", "k1m7Qz"].concat();
+        for beside in [
+            // As long as a date, and none.
+            "2026-99-28T10".to_owned(),
+            format!("2026-12-28T{random}"),
+            format!("2026-12-28T10\",actual:\"{random}"),
+        ] {
+            let text = format!("{{password:\"********\",created:\"{beside}\"}}");
+            assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+        }
+        assert_eq!(secret_kind("passwd: '$UMMER24'"), ASSIGNMENT);
+    }
+
+    #[test]
+    fn a_value_in_markdown_or_beside_a_placeholder_is_still_caught() {
+        for value in [
+            "**hunter2is**",
+            "`hunter2is`",
+            "<hunter2is>",
+            "***hunter2is",
+            "REDACTED hunter2is",
+            "example hunter2is",
+            "changeme2026",
+            "xxxxhunter2is",
+            "example-x9f2k1",
+            "$ecret2is",
+            "$UMMER2024",
+            "${VAULT_VALUE:-hunter2is}",
+        ] {
+            for key in ["password", "token"] {
+                let text = format!("{key}: {value}");
+                assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+            }
+        }
+        assert_eq!(secret_kind("password: REDACTED letmein"), ASSIGNMENT);
+        assert_eq!(secret_kind("`token:`x9f2k1m7"), ASSIGNMENT);
+        assert_eq!(secret_kind("`token:`/x9f2k1m7"), ASSIGNMENT);
+    }
+
+    #[test]
+    fn what_a_save_lets_through_is_still_hidden_where_a_text_is_only_hidden() {
+        for text in [
+            "token: primary".to_owned(),
+            "password: xxxxxxxx".to_owned(),
+            "Default VNC password: **UNVERIFIED**.".to_owned(),
+            ["sk", "-11-org-skill-trust-is-asked-once"].concat(),
+            format!("looks for `{}` in a file", header()),
+        ] {
+            assert_eq!(kind_as_read(None, &text), None, "{text}");
+            assert!(super::kind_to_hide(&text).is_some(), "{text}");
+        }
+        assert_eq!(super::kind_to_hide("nothing here"), None);
+    }
+
+    #[test]
+    fn many_words_and_placeholders_on_one_line_read_in_linear_time() {
+        crate::lineartime::reads_in_linear_time(1 << 11, |n| {
+            for text in [
+                "{token:\"comment\",x:1},".repeat(n),
+                format!("token:\"comment\"{}", ",value:\"primary\"".repeat(n)),
+                "token:\"comment\",value:\"primary\",".repeat(n),
+                "token: rotated weekly ".repeat(n),
+                "password: **REDACTED**, ".repeat(n),
+                ["sk", "-11-org-skill-trust-is-asked "].concat().repeat(n),
+            ] {
+                assert_eq!(secret_kind(&text), None);
+            }
+            let headers = format!("`{}` is prose\n", header()).repeat(n);
+            assert_eq!(secret_kind(&headers), None);
+        });
+    }
+}
+
 #[cfg(test)]
 mod code_expression_tests {
     use super::{found, kind_as_read, secret_kind};
@@ -3575,16 +4883,12 @@ mod code_expression_tests {
         for value in [
             // A quoted literal is a value, whatever is round it.
             "\"hunter2is\"".to_owned(),
-            "'sixchars'".to_owned(),
             // A bare word that no identifier reads as: a letter and a digit between letters,
             // a run of hex, a long run of letters, base64.
             "hunter2is".to_owned(),
             hex.clone(),
             letters.clone(),
             base64.clone(),
-            // A plain word, as a password is written, is no identifier of code.
-            "letmein".to_owned(),
-            "changeme".to_owned(),
             // A literal as a call's argument or a path's segment.
             format!("hash(\"{hex}\")"),
             format!("Secret::new(\"{base64}\")"),
@@ -3654,7 +4958,6 @@ mod code_expression_tests {
             // A number alone is code; a bare identifier needs a sign of it.
             ("get_token(30, 42)", false),
             ("tokenValue", false),
-            ("tokenvalue", true),
             ("Token_Value", true),
             ("token_Value", true),
             ("token__value", true),
@@ -3699,7 +5002,12 @@ mod token_tests {
 
     #[test]
     fn a_token_or_a_private_key_is_named_and_ordinary_code_is_not() {
-        let key = ["-----BEGIN OPENSSH ", "PRIVATE KEY-----\nabc\n"].concat();
+        let key = [
+            "-----BEGIN OPENSSH ",
+            "PRIVATE KEY-----\n",
+            &"MIIEvQIBADANBgkq".repeat(4),
+        ]
+        .concat();
         assert_eq!(token_kind(&key), Some("private key (PEM)"));
         let gh = ["let t = \"ghp", "_0123456789abcdefABCDEF\";"].concat();
         assert_eq!(token_kind(&gh), Some("a token by its forge's prefix"));
@@ -4811,7 +6119,7 @@ mod escaped_tests {
 /// here, so the commit that adds it is not refused by the rules it adds.
 #[cfg(test)]
 mod wider_rule_tests {
-    use super::{Leak, every_leak_of, leak_rules, leaks, masked};
+    use super::{Certainty, Leak, Reach, every_leak_of, leak_rules, leaks, masked, sightings};
 
     /// Each line's rule ids, in the order they sit on the line.
     fn rules(line: &str) -> Vec<&'static str> {
@@ -5641,6 +6949,25 @@ mod wider_rule_tests {
         ]
     }
 
+    /// A save holds back what its own push would refuse (ADR 0141): each credential rule's example
+    /// is a definite finding of the scan a save asks.
+    #[test]
+    fn a_save_finds_every_credential_the_push_scan_does() {
+        for (gitleaks, example, rule) in anchored() {
+            let text = format!("# a note\n\nvalue = \"{example}\"\n");
+            let found = sightings(None, &text);
+            assert!(
+                found.iter().any(|one| one.rule == rule
+                    && one.line == Some(3)
+                    && one.certainty == Certainty::Definite),
+                "{gitleaks} was not found by {rule}: {:?}",
+                found.iter().map(|one| one.rule).collect::<Vec<_>>()
+            );
+        }
+        let address = ["ada", "@", "lovelace.dev"].concat();
+        assert!(sightings(None, &format!("write to {address}\n")).is_empty());
+    }
+
     #[test]
     fn every_anchored_gitleaks_rule_finds_gitleaks_own_example() {
         for (gitleaks, example, rule) in anchored() {
@@ -5848,7 +7175,7 @@ mod wider_rule_tests {
 
     /// A line's hits, in order, each as its rule and span.
     fn hits(line: &str, prefiltered: bool) -> Vec<(&'static str, std::ops::Range<usize>)> {
-        let mut hits: Vec<_> = every_leak_of(line, prefiltered)
+        let mut hits: Vec<_> = every_leak_of(line, prefiltered, Reach::Refused)
             .into_iter()
             .map(|Leak { rule, span, .. }| (rule, span))
             .collect();

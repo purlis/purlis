@@ -44,7 +44,7 @@ import { type SettingsLink } from "./settings/links";
 import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
-import { SaveBlockedBySecret } from "./SaveBlockedBySecret";
+import { holdsDefinite, SaveBlockedBySecret } from "./SaveBlockedBySecret";
 import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
@@ -273,12 +273,13 @@ export function SavingView({
               {`Live workspaces, published by every save: ${saving.live.join(", ")}`}
             </p>
           )}
-          {/* A save blocked by what looks like a credential says where and why, and opens the
-              file there: a block is never a line with nothing to press. */}
-          {saving.stage === "blocked" && (saving.secrets ?? []).length > 0 && (
+          {/* A file the save holds back says where and why, and opens there: never a line with
+              nothing to press. */}
+          {(saving.secrets ?? []).length > 0 && (
             <SaveBlockedBySecret
               plane={plane}
               secrets={saving.secrets ?? []}
+              updatesWait={saving.pushes}
               busy={busy}
               onSaveAgain={() => void save()}
             />
@@ -636,8 +637,8 @@ function ConfirmSaveAll({
       title={title}
       description={
         <p className="came-back ui-text-secondary">
-          A repo&apos;s save commits every file changed in it on the branch it is on, then goes as
-          far as its mode says.
+          A repo&apos;s save commits every file changed in it on the branch it is on, except the
+          secret scan&apos;s allowlist, then goes as far as its mode says.
         </p>
       }
       // `danger`: a save commits, and goes as far as each repo's mode says, a push included, and
@@ -666,6 +667,7 @@ function filesSaid(n: number): string {
 function planeTakes(plane: PlaneSaving): string {
   if (plane.changed.length > 0) return filesSaid(plane.changed.length);
   if (plane.stage === "blocked") return "trying its blocked save again";
+  if (plane.stage === "changed") return "trying again what it holds back";
   if (plane.ahead === null) return "a branch never pushed";
   return `${plane.ahead} ${plane.ahead === 1 ? "commit" : "commits"} not pushed`;
 }
@@ -851,10 +853,10 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   const said = saving.stale != null ? `${back.said} · ${staleSaid(saving.stale)}` : back.said;
   // A red request is not a block, and it is still something wrong the bar must not draw as
   // "waiting": the mark is the alert, in the failed colour (ADR 0051, amended 2026-10-13).
-  const Mark =
-    stage === "blocked" || red ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
+  const alarm = stage === "blocked" || red || holdsDefinite(saving.secrets);
+  const Mark = alarm ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
   // Words stay the pill's; only the mark takes the stage's colour.
-  const tone = stage === "blocked" || red ? "failed" : stage === "saved" ? "success" : "waiting";
+  const tone = alarm ? "failed" : stage === "saved" ? "success" : "waiting";
   return (
     <span
       className="save-indicator"
@@ -999,12 +1001,14 @@ export function chatMaySettle(saving: PlaneSaving): boolean {
   return saving.toResolve == null && !ONLY_GIT_FINISHES.has(saving.stoppedBy ?? "");
 }
 
-/** Whether pressing Save could do anything: files to commit, a blocked save to try again, or
+/** Whether pressing Save could do anything: files to commit or held back, a blocked save, or
  *  commits a push would carry. Commits on a plane whose save stops at the commit are as far as
  *  a save goes, and a button that could only say "nothing to save" is not offered. */
 export function savable(saving: PlaneSaving): boolean {
   return (
     saving.changed.length > 0 ||
+    // A mended file, and a change to the scan's allowlist, wait for this press.
+    (saving.secrets ?? []).length > 0 ||
     saving.stage === "blocked" ||
     (saving.stage === "committed" && saving.pushes)
   );
@@ -1012,7 +1016,18 @@ export function savable(saving: PlaneSaving): boolean {
 
 /** The stage, as the view and the title bar say it, and what came in and was not pulled. */
 export function stageText(saving: PlaneSaving): string {
-  return withIncoming(stageWords(saving), saving.behind ?? 0);
+  return withIncoming(withHeld(saving), saving.behind ?? 0);
+}
+
+/** A stage's words and how many files the save holds back, which no stage counts. */
+function withHeld(saving: PlaneSaving): string {
+  const held = saving.secrets?.length ?? 0;
+  if (held === 0) return stageWords(saving);
+  const words = `${held} held back`;
+  // Held files alone: nothing else is changed to count.
+  return saving.stage === "changed" && saving.changed.length === 0
+    ? words
+    : `${stageWords(saving)} · ${words}`;
 }
 
 /** A stage's words and what came in, as one sentence: the one place "N incoming" is phrased. */
@@ -1056,7 +1071,8 @@ function entryText(one: SaveEntry): string {
   const commit = one.commit === null ? "" : ` · ${one.commit.slice(0, 7)}`;
   const detail = one.detail === "" ? "" : ` — ${one.detail}`;
   const files = one.files === 1 ? "1 file" : `${one.files} files`;
-  return `${when} · ${one.trigger} · ${one.outcome} · ${files}${commit}${detail}`;
+  const outcome = one.outcome === "held" ? "held back" : one.outcome;
+  return `${when} · ${one.trigger} · ${outcome} · ${files}${commit}${detail}`;
 }
 
 /**
@@ -1068,7 +1084,7 @@ export function unsavedOf(
   saving: PlaneSaving | undefined,
 ): { blocked: boolean; says: string } | undefined {
   if (saving === undefined) return undefined;
-  const blocked = saving.stage === "blocked";
+  const blocked = saving.stage === "blocked" || holdsDefinite(saving.secrets);
   if (!blocked && !savable(saving)) return undefined;
   return { blocked, says: stageText(saving) };
 }

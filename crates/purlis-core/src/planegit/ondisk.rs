@@ -74,7 +74,7 @@ pub(crate) struct Held {
 }
 
 /// The NUL-separated paths `args` prints in `root`, or what git said where it could not.
-fn listed(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(crate) fn listed(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let run = git::run(root, args, git::READ).map_err(|e| e.to_string())?;
     if !run.ok() {
         return Err(super::tail(&run));
@@ -231,6 +231,80 @@ fn unstage(root: &Path, held: &[Held]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// **Takes each of `paths` out of the index of the repository at `root`, for a save that commits
+/// the rest** (ADR 0141): as `HEAD` has it, with the file on disk left as it is, and the blob it
+/// was staged as taken out of the object store where nothing else reaches it ([`forget`]). **A blob
+/// whose file is not on disk is left there**: it may be the only copy of that text. `Err` with why
+/// where any of them may still be staged, and then the save commits nothing.
+pub(crate) fn hold_back(root: &Path, paths: &[&str]) -> Result<Unstaged, String> {
+    let held: Vec<Held> = paths
+        .iter()
+        .map(|path| Held {
+            path: (*path).to_owned(),
+            why: Why::Changed,
+        })
+        .collect();
+    let kind = |path: &str| {
+        std::fs::symlink_metadata(root.join(path))
+            .ok()
+            .map(|found| (found.is_file(), found.file_type().is_symlink()))
+    };
+    let on_disk = |path: &str| matches!(kind(path), Some((true, _) | (_, true)));
+    // A file whose place a link took is not on disk any more, nor a link whose place a file took.
+    let (blobs, only_copies): (Vec<_>, Vec<_>) = staged_rows(root, &held)
+        .into_iter()
+        .partition(|(path, _, link)| kind(path) == Some((!link, *link)));
+    let other_than_disk: Vec<String> = differing_from_disk(root, &held)
+        .into_iter()
+        .filter(|path| on_disk(path))
+        .collect();
+    unstage(root, &held)?;
+    // Asked of the index rather than believed of the reset: what it holds is what is committed.
+    let staged: HashSet<String> = listed(
+        root,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+    )?
+    .into_iter()
+    .collect();
+    if let Some(still) = paths.iter().find(|path| staged.contains(**path)) {
+        return Err(format!(
+            "{} is still staged",
+            shown::readable(still, shown::DISPLAY_LIMIT)
+        ));
+    }
+    let mut blobs: Vec<String> = blobs.into_iter().map(|(_, sha, _)| sha).collect();
+    blobs.retain(|sha| !only_copies.iter().any(|(_, kept, _)| kept == sha));
+    forget(root, &blobs);
+    Ok(Unstaged {
+        only_copies: only_copies
+            .into_iter()
+            .map(|(path, sha, _)| (path, sha))
+            .collect(),
+        other_than_disk,
+    })
+}
+
+/// What [`hold_back`] took out of the index that is not what is on disk, for the save to say.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unstaged {
+    /// Each path with no file on disk, and the object that holds what was staged for it.
+    pub(crate) only_copies: Vec<(String, String)>,
+    /// Each path whose file on disk is another version than the one that was staged.
+    pub(crate) other_than_disk: Vec<String>,
+}
+
+/// Those of `held` whose staged version is not what is on disk; none where git could not say.
+fn differing_from_disk(root: &Path, held: &[Held]) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in held.chunks(UNSTAGED_AT_ONCE) {
+        let specs: Vec<String> = part.iter().map(|one| super::literally(&one.path)).collect();
+        let mut args = vec!["diff", "--name-only", "-z", "--no-renames", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        out.extend(listed(root, &args).unwrap_or_default());
+    }
+    out
 }
 
 /// What a save says where it holds paths back ([`refused`]).
@@ -528,7 +602,7 @@ pub(crate) fn add_checked(
         None => {
             #[cfg(test)]
             super::tests::before_the_add(root);
-            let held = stage_named(root, pathspec, |_| false)
+            let held = stage_named(root, pathspec, |_| false, |_| None)
                 .map_err(|said| format!("{failed_as}: {said}"))?;
             #[cfg(test)]
             super::tests::after_the_add(root);
@@ -549,7 +623,18 @@ pub(crate) fn add_checked(
 /// `160000`) is not an object of this repository's, and is left out. None where git could not
 /// say, and then nothing is taken out of the object store.
 fn staged_blobs(root: &Path, held: &[Held]) -> Vec<String> {
-    let mut blobs = Vec::new();
+    let mut blobs: Vec<String> = staged_rows(root, held)
+        .into_iter()
+        .map(|(_, sha, _)| sha)
+        .collect();
+    blobs.sort();
+    blobs.dedup();
+    blobs
+}
+
+/// [`staged_blobs`], each with its path, and whether it is a link's.
+fn staged_rows(root: &Path, held: &[Held]) -> Vec<(String, String, bool)> {
+    let mut rows_of = Vec::new();
     for part in held.chunks(UNSTAGED_AT_ONCE) {
         let specs: Vec<String> = part.iter().map(|one| super::literally(&one.path)).collect();
         let mut args = vec!["ls-files", "-s", "-z", "--"];
@@ -557,17 +642,16 @@ fn staged_blobs(root: &Path, held: &[Held]) -> Vec<String> {
         let Ok(rows) = listed(root, &args) else {
             return Vec::new();
         };
-        blobs.extend(rows.iter().filter_map(|row| {
-            let (meta, _path) = row.split_once('\t')?;
+        rows_of.extend(rows.iter().filter_map(|row| {
+            let (meta, path) = row.split_once('\t')?;
             let mut fields = meta.split(' ');
             let mode = fields.next()?;
             let sha = fields.next()?;
-            (mode != "160000" && object_id(sha)).then(|| sha.to_owned())
+            (mode != "160000" && object_id(sha))
+                .then(|| (path.to_owned(), sha.to_owned(), mode == "120000"))
         }));
     }
-    blobs.sort();
-    blobs.dedup();
-    blobs
+    rows_of
 }
 
 /// Whether `sha` is spelled as an object id: forty or sixty-four lower-case hex digits.
@@ -876,13 +960,15 @@ pub(crate) fn stage_listed(
 
 /// **Stages what a `git add -A` of the pathspecs `specs` (all of the tree where there are none)
 /// would, each regular file from one open descriptor** ([`stage_listed`]), leaving out each
-/// path `kept_out` names. A file found with a second name, as it is looked at or as it is
+/// path `kept_out` names, and staging what `instead` gives for a path in place of its file's own
+/// bytes. A file found with a second name, as it is looked at or as it is
 /// hashed, is not staged, and is answered, for the save to refuse as it refuses one
 /// [`not_as_staged`] finds. `Err` with git's words where git could not list or stage them.
 pub(crate) fn stage_named(
     root: &Path,
     specs: &[&str],
     kept_out: impl Fn(&str) -> bool,
+    instead: impl Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<Held>, String> {
     let held = stage_listed(root, to_stage(root, specs, Listing::All)?, |path, found| {
         Ok(match found {
@@ -891,6 +977,17 @@ pub(crate) fn stage_named(
                 path,
                 why: Why::SecondName,
             }),
+            OnDisk::File(file, runs) => {
+                let checked = instead(&path);
+                Take::Row(Row {
+                    path,
+                    from: Source::File {
+                        file,
+                        runs,
+                        checked,
+                    },
+                })
+            }
             found => Take::Row(Row::of(path, found)?),
         })
     })?;

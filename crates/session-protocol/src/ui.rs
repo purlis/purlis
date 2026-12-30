@@ -192,7 +192,7 @@ pub struct Server {
 /// file, and a terminal editor in a shell tab of its own (#1042): a shell started as the person,
 /// so the window's alone.
 ///
-/// `open_blocked_file` starts the person's editor on a file the project's save is blocked in,
+/// `open_blocked_file` starts the person's editor on a file the project's save holds back,
 /// from the Saving view: a program of theirs run on their press, which no link asks for.
 ///
 /// `plane_tree` and `plane_file` list and open the plane root's files (issue 1916): the
@@ -876,8 +876,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // person.
     "open_in_your_editor",
     "open_their_agents_md",
-    // Open the file on a blocked save's finding, in the Saving view: starts the person's
-    // editor on the file the save is blocked in.
+    // Open the file, on a file the save holds back, in the Saving view: starts the person's
+    // editor on it.
     "open_blocked_file",
     // The plane root's files (issue 1916): the project's own, listed and opened in the
     // person's window alone.
