@@ -13,6 +13,7 @@ use super::{Compiled, Level, Machine, Os, Plane, applied_of, claude, compiler};
 use crate::harness::Harness;
 
 mod deny_prefix;
+mod large_project_rules;
 mod read_here_rules;
 
 /// Open hosts (a preset and the project's own, a private address and port among them) and a
@@ -889,9 +890,7 @@ fn a_hook_socket_in_the_per_user_fallback_folder_is_never_the_chat_s_to_write() 
         .filter_map(serde_json::Value::as_str)
         .collect();
     assert!(deny_write.contains(&named.as_str()), "{deny_write:?}");
-    for rule in [format!("Edit(/{named})"), format!("Edit(/{named}/**)")] {
-        assert!(settings.deny.contains(&rule), "{rule}: {:?}", settings.deny);
-    }
+    assert!(settings.keeps("Edit", &named), "{:?}", settings.deny);
     assert_eq!(
         settings.sandbox["network"]["allowUnixSockets"],
         json!([socket.display().to_string()])
@@ -1170,7 +1169,7 @@ fn a_claude_code_chat_at_the_floor_holds_purlis_socket_names_in_every_case() {
         assert!(!held(path), "{path} is held");
     }
     // Held from the Edit tool too, by the same rules.
-    for rule in ["Edit(//**/hooks.sock)", "Edit(//**/purlis-serve/**)"] {
+    for rule in ["Edit(//**/hooks.sock)", "Edit(//**/purlis-serve)"] {
         assert!(settings.deny.contains(&rule.to_owned()), "{rule}");
     }
     // Not held below the floor's own write rules at a lower level: the floor alone writes `/`.

@@ -561,28 +561,18 @@ fn a_chat_never_reads_or_writes_any_chats_hook_spool_or_its_keys() {
                 .filter_map(|path| path.as_str().map(std::path::PathBuf::from))
                 .collect()
         };
-        let tools = |tool: &str| -> Vec<std::path::PathBuf> {
-            let opens = format!("{tool}(/");
-            settings
-                .deny
-                .iter()
-                .filter_map(|rule| rule.strip_prefix(opens.as_str())?.strip_suffix("/**)"))
-                .map(std::path::PathBuf::from)
-                .collect()
-        };
-        let (tools_read, tools_edit) = (tools("Read"), tools("Edit"));
         for file in &files {
             // As the kernel names it, which is what the compiler hands the harness.
             let named = super::real(file);
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                under(&tools_read, &named),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
             assert!(
-                under(&tools_edit, &named),
+                settings.keeps("Edit", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -673,7 +663,7 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -841,7 +831,7 @@ fn every_harness_denies_reading_and_writing(
         assert!(listed("denyWrite").contains(&named), "{os:?}: {named}");
         // The file tools' own denial.
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{os:?}: {named}: {:?}",
             settings.deny
         );
@@ -1092,9 +1082,7 @@ fn every_harness_denies_a_chat_the_record_of_what_was_refused_while_nobody_was_t
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1231,9 +1219,7 @@ fn every_harness_denies_a_chat_the_store(
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1387,7 +1373,7 @@ fn every_harness_denies_a_chat_writing_the_persons_harness_approvals_or_the_decl
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1508,7 +1494,7 @@ fn every_harness_denies_a_chat_writing_the_skill_studio_s_records() {
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1765,8 +1751,8 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&super::real(path).display().to_string());
                         assert!(deny_write.contains(&cased.as_str()), "{cased} missing");
                         assert!(
-                            settings.deny.contains(&format!("Edit(/{cased}/**)")),
-                            "Edit(/{cased}/**) missing"
+                            settings.keeps("Edit", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Edit tool"
                         );
                     }
                     // What waits for a chat's next turn is kept from its reads too, in either
@@ -1782,8 +1768,8 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&path.display().to_string());
                         assert!(deny_read.contains(&cased.as_str()), "{cased} read");
                         assert!(
-                            settings.deny.contains(&format!("Read(/{cased}/**)")),
-                            "Read(/{cased}/**) missing"
+                            settings.keeps("Read", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Read tool"
                         );
                     }
                 }
@@ -2011,7 +1997,7 @@ fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_wr
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -2487,11 +2473,7 @@ fn claude_code_and_codex_both_deny_a_chat_the_forge_etag_store() {
             .is_some_and(|all| all.iter().any(|p| p == etags)),
         "{read_denied}"
     );
-    assert!(
-        settings.deny.contains(&format!("Read(/{etags}/**)")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Read", &etags), "{:?}", settings.deny);
     let wrap = codex::wrap(&compiled(denied, Os::MacOs)).expect("compiles");
     assert!(
         wrap.denied
@@ -2859,11 +2841,7 @@ fn a_claude_code_chat_is_held_from_writing_a_program_held_by_its_own_name() {
     let deny_write = deny_write(&settings);
     let program = program.display().to_string();
     assert!(deny_write.contains(&program), "{deny_write:?}");
-    assert!(
-        settings.deny.contains(&format!("Edit(/{program})")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Edit", &program), "{:?}", settings.deny);
     assert!(
         !deny_write.contains(&bin.display().to_string()),
         "the folder's own rule would hold what is below it: {deny_write:?}"
@@ -2974,12 +2952,7 @@ fn a_path_denied_to_read_is_denied_to_the_sandbox_and_to_claude_codes_own_tools(
     );
     assert_eq!(
         by_path(&settings.deny)[3..],
-        [
-            "Read(//p/.charter/vaults)",
-            "Read(//p/.charter/vaults/**)",
-            "Edit(//p/.charter/vaults)",
-            "Edit(//p/.charter/vaults/**)",
-        ]
+        ["Read(//p/.charter/vaults)", "Edit(//p/.charter/vaults)",]
     );
 }
 
@@ -2997,10 +2970,7 @@ fn a_path_denied_to_write_stays_readable() {
         filesystem_by_path(&settings),
         (Vec::new(), vec!["/p/.charter/app".to_owned()])
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        ["Edit(//p/.charter/app)", "Edit(//p/.charter/app/**)"]
-    );
+    assert_eq!(by_path(&settings.deny)[3..], ["Edit(//p/.charter/app)"]);
 }
 
 /// A Claude Code sandbox's `denyWrite`, the later-code class's included.
@@ -3023,10 +2993,6 @@ fn a_claude_code_chat_is_held_from_writing_every_later_code_name_at_any_depth() 
                 .deny
                 .iter()
                 .any(|it| *it == format!("Edit({glob})"))
-            && settings
-                .deny
-                .iter()
-                .any(|it| *it == format!("Edit({glob}/**)"))
     };
     // Every name the class holds with what is below it, for the commands Claude Code's sandbox
     // runs and for its own Edit and Write tools. A name that holds only itself (`.git`) is the
@@ -4318,19 +4284,21 @@ fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_fold
         few.deny.len(),
         "the Edit rules grew with the branch folders"
     );
-    let glob = format!("{}/*/*/.git", workspace.join(".worktrees").display());
+    // One for the branch folders of every workspace (#11065).
+    let all = workspace.parent().expect("workspaces");
+    let glob = format!("{}/*/.worktrees/*/*/.git", all.display());
     assert!(
         many.deny.contains(&format!("Edit(/{glob})")),
         "{:?}",
         many.deny
     );
-    assert!(many.deny.contains(&format!("Edit(/{glob}/**)")));
     for n in [1, 59] {
         let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
         assert!(
             !many.deny.contains(&format!("Edit(/{})", git.display())),
-            "a branch folder's own pair is still written"
+            "a branch folder's own rule is still written"
         );
+        assert!(many.keeps("Edit", &git), "{}", git.display());
     }
 }
 
@@ -4350,18 +4318,13 @@ fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
     }
 }
 
-/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
-/// pinned at its `config`, which the glob does not reach.
+/// A pin that is no branch folder's `.git` is held from the Edit tool too: the clone's git folder is
+/// pinned at its `config`, which the branch folders' glob does not reach.
 #[test]
-fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
+fn a_clones_git_config_is_held_from_the_edit_tool_beside_the_branch_folders_glob() {
     let (_plane, workspace, settings) = settings_with_branch_folders(3);
     let config = workspace.join("repo/.git/config");
-    for rule in [
-        format!("Edit(/{})", config.display()),
-        format!("Edit(/{}/**)", config.display()),
-    ] {
-        assert!(settings.deny.contains(&rule), "{rule} is not written");
-    }
+    assert!(settings.keeps("Edit", &config), "{:?}", settings.deny);
 }
 
 #[test]
@@ -4394,7 +4357,7 @@ fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
     let settings = claude_settings_in(&root, &root);
     let path = root.join(".git").display().to_string();
     assert!(
-        !settings.deny.contains(&format!("Edit(/{path}/**)")),
+        !settings.deny.contains(&format!("Edit(/{path})")),
         "{:?}",
         settings.deny
     );
@@ -4439,9 +4402,7 @@ fn a_project_root_whose_git_is_a_link_records_no_held_git() {
 /// Whether `settings` deny writing `path`, to Claude Code's sandbox and to its Edit tool.
 fn claude_holds(settings: &claude::Settings, path: &Path) -> bool {
     let path = path.display().to_string();
-    deny_write(settings).contains(&path)
-        && settings.deny.contains(&format!("Edit(/{path})"))
-        && settings.deny.contains(&format!("Edit(/{path}/**)"))
+    deny_write(settings).contains(&path) && settings.keeps("Edit", &path)
 }
 
 #[test]
@@ -5301,7 +5262,7 @@ fn claude_code_allows_a_chat_no_unix_socket_but_its_hook_socket() {
         without.deny.split_off(settings.deny.len()),
         folders
             .iter()
-            .flat_map(|folder| [format!("Edit(/{folder})"), format!("Edit(/{folder}/**)")])
+            .map(|folder| format!("Edit(/{folder})"))
             .collect::<Vec<_>>()
     );
     assert_eq!(without, settings);
@@ -7538,10 +7499,7 @@ fn the_reporting_socket_s_folder_is_denied_under_every_name_it_has() {
         deny_write(&reporting).split_off(deny_write(&settings).len()),
         names
     );
-    let edits: Vec<String> = names
-        .iter()
-        .flat_map(|name| [format!("Edit(/{name})"), format!("Edit(/{name}/**)")])
-        .collect();
+    let edits: Vec<String> = names.iter().map(|name| format!("Edit(/{name})")).collect();
     assert_eq!(reporting.deny.split_off(settings.deny.len()), edits);
     // The one socket a chat may reach is still the one the kernel names.
     assert_eq!(
@@ -9255,7 +9213,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                     "{named} in either case: {deny_write:?}"
                 );
                 assert!(
-                    settings.deny.contains(&format!("Edit(/{named})")),
+                    settings.keeps("Edit", &named),
                     "{named}: {:?}",
                     settings.deny
                 );
@@ -9773,19 +9731,8 @@ fn a_claude_code_chat_denies_a_path_in_each_repository_s_git_folder() {
             for name in [pin.clone(), super::real(&pin)] {
                 let shown = name.display().to_string();
                 assert!(deny_write.contains(&shown), "{level:?}: {shown} not denied");
-                // The Edit tool's rules need no pin: a branch folder's `.git` is held for it by
-                // its `.worktrees` folder's one glob (#8532), any other pin by its own pair.
-                let held = match name.parent().and_then(Path::parent).and_then(Path::parent) {
-                    Some(worktrees)
-                        if name.ends_with(".git") && worktrees.ends_with(".worktrees") =>
-                    {
-                        format!("{}/*/*/.git", worktrees.display())
-                    }
-                    _ => shown,
-                };
-                for rule in [format!("Edit(/{held})"), format!("Edit(/{held}/**)")] {
-                    assert!(settings.deny.contains(&rule), "{level:?}: {rule}");
-                }
+                // The Edit tool's rules need no pin, so a glob may hold it there (#8532, #11065).
+                assert!(settings.keeps("Edit", &name), "{level:?}: {shown}");
             }
         }
     }
