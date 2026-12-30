@@ -1104,6 +1104,11 @@ pub fn tell_when_standing_moves(root: &Path, told: Option<crate::standings::Told
     PLANES.tell(root, told);
 }
 
+/// Who [`tell_when_standing_moves`] named for the plane at `root`.
+pub(crate) fn told_when_standing_moves(root: &Path) -> Option<crate::standings::Told> {
+    PLANES.told(root)
+}
+
 /// A watch now hears every move in the plane at `root`'s working tree (`true`) and says so
 /// through [`tree_moved`], or no longer does (`false`). While it does, the plane's shared
 /// standing is read again on what moved and its git files, not on [`SHARED_FOR`]'s clock

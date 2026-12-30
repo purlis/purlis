@@ -54,6 +54,9 @@ pub struct Tally {
     /// resolves the plane's protected configs and lists every vault path: what judging a grant
     /// against the ground costs ([`note_a_denial_build`]).
     pub denial_builds: usize,
+    /// Searches of the project's folders for repositories ([`note_a_repository_search`]): each
+    /// reads up to 500,000 folder entries, twice.
+    pub repository_searches: usize,
     /// Times the work entered a door that carries the scope to its blocking thread
     /// ([`note_a_door`]): none means the work ran somewhere the scope never reached.
     pub doors: usize,
@@ -101,6 +104,9 @@ impl Tally {
             plane_reads: self.plane_reads.saturating_sub(before.plane_reads),
             locks_reads: self.locks_reads.saturating_sub(before.locks_reads),
             denial_builds: self.denial_builds.saturating_sub(before.denial_builds),
+            repository_searches: self
+                .repository_searches
+                .saturating_sub(before.repository_searches),
             doors: self.doors.saturating_sub(before.doors),
             wakeups: self.wakeups.saturating_sub(before.wakeups),
             stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
@@ -136,6 +142,7 @@ struct Counts {
     plane_reads: AtomicUsize,
     locks_reads: AtomicUsize,
     denial_builds: AtomicUsize,
+    repository_searches: AtomicUsize,
     doors: AtomicUsize,
     wakeups: AtomicUsize,
     stamp_reads: AtomicUsize,
@@ -162,6 +169,7 @@ impl Counts {
             plane_reads: self.plane_reads.load(Ordering::Relaxed),
             locks_reads: self.locks_reads.load(Ordering::Relaxed),
             denial_builds: self.denial_builds.load(Ordering::Relaxed),
+            repository_searches: self.repository_searches.load(Ordering::Relaxed),
             doors: self.doors.load(Ordering::Relaxed),
             wakeups: self.wakeups.load(Ordering::Relaxed),
             stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
@@ -319,6 +327,13 @@ pub(crate) fn note_a_locks_read() {
 pub(crate) fn note_a_denial_build() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.denial_builds);
+}
+
+/// The project's folders are being searched for repositories
+/// ([`crate::sandbox::planted::git_folder_pins`]).
+pub(crate) fn note_a_repository_search() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.repository_searches);
 }
 
 /// Work entered a door that carried this thread's scope to it: the app's one way of answering
