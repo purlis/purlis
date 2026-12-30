@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use fake_forge::FakeForge;
-use purlis_core::forge::Kind;
 use purlis_core::forge::accounts::{ForgeAccount, Method, State};
 use purlis_core::forge::confirmed::ConfirmedRepo;
 use purlis_core::forge::mergestance::ChatFloors;
@@ -21,7 +20,7 @@ use purlis_core::forge::proxy::{ForgeProxy, HeldSink, MergeWaits};
 use super::{
     AsThePerson, CiPushGate, ProjectContext, Quarantines, Served, merge_waits_in, sink_of,
 };
-use crate::forgeroute::stand_in::{ACCOUNT, REPO_ID};
+use crate::forgeroute::stand_in::{ACCOUNT, OnTheFake};
 use crate::forgeroute::{ChatSession, HeldSinks, SessionOfRun};
 use crate::mergeholds::journey::OverTheFake;
 use crate::planes::{Held, Planes};
@@ -43,13 +42,17 @@ pub(crate) struct OverAFake {
 }
 
 impl OverAFake {
-    /// `fake`'s `acme/app`, served to the person from `clone`. No project is open until
-    /// [`Self::window_is`] says so.
-    pub(crate) fn new(fake: &Arc<FakeForge>, clone: &Path, folders: Folders) -> Self {
+    /// `fake`'s repository `at`, served to the person from the clone beside it. No project is open
+    /// until [`Self::window_is`] says so.
+    pub(crate) fn new(
+        fake: &Arc<FakeForge>,
+        (clone, at): (&Path, OnTheFake),
+        folders: Folders,
+    ) -> Self {
         let account = ForgeAccount {
             id: ACCOUNT.into(),
-            kind: Kind::GitHub,
-            host: "github.com".into(),
+            kind: at.kind,
+            host: at.host.into(),
             login: "octocat".into(),
             method: Method::Device,
             state: State::SignedIn,
@@ -59,10 +62,10 @@ impl OverAFake {
         let served = Served {
             repo: ConfirmedRepo {
                 clone_key: "clone".into(),
-                kind: Kind::GitHub,
-                host: "github.com".into(),
-                path: "acme/app".into(),
-                repo_id: REPO_ID,
+                kind: at.kind,
+                host: at.host.into(),
+                path: at.path.into(),
+                repo_id: at.repo_id,
                 account: account.id.clone(),
                 client_id: String::new(),
             },
