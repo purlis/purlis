@@ -41,6 +41,8 @@ import { goBack, keyTo } from "../notices/place";
 import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
+import { Dialogs } from "../whole/dialogs";
+import { OnlyHere, WayIn, wayTo, type Way } from "../whole/first";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -83,6 +85,7 @@ const forScripts = bench();
 function Saved() {
   const s = useAll();
   const stuck = useQ().asks.find((one) => one.kind === "save" && one.project === s.project);
+  if (s.local) return <OnlyHere />;
   if (stuck) {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
     return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Not saved</span></Button>;
@@ -147,7 +150,7 @@ function App() {
     <Look.Provider value={{ theme, choices, two: true }}>
       <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: inWalk }}>
         <Shell key={run} />
-        <Announcer /><Settled />
+        <Announcer /><Settled /><Dialogs /><WayIn begin={() => { opened.clear(); start(SCENES.empty.size); setRun(run + 1); }} />
       </Slot.Provider>
       {asked.get("bar") !== "off" && (
         <Bar
@@ -159,6 +162,9 @@ function App() {
     </Look.Provider>
   );
 }
+// `way=welcome|create|clone|signin|trust|empty`, and `local=1` for a project that is only here.
+if (asked.has("way")) wayTo(asked.get("way") as Way);
+if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */

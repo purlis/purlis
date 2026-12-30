@@ -18,13 +18,14 @@ import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
 import { kindOf, kindSays, Page, PageAct, PageFacts } from "../whole/pages";
 import { Resting, rests } from "../whole/rests";
+import { FindBar } from "../../src/FindBar";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
 import { goBack, hold, keyTo } from "./place";
 import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work } from "./queue";
 import { switches } from "./switches";
-import { Term, terms, type Program } from "./Term";
+import { finders, Term, terms, type Program } from "./Term";
 
 type Spot = "high" | "low" | "head" | "bell";
 const pointer = { x: -1, y: -1 };
@@ -194,6 +195,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={() => shut(true)} shut={() => shut()} />
         </Over>
       )}
+      {s.finds?.id === id && finders.has(id) && <FindBar search={finders.get(id)!} label={`Find in ${chat.name}`} asked={s.finds.asked} onClose={() => { set({ finds: null }); toTerminal(); }} />}
       {s.drop?.pane === id && <div className="w-drop" data-dir={s.drop.dir}><span>{s.drop.dir === "row" ? "Opens on the right" : "Opens below"}</span></div>}
       <footer className="w-foot">
         {page && <PageFacts id={id} />}

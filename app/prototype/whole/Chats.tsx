@@ -5,6 +5,7 @@ import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
+import { askFor, endAsks } from "./dialogs";
 import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { besideIn } from "./pick";
@@ -99,6 +100,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (what === "Stop") return stopChat(id);
     if (what === "Stop with everything under it") return stopTree(id);
     if (what === "Hibernate") return hibernate(id);
+    if (endAsks(id)) return askFor({ is: "end", id });
     const before = { order: s.order, tabs: s.tabs };
     if (front === id) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id) }));

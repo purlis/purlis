@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { get, handled, listen, set, showEnd, showTab, startChat, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, workspacesOf, lowOpen, ends, type Side } from "../whole/store";
 import { inWalk } from "../notices/Hand";
+import { findInPane } from "../notices/Term";
 import { keyTo } from "../notices/place";
 
 const mac = /Mac/.test(navigator.platform);
@@ -81,6 +82,7 @@ export function useWindowKeys() {
         const id = get()[which].low;
         if (open && id) into(id); else toTerminal();
       });
+      if (low === "f") return done(findInPane);
       if (low === "n" || low === "t") return done(startChat);
       if (/^[1-9]$/.test(key)) return done(() => { const to = workspacesOf(s)[Number(key) - 1]; if (to) { set({ ws: { ...s.ws, [s.project]: to } }); toTerminal(); } });
       return undefined;

@@ -3,25 +3,26 @@
 // A chat's head says who and what it does; a page's says its name and one fact. A chat's foot says "No sandbox"; a
 // page's says what is true of it. What just happened, with Undo, stands on the foot of both, at the same place.
 import { useState, type ReactNode } from "react";
-import { ChevronRight, FileText, GitCompare, ListTree, NotebookPen, Undo2, UserRound } from "lucide-react";
+import { ChevronRight, FileText, GitCompare, GraduationCap, ListTree, NotebookPen, Save, Undo2, UserRound } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../../src/ui/table/Table";
 import type { Chat } from "./data";
 import { frontOf, get, openChat, say, set, split, startAs, tabOf, panesOf, wsOf } from "./store";
+import { SaveNow, Saving, savingFacts, skillFacts, Studio } from "./listpage";
 import { Nothing } from "./rests";
 import { useAll, useLook } from "./ui";
 
-export type Kind = "file" | "diff" | "note" | "persona" | "table";
+export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills";
 /** `page:file:src/basket/keep.ts` */
 export const kindOf = (id: string): Kind | undefined => (id.startsWith("page:") ? (id.split(":")[1] as Kind) : undefined);
 const keyOf = (id: string) => id.split(":").slice(2).join(":");
 export const ICONS: Record<Kind, ReactNode> = {
   file: <FileText aria-hidden="true" />, diff: <GitCompare aria-hidden="true" />, note: <NotebookPen aria-hidden="true" />,
-  persona: <UserRound aria-hidden="true" />, table: <ListTree aria-hidden="true" />,
+  persona: <UserRound aria-hidden="true" />, table: <ListTree aria-hidden="true" />, saving: <Save aria-hidden="true" />, skills: <GraduationCap aria-hidden="true" />,
 };
-const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table" };
+const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table", saving: "list with a page", skills: "list with a page" };
 export const kindSays = (id: string) => { const kind = kindOf(id); return kind && SAYS[kind]; };
 
 /** Opens a page in a tab of its own, or beside the pane in front; one that is open already comes to the front. */
@@ -34,12 +35,13 @@ export function openPage(kind: Kind, key: string, doing = doingOf(kind, key), be
   if (beside && front !== undefined && front !== id) split(front, "row", id);
   else openChat(id);
 }
-const nameOf = (kind: Kind, key: string) => (kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : key);
+const nameOf = (kind: Kind, key: string) => (kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
 function doingOf(kind: Kind, key: string) {
   if (kind === "file") return key.split("/").slice(0, -1).join("/") || "At the top of the repo";
   if (kind === "diff") return "Compared with main";
   if (kind === "persona") return "Persona";
-  if (kind === "table") return "In this project";
+  if (kind === "table" || kind === "skills") return "In this project";
+  if (kind === "saving") return "Not saved since 09:40";
   return "Memory, edited 5 min ago";
 }
 
@@ -72,7 +74,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={0}>
-      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn /> : kind === "diff" ? <DiffIn /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : <NoteIn />}
+      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn /> : kind === "diff" ? <DiffIn /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }
@@ -155,6 +157,7 @@ export function PageAct({ id }: { id: string }) {
   if (kind === "file") return <Button size="sm" variant="ghost" onPress={() => openPage("diff", chats[id].name === "keep.ts" ? "basket-survives-a-reload" : "this file")}>See changes</Button>;
   if (kind === "diff") return <Button size="sm" variant="ghost" isDisabled={discarded.length === CHANGED.flatMap((one) => one.hunks).length} onPress={() => openPage("file", "src/basket/keep.ts")}>Open the file</Button>;
   if (kind === "persona") return <Button size="sm" variant="ghost" onPress={() => startAs(keyOf(id))}>Start a chat</Button>;
+  if (kind === "saving") return <SaveNow />;
   if (kind === "note") return <Button size="sm" variant="ghost" onPress={() => say("The words would take the caret here")}>Edit</Button>;
   return null;
 }
@@ -165,6 +168,8 @@ export function PageFacts({ id }: { id: string }) {
     if (kind === "file") return ["TypeScript", `${CODE.length} lines`, "2 changed"];
     if (kind === "diff") { const left = CHANGED.flatMap((one) => one.hunks).filter((one) => !s.discarded.includes(one.id)); return [`${CHANGED.filter((one) => one.hunks.some((hunk) => left.includes(hunk))).length} files`, `${count(left, "+")} added`, `${count(left, "-")} removed`]; }
     if (kind === "persona") return ["Used by 6 chats here"];
+    if (kind === "saving") return savingFacts();
+    if (kind === "skills") return skillFacts();
     if (kind === "note") return ["Read by every chat of the workspace"];
     const tasks = Object.values(s.chats).filter((one) => one.project === s.project && one.from !== undefined);
     return [`${tasks.length} tasks`, `${tasks.filter((one) => one.state === "working").length} at work`];

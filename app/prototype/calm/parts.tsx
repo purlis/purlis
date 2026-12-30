@@ -162,7 +162,7 @@ export function CalmTree({
               {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
               {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? asked ? (
-                <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={asked.go}><Shape state="needs" alone />{asked.says}</Button>
+                <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={asked.go}><Shape state="needs" alone /><span className="calm-since">{asked.says}</span></Button>
               ) : (
                 <>
                   {below && <Shape state={below} alone />}

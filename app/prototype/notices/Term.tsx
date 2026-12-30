@@ -3,15 +3,23 @@
 import { useLayoutEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme/theme";
 import { ours } from "./place";
 import { listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
-import { get, wrote } from "../whole/store";
+import { frontOf, get, set, wrote } from "../whole/store";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
 export const terms = new Map<string, Terminal>();
+/** What finds in each. */
+export const finders = new Map<string, SearchAddon>();
+/** ⌘F: the app's find bar over the pane in front, or its field again. */
+export function findInPane() {
+  const id = frontOf(get());
+  if (id && finders.has(id)) set((s) => ({ finds: { id, asked: (s.finds?.asked ?? 0) + 1 } }));
+}
 const E = "\x1b[";
 const dim = (text: string) => `${E}2m${text}${E}0m`;
 const ink = (code: number, text: string) => `${E}${code}m${text}${E}0m`;
@@ -85,6 +93,9 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     });
     const fit = new FitAddon();
     pane.loadAddon(fit);
+    const finder = new SearchAddon();
+    pane.loadAddon(finder);
+    finders.set(id, finder);
     pane.open(box.current!);
     made.current = pane;
     // As the window's keys go past a harness: the terminal never sees these.
@@ -121,7 +132,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (data === "\r") { wrote(id, line); line = ""; } else if (data === "\x7f") line = line.slice(0, -1); else if (!data.startsWith("\x1b")) line += data;
       pane.write(data === "\r" ? "\r\n" : data === "\x7f" ? "\b \b" : data.startsWith("\x1b") ? "" : data);
     });
-    return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) terms.delete(id); pane.dispose(); };
+    return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) { terms.delete(id); finders.delete(id); } pane.dispose(); };
   }, [id, program]);
   useLayoutEffect(() => { if (made.current) made.current.options.theme = clear(theme); }, [theme]);
   return <div ref={box} className="n-term" data-front={front || undefined} role="group" aria-label={`Terminal of ${name}`} />;

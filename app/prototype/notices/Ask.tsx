@@ -8,6 +8,8 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Mark } from "../calm/parts";
+import { Select } from "../../src/ui/select/Select";
+import { TextField } from "../../src/ui/field/Field";
 import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
@@ -19,7 +21,7 @@ import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openV
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
-const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, dispatch: Send, policy: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
+const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
 /** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
 export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
   return look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />;
@@ -80,6 +82,28 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
       <Answers ask={ask}>
         <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
         <Button data-reads="" onPress={back}>Back to the choices</Button>
+      </Answers>
+    </form>
+  );
+}
+
+/** An ask with a field: what is typed stays in the field, is never drawn, and goes to a vault only when that is chosen. */
+function Secret({ ask }: { ask: Ask }) {
+  const field = useRef<HTMLInputElement>(null);
+  const [filled, setFilled] = useState(false);
+  const [keep, setKeep] = useState("once");
+  const [error, refuse] = useState<string>();
+  const give = () => {
+    if (!field.current?.value.trim()) { refuse("Paste the key first."); field.current?.focus(); return; }
+    void act(ask, "yes", "Giving", keep === "once" ? "Given once" : `Given, and kept in vault ${keep}`, () => wait(600));
+  };
+  return (
+    <form className="n-secret" onSubmit={(event) => { event.preventDefault(); give(); }}>
+      <TextField type="password" label="API key" size="sm" autoComplete="off" inputRef={field} error={error} onChange={(on) => { setFilled(on); refuse(undefined); }} />
+      <div className="dg-field"><span aria-hidden="true">Keep it</span><Select size="sm" aria-label="Keep it" value={keep} options={[{ value: "once", label: "No, use it once" }, { value: "team", label: "In vault team" }, { value: "mine", label: "In vault mine" }]} onValueChange={setKeep} /></div>
+      <Answers ask={ask}>
+        <AskAct ask={ask} name="yes" data-yes="" says="Give it" working="Giving" variant={filled ? "primary" : "secondary"} press={give} />
+        <AskAct ask={ask} name="no" data-no="" says={ask.no!.says} press={() => answerNo(ask)} />
       </Answers>
     </form>
   );
@@ -149,7 +173,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || ["question", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
+      {face.what && (!four || ["question", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
       {face.grave && <p className="n-grave"><Warn /><span>{four && face.more ? (face.short ?? face.grave) : face.grave}</span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
@@ -160,7 +184,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>
-          {sure ? <OnceMore ask={ask} cancel={cancel} /> : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
+          {sure ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
             <Answers ask={ask} data-choices={ask.choices && ""}>
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}

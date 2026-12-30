@@ -15,6 +15,8 @@ const without = (id: string) => set((s) => { const rest = { ...s.rest }; delete 
 /** Puts the chat of a pane in one of these; `back` and `offline` end by themselves. */
 export function restAs(id: string, how: "back" | "ended" | "asleep" | "gone" | "offline") {
   const was = get().chats[id];
+  // What was said of it before is over.
+  set({ result: null });
   if (how === "ended") return change(id, { state: "ended", doing: "Done" });
   if (how === "asleep") return change(id, { state: "hibernated", doing: "Hibernated" });
   change(id, { doing: { back: "Coming back", gone: "Its machine is away", offline: "Waiting for the network" }[how], ...(how === "gone" ? { state: "cant-tell" } : {}) });
@@ -55,7 +57,7 @@ export function Nothing({ of, bad }: { of: keyof typeof WORDS; bad: Bad }) {
   const { name, empty, add } = WORDS[of];
   const go = () => set({ bad: null });
   if (bad.how === "reading") return age < 300 ? null : (
-    <div className="w-nothing" role="status"><Working alone /><p>{age < 10_000 ? `Reading ${name}…` : `Still reading ${name}. It is slower than usual.`}</p>{age >= 10_000 && <Button size="sm" onPress={go}>Try again</Button>}</div>
+    <div className="w-nothing" role="status" data-after={Date.now() - bad.at}><Working alone /><p>{age < 10_000 ? `Reading ${name}…` : `Still reading ${name}. It is slower than usual.`}</p>{age >= 10_000 && <Button size="sm" onPress={go}>Try again</Button>}</div>
   );
   if (bad.how === "empty") return <div className="w-nothing"><Inbox aria-hidden="true" /><p>{empty}</p><Button size="sm" onPress={go}>{add}</Button></div>;
   if (bad.how === "offline") return <div className="w-nothing" role="status"><CloudOff aria-hidden="true" /><p>No network. purlis tries again by itself.</p><Button size="sm" onPress={go}>Try now</Button></div>;

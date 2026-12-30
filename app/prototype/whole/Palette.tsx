@@ -1,6 +1,8 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { askFor } from "./dialogs";
+import { findInPane } from "../notices/Term";
 import { clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
@@ -22,6 +24,10 @@ export function Palette() {
   const all: [string, string, () => void][] = [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["New chat", "⌘N", startChat],
+    ["Start a chat with choices…", "", () => askFor({ is: "start" })],
+    ["New workspace…", "", () => askFor({ is: "workspace" })],
+    ["Find in the pane", "⌘F", findInPane],
+    ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([

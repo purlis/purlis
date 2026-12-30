@@ -9,7 +9,7 @@ import { watchPlaces } from "../notices/place";
 /** Every answer that lets something run: in the list, a pane's card, the changes, menus and Settings. */
 export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
-  '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", '[data-variant="danger"]',
+  '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", '[data-variant="danger"]',
 ].map((one) => `.w-window ${one}, body > :not(#root) ${one}`).join(", ");
 
 const off = (el: Element) => el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled === true;

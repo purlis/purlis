@@ -11,6 +11,9 @@ import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { openPage } from "../whole/pages";
 import { restAs } from "../whole/rests";
+import { askFor } from "../whole/dialogs";
+import { wayTo } from "../whole/first";
+import { findInPane } from "../notices/Term";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
 
@@ -110,6 +113,12 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
     <div className="one-panel one-try" role="group" aria-label="Try">
       <h2>A pane that is no chat</h2>
       <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}</div>
+      <h2>The way in</h2>
+      <div>{([["launch", "Launch"], ["welcome", "Welcome"], ["create", "New project"], ["clone", "Clone"], ["signin", "Sign in"], ["trust", "Open this project?"], ["empty", "No workspace yet"]] as const).map(([way, says]) => <button key={way} type="button" onClick={after(() => wayTo(way))}>{says}</button>)}<button type="button" onClick={after(() => set((s) => ({ way: null, local: !s.local })))}>Only on this Mac, or not</button></div>
+      <h2>A list with a page</h2>
+      <div><button type="button" onClick={after(() => openPage("saving", "all"))}>Saving, with a conflict</button><button type="button" onClick={after(() => openPage("skills", "all"))}>Skill studio</button></div>
+      <h2>A dialog</h2>
+      <div><button type="button" onClick={after(() => askFor({ is: "start" }))}>Start a chat</button><button type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) askFor({ is: "end", id }); })}>End the chat in front</button><button type="button" onClick={after(() => askFor({ is: "workspace" }))}>New workspace</button><button type="button" onClick={after(() => add(make("secret", frontOf(get()) ?? null)))}>A chat asks for a secret</button><button type="button" onClick={after(findInPane)}>Find in the pane</button></div>
       <h2>The pane in front rests</h2>
       <div>{([["back", "Coming back"], ["ended", "Ended"], ["asleep", "Asleep"], ["gone", "Its machine is gone"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{says}</button>)}</div>
       <h2>Memory, Repos and an open page</h2>
