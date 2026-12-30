@@ -104,6 +104,11 @@ impl Channel for AskingChannel {
     fn decides_with(&self, decider: Arc<dyn Decider>) {
         *self.decider.lock().unwrap() = Some(decider);
     }
+    fn home_notes(&self, link: u64, facts: &Value) {
+        if let Some(decider) = &*self.decider.lock().unwrap() {
+            decider.notes_presses(link, facts);
+        }
+    }
     fn home_told(&self, link: u64, facts: Value) -> Result<Value, String> {
         match &*self.decider.lock().unwrap() {
             Some(decider) => decider.told(link, facts),
@@ -623,7 +628,7 @@ async fn a_decider_types_into_its_projects_chat_and_ends_it_with_no_window_there
         .unwrap();
     assert_eq!(chat.seen().typed, b"report\r");
     assert!(!chat.seen().stopped);
-    off(move || hands.ends(&program)).await.unwrap();
+    off(move || hands.ends(&program, true)).await.unwrap();
     assert!(chat.seen().stopped);
 }
 
@@ -656,7 +661,7 @@ async fn a_decider_reaches_no_chat_of_another_project_and_no_run_started_since()
     off(move || {
         for program in [another_s, first] {
             assert!(hands.types(&program, b"x").is_err());
-            assert!(hands.ends(&program).is_err());
+            assert!(hands.ends(&program, true).is_err());
         }
     })
     .await;
@@ -715,17 +720,22 @@ async fn a_window_is_told_that_its_home_moved_and_not_once_for_each_move() {
 }
 
 /// A home that takes what it is told only once its gate opens, as one that writes meanwhile.
-struct TakesItsTime(Arc<Gate>);
+/// It keeps what it was noted meanwhile.
+struct TakesItsTime(Arc<Gate>, Arc<Mutex<Vec<Value>>>);
 
 impl Decide for TakesItsTime {
     fn open(&self, _: &str, _: &Path) -> Option<Arc<dyn Decider>> {
-        Some(Arc::new(TakesItsTime(Arc::clone(&self.0))))
+        let (gate, noted) = (Arc::clone(&self.0), Arc::clone(&self.1));
+        Some(Arc::new(TakesItsTime(gate, noted)))
     }
 }
 
 impl Decider for TakesItsTime {
     fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
         Decided::NotMine
+    }
+    fn notes_presses(&self, _: u64, facts: &Value) {
+        self.1.lock().unwrap().push(facts.clone());
     }
     fn told(&self, _: u64, _: Value) -> Result<Value, String> {
         self.0.passes();
@@ -745,8 +755,9 @@ impl Decider for TakesItsTime {
 async fn a_home_that_takes_its_time_over_what_it_is_told_holds_up_no_other_command() {
     let project = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
+    let noted = Arc::default();
     let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
-        .deciding_with(TakesItsTime(Arc::clone(&gate)));
+        .deciding_with(TakesItsTime(Arc::clone(&gate), Arc::clone(&noted)));
     let window = linked(&hosting).await;
     window
         .hold_project(PROJECT, project.path().to_str().unwrap())
@@ -755,9 +766,11 @@ async fn a_home_that_takes_its_time_over_what_it_is_told_holds_up_no_other_comma
 
     let opens = async {
         gate.has_someone().await;
+        // Noted before the slow part, so an end that comes behind it finds it.
+        assert_eq!(*noted.lock().unwrap(), vec![json!({"presses": []})]);
         starts(&window, PROJECT, 7).await;
         gate.opens();
     };
-    let (told, ()) = tokio::join!(tells(&window, json!({})), opens);
+    let (told, ()) = tokio::join!(tells(&window, json!({"presses": []})), opens);
     told.expect("it is taken");
 }

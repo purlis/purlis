@@ -476,7 +476,7 @@ fn after_a_crash_a_value_made_once_is_masked_as_it_was_handed() {
 fn what_is_named_on_disk_holds_no_value_and_no_two_of_its_prints_share_a_base() {
     let (_dir, root) = a_project();
     let value = "FAKE-HANDED-VALUE-0034\n";
-    let named = Named::of(&root, &id(1), Entry::new("team", "k"), value).expect("sealed");
+    let named = Named::of(&root, &id(1), None, Entry::new("team", "k"), value).expect("sealed");
     let line = serde_json::to_string(&named).expect("a line");
     assert!(!line.contains("FAKE-HANDED"), "{line}");
 
@@ -586,6 +586,135 @@ fn the_end_of_an_earlier_run_forgets_nothing_of_the_run_that_has_its_number() {
 }
 
 #[test]
+fn the_end_of_a_run_takes_off_no_line_a_window_named_for_the_next_one() {
+    // #10618: two runs of one chat, under one number.
+    let (_dir, root) = a_project();
+    let chat = id(67);
+    let shown = "FAKE-HANDED-VALUE-0051 FAKE-HANDED-VALUE-0052 FAKE-HANDED-VALUE-0053";
+    // The home's, then the window's, each in a process of its own.
+    handed_to(&root, 67, &chat, "older-key", "FAKE-HANDED-VALUE-0051");
+    begins(&root, 67, &chat, Some("run 1"));
+    handed_to(&root, 67, &chat, "first-key", "FAKE-HANDED-VALUE-0052");
+    as_a_crash_leaves_it(&root, 67);
+    begins(&root, 67, &chat, Some("run 2"));
+    handed_to(&root, 67, &chat, "next-key", "FAKE-HANDED-VALUE-0053");
+    as_a_crash_leaves_it(&root, 67);
+
+    begins(&root, 67, &chat, Some("run 1"));
+    forget_run(&root, 67, &chat, Some("run 1"));
+
+    // What run 1 was handed is gone, and so is the line that names no run.
+    assert_eq!(keys_named(&root, 67), ["next-key"]);
+    assert_eq!(
+        masked_for(&root, 67, shown).as_deref(),
+        Some("FAKE-HANDED-VALUE-0051 FAKE-HANDED-VALUE-0052 ‹secret: next-key›")
+    );
+}
+
+const A_NEW_ONE: Failed = Failed {
+    its_own: true,
+    goes_on: false,
+};
+const A_RESUME: Failed = Failed {
+    its_own: true,
+    goes_on: true,
+};
+const A_LAUNCH: Failed = Failed {
+    its_own: false,
+    goes_on: true,
+};
+
+/// #10618: run 1 was closed and is slow to stop, and the start that was to go on with its
+/// conversation failed before it had.
+#[test]
+fn a_run_that_ends_after_its_resume_failed_leaves_its_lines_to_the_next() {
+    for (number, failed) in [(72, A_RESUME), (73, A_LAUNCH)] {
+        let (_dir, root) = a_project();
+        let chat = id(number);
+        begins(&root, number, &chat, Some("run 1"));
+        handed_to(&root, number, &chat, "first-key", "FAKE-HANDED-VALUE-0059");
+        begins(&root, number, &chat, Some("run 2"));
+        did_not_begin(&root, number, &chat, Some("run 2"), failed);
+
+        forget_run(&root, number, &chat, Some("run 1"));
+        assert_eq!(keys_named(&root, number), ["first-key"], "{failed:?}");
+
+        begins(&root, number, &chat, Some("run 3"));
+        forget_run(&root, number, &chat, Some("run 3"));
+        assert!(!file(&root, number).exists(), "{failed:?}");
+    }
+}
+
+#[test]
+fn a_start_that_failed_leaves_the_number_to_the_run_before_it() {
+    // #10618: what the failed one was handed goes at once, and the earlier run's with its end.
+    let (_dir, root) = a_project();
+    let chat = id(68);
+    begins(&root, 68, &chat, Some("run 1"));
+    handed_to(&root, 68, &chat, "first-key", "FAKE-HANDED-VALUE-0054");
+    begins(&root, 68, &chat, Some("run 2"));
+    handed_to(&root, 68, &chat, "first-key", "FAKE-HANDED-VALUE-0054");
+    handed_to(&root, 68, &chat, "next-key", "FAKE-HANDED-VALUE-0055");
+    assert_eq!(
+        keys_named(&root, 68),
+        ["first-key", "first-key", "next-key"],
+        "one value handed in two runs is named for each"
+    );
+
+    did_not_begin(&root, 68, &chat, Some("run 2"), A_NEW_ONE);
+    assert_eq!(keys_named(&root, 68), ["first-key"]);
+
+    forget_run(&root, 68, &chat, Some("run 1"));
+    assert!(!file(&root, 68).exists());
+}
+
+#[test]
+fn the_end_of_a_later_run_takes_off_what_the_runs_before_it_were_handed() {
+    // #10618: run 2 was to go on with run 1's conversation and failed, and run 3 did.
+    let (_dir, root) = a_project();
+    let chat = id(71);
+    begins(&root, 71, &chat, Some("run 1"));
+    handed_to(&root, 71, &chat, "first-key", "FAKE-HANDED-VALUE-0058");
+    begins(&root, 71, &chat, Some("run 2"));
+    did_not_begin(&root, 71, &chat, Some("run 2"), A_RESUME);
+    begins(&root, 71, &chat, Some("run 3"));
+    assert_eq!(keys_named(&root, 71), ["first-key"]);
+
+    forget_run(&root, 71, &chat, Some("run 3"));
+
+    assert!(!file(&root, 71).exists());
+}
+
+#[test]
+fn what_a_window_handed_with_its_own_launch_stays_where_that_did_not_start() {
+    let (_dir, root) = a_project();
+    let chat = id(69);
+    begins(&root, 69, &chat, Some("run 1"));
+    handed_to(&root, 69, &chat, "its-key", "FAKE-HANDED-VALUE-0056");
+
+    did_not_begin(&root, 69, &chat, Some("run 1"), A_LAUNCH);
+
+    assert_eq!(keys_named(&root, 69), ["its-key"]);
+}
+
+#[test]
+fn a_line_whose_run_was_changed_leaves_the_screen_unmaskable() {
+    let (_dir, root) = a_project();
+    let chat = id(70);
+    begins(&root, 70, &chat, Some("run 1"));
+    handed_to(&root, 70, &chat, "k", "FAKE-HANDED-VALUE-0057");
+    as_a_crash_leaves_it(&root, 70);
+    let line = std::fs::read_to_string(file(&root, 70)).expect("named");
+
+    for other in ["\"run\":\"run 2\",", ""] {
+        let changed = line.replace("\"run\":\"run 1\",", other);
+        assert_ne!(changed, line);
+        named_lines_by_a_crashed_window(&root, 70, &changed);
+        assert_eq!(masked_for(&root, 70, "x FAKE-HANDED-VALUE-0057"), None);
+    }
+}
+
+#[test]
 fn a_line_that_cannot_be_told_stays_as_its_chat_closes() {
     let (_dir, root) = a_project();
     named_by_a_crashed_window(&root, 66, Entry::new("team", "k"), "FAKE-HANDED-VALUE-0050");
@@ -669,10 +798,11 @@ fn two_forms_of_one_value_handed_as_one_entry_are_printed_by_bases_of_their_own(
     let (_dir, root) = a_project();
     let value = "FAKE-CERT-0042\nFAKE-CERT-0043";
     let entry = Entry::new("team", "cert");
-    let as_read = Named::of(&root, &id(62), entry.clone(), value).expect("sealed");
+    let as_read = Named::of(&root, &id(62), None, entry.clone(), value).expect("sealed");
     let escaped = Named::of(
         &root,
         &id(62),
+        None,
         entry.in_form(Form::DotenvEscaped),
         &super::super::dotenv::escaped(value),
     )
@@ -688,8 +818,16 @@ fn two_forms_of_one_value_handed_as_one_entry_are_printed_by_bases_of_their_own(
 fn one_value_handed_twice_as_one_entry_is_printed_by_bases_of_their_own() {
     let (_dir, root) = a_project();
     let entry = Entry::new("team", "k");
-    let first = Named::of(&root, &id(63), entry.clone(), "FAKE-HANDED-VALUE-0044").expect("sealed");
-    let again = Named::of(&root, &id(63), entry, "FAKE-HANDED-VALUE-0044").expect("sealed");
+    let handed = || {
+        Named::of(
+            &root,
+            &id(63),
+            None,
+            entry.clone(),
+            "FAKE-HANDED-VALUE-0044",
+        )
+    };
+    let (first, again) = (handed().expect("sealed"), handed().expect("sealed"));
 
     let ctx = plane_of(&root);
     let first = first.sought(&ctx).expect("sealed by purlis");
@@ -702,6 +840,7 @@ fn one_value_handed_twice_as_one_entry_is_printed_by_bases_of_their_own() {
 fn a_line_made_up(chat: &str, key: &str) -> Named {
     Named {
         chat: Some(chat.to_owned()),
+        run: None,
         entry: Entry::new("team", key),
         nonce: a_nonce().expect("a nonce"),
         shown: Vec::new(),

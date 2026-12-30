@@ -283,7 +283,7 @@ pub(crate) fn ended_said(program: &str, stopped: Option<Stopped>, ended: &Screen
     let by_the_host = match stopped {
         Some(Stopped::Hibernated) => "hibernated at its link's ask",
         Some(Stopped::Closed) => "closed at its link's ask",
-        Some(Stopped::Operator) => "stopped at its link's ask",
+        Some(Stopped::Operator | Stopped::Untold) => "stopped at its link's ask",
         Some(Stopped::Quit) => "stopped as the host ended",
         Some(Stopped::Killed) => "stopped by the kill switch",
         None => "not stopped by the host",

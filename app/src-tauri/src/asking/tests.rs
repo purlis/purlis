@@ -1715,6 +1715,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 unaccepted: false,
                 reason: None,
                 owner: None,
+                pushes_unread: None,
                 vouch: None,
             }),
             queues: false,
@@ -1761,6 +1762,7 @@ fn held_merges_stay_ungrouped_and_never_become_a_rule_whatever_is_said_of_them()
                 reason: Some(purlis_core::forge::proxy::MergeHeldBy::MovedSince),
                 owner: Some("chat-one".to_owned()),
                 vouch: Some(purlis_core::mergehold::Vouch::Ready("chat-two".to_owned())),
+                ..Default::default()
             };
             merge
         })

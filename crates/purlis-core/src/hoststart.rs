@@ -836,16 +836,17 @@ pub fn spec_ready(
 }
 
 /// **`start`, composed at its project's home as chat `number` of the project at `root`, did not
-/// start** (#10618): what it was handed is forgotten. One that takes up its own conversation under
-/// the number it had keeps it, as the next start of it may draw again what an earlier run was
-/// handed; and what a window handed with a launch of its own is that window's to forget.
+/// start** (#10618): what it was handed is forgotten, and nothing an earlier run was, which the
+/// next start of the chat may draw again; and what a window handed with a launch of its own is that
+/// window's to forget ([`crate::secrets::handedto::did_not_begin`]).
 pub fn did_not_start(root: &Path, number: u32, start: &StartProgram) {
-    let is_its_first = start.number.is_none() || start.resume.is_none();
-    if let Some(chat) = start.program.as_deref()
-        && start.launch.is_none()
-        && is_its_first
-    {
-        crate::secrets::handedto::forget_run(root, number, chat, start.run.as_deref());
+    if let Some(chat) = start.program.as_deref() {
+        let failed = crate::secrets::handedto::Failed {
+            its_own: start.launch.is_none(),
+            // A launch says by itself whether it resumes, which is not read here.
+            goes_on: start.resume.is_some() || start.launch.is_some(),
+        };
+        crate::secrets::handedto::did_not_begin(root, number, chat, start.run.as_deref(), failed);
     }
 }
 
@@ -912,7 +913,8 @@ fn handed_at_home(
                 named.join(", ")
             )
         })?;
-    let remembered = handed.named(root, chat).and_then(|named| {
+    let run = starting.start.run.as_deref();
+    let remembered = handed.named(root, chat, run).and_then(|named| {
         secrets::handedto::remember_known(root, starting.number, &named, handed.known())
     });
     remembered.map_err(|why| {

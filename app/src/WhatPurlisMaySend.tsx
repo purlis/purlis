@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { commands, type ReportSamples, type UsageDataQuestion } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { answerReports, useReportConsent } from "./reportAnswers";
 import {
   AgentDraftsChoice,
@@ -23,6 +24,9 @@ import { AskingDialog, UsageDataRow } from "./UsageDataQuestion";
  * set or it was answered, this is the question about reports alone, as it was
  * ({@link ReportConsentAsk}). Someone who answered that is asked here no more: Usage data is then
  * the Notice's to ask (`UsageDataNotice.tsx`).
+ *
+ * **What is asked has its boundary in here** (#11035), so one that cannot be drawn gives way to
+ * another question, and goes once it was answered elsewhere, as a whole one does.
  */
 export function AskWhatPurlisMaySend({ quiet = false }: { quiet?: boolean }) {
   const reports = useReportConsent();
@@ -30,14 +34,17 @@ export function AskWhatPurlisMaySend({ quiet = false }: { quiet?: boolean }) {
   const [askedAll, setAskedAll] = useState(false);
   useReadAgainInFront(usage.asks);
   // Both are read before either is asked, so the question never changes under the person.
-  if (!reports.known || !usage.known || reports.consent.asked || quiet) return null;
-  const question = usage.standing?.question;
-  if (!usage.asks || !question) {
-    // All three were asked here, and another window was answered: its answers stand for all.
-    return askedAll ? null : <ReportConsentAsk />;
-  }
-  if (!askedAll) setAskedAll(true);
-  return <WhatPurlisMaySendDialog question={question} />;
+  const asks = reports.known && usage.known && !reports.consent.asked && !quiet;
+  const question = usage.asks ? usage.standing?.question : undefined;
+  if (asks && question && !askedAll) setAskedAll(true);
+  return (
+    <DialogEdges>
+      {asks && question && <WhatPurlisMaySendDialog key="all" question={question} />}
+      {/* Not where all three were asked here and another window was answered: its answers stand
+          for all. */}
+      {asks && !question && !askedAll && <ReportConsentAsk key="reports" />}
+    </DialogEdges>
+  );
 }
 
 function WhatPurlisMaySendDialog({ question }: { question: UsageDataQuestion }) {

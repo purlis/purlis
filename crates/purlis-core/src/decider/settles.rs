@@ -1,14 +1,15 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **What a home settles of its chats while no window holds the project** (#2226): a task's report
-//! and a chat's session record, asked for as the window is asked, and decided by the same rules
-//! ([`crate::taskreport::comes`]).
+//! **What a home settles of its chats** (#2226): while no window holds the project, a task's report
+//! and a chat's session record; and the report of a chat the home is stopping, whoever holds it. Each
+//! is asked for as the window is asked, and decided by the same rules ([`crate::taskreport::comes`]).
 //!
 //! **Whose task a chat is, is what a window told the home**, never what a file says. A home that
 //! was told of no chat, as one started again with no window is, takes nothing. Nor does it take a
-//! report of a chat its window did not say it may settle ([`ChatFacts::settles_here`]): one being
-//! stopped or cancelled, or any chat of a window that settles none here.
+//! report of a chat its window did not say it may settle ([`ChatFacts::settles_here`]): one the window
+//! is stopping or cancelling, or any chat of a window that settles none here. **One the home itself is
+//! stopping is the home's to settle**, by what was told of it, until that stop is over.
 //!
 //! **One settles at a time, and a window that takes the project waits for it** ([`Home::held_by`]),
 //! so a report is the home's to settle or the window's, never both. The dispatch's record keeps
@@ -78,7 +79,7 @@ impl Home {
     fn under_a_stop(&self, chat: u32) -> Option<ChatFacts> {
         self.stops
             .holds(chat)
-            .then(|| lock(&self.holds).in_use(chat).cloned())
+            .then(|| lock(&self.holds).chats.get(&chat).cloned())
             .flatten()
     }
 
@@ -162,6 +163,9 @@ impl Home {
             summary: &back.summary,
             said: back.task.as_ref(),
             below,
+            // It starts no wait: no window is there to read its request and hold it, or the home is
+            // stopping the task. So it ends at its report.
+            starts: None,
         };
         let standing = Standing {
             from,
@@ -318,7 +322,8 @@ impl Home {
         from: &HandedFrom,
         board: &dyn Fn() -> Board,
     ) -> Option<ChatFacts> {
-        let asker = lock(&self.holds).in_use(from.chat).cloned()?;
+        // Open though the window there has not put it back yet: its lasting id says that it is the one.
+        let asker = lock(&self.holds).chats.get(&from.chat).cloned()?;
         let same = from.id.is_some() && asker.id == from.id;
         let ended = matches!(
             Stands::on(&board(), from.chat).state,

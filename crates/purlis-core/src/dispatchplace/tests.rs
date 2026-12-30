@@ -2431,3 +2431,25 @@ fn a_named_branch_is_looked_for_in_the_clone_a_new_one_would_be_cut_from() {
         ("beta", "web", Some("fix"))
     );
 }
+
+/// #10618: a chat the project's home started stands in its folder as the window opens the project,
+/// and no reopen record says so.
+#[test]
+fn a_chat_of_the_projects_home_holds_the_folder_it_stands_in_as_the_project_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = crate::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "01K6W0RKER000000000000000A";
+    let kept = format!(r#"{{"v":1,"chats":[{{"id":"{id}","number":3,"cwd":"/work/tree"}}]}}"#);
+    std::fs::write(&file, kept).unwrap();
+
+    let found = at_open(&root).unwrap();
+
+    assert_eq!(found.stand_at, [PathBuf::from("/work/tree")]);
+    let live = &found.live[0];
+    assert_eq!((live.id.as_deref(), live.number), (Some(id), Some(3)));
+
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(at_open(&root), None, "nothing says which are gone");
+}

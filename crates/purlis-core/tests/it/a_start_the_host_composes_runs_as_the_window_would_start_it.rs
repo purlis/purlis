@@ -2678,35 +2678,30 @@ fn a_first_message_for_a_harness_with_no_route_is_refused() {
     assert!(refused.contains("takes no first message"), "{refused}");
 }
 
-/// A start whose program did not start is known to the masks no more, but for one that takes up its
-/// own conversation, whose next start may draw what the earlier run was handed.
+/// A start whose program did not start is known to the masks no more, and what the chat's earlier
+/// run was handed still is, as its next start may draw it.
 #[test]
 fn what_a_start_was_handed_is_forgotten_where_it_did_not_start() {
     purlis_core::unsteered!();
-    for (resume, known) in [(None, false), (Some("its-conversation"), true)] {
-        let project = Project::on("codex");
+    let project = Project::on("codex");
+    let composed = |run: &str| {
         let start = asking(|start| {
             start.number = Some(3);
-            start.resume = resume.map(str::to_owned);
+            start.run = Some(run.into());
         });
-        spec_on_a_key(
-            &project,
-            &start,
-            a_start_on_a_key(&project),
-            &project.kit(),
-            &Home::new(),
-        )
-        .expect("composed");
+        let ready = a_start_on_a_key(&project);
+        spec_on_a_key(&project, &start, ready, &project.kit(), &Home::new()).expect("composed");
+        start
+    };
+    let drawn = || purlis_core::secrets::handedto::masked_for(project.root(), 3, THE_KEY);
+    let first = composed("01J9RUN0000000000000000000");
+    let next = composed("01J9RUN0000000000000000001");
 
-        hoststart::did_not_start(project.root(), 3, &start);
+    hoststart::did_not_start(project.root(), 3, &next);
+    assert_eq!(drawn().as_deref(), Some("‹secret: work›"));
 
-        let drawn = purlis_core::secrets::handedto::masked_for(project.root(), 3, THE_KEY);
-        assert_eq!(
-            drawn.as_deref() == Some("‹secret: work›"),
-            known,
-            "{resume:?}: {drawn:?}"
-        );
-    }
+    hoststart::did_not_start(project.root(), 3, &first);
+    assert_eq!(drawn().as_deref(), Some(THE_KEY));
 }
 
 /// A chat started again under its number while its earlier run was ending: that run's end leaves

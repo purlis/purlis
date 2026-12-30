@@ -495,5 +495,15 @@
 {"reply":{"re":313,"ok":"done"}}
 {"call":{"id":314,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
 {"reply":{"re":314,"ok":"done"}}
+{"call":{"id":315,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":315,"ok":{"prompt":{"holds":"nothing"}}}}
+{"call":{"id":316,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":316,"ok":{"prompt":{"holds":"not_known"}}}}
+{"call":{"id":317,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":true}}
+{"reply":{"re":317,"ok":{"typed_if_empty":{"typed":false}}}}
+{"call":{"id":318,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":318,"ok":{"prompt":{"holds":"something"}}}}
+{"call":{"id":319,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":false}}
+{"reply":{"re":319,"ok":{"typed_if_empty":{"typed":true}}}}
 {"call":{"id":320,"command":"home_masks","project":"01J9PRJCT00000000000000000","list":"01MAYKZ4G0T7Q2N8R5V3X6B9CD","at":0}}
 {"reply":{"re":320,"ok":{"home_masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}}

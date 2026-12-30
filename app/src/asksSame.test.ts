@@ -249,6 +249,7 @@ describe("identical requests from several chats", () => {
           unaccepted: false,
           reason: null,
           owner: null,
+          pushes_unread: null,
           vouch: null,
           look: "not-viewed",
           approved_by: null,

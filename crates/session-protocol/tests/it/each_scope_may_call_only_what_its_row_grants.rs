@@ -297,6 +297,18 @@ fn every_command() -> Vec<Command> {
         Command::Board {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // Whether a chat's prompt is empty, and a line typed only there: the window's alone
+        // (1.138).
+        Command::PromptOf {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+        },
+        Command::TypeIfEmpty {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+            bytes: b"y\r".to_vec(),
+            known_empty: true,
+        },
         // What a held project's chats are answered from in the home: the window's alone (1.130).
         Command::TellHome {
             project: "01J9PRJCT00000000000000000".into(),
@@ -305,7 +317,7 @@ fn every_command() -> Vec<Command> {
                 "a part".into(),
             )),
         },
-        // And what that home alone masks, to the window alone (1.139).
+        // And what that home alone masks, to the window alone (1.141).
         Command::HomeMasks {
             project: "01J9PRJCT00000000000000000".into(),
             list: "a list".into(),
@@ -744,6 +756,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "record",
             "board_moved",
             "board",
+            "prompt_of",
+            "type_if_empty",
             "tell_home",
             "home_masks",
             "open_at_home",

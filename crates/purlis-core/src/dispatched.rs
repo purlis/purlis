@@ -771,8 +771,6 @@ pub fn owes_at_turn_end(from: &HandedFrom) -> bool {
 /// record names. `by_head` is a fresh read of the forge, asked for no other report. One that
 /// failed, or that answers a merged or closed request or none, starts nothing: the task ends at
 /// its report.
-///
-/// Nothing calls it yet: the report path does once every way a wait ends is built.
 pub fn starts_waiting<E>(
     outcome: Outcome,
     by_head: impl FnOnce() -> Result<Option<crate::forge::pr::Request>, E>,
@@ -1089,6 +1087,8 @@ struct Task {
     report: Option<Kept>,
     /// How far ending it has got, from its report on (#1485).
     end: Option<End>,
+    /// The request it waited on merged or closed ([`Ledger::wait_over`]).
+    wait_over: bool,
     /// A turn began in it after its report: the bound on the reporting turn is spent.
     later_turn: bool,
     /// After its report, it was last seen waiting on work of its own (#3921): its bound does
@@ -2964,9 +2964,16 @@ impl Ledger {
         let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
         let entry = self.tasks.entry(task).or_default();
         entry.end = Some(End::Reported);
+        entry.wait_over = true;
         entry.later_turn = in_a_turn;
         entry.bound_owed = false;
         in_a_turn
+    }
+
+    /// Whether [`Self::wait_over`] was said of task `task`: it is ending, so it is told nothing
+    /// more.
+    pub fn wait_is_over(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|entry| entry.wait_over)
     }
 
     /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**
@@ -3104,17 +3111,21 @@ impl Ledger {
     /// by what is known to be there, whatever turn has begun or ended since, and anything else by
     /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
     pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
-        let for_a_phone = self
-            .landed
-            .get(&chat)
-            .is_some_and(|told| told.contains(&Landed::FromAPhone));
-        if !for_a_phone {
+        if !self.holds_a_line_for_a_phone(chat) {
             return self.nudge_step(chat, seen);
         }
         if prompt != InPrompt::Nothing {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// Whether a message from a phone waits for chat `chat`'s next line, which only a prompt known to
+    /// be empty takes.
+    pub fn holds_a_line_for_a_phone(&self, chat: u32) -> bool {
+        self.landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone))
     }
 
     /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for
