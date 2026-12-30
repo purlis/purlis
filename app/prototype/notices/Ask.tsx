@@ -112,7 +112,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
   /** Read in its place. The keyboard goes to what came, so a second Enter answers nothing. */
   const unfold = () => {
-    hold(undefined, "Not counted. Read it first");
+    hold(undefined, "Not counted. Read it first", 2500);
     put((was) => ({ presses: was.presses + 1, seen: small ? { ...was.seen, [ask.id]: files.map((one) => one.path) } : was.seen }));
     wasOpened(ask.id);
     setOpen(true);

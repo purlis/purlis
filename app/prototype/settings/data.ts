@@ -72,7 +72,7 @@ export const SETTINGS: readonly Setting[] = [
   },
   {
     id: "worktrees", key: "plane.worktrees", label: "Branch folders", kind: "text", placeholder: "../lantern.worktrees",
-    help: "Under the project or one folder beside it, such as ../charter.worktrees.", beneath: "", beneathSays: "its own place",
+    help: "Under the project or one folder beside it, such as ../lantern.worktrees.", beneath: "", beneathSays: "its own place",
     refuses: (to) => (to.startsWith("/") || to.startsWith("../../") ? "That is outside the project. Name a folder under it, or one beside it." : undefined),
   },
   // ---- Project › Dispatch

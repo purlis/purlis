@@ -65,7 +65,7 @@ const MENDINGS = [
     await page.evaluate(() => globalThis.settings.put({ page: "project.dispatch" }));
     await wait(100);
     await press(page.getByRole("button", { name: "Accept steward to devops" }));
-    holds(`Accept: ${await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))}`, (await page.evaluate(() => document.activeElement?.closest("tr")?.textContent))?.includes("devops"));
+    holds(`Accept: ${await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))}`, (await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Take back steward to devops");
     await press(page.getByRole("button", { name: "Add a grant…" }));
     await choose("grant-to-control", "analyst");
     await press(page.getByRole("button", { name: "Add grant", exact: true }));

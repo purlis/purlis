@@ -66,3 +66,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 [data-tabs]:not([data-tabs="as"]) .w-tab[data-split] { container-type: inline-size; }
 .w-tab-panes > .w-tab-words { display: block; flex: 1 1 0; min-inline-size: 0; block-size: auto; }
 @container (width < 132px) { .w-tab-panes > .w-tab-words { display: none; } }
+[data-tabs]:not([data-tabs="as"]) .w-tab[data-split] { flex: 0 1 240px; }
+.w-window .w-tab[data-split] > button > .w-tab-panes { flex: 1 1 0; min-inline-size: 0; inline-size: 100%; }
+.w-window .w-tab-panes > .w-tab-words { line-height: 24px; overflow: hidden; }
+.w-window .w-tab-panes > :not(.w-tab-words, small) { flex: none; }

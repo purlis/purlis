@@ -258,11 +258,15 @@ for (const v of versions) {
     await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Read them" }).click();
     await wait(400);
     holds("both are named", (await page.locator('[data-view="asks"] article[data-ask^="expects"] .n-rules > div').count()) === 2);
+    // Its yes stands where Read them was: a second press there is not counted for 2.5 s, one after reading is.
+    await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Allow both" }).click();
+    await wait(300);
+    holds("a second press at once is not counted", (await page.evaluate(() => globalThis.settings.now().expects)) !== "allowed");
+    await wait(2500);
     await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Allow both" }).click();
     await wait(1600);
     await page.keyboard.press("Meta+,");
-    await wait(200);
-    holds("said", (await row("expects").innerText()).includes("Allowed on this machine"));
+    await row("expects").getByText("Allowed on this machine").waitFor({ timeout: 3000 });
   });
   await check(v, "Command F finds, Esc clears, Esc again leaves", "page=project.general", async () => {
     await page.keyboard.press("Meta+f");
