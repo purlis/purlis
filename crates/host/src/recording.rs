@@ -39,6 +39,8 @@ pub enum Stopped {
     Closed,
     /// A stop ended it, and kept it.
     Operator,
+    /// A stop that the project's home carried out, which could not tell the chat that asked (#2226).
+    Untold,
     /// The host ended every program as it stopped: the window quit.
     Quit,
     /// The kill switch.

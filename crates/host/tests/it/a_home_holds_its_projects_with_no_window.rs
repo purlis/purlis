@@ -190,11 +190,25 @@ impl Hear for Channels {
         if self.1.load(Ordering::SeqCst) {
             return Err("its socket could not be bound".into());
         }
-        Ok(Some(Arc::new(OneChannel(Arc::clone(&self.0)))))
+        Ok(Some(Arc::new(OneChannel {
+            _open: Arc::clone(&self.0),
+            asked: AtomicBool::default(),
+        })))
     }
 }
 
-struct OneChannel(#[expect(dead_code, reason = "counted while it lives")] Arc<()>);
+/// The chat that may start one, the one being stopped, and the one whose stop begins as its start is
+/// under way.
+const MAY_START: u32 = 3;
+const STOPPED: u32 = 4;
+const STOPPED_MEANWHILE: u32 = 5;
+
+struct OneChannel {
+    /// Counted while it lives.
+    _open: Arc<()>,
+    /// Whether [`STOPPED_MEANWHILE`] was asked of already.
+    asked: AtomicBool,
+}
 
 impl Channel for OneChannel {
     fn report_to(&self, number: u32) -> Result<Reporting, String> {
@@ -207,6 +221,14 @@ impl Channel for OneChannel {
     fn ended(&self, _: u32, _: u32) {}
     fn forget(&self, _: u32) {}
     fn replied(&self, _: u64, _: Value) {}
+    fn starts_nothing(&self, number: u32) -> Option<String> {
+        let stopped = match number {
+            MAY_START => false,
+            STOPPED_MEANWHILE => self.asked.swap(true, Ordering::SeqCst),
+            _ => true,
+        };
+        stopped.then(|| "it is being stopped".to_owned())
+    }
 }
 
 /// What a binary keeps: the projects of its list, and those the person approved.
@@ -1052,7 +1074,7 @@ async fn a_home_starts_a_chat_itself_with_nobody_linked() {
         ..a_named_chat()
     };
 
-    let started = home.hosting.start_as_home(a_chat()).await.unwrap();
+    let started = home.hosting.start_as_home(a_chat(), None).await.unwrap();
 
     assert!(
         matches!(
@@ -1066,8 +1088,33 @@ async fn a_home_starts_a_chat_itself_with_nobody_linked() {
     );
     let device = home.linked().await;
     device.call(Command::StopAll).await.unwrap();
-    let why = home.hosting.start_as_home(a_chat()).await.unwrap_err();
+    let why = home
+        .hosting
+        .start_as_home(a_chat(), None)
+        .await
+        .unwrap_err();
     assert_eq!(why.code, session::STOPPED);
+}
+
+/// #2226: a home starts nothing for a chat that is being stopped, and what it began to start for one
+/// that is stopped meanwhile is ended.
+#[tokio::test]
+async fn a_home_starts_no_chat_for_one_that_is_being_stopped() {
+    let home = a_home().started_with_its_project();
+    let starts = |asker| home.hosting.start_as_home(a_named_chat(), Some(asker));
+
+    let why = starts(STOPPED).await.unwrap_err();
+    assert_eq!(why.code, session::NOT_STARTED);
+    assert!(why.why.contains("it is being stopped"), "{why:?}");
+    assert!(home.runs.ran().is_empty(), "nothing ran");
+
+    let why = starts(STOPPED_MEANWHILE).await.unwrap_err();
+    assert!(why.why.contains("it is being stopped"), "{why:?}");
+    assert_eq!(home.runs.ran().len(), 1, "it had begun");
+    let device = home.linked().await;
+    assert!(device.list().await.unwrap().is_empty(), "and it is closed");
+
+    starts(MAY_START).await.expect("a chat nobody stops may");
 }
 
 fn a_named_chat() -> NamedChat {
@@ -1084,7 +1131,7 @@ async fn a_host_starts_nothing_itself_where_it_is_not_the_home() {
     window.hold_project(PROJECT, &host.path).await.unwrap();
     let why = host
         .hosting
-        .start_as_home(a_named_chat())
+        .start_as_home(a_named_chat(), None)
         .await
         .unwrap_err();
     assert_eq!(why.code, session::NO_SUCH_PROJECT);
@@ -1107,7 +1154,7 @@ async fn a_home_starts_nothing_itself_where_its_start_cannot_be_noted() {
 
     let why = home
         .hosting
-        .start_as_home(a_named_chat())
+        .start_as_home(a_named_chat(), None)
         .await
         .unwrap_err();
 

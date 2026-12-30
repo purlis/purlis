@@ -14096,6 +14096,9 @@ mod person_ends;
 /// The chat that dispatched a task cancels it, on the person's stop machine (#1459).
 mod cancels;
 
+/// A stop the project's home carries out (#2226).
+mod stops_at_home;
+
 /// A task whose turns end without a report is asked once, then reported for from its last
 /// message (#1981).
 mod reports_from_last_message;

@@ -1462,6 +1462,20 @@ enum OpenedBy {
     Relayed(Option<String>),
 }
 
+/// Whether chat `asker` may start a chat, by what its project's channel knows of it
+/// ([`Channel::starts_nothing`]), asked off the runtime as it may wait.
+async fn may_start(channel: Option<Arc<dyn Channel>>, asker: u32) -> Result<(), Refusal> {
+    let refuses = tokio::task::spawn_blocking(move || match channel {
+        Some(channel) => channel.starts_nothing(asker),
+        None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
+    });
+    match refuses.await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(not_started(why)),
+        Err(why) => Err(not_started(why.to_string())),
+    }
+}
+
 /// Says the host's act `by` is ending a program, keeping the highest where another is already.
 fn stopping_by(stopping: &Mutex<Option<Stopped>>, by: Stopped) {
     let mut stopping = stopping
@@ -3300,9 +3314,29 @@ impl Hosting {
     }
 
     /// **Starts a chat of this host's own accord** (#2226), in a project it is the home of, with
-    /// no device linked: under every check a device's start is under, and by names alone.
-    pub async fn start_as_home(&self, chat: NamedChat) -> Result<Answer, Refusal> {
-        self.start(chat.start(), None).await
+    /// no device linked: under every check a device's start is under, and by names alone. `asker` is
+    /// the number of the chat that asks for it, none where no chat does.
+    pub async fn start_as_home(
+        &self,
+        chat: NamedChat,
+        asker: Option<u32>,
+    ) -> Result<Answer, Refusal> {
+        let Some(asker) = asker else {
+            return self.start(chat.start(), None).await;
+        };
+        let at = at_home::place_for(&self.state(), &chat.project, None)?;
+        let channel = self.channel(&at);
+        may_start(channel.clone(), asker).await?;
+        let started = self.start(chat.start(), None).await?;
+        // A stop of it that began while this one started: what it started does not outlive it. One that
+        // begins from here on finds this one listed.
+        if let Err(why) = may_start(channel, asker).await {
+            if let Answer::ProgramStarted { program, .. } = &started {
+                self.close(program)?;
+            }
+            return Err(why);
+        }
+        Ok(started)
     }
 
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
@@ -6234,6 +6268,7 @@ impl session::Host for Hosting {
             } => match self.held_channel(&project, peer)? {
                 Some(channel) => {
                     let link = link_of(peer);
+                    channel.home_notes(link, &facts);
                     // Off the runtime: the home may be writing what it settles, which this waits for
                     // (#2226).
                     let told = tokio::task::spawn_blocking(move || {

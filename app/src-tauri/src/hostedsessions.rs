@@ -5894,9 +5894,13 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
-            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
-            // so there is nothing to ask it for.
-            Told::Pushed(Pushed::HomeMoved { .. }) => {}
+            // What a project's home holds moved (#2226): this window asks what, by telling it.
+            Told::Pushed(Pushed::HomeMoved { project }) => {
+                let hears = lock(&shared.hearing).get(&project).cloned();
+                if let Some(hears) = hears {
+                    hears.home().moved();
+                }
+            }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -8320,6 +8324,15 @@ impl SessionHost for HostedSessions {
         lock(&self.running)
             .get(&id)
             .map(|program| program.id.clone())
+    }
+
+    fn ends_program(&self, program: &str) {
+        match self.link() {
+            Ok((link, _)) => link.send(Command::Close {
+                program: program.to_owned(),
+            }),
+            Err(why) => tracing::warn!("purlis: a chat's program was not ended ({why})"),
+        }
     }
 
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the

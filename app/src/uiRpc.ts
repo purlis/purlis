@@ -19878,7 +19878,12 @@ export type StopPhase =
 /**  It has ended, and its tab goes. */
 "stopped" | 
 /**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
-"still_waiting";
+"still_waiting" | 
+/**
+ *  The session host has not answered for its stop for some time, so it may be running still: it
+ *  is drawn as stopping no more, until the host says so. Stopped again, it ends now.
+ */
+"unanswered";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -20481,6 +20486,11 @@ export type TaskEnding = {
 	below: string[],
 	/**  It is being stopped already. */
 	stopping: boolean,
+	/**
+	 *  The session host has not answered for that stop, as the person was told: ending it ends it now
+	 *  (#2226). Absent where it has, or where it is not being stopped.
+	 */
+	unanswered?: boolean | null,
 	/**
 	 *  Its report is settled: it reported, or purlis said in its place that it went without
 	 *  one. Ending it then tells the chat that asked nothing more.
