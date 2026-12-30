@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. What the leaders' research asked for, each as small as it can be:
 // back after a while, the next chat that needs you and the way back, your own last words, and "allowed 3 times".
+import { useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { openAsks } from "../notices/Hand";
@@ -91,15 +92,34 @@ const routine = (ask: Ask) => ask.kind === "permission" && !ask.risk && !ask.hea
 const kindOf = (ask: Ask) => (ask.command ?? "").split(" ").slice(0, 2).join(" ");
 export const timesAllowed = (ask: Ask, ended: readonly Ended[]) =>
   routine(ask) ? ended.filter((one) => one.how === "answered" && one.ask.chat === ask.chat && routine(one.ask) && kindOf(one.ask) === kindOf(ask) && /^Allowed/.test(one.says)).length : 0;
+/** Its number is fixed as long as the card is under a hand or has the keyboard: what comes later is not covered. */
 export function Often({ ask, others }: { ask: Ask; others: readonly Ask[] }) {
   const n = timesAllowed(ask, useQ().ended);
-  if (n < 3) return null;
-  return <p className="one-often">Allowed {n} times. <Button variant="link" onPress={() => void lasting(ask, FOR_CHAT, others)}>{FOR_CHAT}{others.length > 0 && `, and ${others.length} waiting`}</Button></p>;
+  const line = useRef<HTMLParagraphElement>(null);
+  const latest = useRef(others);
+  latest.current = others;
+  const [kept, setKept] = useState<{ n: number; ids: string[] } | null>(null);
+  const on = n >= 3, times = useRef(n);
+  times.current = n;
+  useLayoutEffect(() => {
+    const card = line.current?.closest<HTMLElement>("[data-ask]");
+    if (!card) return undefined;
+    const here = () => card.matches(":hover") || card.contains(document.activeElement);
+    const keep = () => setKept((was) => was ?? { n: times.current, ids: latest.current.map((one) => one.id) });
+    const free = () => setTimeout(() => { if (!here()) setKept(null); });
+    if (here()) keep();
+    card.addEventListener("pointerenter", keep); card.addEventListener("focusin", keep); card.addEventListener("pointerleave", free); card.addEventListener("focusout", free);
+    return () => { card.removeEventListener("pointerenter", keep); card.removeEventListener("focusin", keep); card.removeEventListener("pointerleave", free); card.removeEventListener("focusout", free); };
+  }, [on]);
+  if (!on) return null;
+  const named = kept === null ? others : others.filter((one) => kept.ids.includes(one.id));
+  return <p ref={line} className="one-often">Allowed {kept?.n ?? n} times. <Button variant="link" onPress={() => void lasting(ask, FOR_CHAT, named)}>{FOR_CHAT}{named.length > 0 && `, and ${named.length} waiting`}</Button></p>;
 }
 
 // ---- New here ---------------------------------------------------------------------------------------------------------
 const HOSTS = ["api.example.com", "shop.example.com", "status.example.com"];
-const COMMANDS = [/^npm (run )?test\b/];
+/** Known is the very same command. */
+const COMMANDS = ["npm test", "npm run test", "npm test -- --coverage"];
 const apart = (a: string, b: string) => (a.length !== b.length ? 9 : [...a].filter((one, at) => one !== b[at]).length);
 /** The same card for a test and for a deploy looks harmless twice: what was never allowed here says so. */
 export function New({ ask }: { ask: Ask }) {
@@ -111,7 +131,7 @@ export function New({ ask }: { ask: Ask }) {
     const like = HOSTS.find((one) => apart(one, host) === 1);
     return like ? <p className="n-grave"><Warn /><span>Not <code>{like}</code>, which you know</span></p> : <p className="one-new">First time in this project</p>;
   }
-  if (ask.kind !== "permission" || ask.risk || COMMANDS.some((one) => one.test(ask.command ?? "") && !/[\n;&|]/.test(ask.command ?? "")) || had.some((one) => one.command === ask.command)) return null;
+  if (ask.kind !== "permission" || ask.risk || COMMANDS.includes(ask.command ?? "") || had.some((one) => one.command === ask.command)) return null;
   return <p className="one-new">First time in this project</p>;
 }
 

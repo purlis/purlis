@@ -125,17 +125,17 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short]::before { translate: 0 -1px; }
 .w-window .w-view[data-view="personas"] .calm-who::before { translate: 0 0 !important; }
 /* The front tab's name has 160 px; the others give way first. */
-.w-window[data-tabs="join"] .w-tab[data-on] { flex: 0 0 auto; inline-size: 236px; }
-.w-window[data-tabs="join"] .w-tab[data-on][data-split] { inline-size: 268px; }
+.w-window[data-tabs="head"] .w-tab { flex: 1 1 208px; min-inline-size: 150px; max-inline-size: 208px; }
+.w-window[data-tabs="head"] .w-tab[data-on] { flex: 1 1 320px; min-inline-size: 236px; max-inline-size: 320px; }
+.w-window[data-tabs="head"] .w-tab[data-on][data-split] { min-inline-size: 268px; }
+.w-window[data-tabs="head"] .w-strip > [role="tablist"] { flex: 0 1 auto; min-inline-size: 0; }
 .w-window .w-tab[data-on] .w-tab-name { -webkit-text-stroke: 0 !important; font-weight: var(--w6); }
 .w-window .w-tab > button > .w-tab-panes { flex: 1 1 0; min-inline-size: 0; }
 .w-window .w-tab-panes > .w-tab-words { flex: 1 1 0; }
 .w-window .w-tab-panes > small { flex: none; display: flex; align-items: center; gap: var(--d4); font-variant-numeric: tabular-nums; }
 .w-window .w-tab-panes > small > .calm-shape { inline-size: var(--i12); block-size: var(--i12); }
 /* The projects scroll in their own room, so the lower part's line has one height on both sides of it. */
-.w-window .w-projects { flex: 0 1000 auto; min-block-size: 0; }
-.w-window .w-bar > .w-end[data-part="low"][data-open="full"] { flex: 0 0 calc((100% + 6px) * var(--low)); }
-.w-window .w-projects[data-more], .w-window .w-scroll[data-more], .w-palette > [role="listbox"][data-more] { mask-image: linear-gradient(to top, transparent, #000 var(--d24)); }
+.w-window .w-scroll[data-more], .w-palette > [role="listbox"][data-more] { mask-image: linear-gradient(to top, transparent, #000 var(--d24)); }
 /* Every list of the palette has one left edge; the glass stands at the end of the field. */
 .w-window .w-palette > label > svg { order: 1; }
 /* Round things: a box to tick, and the ring round a page's title. */
@@ -161,8 +161,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-start > svg[data-drawn="now"] path { stroke-dasharray: 1; animation: one-line 600ms ease-out both; }
 @keyframes one-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .w-start > svg path { animation: none !important; } }
-/* On the bar as a question, off at first: each project's own colour at the foot of its tile. */
-.w-window[data-foot="own"] .w-tile { box-shadow: inset 0 -2px 0 var(--own); }
 /* A busy word widens its answer; at rest nothing holds room for it. */
 .w-window .n-words > [data-kept] { display: none; }
 /* Beside two answers Details is its arrow; the word is said to a reader. */
@@ -417,7 +415,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-view[data-view="chats"] [data-row]:has(.calm-asked)[aria-expanded="false"] [data-part="trail"] { margin-inline-end: clamp(0px, calc((var(--slack) - 18px) * 999), var(--d16)) !important; }
 @container (width < 240px) { .w-view[data-view="chats"] [data-row], [data-row] { --row-in: 8px; } }
 /* From the fourth level on: a number, and under the pointer or chosen whose it is, within the row's own height. */
-.calm-level { margin-inline-end: var(--d4); font-size: var(--t12); color: var(--text-muted); font-weight: var(--w4); font-variant-numeric: tabular-nums; }
 .calm-under { display: none; }
 [data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-under { display: block; }
 [data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-line-1 { line-height: var(--l18); }
@@ -440,3 +437,46 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-view[data-view="chats"] [data-row][data-two]:has([data-part="trail"]) .calm-line-1 { padding-inline-end: 32px; }
 .w-view[data-view="chats"] [data-row][data-two]:has(.calm-asked) .calm-line-1 { padding-inline-end: 72px; }
 .w-view[data-view="chats"] [data-row][data-two] [data-part="twist"] { inset-block: 6px auto; block-size: 22px; }
+
+/* ---- A yes belongs to what was seen (attack 6) --------------------------------------------------------------------- */
+/* Quieter until it counts, and up as it starts to: its words stay as easy to read. */
+.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: transparent !important; background: transparent !important; color: var(--text-secondary) !important; }
+.w-window :is(.w-answers, .one-often) button, body > :not(#root) [data-variant] { transition: background-color var(--ms100) ease-out, border-color var(--ms100) ease-out, color var(--ms100) ease-out; }
+[role="menu"][aria-label="Other answers"] [role="menuitem"][data-early] { color: var(--text-secondary); }
+@media (prefers-reduced-motion: reduce) { .w-window :is(.w-answers, .one-often) button { transition: none; } }
+.n-told { pointer-events: none; }
+/* Who asks: whole, or at least the start of it that tells them apart; the time goes under it. */
+.w-window .n-asker { flex-wrap: wrap; row-gap: 0; }
+.w-window .n-asker > .n-asker-name { flex: 1 0 min(14ch, calc(100% - 24px)); max-inline-size: calc(100% - 24px); text-align: start; }
+.w-window .n-readto { margin: 0; color: var(--text-muted); font-size: var(--t12); }
+
+/* ---- The rail: the project you are in, the upper views, an empty stretch, the lower views (112, 115) ---------------- */
+/* The line passes behind an icon, never through it. */
+.w-bar > .w-end .w-view-icon { background-color: var(--desk, var(--window-background)); border-radius: var(--radius-control); }
+.w-project-icon { position: relative; flex: none; margin-block-end: var(--d4); }
+.w-window .w-project-now { position: relative; display: grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: var(--radius-control); }
+.w-own { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: min(var(--r8), var(--radius-control)); background: var(--own); color: var(--own-letters); font-size: var(--t13); font-weight: var(--w6); }
+.w-own::before { content: attr(data-initials); }
+.w-project-now > .w-own[data-hand] { padding: 0 6px 9px 0; }
+.w-window .w-project-now:is(:hover, [aria-expanded="true"]) > .w-own { box-shadow: 0 0 0 2px var(--desk, var(--window-background)), 0 0 0 3px var(--text-muted); }
+.w-window .w-project-now:active > .w-own { filter: brightness(0.9); }
+.w-project-now > b { position: absolute; inset: auto -5px -5px auto; display: flex; align-items: center; gap: 1px; min-inline-size: 16px; block-size: 16px; box-sizing: border-box; padding-inline: 3px; border-radius: 8px; background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--edge, var(--border-subtle)); color: var(--text-primary); font-size: var(--t12); font-weight: var(--w6); line-height: 16px; }
+.w-project-icon b .calm-shape, .w-project-panel b .calm-shape { inline-size: 10px !important; block-size: 10px !important; }
+.w-project-panel { position: fixed; z-index: 40; display: flex; flex-direction: column; box-sizing: border-box; inline-size: max-content; min-inline-size: 240px; max-inline-size: min(480px, 100vw - 72px); padding: var(--d8); border-radius: var(--panel-corner-radius); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); color: var(--text-primary); font-size: var(--t13); }
+[data-contrast="more"] .w-project-panel { outline: 2px solid var(--edge-front); outline-offset: -2px; }
+.w-project-panel > [data-scope] { flex: none; margin-block-end: var(--d8); }
+.w-project-panel > [role="listbox"] { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
+.w-project-panel [role="option"], .w-window .w-project-add { display: flex; align-items: center; gap: var(--d12); inline-size: 100%; box-sizing: border-box; block-size: 36px; padding-inline: var(--d8) !important; border-radius: var(--radius-control); cursor: default; text-align: start; }
+.w-window .w-project-add { flex: none; margin-block-start: var(--d4); color: var(--text-secondary); }
+.w-project-add > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); margin-inline: 4px; }
+.w-project-panel .w-own { inline-size: 24px; block-size: 24px; border-radius: min(var(--r6), var(--radius-md)); font-size: var(--t12); }
+.w-project-panel [role="option"] > .w-own + span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-project-panel [role="option"] > b { flex: none; display: flex; align-items: center; gap: var(--d4); font-weight: var(--w6); }
+.w-project-panel [role="option"] > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
+.w-project-panel :is([role="option"], .w-project-add):hover { background: var(--step-1) !important; }
+.w-project-panel [role="option"][aria-selected="true"] { background: var(--step-2); }
+.w-project-panel :is([role="option"], .w-project-add):active { background: var(--step-3) !important; }
+.w-project-panel :is([role="option"], .w-project-add):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.w-project-panel > p { margin: 0; padding: var(--d8); color: var(--text-muted); }
+@media (forced-colors: active) { .w-own { forced-color-adjust: none; } .w-project-panel { border: 1px solid CanvasText; } }
+.w-only-said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

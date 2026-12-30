@@ -179,7 +179,7 @@ export function CalmTree({
               </>
             ) : deep ? (
               <>
-                <span className="calm-line-1" dir="auto"><small className="calm-level">{line.level + 1}<span className="sr-only">. level, </span></small>{node.name}</span>
+                <span className="calm-line-1" dir="auto">{node.name}</span>
                 <span className="calm-line-2 calm-under" dir="auto">under {line.parent}</span>
               </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>

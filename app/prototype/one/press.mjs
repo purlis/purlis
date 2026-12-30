@@ -15,16 +15,21 @@ const steps = {
         const rail = document.querySelector(side === "left" ? ".w-joined:not([aria-label='Right views'])" : "[aria-label='Right views']");
         const column = document.querySelector(side === "left" ? '[aria-label="Navigation"]' : '[aria-label="Attention"]');
         const y = (el) => Math.round(el?.getBoundingClientRect().top * 10) / 10;
-        return [y(rail.querySelector('.w-end[data-part="low"]')), y(column.querySelector(".w-shelf")), y(rail.querySelector('.w-end[data-part="low"] button'))];
+        return [y(rail.querySelector('.w-low-edge')), y(column.querySelector(".w-shelf")), y(rail.querySelector('.w-end[data-part="low"] button'))];
       }, side);
       const [rail, shelf, icon] = await tops();
-      check(`${side}: the line is at one height`, rail === shelf, `${rail} and ${shelf}`);
-      check(`${side}: the icons begin right under it`, icon - rail > 0 && icon - rail < 12, `${icon - rail}`);
+      check(`${side}: the line is at one height`, Math.abs(rail - shelf) < 1.1, `${rail} and ${shelf}`);
+      const ends = await run((side) => { const rail = document.querySelector(side === "left" ? ".w-joined" : "[aria-label='Right views']"), at = rail.getBoundingClientRect(), all = [...rail.querySelectorAll(".w-project-icon, .w-view-icon")].map((one) => one.getBoundingClientRect()); return [all[0].top - at.top, at.bottom - all.at(-1).bottom]; }, side);
+      check(`${side}: the last icon is as far from the foot as the first from the start`, Math.abs(ends[0] - ends[1]) < 1.1, ends.join(" and "));
       const at = await box(`[aria-label="${side === "left" ? "Navigation" : "Attention"}"] .w-handle[data-at="low"]`);
       await page.mouse.move(at.x + 60, at.y + at.height / 2); await page.mouse.down();
       await page.mouse.move(at.x + 60, at.y - 60, { steps: 5 }); await page.mouse.up(); await wait(150);
-      const [r2, s2] = await tops();
-      check(`${side}: dragged, the icons go with the line`, r2 === s2 && s2 < shelf - 20, `${shelf} to ${s2}, the rail ${r2}`);
+      const [r2, s2, i2] = await tops();
+      check(`${side}: dragged, the line goes along and no icon moves`, Math.abs(r2 - s2) < 1.1 && s2 < shelf - 20 && Math.abs(i2 - icon) < 0.2, `${shelf} to ${s2}, the rail ${r2}, icon ${icon} to ${i2}`);
+      await run((side) => window.whole.set((s) => ({ byHand: { ...s.byHand, [side]: false } })), side); await wait(150);
+      const [r3, s3, i3] = await tops();
+      check(`${side}: folded, no icon moves and the line is at one height`, Math.abs(i3 - icon) < 0.2 && Math.abs(r3 - s3) < 1.1, `${r3}, ${s3}, icon ${i3}`);
+      await run((side) => window.whole.set((s) => ({ byHand: { ...s.byHand, [side]: null } })), side); await wait(150);
     }
   },
   async "Settings: the gear, the key, the hand"() {

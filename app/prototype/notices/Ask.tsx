@@ -14,10 +14,12 @@ import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
 import { AfterStop, Answers, Breaks, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
-import { faceOf, isSmall } from "./face";
+import { faceOf, isSmall, liesIn } from "./face";
+import { plain } from "./raw";
+import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, unread, unsure, useQ, wait, yes as answerYes, type Ask } from "./queue";
+import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, yes as answerYes, type Ask } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -41,7 +43,7 @@ function Asker({ ask }: { ask: Ask }) {
     seen.observe(el);
     return () => seen.disconnect();
   }, [chat?.name]);
-  const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)}>{chat.name}</button>;
+  const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)} dir="auto">{plain(chat.name) || "No name"}</button>;
   return (
     <p className="n-asker">
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
@@ -56,9 +58,9 @@ function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => v
   return (
     <div className="n-folded" data-rest="" data-folded="" tabIndex={-1} role="group" aria-label={`More about: ${ask.short}`}>
       {grave > 1 && <p>{grave - 1} more {grave === 2 ? "change" : "changes"} to look at</p>}
-      {ask.command && <code className="n-command">{raw(ask.command).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
-      {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
-      {small ? files.map((one) => <Lines key={one.path} lines={one.lines} />) : files.length > 0 && <Files files={files} press={view} />}
+      {ask.command && <code className="n-command" data-read-part="first">{raw(ask.command).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
+      {ask.rules && <dl className="n-rules" data-read-part="first">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
+      {small ? files.map((one) => <div key={one.path} data-read-part="first"><Lines lines={one.lines} /></div>) : files.length > 0 && <Files files={files} press={view} />}
       {others.length > 0 && <p>{files.length > 0 ? `And ${others.length} others that differ from main` : `${others.length} files`}</p>}
       {ask.kind !== "merge" && ask.quote && <p>“{ask.quote}”</p>}
       {all && <p><button type="button" className="n-link" onClick={all}>{ask.brief ? "Read the brief again" : "View changes"}</button></p>}
@@ -114,17 +116,17 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const box = useRef<HTMLElement>(null);
   const [sure, setSure] = useState(false);
   const [open, setOpen] = useState(false);
-  useKept(box, true);
+  useKept(box);
   const face = faceOf(ask);
   const small = isSmall(ask);
   const { yes, no } = ask;
   const files = ask.files ?? [];
   const opened = all.opened[ask.id];
-  const missed = small ? 0 : files.filter((one) => !(all.seen[ask.id] ?? []).includes(one.path)).length;
+  const missed = small ? 0 : files.filter((one) => !(all.seen[ask.id] ?? []).includes(keyOf(one))).length;
   const fresh = all.fresh[ask.id];
   const main = yes?.opens !== undefined;
   /** Not read yet: then reading it is the first answer, where its yes will be. */
-  const waits = face.first !== undefined ? opened === undefined : main && (opened === undefined || missed > 0 || unread(ask) || fresh?.waits === true);
+  const waits = face.first !== undefined ? !readFirst(ask) : main && (opened === undefined || missed > 0 || unread(ask) || fresh?.waits === true);
   const working = all.works[ask.id];
   const why = all.troubles[ask.id];
   const halted = all.stops[ask.id] !== undefined;
@@ -133,12 +135,14 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
   useWhy(box, why);
   const reading = all.shows?.ask === ask.id;
+  useSeen(ask, box, face.first !== undefined && open && waits);
+  const lie = liesIn(ask);
   const views = (ask.files !== undefined || ask.others !== undefined || ask.brief !== undefined) && !small;
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
   /** Read in its place. The keyboard goes to what came, so a second Enter answers nothing. */
   const unfold = () => {
     hold(undefined, "Not counted. Read it, then come back to it", STEP);
-    put((was) => ({ presses: was.presses + 1, seen: small ? { ...was.seen, [ask.id]: files.map((one) => one.path) } : was.seen }));
+    put((was) => ({ presses: was.presses + 1 }));
     wasOpened(ask.id);
     setOpen(true);
     // What is to be read comes into view from its first line. Its yes stands under it, not where this press was.
@@ -148,7 +152,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const read = face.first !== undefined && opened !== undefined && open;
   const take = useRef(false);
   const write = (on: boolean) => { take.current = on; put((was) => ({ writing: { ...was.writing, [ask.id]: on } })); if (!on) keyTo(() => box.current?.querySelector<HTMLElement>("[data-write]")); };
-  const cancel = () => { setSure(false); hold(); keyTo(() => box.current?.querySelector<HTMLElement>("[data-yes]")); };
+  const cancel = () => { setSure(false); hold(); keyTo(() => box.current); };
   /** Said in the one row, so opening, reading and leaving never change a height. */
   const state = !main || small || !opened ? "" : fresh?.waits ? "new lines" : ask.brief ? (unread(ask) ? "not to its end" : `read ${opened.at}`) : missed > 0 ? `${missed} not seen` : `seen ${opened.at}`;
   const who = from === "asks" && <Asker ask={ask} />;
@@ -181,6 +185,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       {four && face.why && <p className="n-why">“{face.why}”</p>}
       <New ask={ask} />
       {four && read && folded}
+      {/* There from the start, so its second words move nothing. */}
+      {four && read && face.first !== undefined && <p className="n-by n-readto" role="status">{waits ? `${yes!.says} comes once every part of it was in view for a second.` : "All of it was in view."}</p>}
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>
@@ -189,11 +195,12 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
               {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
+                : waits && face.first !== undefined && read ? <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes!.variant)} says={yes!.says} unavailable press={() => undefined} />
                 : waits && face.first !== undefined ? <Button data-reads="" variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
                 : waits ? <AskAct ask={ask} name="view" data-reads="" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
                 : yes && (again
-                  ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
-                  : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id)} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
+                  ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id) || lie === "hidden"} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                  : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id) || lie === "hidden"} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}

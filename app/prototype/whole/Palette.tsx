@@ -43,7 +43,6 @@ export function Palette() {
     ] as [string, string, () => void][]) : []),
     ...(two ? ([
       ...(tabsOf(s).length > 1 ? [["Tile all", "", () => tileAll(Math.floor((document.querySelector(".w-panes")!.clientWidth + 8) / (leastOf(innerWidth < 1200 ? 60 : 40).width + 8)))]] : []),
-      [s.noRail ? "Show the projects" : "Hide the projects", "", () => set({ noRail: !s.noRail })],
       ...(tab ? [[tab.pinned ? "Unpin this tab" : "Pin this tab", "", () => pinTab(tab.id)]] : []),
     ] as [string, string, () => void][]) : []),
     ["Dispatches of this project", "", () => openPage("table", "all")],

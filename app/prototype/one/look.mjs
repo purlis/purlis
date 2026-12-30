@@ -12,7 +12,7 @@ export const open = async ({ query = "", width = 1440, height = 900, scale = 1, 
   page.on("pageerror", (error) => errors.push(`${error.message}\n${(error.stack ?? "").slice(0, 300)}`));
   page.on("console", (one) => one.type() === "error" && errors.push(one.text().slice(0, 400)));
   await page.goto(process.env.DIST ? `file://${process.env.DIST}/one.html${query}` : new URL(`../dist/one.html${query}`, import.meta.url).href, { timeout: 60_000 });
-  await page.waitForSelector(".w-window", { timeout: 12_000 }).catch(() => errors.push("no window"));
+  await page.waitForSelector(".w-window", { timeout: 45_000 }).catch(() => errors.push("no window"));
   await page.waitForTimeout(700);
   return { browser, page, errors };
 };

@@ -139,7 +139,7 @@ function Main() {
   );
 }
 /** Whether a list goes on under its edge. */
-setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w-window .w-scroll, .w-window .w-projects, .w-palette > [role="listbox"]')) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
+setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w-window .w-scroll, .w-project-panel > [role="listbox"], .w-palette > [role="listbox"]')) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
 const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
@@ -149,7 +149,7 @@ function App() {
   const look = lookNow();
   useLayoutEffect(() => lay(look), [look]);
   const theme = useMemo(() => themeOf(look), [look]);
-  const [choices, setChoices] = useState<Choices>(() => choicesOf("m"));
+  const [choices] = useState<Choices>(() => choicesOf("m"));
   const [run, setRun] = useState(0);
   return (
     <Look.Provider value={{ theme, choices, two: true }}>
@@ -160,7 +160,6 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          choices={choices} onChoice={(key, value) => setChoices({ ...choices, [key]: value } as Choices)}
           onScene={(size) => { opened.clear(); start(size); setRun(run + 1); }}
         />
       )}

@@ -275,7 +275,6 @@ html[data-contrast="more"] :is(.n-asks[data-from="asks"] > :is(.n-ask, .n-ghost)
 [data-calm="light"] [data-scope="tooltip"][data-part="root"] { background: var(--window-background); }
 html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-color: var(--text-muted); }
 /* A chat at work: the same open ring, slow, in its mark's corner. */
-.calm-shape[data-state="working"] > svg { animation: n-turn var(--ms2400) linear infinite; }
 @keyframes n-turn { to { rotate: 1turn; } }
 
 /* As wide as its longest answer from its first frame. At the window's edge a menu that takes the room it

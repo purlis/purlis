@@ -43,7 +43,7 @@ for (const [name, query] of [["empty", "?scene=empty"], ["projects", "?scene=hea
   const { browser, page, errors } = await open({ query });
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${shots}r6-${name}.png` });
-  const lines = await page.evaluate(() => { const top = (one) => document.querySelector(one)?.getBoundingClientRect().top; return [document.querySelectorAll(".w-project-tile").length, top('.w-joined > .w-end[data-part="low"]'), top('.w-side[data-side="left"] .w-shelf')]; });
+  const lines = await page.evaluate(() => { const top = (one) => document.querySelector(one)?.getBoundingClientRect().top; return [document.querySelectorAll(".w-project-tile").length, top('.w-joined > .w-low-edge'), top('.w-side[data-side="left"] .w-shelf')]; });
   is(`${name}: the lower line has one height`, lines[1] === undefined || lines[2] === undefined || Math.abs(lines[1] - lines[2]) < 1.1, lines.join(", "));
   is(`${name}: no error`, errors.length === 0, errors.join(" | ").slice(0, 300));
   await browser.close();

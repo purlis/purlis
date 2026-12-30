@@ -128,18 +128,17 @@
 .w-window .w-who:active .calm-who { filter: brightness(0.85); }
 
 /* ---- A column in two parts (`ends.tsx`) ----------------------------------------------------------------
-   One ground. One line stands above the lower part and runs on through the rail at the same height,
-   and the lower icons begin right under it. Too little room under it: they keep theirs, and the line
-   in the rail alone stands higher. The 6 px are the rail's own padding, which its share leaves out. */
+   One ground. One line stands above the lower part and runs on through the rail at the same height, behind
+   the icons. The lower icons hang on the rail's foot, as far from it as the first one is from its start. */
 .w-window { --shelf: transparent; --shelf-edge: var(--border-subtle); }
 [data-contrast="more"] .w-window { --shelf-edge: var(--edge-front); }
-.w-bar:has(> .w-end) { padding-block: var(--d8) 0; min-block-size: 0; }
+.w-bar:has(> .w-end) { position: relative; padding-block: var(--d8); min-block-size: 0; }
 .w-end { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--d4); align-self: stretch; box-sizing: border-box; }
-.w-end[data-part="low"] { padding-block: var(--d8) var(--d8); border-block-start: 1px solid transparent; }
-.w-end[data-part="low"][data-open] { border-color: var(--shelf-edge); }
-.w-bar > .w-end[data-part="low"][data-open="full"] { flex: 0 1 calc((100% + 6px) * var(--low)); min-block-size: max-content; }
-.w-bar > .w-end[data-part="low"][data-open="line"] { min-block-size: 37px; }
-.w-end[data-part="low"]:empty { padding: 0; }
+.w-low-edge { position: absolute; inset-inline: 0; inset-block-end: 36px; block-size: 1px; background: var(--shelf-edge); pointer-events: none; }
+.w-low-edge[data-open] { inset-block-end: calc((100% - 2px) * var(--low) - 1px); }
+/* Too short for both: the upper group gives way, the lower one keeps its place. */
+.w-bar > .w-end[data-part="up"] { flex: 0 1 auto; min-block-size: 32px; }
+@media (max-height: 520px) { .w-bar > .w-end[data-part="up"] { overflow-y: auto; scrollbar-width: none; } }
 .w-shelf { flex: none; position: relative; display: flex; flex-direction: column; min-block-size: 0; box-sizing: border-box; background: var(--shelf); border-block-start: 1px solid var(--shelf-edge); }
 .w-shelf[data-open] > .w-view { background: transparent; border-radius: 0; }
 .w-low-line { flex: none; display: flex; align-items: center; gap: var(--d8); block-size: 36px; padding: 0 var(--d12) 0 var(--d16) !important; font-size: var(--t13); font-weight: var(--w6) !important; text-align: start; color: var(--text-primary) !important; }
@@ -159,9 +158,6 @@
 .w-bar[data-over][data-dragging="low"] > .w-end[data-part="low"], .w-bar[data-over][data-dragging="up"] > .w-end[data-part="up"] { outline: 2px solid var(--accent-base); }
 .w-view-icon[data-held] { z-index: 9; opacity: 0.85; cursor: grabbing; }
 /* The projects have the room between the two ends, and scroll in it. */
-.w-projects { flex: 0 1 auto; min-block-size: 40px; align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: var(--d4); padding-block: 2px; overflow-y: auto; scrollbar-width: none; }
-.w-bar:has(> .w-projects) > hr { flex: none; }
-.w-bar:has(> .w-projects) > :not(.w-projects, .w-space) { flex-shrink: 0; }
 /* The lower part's icons in its own title. */
 .w-low-title { flex: none; display: flex; align-items: center; gap: 2px; block-size: 40px; padding-inline: var(--d12) var(--d8); }
 .w-shelf[data-titled][data-open] .w-low-title > .w-space { min-inline-size: 30px; }

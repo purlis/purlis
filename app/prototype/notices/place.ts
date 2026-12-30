@@ -37,10 +37,14 @@ const zoneOf = (on: Element, x: number, y: number): Zone => {
   return { left: Math.min(box.left, x), top: Math.min(box.top, y), right: Math.max(box.right, x), bottom: Math.max(box.bottom, y) };
 };
 const inside = ({ zone }: At, at: { x: number; y: number }) => at.x >= zone.left && at.x <= zone.right && at.y >= zone.top && at.y <= zone.bottom;
-/** Whether an answer that lets something run has stood where it is for 1.5 s: `one/settled.tsx` says. */
-let settled: (on: Element) => boolean = () => true;
-export const watchPlaces = (says: typeof settled) => { settled = says; };
-const JUST = "Not counted. It was drawn or moved just now. Read it and press again";
+/** Whether what this answer says was seen where it stands, and what it says: `one/settled.tsx`. */
+let rule: { may: (on: Element) => boolean; words: (on: Element) => string | undefined } = { may: () => true, words: () => undefined };
+export const watchPlaces = (says: typeof rule) => { rule = says; };
+const settled = (on: Element) => rule.may(on);
+const JUST = "Not counted. It came, moved or changed just now. Read it and press again";
+/** What was pressed, and what it said then: at the release it has to say the same. */
+let down: { on: Element; words: string | undefined } | null = null;
+const changed = (on: Element) => (down?.words !== undefined && (!down.on.isConnected || rule.words(down.on) !== down.words)) || !settled(on);
 /** Where this press is: a pointer's place, or nothing for a key's. */
 export const here = (): At | null => (byKey ? null : pressed);
 /** What stands here changed, so the place takes no press until the pointer leaves it, or for a
@@ -72,6 +76,15 @@ addEventListener("pointerdown", (event) => {
   // On anything else than a button nothing would have come of it, and that is said too.
   eats = one !== undefined && ofTheWindow(on) && on.closest("button, [role='menuitem'], a") !== null;
   if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY);
+  down = eats ? null : { on, words: rule.words(on) };
+}, true);
+addEventListener("pointerup", (event) => {
+  const on = event.target;
+  if (eats || !down || !(on instanceof Element) || !ofTheWindow(on) || !changed(on)) return;
+  // The button lets go of the press, and what follows it (`click`) is eaten below.
+  down.on.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: event.pointerId, pointerType: event.pointerType }));
+  eats = true;
+  tell(JUST, event.clientX, event.clientY);
 }, true);
 for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {
   // A click a key or a script makes has no place.
@@ -87,10 +100,20 @@ addEventListener("keydown", (event) => {
   keyAt = event.timeStamp;
   const on = event.target as Element;
   keyed = !on.matches("textarea, input") && !settled(on);
+  if (!event.repeat) down = keyed ? null : { on, words: rule.words(on) };
   if (!keyed) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!event.repeat) tellAt(JUST, on);
+}, true);
+addEventListener("keyup", (event) => {
+  if (!event.isTrusted || keyed || !down || (event.key !== "Enter" && event.key !== " ") || !changed(event.target as Element)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  tellAt(JUST, event.target as Element);
+  down = null;
+  // Let go beside the button: that ends its press and does nothing.
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { key: event.key, code: event.code, bubbles: true }));
 }, true);
 for (const kind of ["keyup", "click"] as const) addEventListener(kind, (event) => {
   const aid = kind === "click" && (event as MouseEvent).detail === 0 && event.timeStamp - keyAt > 500 && !settled(event.target as Element);

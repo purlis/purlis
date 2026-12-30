@@ -1,4 +1,4 @@
-// PROTOTYPE (#10909), throwaway. The working ring against its ground at the lowest point of its breath, in every
+// PROTOTYPE (#10909), throwaway. The working ring against its ground, in every
 // look and place: `node prototype/one/ring.mjs`. WCAG 1.4.11 asks for 3 to 1.
 import { open } from "./look.mjs";
 let bad = 0;
@@ -10,8 +10,7 @@ for (const theme of ["dark", "light", "dark-high-contrast", "light-high-contrast
     const light = (c) => { const [r, g, b] = c.map((n) => { const s = n / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
     const ground = (el) => { const chain = []; for (let at = el; at; at = at.parentElement) chain.unshift(getComputedStyle(at).backgroundColor); return chain.reduce((on, one) => rgb(one, on), [255, 255, 255]); };
-    const frames = [...document.styleSheets].flatMap((one) => [...one.cssRules]).filter((one) => one.name === "working-breathe").flatMap((one) => [...one.cssRules]);
-    const low = Math.min(...frames.map((one) => Number(one.style.opacity)));
+    const low = 1; // it does not breathe
     const out = {};
     for (const [place, css] of [["list", '[data-view="chats"] .working'], ["tab", ".w-tab .working"], ["head", ".w-pane-head .working"]]) {
       const el = [...document.querySelectorAll(css)].find((one) => one.getBoundingClientRect().width > 0);
@@ -23,7 +22,7 @@ for (const theme of ["dark", "light", "dark-high-contrast", "light-high-contrast
     }
     return { low, out };
   });
-  for (const [place, [least, most]] of Object.entries(rows.out)) { if (Number(least) < 3) bad += 1; console.log(`${Number(least) < 3 ? "BAD " : "ok  "} ${theme}, ${place}: ${least} at its lowest (${rows.low}), ${most} at its highest`); }
+  for (const [place, [least, most]] of Object.entries(rows.out)) { if (Number(least) < 3) bad += 1; console.log(`${Number(least) < 3 ? "BAD " : "ok  "} ${theme}, ${place}: ${least}`); }
   await browser.close();
 }
 console.log(`${bad} under 3 to 1`);

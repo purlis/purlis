@@ -52,6 +52,8 @@ for (let n = 0; n < 60 && now.left > 0; n++) {
   if (await row.evaluate((one) => one.matches("button"))) { await row.click(); await page.mouse.move(5, 5); await page.waitForTimeout(300); }
   const card = page.locator(`[data-view="asks"] [data-ask="${id}"]`);
   const no = card.locator("[data-no]");
+  // A choice has to stand in sight for 1.5 s before it counts.
+  if (!(await no.count())) await page.waitForTimeout(1700);
   await (await no.count() ? no : card.locator("[data-choices] button, [data-yes]")).first().click();
   const gone = await page.waitForFunction((which) => !globalThis.notices.q().asks.some((one) => one.id === which), id, { timeout: 6000 }).then(() => true, () => false);
   await page.waitForTimeout(1200);

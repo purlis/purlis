@@ -140,7 +140,7 @@ function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean
   return (
     <div className="w-split" data-dir={node.dir} style={{ "--share": laid.share } as CSSProperties}>
       <div className="w-part"><Tree node={laid.a} tab={tab} inBar={inBar} /></div>
-      <Handle label="Between two panes" dir={node.dir} at="panes" now={laid.share * 100} onMove={(by, box) => setShare(node, laid.share + by / whole(box))} onReset={() => setShare(node, 0.5)} />
+      <Handle label="Between two panes" dir={node.dir} at="panes" now={laid.share * 100} onMove={(by, box, from) => setShare(node, from / 100 + by / whole(box))} onReset={() => setShare(node, 0.5)} />
       <div className="w-part"><Tree node={laid.b} tab={tab} inBar={inBar} /></div>
     </div>
   );

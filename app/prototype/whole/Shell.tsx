@@ -1,20 +1,21 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { ChevronDown, CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side, type S } from "./store";
+import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side, type S } from "./store";
 import { Palette } from "./Palette";
-import { ViewIn, viewOf, VIEWS } from "./views";
+import { ViewIn } from "./views";
 import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
 import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
-import { End, Parts } from "./ends";
+import { End, Parts, LowEdge } from "./ends";
+import { ProjectIcon } from "./projects";
 import { useStops, useWindowKeys } from "../one/keys";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
 
@@ -26,7 +27,7 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
 };
 /** The second round's: narrower as the window is, down to today's own widths at 1024, and wider
  *  from 1600, where the names of chats take what the panes do not need. */
-const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? (wide < 1400 ? 200 : wide < 1600 ? 240 : 280) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280;
+const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? (wide < 1400 ? 200 : wide < 1600 ? 240 : 280) : wide < 1400 ? 260 : 280;
 /** The work keeps this much; the bars and the gaps beside it take the rest of what no side has. */
 const WORK = 480, BARS = 108;
 /** Both sides as they are drawn: one that was dragged wide gives way down to its first width, the right one before the left. */
@@ -72,19 +73,18 @@ export function Shell() {
   useAway();
   useNames(two && choices.card === "ask");
   ends.tall = tall;
-  const joined = choices.rail === "joined";
   const own = COLOURS[WORKSPACES.indexOf(wsOf(s))];
   // The accent's rule: no workspace, no colour, or one that could be read as a state's: the theme's own.
   const colour = own && !likeAState(theme, own) ? own : null;
   const tint = choices.accent === "workspace" && s.project === 0 && colour
     ? tinted(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
-    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints={choices.tabs !== "as" || undefined} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} data-foot={choices.foot}>
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints="true" data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)}>
       {/* On the root, so that menus and dialogs, which hang outside the window, have the same accent. */}
       <style>{`:root { ${Object.entries(tint).map(([name, is]) => `${name}: ${is} !important;`).join(" ")} }`}</style>
       <TitleBar />
       <div className="w-body">
-        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" tall={tall} projects={!s.noRail && <Projects />} /></nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" tall={tall} /></nav></>}
+        <nav className="w-bar w-joined" aria-label="Project and views"><ViewIcons side="left" tall={tall} /></nav>
         <SideColumn side="left" tall={tall} />
         {slot.main ?? <Work />}
         <SideColumn side="right" tall={tall} />
@@ -98,10 +98,12 @@ export function Shell() {
   );
 }
 
-/** Where the work would have less than its room, the right column folds to its icons first, then the left; panes fold last.
+/** Where the work would have less than its room, one column folds to its icons, then the other; panes fold last.
  *  What folded by itself comes back with the room. A side that is opened there closes the other, and lies over the work. */
 function useRoom(wide: number) {
-  const { shut } = useAll();
+  const { shut, right } = useAll();
+  // Asks open: the chats fold first for them, for what waits is answered there.
+  const order: readonly Side[] = right.top === "asks" ? ["left", "right"] : ["right", "left"];
   const was = useRef(shut);
   const itself = useRef<Side[]>([]);
   useLayoutEffect(() => {
@@ -114,8 +116,8 @@ function useRoom(wide: number) {
       itself.current = itself.current.filter((one) => one !== opened);
       if (!fits(next) && !next[other]) { next[other] = true; itself.current.push(other); }
     } else {
-      for (const side of ["right", "left"] as const) if (!fits(next) && !next[side]) { next = { ...next, [side]: true }; itself.current.push(side); }
-      for (const side of ["left", "right"] as const) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
+      for (const side of order) if (!fits(next) && !next[side]) { next = { ...next, [side]: true }; itself.current.push(side); }
+      for (const side of [...order].reverse()) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
     }
     was.current = next;
     if (next.left !== shut.left || next.right !== shut.right) set({ shut: next });
@@ -248,74 +250,15 @@ function Workspaces() {
   );
 }
 
-// ---- The rail ---------------------------------------------------------------------------------
-function Rail() {
-  return <nav className="w-rail" aria-label="Projects"><div className="w-rail-in"><Projects /></div></nav>;
-}
-const initials = (name: string) => (name.includes("-") ? name.split("-").filter((one) => one !== "the").slice(0, 2).map((one) => one[0]).join("") : name[0]).toUpperCase();
-/** A project's own colour, for the foot on trial. */
-const OWN = ["blue", "green", "orange", "purple", "pink"];
-function Projects() {
-  const s = useAll();
-  const { choices, theme } = useLook();
-  const slim = choices.rail === "slim";
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [s.project]);
-  const add = <Icon aria-label="Open a project" icon={<Plus aria-hidden="true" />} onPress={() => say("Opening a project is not drawn here")} />;
-  if (ends.on) return <><div className="w-projects" role="group" aria-label="Projects" ref={list}>{tiles()}</div>{add}<span className="w-space" /></>;
-  return (
-    <>
-      {tiles()}
-      {slim
-        ? <button type="button" className="w-project-tile" aria-label="Open a project" onClick={() => say("Opening a project is not drawn here")}><span className="w-tile w-add"><Plus aria-hidden="true" /></span><span className="w-tile-name">Open a project</span></button>
-        : add}
-    </>
-  );
-  function tiles() {
-    return projectsOf(s).map((name, at) => {
-        const waits = s.asks.filter((one) => one.project === at).length;
-        const front = at === s.project;
-        const tile = (
-          <button key={name} type="button" className="w-project-tile" aria-current={front || undefined} aria-label={waits && !front ? `${name}, ${waits} need you` : name} onClick={() => set({ project: at, openAsk: null })}>
-            <span className="w-tile" data-initials={initials(name)} style={choices.foot === "own" ? { "--own": tinted(theme, OWN[at % OWN.length], ["accent.base"])["--accent-base"] } as CSSProperties : undefined} />
-            {waits > 0 && !front && <b>{nine(waits)}</b>}
-            {slim && <span className="w-tile-name">{name}</span>}
-          </button>
-        );
-        return slim ? tile : <Tooltip key={name} tip={waits && !front ? `${name}: ${waits} need you` : name}>{tile}</Tooltip>;
-      });
-  }
-}
-
 // ---- The sides --------------------------------------------------------------------------------
-function ViewIcons({ side, tall, projects }: { side: Side; tall: boolean; projects?: ReactNode }) {
-  const s = useAll();
-  const { two, choices } = useLook();
-  if (ends.on) return (
-    <>
-      <End side={side} part="up" tall={tall} />
-      {projects ? <><hr />{projects}</> : <span className="w-space" />}
-      {choices.low === "ends" && <End side={side} part="low" tall={tall} />}
-    </>
-  );
-  const shown = s.covered ? [] : [s[side].top, s[side].low];
-  const mine = VIEWS.filter((one) => one.side === side);
-  const more = mine.filter((one) => one.more);
+function ViewIcons({ side, tall }: { side: Side; tall: boolean }) {
   return (
     <>
-      {mine.filter((one) => !one.more).map((one) => (
-        <span key={one.id} className="w-view-icon" data-on={shown.includes(one.id) || undefined}>
-          <Icon aria-label={one.name} aria-pressed={shown.includes(one.id)} icon={one.icon} onPress={() => pressView(side, one.id)} />
-          {/* Went wrong, and out of sight: a save the forge refused. */}
-          {one.id === "notices" && s.size.noise && !s.saved && !two && !shown.includes("notices") && <b className="w-dot" />}
-        </span>
-      ))}
-      {more.length > 0 && (
-        <span className="w-view-icon" data-on={more.some((one) => shown.includes(one.id)) || undefined}>
-          <More label="More views" icon={<Ellipsis aria-hidden="true" />} groups={[{ rows: more.map((one) => ({ id: one.id, says: one.name, act: () => pressView(side, one.id) })) }]} />
-        </span>
-      )}
-      {projects && <><hr />{projects}</>}
+      <LowEdge side={side} tall={tall} />
+      {side === "left" && <ProjectIcon />}
+      <End side={side} part="up" tall={tall} />
+      <span className="w-space" />
+      <End side={side} part="low" tall={tall} />
     </>
   );
 }
@@ -330,20 +273,13 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const wide = two ? drawn[side] : s.wide[side] || first;
   // No room beside the work: it lies over it, and below 600 it is the one thing there is.
   const over = two && window_ - BARS - wide < WORK;
-  const both = tall && top !== null && low !== null;
   const only = top ?? low!;
   const other: Side = side === "left" ? "right" : "left";
   const most = Math.max(first, Math.min(480, window_ - BARS - WORK - drawn[other]));
-  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(most, Math.max(two ? Math.min(180, first) : 180, wide + (side === "left" ? by : -by))) } }));
+  const resize = (by: number, _: DOMRect, from: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(most, Math.max(side === "right" && s.right.top === "asks" ? 260 : 180, from + (side === "left" ? by : -by))) } }));
   return (
     <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} data-over={over || undefined} style={{ inlineSize: over && window_ < 600 ? window_ - 96 : wide }}>
       {ends.on ? <Parts side={side} tall={tall} view={(id, isLow) => <ViewIn key={id} side={side} id={id} low={isLow} />} /> : <ViewIn key={only} side={side} id={only} low={false} />}
-      {!ends.on && both && (
-        <>
-          <Handle label={`Between ${viewOf(top).name} and ${viewOf(low).name}`} dir="column" at="low" now={s.low[side] * 100} onReset={() => set((now) => ({ low: { ...now.low, [side]: 0.34 } }))} onMove={(by, box) => set((now) => ({ low: { ...now.low, [side]: Math.min(0.7, Math.max(0.15, now.low[side] - by / box.height)) } }))} />
-          <div className="w-lower" style={{ flexBasis: `${s.low[side] * 100}%` }}><ViewIn key={low} side={side} id={low} low /></div>
-        </>
-      )}
       <Handle label={`Width of the ${side} column`} dir="row" at={side} now={wide} onMove={resize} onReset={() => set((now) => ({ wide: { ...now.wide, [side]: 0 } }))} />
     </div>
   );

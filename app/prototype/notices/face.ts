@@ -1,7 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What the closed card of an ask says, for every kind in
 // the same few places: what happens, to what, the one thing that is grave, and what is folded.
 import type { Ask, FileChange } from "./cards";
-import { raw } from "./raw";
+import { lies, raw } from "./raw";
 
 /** Its own backticks are not ours. */
 
@@ -54,8 +54,11 @@ const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.whe
 /** What git wrote by itself says nothing that the act does not. */
 const says = (quote: string | undefined) => (quote && !/^Merge \S+ into /.test(quote) ? quote : undefined);
 
+export const liesIn = (ask: Ask) => lies([ask.command, ask.q, ask.short, ...(ask.details ?? []).map(([, one]) => one)]);
+const LIES = { hidden: "It holds characters nobody can see, so it can't be allowed", address: "This address has a letter that is not a plain one" };
 export function faceOf(ask: Ask): Face {
-  return { why: says(ask.quote), ...face(ask) };
+  const is = { why: says(ask.quote), ...face(ask) }, lie = liesIn(ask);
+  return lie ? { ...is, grave: LIES[lie], short: LIES[lie], more: is.grave ? 1 : 0 } : is;
 }
 function face(ask: Ask): Face {
   const files = ask.files ?? [], others = ask.others ?? [];
@@ -84,7 +87,7 @@ function face(ask: Ask): Face {
       : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
     case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends" };
     case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
-    case "login": return { line: `${ask.short} as bot`, title: ask.short, what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
+    case "login": return { line: `${raw(ask.short)} as bot`, title: raw(ask.short), what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
     case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };
     case "dispatch": return { line: `${ask.short} on this Mac`, title: ask.short, what: "On this Mac, with reviewer's tools and access", fold: `Its brief, ${ask.brief!.length} lines` };
     case "secret": return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };

@@ -13,19 +13,20 @@ import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall } from "./face";
 import { byKey, goBack, hold, keyTo, STEP } from "./place";
-import { raw } from "./raw";
+import { plain, raw } from "./raw";
+import { inWindow, keyOf, useSeen } from "./sight";
 export { raw };
-import { act, askForge, q, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
+import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
 
 /** Words in backticks are code. A long name may break after a slash. */
 export function Rich({ text }: { text: string }) {
-  return text.split("`").map((one, at) => (at % 2 ? <code key={at}><Breaks text={one} /></code> : <Fragment key={at}>{one}</Fragment>));
+  return plain(text).split("`").map((one, at) => (at % 2 ? <code key={at}><Breaks text={one} /></code> : <Fragment key={at}>{one}</Fragment>));
 }
 /** A host or a path breaks after a dot or a slash, never in a word. */
 /** A command is drawn as it is: its own backticks, and a mark where a line ends. */
 const RUNS = /(^|\/)(package\.json|Makefile|Dockerfile|build\.rs|Cargo\.toml|\.husky\/.*|hooks\/.*|[^/]+\.(sh|gradle)|[^/]+\.config\.[cm]?[jt]s)$/;
-export const Breaks = ({ text }: { text: string }) => text.replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
+export const Breaks = ({ text }: { text: string }) => plain(text).replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
 
@@ -101,8 +102,8 @@ export function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
     </div>
   );
 }
-/** The keyboard is never on nothing: what had it went, so the card takes it. */
-export function useKept(box: React.RefObject<HTMLElement | null>, /** On the ask itself, never on an answer that took the place of what was pressed. */ itself = false) {
+/** The keyboard is never on nothing: what had it went, so the text or the card takes it, never an answer. */
+export function useKept(box: React.RefObject<HTMLElement | null>) {
   const had = useRef(false);
   useLayoutEffect(() => {
     const el = box.current!;
@@ -117,7 +118,7 @@ export function useKept(box: React.RefObject<HTMLElement | null>, /** On the ask
     if (!had.current || document.activeElement !== document.body || document.querySelector("[role='menu']")) return;
     const el = box.current!;
     // After a Stop it is on what the branch has, never on the act again.
-    (el.querySelector<HTMLElement>("[data-stopped]") ?? el.querySelector<HTMLElement>(itself ? "[data-cancel]" : "[data-cancel], [data-yes]") ?? (el.matches("[data-ask]") ? el : el.querySelector<HTMLElement>(".n-view-scroll")))?.focus({ preventScroll: true });
+    (el.querySelector<HTMLElement>("[data-stopped]") ?? el.querySelector<HTMLElement>("[data-cancel]") ?? (el.matches("[data-ask]") ? el : el.querySelector<HTMLElement>(".n-view-scroll")))?.focus({ preventScroll: true });
   });
 }
 
@@ -143,7 +144,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
   // In its own pane nobody asks whose it is, so a plain fact stands beside Details.
   const inPane = from === "pane" && !ask.where && ask.details ? ask.facts?.find((one) => !one.warn) : undefined;
   const files = ask.files ?? [];
-  const missed = small ? [] : files.filter((one) => !(all.seen[ask.id] ?? []).includes(one.path));
+  const missed = small ? [] : files.filter((one) => !(all.seen[ask.id] ?? []).includes(keyOf(one)));
   const waits = yes?.opens !== undefined && (opened === undefined || missed.length > 0 || unread(ask) || all.fresh[ask.id]?.waits === true);
   // Two presses for a push at least: B opens the change first, so its yes needs no second one.
   const sending = all.works[ask.id]?.act === "yes";
@@ -153,8 +154,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
   const halted = all.stops[ask.id] !== undefined;
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
   useWhy(box, why);
-  // The place goes back to the button that asked once more.
-  const cancel = () => { setSure(false); hold(); keyTo(() => box.current?.querySelector<HTMLElement>("[data-yes]")); };
+  const cancel = () => { setSure(false); hold(); keyTo(() => box.current); };
   // Its answers are under the changes then: one place, one main button.
   const reading = all.shows?.ask === ask.id;
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
@@ -275,36 +275,6 @@ export function Lines({ lines, fresh = [] }: { lines: readonly string[]; /** Tho
 }
 
 // ---- The main area ------------------------------------------------------------------------------
-/** Which CI files were read: every part of each was in view for a second. Gone past in a flick is not read. */
-const PART = 60;
-function useSeen(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boolean) {
-  const had = useRef(new Map<string, number[]>());
-  useEffect(() => {
-    if (!ready) return undefined;
-    let last = performance.now();
-    const timer = setInterval(() => {
-      const passed = Math.min(400, performance.now() - last);
-      last = performance.now();
-      const view = box.current?.getBoundingClientRect();
-      if (!view || view.height < 40) return;
-      const now: string[] = [];
-      for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ci], .n-brief")) {
-        const at = el.getBoundingClientRect();
-        const file = el.dataset.file ?? "brief";
-        const key = `${file}#${el.dataset.lines ?? ""}`;
-        const parts = had.current.get(key) ?? Array.from({ length: Math.max(1, Math.ceil(at.height / PART)) }, () => 0);
-        had.current.set(key, parts.map((ms, n) => {
-          const middle = at.top + Math.min(at.height - 4, n * PART + PART / 2);
-          return middle >= view.top && middle <= view.bottom ? ms + passed : ms;
-        }));
-        if (had.current.get(key)!.every((ms) => ms >= 1000)) now.push(file);
-      }
-      const mine = q().seen[ask.id] ?? [];
-      if (!now.every((one) => mine.includes(one))) put((all) => ({ seen: { ...all.seen, [ask.id]: [...new Set([...(all.seen[ask.id] ?? []), ...now])] } }));
-    }, 100);
-    return () => clearInterval(timer);
-  }, [ask.id, box, ready]);
-}
 /** Lines that came after they were read have to be in view for two seconds, all of them at once. */
 function useFresh(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boolean) {
   const waits = useQ().fresh[ask.id]?.waits === true;
@@ -314,7 +284,7 @@ function useFresh(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boo
     const timer = setInterval(() => {
       const view = box.current!.getBoundingClientRect();
       const all = [...box.current!.querySelectorAll("[data-fresh]")].map((one) => one.getBoundingClientRect());
-      if (all.length === 0 || !all.every((one) => one.top >= view.top && one.bottom <= view.bottom)) { since = 0; return; }
+      if (!inWindow() || all.length === 0 || !all.every((one) => one.top >= view.top && one.bottom <= view.bottom)) { since = 0; return; }
       since ||= performance.now();
       if (performance.now() - since >= 2000) put((was) => ({ fresh: { ...was.fresh, [ask.id]: { ...was.fresh[ask.id], waits: false } } }));
     }, 200);
@@ -358,9 +328,9 @@ export function Changes({ ask }: { ask: Ask }) {
       </header>
       <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label={ask.brief ? "The brief" : "Changed files"}>
         <div className="n-view-in">
-          {ask.brief && <div className="n-brief">{ask.brief.map((one, at) => <p key={at} data-end={at === ask.brief!.length - 1 ? "" : undefined}>{one || "\u00a0"}</p>)}</div>}
+          {ask.brief && <div className="n-brief" data-read-part="brief">{ask.brief.map((one, at) => <p key={at} data-end={at === ask.brief!.length - 1 ? "" : undefined}>{one || "\u00a0"}</p>)}</div>}
           {files.length > 0 && <h3>{files.length === 1 ? "The CI file" : `${files.length} CI files`}</h3>}
-          {graveFirst(files).map((one) => <div key={one.path} className="n-change" data-ci="" data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} fresh={fresh?.path === one.path ? fresh.lines : undefined} /></div>)}
+          {graveFirst(files).map((one) => <div key={one.path} className="n-change" data-ci="" data-read-part={keyOf(one)} data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} fresh={fresh?.path === one.path ? fresh.lines : undefined} /></div>)}
           {others.length > 0 && <h3>{files.length > 0 ? `${others.length} other files that differ from main` : `${others.length} files`}</h3>}
           {others.map((one) => (
             <div key={one.path} className="n-change" data-file={one.path} data-folded={!open.includes(one.path) || undefined}>

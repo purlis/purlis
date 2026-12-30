@@ -28,7 +28,7 @@ export type S = {
   left: SideHas; right: SideHas; lastTop: Record<Side, string>; lastLow: Record<Side, string>;
   wide: Record<Side, number>; low: Record<Side, number>;
   /** The views whose icon is at the foot, the columns put away, and a lower part folded (false) or opened (true) by hand. */
-  lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
+  lowAt: Record<string, number>; lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
   /** Which project was stopped; none said, every one. */
   stoppedHere: number | null; stoppedWs: string | null;
@@ -98,7 +98,7 @@ export function begin(size: Size) {
   state = {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
-    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
+    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
@@ -377,6 +377,17 @@ export const lowsOf = (s: S, side: Side) => s.lows[side];
 /** Open while there is room, unless the person said otherwise. */
 export const lowOpen = (s: S, side: Side, tall = ends.tall) => s.byHand[side] ?? tall;
 const setHand = (side: Side, open: boolean) => ({ byHand: { ...state.byHand, [side]: open === ends.tall ? null : open } });
+const lowKey = (s: S, side: Side) => `${s.project}/${wsOf(s)}/${side}`;
+/** The lower part's share of its column: this workspace's own, else the first one. */
+export const lowShare = (s: S, side: Side) => s.lowAt[lowKey(s, side)] ?? s.low[side];
+/** Its title and two rows; above it a title and three rows. Pulled well under the least, it folds. */
+export const LOW_LEAST = 112, UP_LEAST = 152, LOW_FOLDS = 72;
+export const pullLow = (side: Side, px: number, column: number) => {
+  const open = px >= LOW_FOLDS;
+  const most = Math.max(LOW_LEAST, column - UP_LEAST);
+  set({ ...(open ? { lowAt: { ...state.lowAt, [lowKey(state, side)]: Math.min(most, Math.max(LOW_LEAST, px)) / column } } : {}), ...setHand(side, open) });
+};
+export const firstLow = (side: Side) => { const { [lowKey(state, side)]: _, ...rest } = state.lowAt; set({ lowAt: rest, ...setHand(side, true) }); };
 export const toggleEnd = (side: Side) => {
   if (state.shut[side]) return set({ shut: { ...state.shut, [side]: false }, ...setHand(side, true) });
   if (state[side].low !== null) set(setHand(side, !lowOpen(state, side)));
@@ -397,7 +408,7 @@ export function pressEnd(side: Side, id: string) {
 }
 export function moveEnd(side: Side, id: string, to: "up" | "low") {
   const was = state.lows[side];
-  const lows = { ...state.lows, [side]: to === "low" ? [...was, id] : was.filter((one) => one !== id) };
+  const lows = { ...state.lows, [side]: to === "low" ? [id, ...was] : was.filter((one) => one !== id) };
   const has = state[side];
   const first = side === "left" ? ["chats", "explorer", "search", "repos", "skills"] : ["asks", "updates", "notices", "memory", "todos", "personas"];
   const next: SideHas = to === "low"

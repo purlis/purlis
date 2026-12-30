@@ -13,12 +13,17 @@ for (const [side, by] of [["left", 500], ["right", -500]]) {
   await page.setViewportSize({ width: 1440, height: 900 }); await page.mouse.move(at.x + at.width / 2, at.y + 200); await page.mouse.down(); await page.mouse.move(at.x + by, at.y + 200, { steps: 8 }); await page.mouse.up(); await wait(200);
 }
 is("both sides dragged as wide as they go: the work keeps 480", (await box(".w-work")).w >= 479, `${(await box(".w-work")).w} px`);
+const right = (top) => page.evaluate((one) => window.whole.set((s) => ({ right: { ...s.right, top: one } })), top);
+// With Asks open, Chats folds for it; so the names are measured beside another view.
+await right("updates");
 await page.setViewportSize({ width: 1024, height: 768 }); await wait(300);
 is("at 1024 the sides give way", (await box(".w-work")).w >= 479 && !!(await box('.w-side[data-side="left"]')) && !!(await box('.w-side[data-side="right"]')), `${(await box(".w-work")).w} px, left ${(await box('.w-side[data-side="left"]')).w}, right ${(await box('.w-side[data-side="right"]')).w}`);
 const names = () => page.evaluate(() => [...document.querySelectorAll('[data-view="chats"] [data-row]')].filter((row) => !row.dataset.row.startsWith("finished")).map((row) => { const label = row.querySelector('[data-part="label"]'), since = row.querySelector(".calm-since"), twist = row.querySelector('[data-part="twist"]'), hand = row.querySelector('.calm-asked .calm-shape'); return { name: label.innerText.slice(0, 14), room: Math.round(label.clientWidth), whole: label.firstElementChild ? label.firstElementChild.scrollWidth <= label.firstElementChild.clientWidth : true, since: Math.round(since?.getBoundingClientRect().width ?? -1), twist: Math.round(twist?.getBoundingClientRect().width ?? -1), hand: hand ? Math.round(hand.getBoundingClientRect().width) : -1 }; }));
 { const all = await names(), low = all.filter((one) => one.room < 96 && !one.whole); await page.screenshot({ path: shots + "r12-1024.png" }); is("at 1024 every name keeps 96 px, and no hand has gone", low.length === 0 && all.every((one) => one.hand !== 0), JSON.stringify(low.slice(0, 4)) + ` least ${Math.min(...all.map((one) => one.room))}`); }
+await right("asks"); await wait(300);
+is("at 1024 with Asks open, Chats folds first and Asks has 260 px", !(await box('.w-side[data-side="left"]')) && (await box('.w-side[data-side="right"]'))?.w >= 260, `${(await box('.w-side[data-side="right"]'))?.w} px`);
 await page.setViewportSize({ width: 900, height: 700 }); await wait(300); await page.screenshot({ path: shots + "r12-900.png" });
-is("at 900 the right column folds first, and the hand stays", !(await box('.w-side[data-side="right"]')) && !!(await box('.w-side[data-side="left"]')) && (await box(".w-work")).w >= 479 && await page.locator('header button[aria-label*="need"], .w-title button').count() > 0, `${(await box(".w-work")).w} px`);
+is("at 900 Asks stays and Chats is folded, and the hand stays", !!(await box('.w-side[data-side="right"]')) && !(await box('.w-side[data-side="left"]')) && (await box(".w-work")).w >= 479 && await page.locator('header button[aria-label*="need"], .w-title button').count() > 0, `${(await box(".w-work")).w} px`);
 await page.setViewportSize({ width: 720, height: 700 }); await wait(300);
 is("at 720 the left one too", !(await box('.w-side[data-side="left"]')) && (await box(".w-work")).w >= 479, `${(await box(".w-work")).w} px`);
 await page.setViewportSize({ width: 450, height: 600 }); await wait(300); await page.screenshot({ path: shots + "r12-450.png" });

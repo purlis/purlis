@@ -1,14 +1,16 @@
 // PROTOTYPE (#10905), throwaway: never merged. A side column in two parts, each switched where it
-// opens: the icons at the top of the rail are the upper part's, those at its foot the lower part's.
-import { type CSSProperties, type ReactNode } from "react";
+// opens: the icons at the top of the rail are the upper part's, those at its foot the lower part's. They hang on the
+// foot and never move as the lower part is dragged or folded; its one line runs through the rail behind them.
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
-import { get, lowOpen, lowsOf, pressEnd, showEnd, moveEnd, set, toggleEnd, type Side } from "./store";
+import { firstLow, get, LOW_LEAST, lowOpen, lowShare, pullLow, UP_LEAST, lowsOf, pressEnd, showEnd, moveEnd, toggleEnd, type Side } from "./store";
 import { awayWaits } from "../one/leaders";
 import { VIEWS, viewOf, type View } from "./views";
-import { Handle, Icon, More, useAll, useLook } from "./ui";
+import { Icon, More, useAll, useLook } from "./ui";
 
 export type Part = "up" | "low";
-const mineOf = (side: Side, part: Part, lows: string[]) => VIEWS.filter((one) => one.side === side && lows.includes(one.id) === (part === "low"));
+/** The lower ones in their own order, the last one lowest: one that is added stands on top of them, so none of them moves. */
+const mineOf = (side: Side, part: Part, lows: string[]) => part === "low" ? lows.map(viewOf).filter((one) => one.side === side) : VIEWS.filter((one) => one.side === side && !lows.includes(one.id));
 /** Today's keys (`src/sideKeys.ts`): each view has the same one wherever it lives. */
 const KEYS: Record<string, [string, string]> = { chats: ["⌘⇧C", "c"], explorer: ["⌘⇧E", "e"], search: ["⌘⇧F", "f"], repos: ["⌃⇧G", "g"], asks: ["⌘⇧I", "i"] };
 /** What the icon says of its part: open, put away (a press brings it back), or another view. */
@@ -68,7 +70,7 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
   const may = part === "low" || mine.length > 1;
   const moving = more.find((one) => litOf(side, part, one.id, tall));
   return (
-    <div className="w-end" data-part={part} data-open={(part === "low" && !s.covered && !s.shut[side] && s[side].low !== null && (lowOpen(s, side, tall) ? "full" : "line")) || undefined} role="group" aria-label={part === "up" ? "Upper part" : "Lower part"} style={part === "low" ? { "--low": s.low[side] } as CSSProperties : undefined}>
+    <div className="w-end" data-part={part} role="group" aria-label={part === "up" ? "Upper part" : "Lower part"}>
       {mine.filter((one) => !one.more).map((one) => {
         const lit = litOf(side, part, one.id, tall);
         const key = KEYS[one.id]?.[0];
@@ -95,6 +97,13 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
   );
 }
 
+/** The line over the lower part, as it runs on through the rail. */
+export function LowEdge({ side, tall }: { side: Side; tall: boolean }) {
+  const s = useAll();
+  if (s.covered || s.shut[side] || s[side].low === null) return null;
+  return <i className="w-low-edge" aria-hidden="true" data-open={lowOpen(s, side, tall) || undefined} style={{ "--low": lowShare(s, side) } as CSSProperties} />;
+}
+
 /** The other way: the lower part switches in its own title line, and the rail has the upper's only. */
 export function LowTitle({ side, open }: { side: Side; open: boolean }) {
   const s = useAll();
@@ -117,6 +126,45 @@ export function LowTitle({ side, open }: { side: Side; open: boolean }) {
   );
 }
 
+/** The line over the lower part, to take hold of: open or folded, over the column's whole width. It keeps to the pointer
+ *  from where it was taken, so a pull past an end and back is no way lost. */
+function LowHandle({ side, label, open }: { side: Side; label: string; open: boolean }) {
+  const s = useAll();
+  const line = useRef<HTMLDivElement>(null);
+  const parts = () => { const column = line.current!.parentElement!.getBoundingClientRect(), shelf = line.current!.nextElementSibling!.getBoundingClientRect(); return { column: column.height, bottom: shelf.bottom, now: shelf.height }; };
+  const share = Math.round(lowShare(s, side) * 100);
+  return (
+    <div
+      ref={line} role="separator" tabIndex={0} aria-label={label} aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={100} aria-valuenow={open ? share : 0} aria-valuetext={open ? `The lower part has ${share} percent` : "The lower part is folded"}
+      className="w-handle" data-dir="column" data-at="low" onDoubleClick={() => firstLow(side)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") { event.preventDefault(); return toggleEnd(side); }
+        const { column, now } = parts();
+        const step = event.shiftKey ? 48 : 12;
+        const to = { ArrowUp: open ? now + step : LOW_LEAST, ArrowDown: now - step, Home: LOW_LEAST, End: column - UP_LEAST }[event.key];
+        if (to === undefined || (!open && event.key === "ArrowDown")) return;
+        event.preventDefault();
+        // An arrow stops at the least; Enter folds.
+        pullLow(side, Math.max(LOW_LEAST, to), column);
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const on = event.currentTarget;
+        const { column, bottom, now } = parts();
+        // Where in the line it was taken.
+        const off = event.clientY - (bottom - now), from = event.clientY;
+        let moved = false;
+        on.setPointerCapture(event.pointerId);
+        on.dataset.held = "";
+        const move = (e: PointerEvent) => { if (!moved && Math.abs(e.clientY - from) < 2) return; moved = true; pullLow(side, bottom - (e.clientY - off), column); };
+        on.addEventListener("pointermove", move);
+        on.addEventListener("lostpointercapture", () => { delete on.dataset.held; on.removeEventListener("pointermove", move); }, { once: true });
+      }}
+    />
+  );
+}
+
 /** Both parts of a column. `view` draws one. */
 export function Parts({ side, tall, view }: { side: Side; tall: boolean; view: (id: string, low: boolean) => ReactNode }) {
   const s = useAll();
@@ -129,11 +177,9 @@ export function Parts({ side, tall, view }: { side: Side; tall: boolean; view: (
   return (
     <>
       {view(top, false)}
-      {low && open && (
-        <Handle label={`Between ${viewOf(top).name} and ${name}`} dir="column" at="low" now={s.low[side] * 100} onReset={() => set((now) => ({ low: { ...now.low, [side]: 0.34 } }))} onMove={(by, box) => set((now) => ({ low: { ...now.low, [side]: Math.min(0.7, Math.max(0.15, now.low[side] - by / box.height)) } }))} />
-      )}
+      {low && <LowHandle side={side} open={open} label={`Between ${viewOf(top).name} and ${name}`} />}
       {low && (
-        <div className="w-shelf" data-open={open || undefined} data-titled={titled || undefined} style={{ flexBasis: open ? `${s.low[side] * 100}%` : undefined } as CSSProperties}>
+        <div className="w-shelf" data-open={open || undefined} data-titled={titled || undefined} style={{ flexBasis: open ? `${lowShare(s, side) * 100}%` : undefined } as CSSProperties}>
           {titled && <LowTitle side={side} open={open} />}
           {open ? view(low, true) : !titled && (
             <button type="button" className="w-low-line" aria-expanded="false" onClick={() => toggleEnd(side)}><span>{name}</span><ChevronUp aria-hidden="true" /></button>

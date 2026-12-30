@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
 import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, wsOf, type S, type Scope } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
@@ -108,7 +109,9 @@ const GONE = { elsewhere: "Answered elsewhere", ended: "Its chat ended", stopped
 export function withdraw(which: readonly string[], how: keyof typeof GONE | ((ask: Ask) => keyof typeof GONE)) {
   const gone = state.asks.filter((one) => which.includes(one.id));
   if (gone.length === 0) return;
-  const over = gone.map((ask): Ended => ({ ask, says: GONE[typeof how === "string" ? how : how(ask)], how: "gone", at: Date.now() }));
+  // Stopped while its yes was on its way: whether it went is said, as after a Stop.
+  const went = (ask: Ask) => { const work = state.works[ask.id]; return work?.act !== "yes" || !ask.yes?.steps ? "" : (performance.now() - work.since) / 1000 >= SENDING[2][0] ? `. Its ${ask.kind} was sent before that` : `. Its ${ask.kind} was not sent`; };
+  const over = gone.map((ask): Ended => ({ ask, says: `${GONE[typeof how === "string" ? how : how(ask)]}${went(ask)}`, how: "gone", at: Date.now() }));
   put((was) => ({
     asks: was.asks.filter((one) => !which.includes(one.id)), shows: was.shows && which.includes(was.shows.ask) ? null : was.shows,
     ended: [...was.ended, ...over].slice(-40), said: gone.length === 1 ? `${gone[0].short}: ${over[0].says}` : `${gone.length} asks are over: ${over[0].says}`,
@@ -236,7 +239,7 @@ export function readAgain(ask: Ask): string | undefined {
   put((was) => ({
     forge: { lines: lines + 1, moved: null }, opened: without(was.opened, ask.id),
     // Read before, and not as it is now.
-    seen: { ...was.seen, [ask.id]: (was.seen[ask.id] ?? []).filter((one) => one !== CI_MOVED.path) },
+    seen: { ...was.seen, [ask.id]: (was.seen[ask.id] ?? []).filter((one) => !one.startsWith(`${CI_MOVED.path}\n`)) },
     fresh: { ...was.fresh, [ask.id]: { path: CI_MOVED.path, waits: true, lines: CI_MOVED.lines.filter((one) => !ask.files?.find((file) => file.path === CI_MOVED.path)?.lines.includes(one)) } },
     asks: was.asks.map((one) => (one.id === ask.id ? { ...one, files: one.files?.map((file) => (file.path === CI_MOVED.path ? CI_MOVED : file)) } : one)),
   }));
@@ -255,8 +258,11 @@ export const openView = (ask: Ask, from: "asks" | "pane") => act(ask, "view", "R
 const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 export const opened = (id: string) => put((was) => ({ opened: { ...was.opened, [id]: { at: clock(), lines: was.forge.lines } } }));
 /** The CI files that nobody had in view yet. */
-export const unseen = (ask: Ask) => (ask.files ?? []).filter((one) => !(state.seen[ask.id] ?? []).includes(one.path) || (state.fresh[ask.id]?.waits && state.fresh[ask.id].path === one.path));
+export const unseen = (ask: Ask) => (ask.files ?? []).filter((one) => !(state.seen[ask.id] ?? []).includes(keyOf(one)) || (state.fresh[ask.id]?.waits && state.fresh[ask.id].path === one.path));
 /** Whether its brief's end was never in view. */
+/** What a card shows in full before its yes: a long command, rules, a few lines. Other words are not read yet. */
+export const readKey = (ask: Ask) => `first\n${ask.command ?? ""}\n${(ask.rules ?? []).flat().join("\n")}\n${(ask.files ?? []).flatMap((one) => one.lines).join("\n")}`;
+export const readFirst = (ask: Ask) => (state.seen[ask.id] ?? []).includes(readKey(ask));
 export const unread = (ask: Ask) => ask.brief !== undefined && !(state.seen[ask.id] ?? []).includes("brief");
 
 // ---- The signal --------------------------------------------------------------------------------

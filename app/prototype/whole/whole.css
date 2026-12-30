@@ -163,11 +163,14 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-handle[data-dir="row"]::after { inline-size: 2px; }
 .w-handle[data-dir="column"]::after { block-size: 2px; }
 .w-handle:is(:focus-visible, [data-held])::after { opacity: 1; }
-.w-handle:hover::after { opacity: 0.5; }
+.w-handle:hover::after { opacity: 1; transition-delay: var(--ms100); }
+.w-handle[data-held]::after { transition: none; }
 .w-handle[data-at="left"] { inset-inline-end: calc(-4px - var(--gap) / 2); }
 .w-handle[data-at="right"] { inset-inline-start: calc(-4px - var(--gap) / 2); }
 .w-handle[data-at="low"], .w-handle[data-at="panes"] { position: relative; flex: none; }
-.w-handle[data-at="low"] { margin-block: calc(-1 * var(--d4)); }
+/* 9 to take hold of: the line, 4 above it and 4 below. It lies over the list's fade and its "more below". */
+.w-handle[data-at="low"] { z-index: 8; block-size: 9px; margin-block: -4px -5px; }
+.w-handle[data-at="low"]::after { inset: 4px 0 auto; margin: 0; block-size: 1px; border-radius: 0; }
 
 /* ---- Tabs and panes -------------------------------------------------------------------------- */
 .w-work { flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; }

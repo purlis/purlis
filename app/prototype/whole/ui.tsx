@@ -46,10 +46,11 @@ export function More({ label, groups, icon, className, tab }: { label: string; g
 
 /** A handle between two parts: dragged, or moved with the arrows; two presses put it back. */
 export function Handle({ label, dir, at, onMove, onReset, now }: {
-  label: string; dir: "row" | "column"; at?: string; onMove: (by: number, box: DOMRect) => void; onReset?: () => void; now: number;
+  label: string; dir: "row" | "column"; at?: string; onMove: (by: number, box: DOMRect, from: number) => void; onReset?: () => void; now: number;
 }) {
   const across = dir === "row";
   // A drag outlives the draw it started in, so each step asks for the newest `onMove`.
+  // It tells the whole way from where it was taken, so a pull past an end and back is no way lost.
   const latest = useRef(onMove);
   latest.current = onMove;
   return (
@@ -60,19 +61,18 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
         const by = { ArrowLeft: across ? -16 : 0, ArrowRight: across ? 16 : 0, ArrowUp: across ? 0 : -16, ArrowDown: across ? 0 : 16 }[event.key];
         if (!by) return;
         event.preventDefault();
-        onMove(by, event.currentTarget.parentElement!.getBoundingClientRect());
+        onMove(by, event.currentTarget.parentElement!.getBoundingClientRect(), now);
       }}
       onPointerDown={(event) => {
         event.preventDefault();
         const handle = event.currentTarget;
         const box = handle.parentElement!.getBoundingClientRect();
-        let last = across ? event.clientX : event.clientY;
+        const start = across ? event.clientX : event.clientY, from = now;
         handle.setPointerCapture(event.pointerId);
         handle.dataset.held = "";
         const move = (e: PointerEvent) => {
           const to = across ? e.clientX : e.clientY;
-          latest.current(to - last, box);
-          last = to;
+          latest.current(to - start, box, from);
         };
         handle.addEventListener("pointermove", move);
         handle.addEventListener("lostpointercapture", () => {

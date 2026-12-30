@@ -44,7 +44,7 @@ await step("then its yes", async () => {
   const under = await run(() => { const card = document.querySelector('[data-view="asks"] article'); return card.querySelector("[data-folded]").getBoundingClientRect().bottom <= card.querySelector("[data-yes]").getBoundingClientRect().top + 1; });
   said(under && Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y) > 40, "after reading, its yes stands under the text, in another place");
   await take("policy");
-  await page.mouse.move(700, 500); await page.locator('[data-view="asks"] article [data-yes]').scrollIntoViewIfNeeded(); await wait(200);
+  await page.mouse.move(700, 500); await page.locator('[data-view="asks"] article [data-yes]').scrollIntoViewIfNeeded(); await page.waitForFunction(() => { const one = document.querySelector('[data-view="asks"] article [data-yes]'); return one && one.getAttribute('aria-disabled') !== 'true' && !one.hasAttribute('data-early'); }, undefined, { timeout: 20_000 }); await wait(100);
   const at = await page.locator('[data-view="asks"] article [data-yes]').boundingBox();
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down(); await page.mouse.up(); await wait(700);
   said((await ended()).length === 1, "and a press that came to it counts", (await ended()).join());
@@ -101,7 +101,7 @@ await step("seen", async () => {
 await step("a wide yes", async () => {
   await set([["permission"], ["permission"]]);
   await page.locator('[data-view="asks"] article').first().getByRole("button", { name: "Always…" }).click(); await wait(700);
-  await run(() => { for (let n = 0; n < 3; n++) notices.add(notices.make("permission", notices.HIDDEN)); }); await wait(200);
+  await run(() => { for (let n = 0; n < 3; n++) notices.add(notices.make("permission", notices.HIDDEN)); }); await wait(1700);
   await page.getByRole("menuitem", { name: /Always allow in this project/ }).click(); await wait(700);
   said((await ended()).length === 2 && await run(() => notices.q().asks.length) === 3, "it answers as many as the menu named", (await ended()).join(" | "));
   await page.locator('[data-view="asks"] .n-ghost').getByRole("button", { name: "Undo" }).first().click(); await wait(200);

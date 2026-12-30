@@ -129,16 +129,22 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   const all = pinnedFirst(tabsOf(s));
   const front = tabOf(s);
   const box = useRef<HTMLDivElement>(null);
-  const [fits, setFits] = useState(3);
+  const [room, setRoom] = useState(800);
   const { drag, take } = useDrag();
   const two = choices.tabs === "head";
   useLayoutEffect(() => {
-    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112 - (two ? 184 : 120)) / (two ? 164 : 136))));
+    const look = () => setRoom(box.current!.clientWidth);
     look();
     const seen = new ResizeObserver(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
-  }, [two]);
+  }, []);
+  // As many as fit: the open one gives down to its name's 160 px and the others to 96 before another goes. The room of the
+  // pane's buttons is kept only where they stand here; a split's stand in its panes.
+  const split = front !== undefined && front !== null && panesOf(front.tree).length > 1;
+  const free = room - 44 - (split ? 0 : 184), first = split ? 272 : 240;
+  const holds = (more: number) => Math.max(1, 1 + Math.floor((free - more - first) / 154));
+  const fits = holds(0) >= all.length ? all.length : holds(100);
   useJoin();
   // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
@@ -198,7 +204,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       })()}
       <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
       <span className="w-space" />
-      {two && <span className="w-tab-acts">{actions}</span>}
+      {two && !split && <span className="w-tab-acts">{actions}</span>}
     </div>
   );
 }

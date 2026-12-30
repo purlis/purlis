@@ -31,7 +31,7 @@ await step("to read", async () => {
 await step("written to", async () => {
   const id = await run(() => Object.values(whole.get().chats).find((one) => one.project === 0 && one.from === undefined && one.state === "idle")?.id ?? null);
   if (!id) return said(false, "no idle chat to write to");
-  await run((one) => whole.set((s) => ({ chats: { ...s.chats, [one]: { ...s.chats[one], state: "ended", news: true } }, ws: { ...s.ws, 0: s.chats[one].ws } })), id); await wait(200);
+  await run((one) => whole.set((s) => ({ chats: { ...s.chats, [one]: { ...s.chats[one], news: true } }, ws: { ...s.ws, 0: s.chats[one].ws } })), id); await wait(200);
   await page.locator(`[data-view="chats"] [data-row="${id}"]`).click(); await wait(500);
   await page.locator(`[data-pane="${id}"] .n-term textarea`).focus();
   await page.keyboard.type("And now the tests"); await page.keyboard.press("Enter"); await wait(200);

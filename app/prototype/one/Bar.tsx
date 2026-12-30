@@ -1,13 +1,11 @@
-// PROTOTYPE (#10909), throwaway: never merged. The page's one bar: the open questions and nothing else,
-// what is decided with the way to each, things to try, and which build this is.
+// PROTOTYPE (#10909), throwaway: never merged. The page's one bar: what is decided with the
+// way to each, things to try, and which build this is. No question is open: the maintainer answered all five.
 import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
 import type { Size } from "../world";
 import { frontOf, get, panesOf, set, showEnd, tabOf, wsOf } from "../whole/store";
-import { CHOICES, type Choices } from "../whole/versions";
 import { add, make, put as putAsks } from "../notices/queue";
-import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { openPage } from "../whole/pages";
 import { eightBack, restAs } from "../whole/rests";
@@ -22,23 +20,8 @@ import { DECIDED } from "./decided";
 
 declare const __ONE_BUILD__: { n: number; at: string };
 
-/** Asked of the maintainer, with what there is to look at. An answer has a letter; the first is the one I
- *  recommend. Until its versions come from the chat that draws them, a question says so. */
-const QUESTIONS: { key: string; asks: string }[] = [
-  { key: "work", asks: "Which sign says a chat is working?" },
-  { key: "tabs", asks: "How does a tab join its content?" },
-  { key: "shape", asks: "Which shape has the ask card?" },
-  { key: "foot", asks: "Has a project a colour of its own?" },
-  { key: "persona", asks: "What does a persona's own tab begin with?" },
-];
-const answersTo = (key: string): [string, string][] => {
-  if (key === "shape") return [["a", "A four lines, always the same"], ["b", "B the place on a row of its own"], ["c", "C who asks comes first"]];
-  const known = (CHOICES as Record<string, { options: Record<string, string> }>)[key];
-  return known ? Object.entries(known.options).filter(([, says]) => /^[ABC] /.test(says)) : [];
-};
-
 type Props = {
-  look: Look; onLook: (to: Look) => void; choices: Choices; onChoice: (key: keyof Choices, to: string) => void; onScene: (size: Size) => void;
+  look: Look; onLook: (to: Look) => void; onScene: (size: Size) => void;
 };
 export function Bar(props: Props) {
   const [open, setOpen] = useState<"decided" | "try" | null>(null);
@@ -53,7 +36,6 @@ export function Bar(props: Props) {
   const turn = (one: "decided" | "try") => setOpen(open === one ? null : one);
   return (
     <aside ref={box} className="one-bar" aria-label="Prototype: not part of purlis" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); box.current?.querySelector<HTMLElement>("[aria-expanded=true]")?.focus(); setOpen(null); } }}>
-      <Questions {...props} />
       <span className="one-gap" />
       <button type="button" aria-expanded={open === "decided"} onClick={() => turn("decided")}>What is decided</button>
       <button type="button" aria-expanded={open === "try"} onClick={() => turn("try")}>Try</button>
@@ -79,24 +61,6 @@ export function Bar(props: Props) {
     </aside>
   );
 }
-function Questions({ choices, onChoice }: Props) {
-  const [at, setAt] = useState(0);
-  const [, again] = useState(0);
-  const open = QUESTIONS.filter((one) => answersTo(one.key).length > 0);
-  if (open.length === 0) return <span>No question is open.</span>;
-  const { key, asks } = open[at % open.length];
-  const answers = answersTo(key);
-  return (
-    <>
-      {open.length > 1 ? <button type="button" title="The next question" onClick={() => setAt((at + 1) % open.length)}>Question {(at % open.length) + 1} of {open.length} ›</button> : <span>To decide:</span>}
-      <span><b>{asks}</b></span>
-      {answers.map(([value, says]) => (
-        <button key={value} type="button" aria-pressed={(key === "shape" ? switches.look : choices[key as keyof Choices]) === value} onClick={() => { if (key !== "shape") return onChoice(key as keyof Choices, value); switches.look = value; putAsks({}); again((n) => n + 1); }}>{says}</button>
-      ))}
-    </>
-  );
-}
-
 const LOOKS: [Look, string][] = [["dark", "Dark"], ["light", "Light"], ["dark-high-contrast", "Dark, high contrast"], ["light-high-contrast", "Light, high contrast"], ["custom", "A theme of one's own"]];
 const SPEEDS: [Speed, string][] = [["now", "at once"], ["slow", "in 1.5 s"], ["long", "in 14 s"], ["refused", "the next one is refused"]];
 /** A chat that is not in view, so what it asks is seen in Asks and in the hand alone. */
@@ -133,6 +97,8 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       </div>
       <h2>Memory, Repos and an open page</h2>
       <div>{([["reading", "Are read"], ["slow", "Are read for 10 s"], ["empty", "Are empty"], ["failed", "Failed"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => set({ bad: { how: how === "slow" ? "reading" : how, at: Date.now() - (how === "slow" ? 9000 : 0) } }))}>{says}</button>)}<button type="button" onClick={after(() => set({ bad: null }))}>As usual</button></div>
+      <h2>Projects</h2>
+      <div><button type="button" onClick={after(() => onScene({ ...SCENES.busy.size, projects: 15 }))}>Fifteen projects</button><button type="button" onClick={after(() => { const s = get(), at = (s.project + 1) % s.size.projects, one = Object.values(s.chats).find((chat) => chat.project === at); if (one) add(make("question", one.id, at)); })}>A chat of another project asks</button></div>
       <h2>Too much</h2>
       <div><button type="button" onClick={after(() => heavy())}>500 chats, 120 asks, 30 tabs</button><button type="button" onClick={after(() => churn(20))}>40 chats change each second, for 20 s</button></div>
       <h2>Something happens</h2>

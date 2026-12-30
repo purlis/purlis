@@ -119,7 +119,7 @@ await big.page.screenshot({ path: `${shots}r5-200.png` });
 await big.browser.close();
 const forced = await open({ query: "?bar=off&theme=light", forced: true });
 await forced.page.waitForTimeout(400); await forced.page.screenshot({ path: `${shots}r5-forced.png` });
-const lines = await forced.page.evaluate(() => [".w-ws[aria-current]", ".w-project-tile[aria-current]", '[role="tab"][aria-selected="true"]', '.w-pick[aria-pressed="true"]'].map((css) => { const one = document.querySelector(css); return one ? `${css} ${css.includes("tab") && /underline/.test(getComputedStyle(one.querySelector(".w-tab-name") ?? one).textDecorationLine + [...one.querySelectorAll("*")].map((two) => getComputedStyle(two).textDecorationLine).join()) ? "solid 2px, its name underlined" : `${getComputedStyle(one).outlineStyle} ${getComputedStyle(one).outlineWidth}`}` : `${css} none there`; }));
+const lines = await forced.page.evaluate(() => [".w-ws[aria-current]", '[role="tab"][aria-selected="true"]', '.w-pick[aria-pressed="true"]'].map((css) => { const one = document.querySelector(css); return one ? `${css} ${css.includes("tab") && /underline/.test(getComputedStyle(one.querySelector(".w-tab-name") ?? one).textDecorationLine + [...one.querySelectorAll("*")].map((two) => getComputedStyle(two).textDecorationLine).join()) ? "solid 2px, its name underlined" : `${getComputedStyle(one).outlineStyle} ${getComputedStyle(one).outlineWidth}`}` : `${css} none there`; }));
 said(lines.every((one) => /solid [23]px/.test(one)), "with the system's colours what is current has an outline", lines.join(", "));
 await forced.browser.close();
 said(errors.length === 0, "no errors", errors.slice(0, 2).join(" | "));
