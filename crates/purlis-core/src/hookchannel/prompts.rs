@@ -1040,7 +1040,10 @@ mod tests {
             (
                 "a question on the board alone",
                 |_, board| {
+                    // One is shown in a turn: a notice at rest is not read as a question there.
+                    board.hear_at(&report(Event::UserPromptSubmit, ITS_PID, None), 0);
                     board.hear_at(&report(Event::Notification, ITS_PID, None), 0);
+                    assert_eq!(chat_is(board, CHAT), ChatIs::ShowingAPrompt);
                 },
                 None,
             ),
