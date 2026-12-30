@@ -5169,6 +5169,30 @@ body {
   color: var(--danger-text);
 }
 
+/* The ways to read more before an answer about Usage data (`UsageDataQuestion.tsx`, #10707), and
+   what a dialog holds to be read (`ReadingPane.tsx`). */
+.usage-data-more,
+.reading-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.usage-data-more {
+  margin-block-start: var(--space-5);
+}
+
+/* Its focus ring is drawn inside its edge, clear of the words. */
+.reading-pane {
+  align-items: stretch;
+  padding: var(--space-3);
+}
+
+:is(.usage-data-more, .reading-pane) > p {
+  margin: 0;
+}
+
 /* What the version brought. The body scrolls, bounded, and the title and Close around it stay
    where they are however long a release is. */
 .about-body {

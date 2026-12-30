@@ -1,12 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HeldActAsks, HeldActRow, onceMoreSaid } from "./HeldActAsks";
 import { asksMoved } from "./asks";
+import { SETTLE_MS } from "./noticeSettle";
 import type { HeldActShown } from "./bindings";
 import {
   CI_PUSH,
@@ -23,10 +24,33 @@ import {
  * first returned, and Don't makes nothing.
  */
 
+/** How far the settle guard's clock is ahead: it runs on, and jumps as the person reads. */
+let ahead = 0;
+
+beforeEach(() => {
+  ahead = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + ahead);
+});
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.restoreAllMocks();
 });
+
+/** A person who reads what is drawn before each click, for longer than a press waits (#11015):
+ *  so where a click does nothing here, the settle guard is not why. */
+function reader() {
+  const user = userEvent.setup();
+  return {
+    click: (way: Element) => {
+      ahead += SETTLE_MS + 1;
+      return user.click(way);
+    },
+    keyboard: (keys: string) => user.keyboard(keys),
+  };
+}
 
 const PLANE = "/home/dev/plane";
 const noop = () => undefined;
@@ -50,7 +74,7 @@ describe("a CI-file push that waits on the second sign-in (#8265)", () => {
     ).toBeTruthy();
     const push = screen.getByRole("button", { name: "Push the branch" });
     expect(push).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Allow CI files" }));
+    await reader().click(screen.getByRole("button", { name: "Allow CI files" }));
     expect(await screen.findByRole("dialog", { name: /Allow CI files/ })).toBeTruthy();
     await waitFor(() =>
       expect(sent.find((one) => one.cmd === "forge_ci_permission_start")?.args).toMatchObject({
@@ -71,7 +95,7 @@ describe("a CI-file push that waits on the second sign-in (#8265)", () => {
   });
 
   it("a push no sign-in can make keeps its press, and the press withdraws it with the reason", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     // The core waits on no sign-in for an account whose everyday sign-in holds the workflow
     // permission: the row has no ci_sign_in, and only its press can withdraw it.
     const notOffered: HeldActShown = { ...CI_PUSH, ci_sign_in: null };
@@ -180,7 +204,7 @@ describe("a press that is still running (#10789)", () => {
   };
 
   it("the first press is busy, keeps the focus, and a second press sends nothing", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const core = slowCore("press_held_act");
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
@@ -195,7 +219,7 @@ describe("a press that is still running (#10789)", () => {
   });
 
   it("the press that pushes says Pushing…, and its card how long it has run once that is about 2 s", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const core = slowCore("press_held_act", [once]);
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
@@ -211,7 +235,7 @@ describe("a press that is still running (#10789)", () => {
   });
 
   it("a press that is refused says why, and can be pressed again", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const core = slowCore("press_held_act");
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
@@ -224,7 +248,7 @@ describe("a press that is still running (#10789)", () => {
   });
 
   it("Don't is busy itself while it is sent, and is sent once", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const core = slowCore("dont_held_act");
     render(<HeldActAsks plane={PLANE} />);
     const dont = await screen.findByRole("button", { name: "Don't" });
@@ -253,7 +277,7 @@ function core(listed: readonly HeldActShown[], answers: Record<string, unknown>)
 
 describe("the two presses", () => {
   it("the first press makes nothing and asks once more; the second names the nonce", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const sent = vi.fn();
     const first = {
       step: "asks-once-more",
@@ -289,7 +313,7 @@ describe("the two presses", () => {
   });
 
   it("Cancel takes the question back without sending anything, and the next press asks afresh", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const log = core([FORK], {
       press_held_act: { step: "asks-once-more", shown: FORK, nonce: "n" },
     });
@@ -307,7 +331,7 @@ describe("the two presses", () => {
   });
 
   it("says the app's sentence where a press did nothing, and keeps the ask", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     core([TAG], { press_held_act: new Error("the ask no longer shows what you pressed") });
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Make the tag" }));
@@ -316,7 +340,7 @@ describe("the two presses", () => {
   });
 
   it("an ask whose second sign-in was refused stays, says why and offers the press again", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const refused =
       "github.com refused the sign-in that allows CI files, so nothing was pushed: Bad credentials (HTTP 401). The ask waits: Allow CI files again if it asks, then press again";
     const waits: HeldActShown = {
@@ -352,7 +376,7 @@ describe("the two presses", () => {
   });
 
   it("the line of an ask that ended with its press can be dismissed", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const refused =
       "failed: Update is not a fast forward. The ask has ended, and the chat was told";
     let pressed = false;
@@ -372,7 +396,7 @@ describe("the two presses", () => {
   });
 
   it("Don't after a refusal leaves no line", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const refused = "the forge did not do it: Update is not a fast forward";
     let put = false;
     mockIPC((cmd) => {
@@ -396,7 +420,7 @@ describe("the two presses", () => {
   });
 
   it("an ask that goes for another reason after a refusal takes its refusal along", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const refused = "the forge did not do it: Update is not a fast forward";
     let listed: readonly HeldActShown[] = [CI_PUSH];
     mockIPC((cmd) => {
@@ -414,7 +438,7 @@ describe("the two presses", () => {
   });
 
   it("Don't sends the ask's number and nothing else", async () => {
-    const user = userEvent.setup();
+    const user = reader();
     const log = core([RELEASE], { dont_held_act: true });
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Don't" }));

@@ -13,6 +13,7 @@ import {
 } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
 import { AlertDialog, type DialogProps } from "./ui/dialog/Dialog";
+import { Pending } from "./ui/pending/Pending";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /**
@@ -222,11 +223,7 @@ export function PushAsk({
           ))}
         </>
       )}
-      {running && waitsOn !== undefined && (
-        <p className="pending" aria-busy="true">
-          Waiting for {waitsOn}…
-        </p>
-      )}
+      {running && <WaitsOn on={waitsOn} />}
       {ran !== undefined && (
         <Outcome
           lines={"ok" in ran ? ran.ok : undefined}
@@ -259,6 +256,8 @@ export function LandAsk({
   const [running, setRunning] = useState(false);
   const [ran, setRan] = useState<Said<string[]>>();
   const [squash, setSquash] = useState(false);
+  /** What the running landing waits for, as the core tells it (#11020). */
+  const [waitsOn, setWaitsOn] = useState<string>();
   // What is on screen, and what the next press hands back: the question this opened with,
   // or, after a landing was refused, the core's answer asked again — `undefined` while that
   // is asked, and a refusal when its gates now refuse.
@@ -270,16 +269,19 @@ export function LandAsk({
   const land = () => {
     if (running || !askable) return;
     setRunning(true);
-    void asked(() => commands.changeLand(plane, workspace, change, q, squash && q.squash)).then(
-      (said) => {
-        setRan(said);
-        setRunning(false);
-        if ("refused" in said) {
-          setNow(undefined);
-          void askLand(plane, workspace, change, q.repo).then(setNow);
-        }
-      },
-    );
+    setWaitsOn(undefined);
+    const waiting = new Channel<PressWaits>();
+    waiting.onmessage = (now) => setWaitsOn(now.on);
+    void asked(() =>
+      commands.changeLand(plane, workspace, change, q, squash && q.squash, waiting),
+    ).then((said) => {
+      setRan(said);
+      setRunning(false);
+      if ("refused" in said) {
+        setNow(undefined);
+        void askLand(plane, workspace, change, q.repo).then(setNow);
+      }
+    });
   };
 
   return (
@@ -352,6 +354,7 @@ export function LandAsk({
           )}
         />
       )}
+      {running && <WaitsOn on={waitsOn} />}
       {ran !== undefined && (
         <Outcome
           lines={"ok" in ran ? ran.ok : undefined}
@@ -360,4 +363,10 @@ export function LandAsk({
       )}
     </AlertDialog>
   );
+}
+
+/** What a running press waits for. There before its words, so a screen reader says each wait as
+ *  it comes (#10977). */
+function WaitsOn({ on }: { on: string | undefined }) {
+  return <div role="status">{on !== undefined && <Pending>{`Waiting for ${on}…`}</Pending>}</div>;
 }

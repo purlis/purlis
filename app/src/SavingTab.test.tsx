@@ -8,7 +8,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import { findStripNamed } from "./test-strips";
-import type { PlaneSaving, RepoSaving } from "./bindings";
+import type { LaidOut, PlaneSaving, RepoSaving } from "./bindings";
 import { stripNamed } from "./test-strips";
 
 /**
@@ -156,9 +156,16 @@ describe("the title bar's Update, in the window (#10789)", () => {
 
 describe("the keyboard when the title bar's Save and Update go (#10977)", () => {
   /** The core whose plane has `before` to act on until `act` is asked, and nothing after. */
-  function coreUntil(act: string, before: Partial<PlaneSaving>, answer: unknown): void {
+  function coreUntil(
+    act: string,
+    before: Partial<PlaneSaving>,
+    answer: unknown,
+    layout: LaidOut | null = null,
+  ): { asked: () => number } {
     let done = false;
+    let asked = 0;
     mockIPC((cmd) => {
+      if (cmd === "reopened_layout") return layout;
       if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
       if (["opened_chats", "chats_that_would_not_start", "running_sessions"].includes(cmd))
         return [];
@@ -169,10 +176,12 @@ describe("the keyboard when the title bar's Save and Update go (#10977)", () => 
         return done ? standing({ stage: "saved", changed: [] }) : standing(before);
       if (cmd === act) {
         done = true;
+        asked += 1;
         return answer;
       }
       return null;
     });
+    return { asked: () => asked };
   }
 
   it("goes from Save to the project's standing beside it once nothing is left to save", async () => {
@@ -200,6 +209,53 @@ describe("the keyboard when the title bar's Save and Update go (#10977)", () => 
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => expect(update).not.toBeInTheDocument());
+    expect(bar.getByRole("button", { name: "Saving: Saved" })).toHaveFocus();
+  });
+
+  it("goes there from Update too while Saving is open in a tab window of its own", async () => {
+    const elsewhere: LaidOut = {
+      strip: null,
+      tabs: [
+        {
+          workspace: null,
+          pinned: false,
+          window: 1,
+          front: true,
+          focused: "",
+          tree: {
+            kind: "view",
+            view: {
+              from: null,
+              view: "saving",
+              key: "",
+              title: "Saving",
+              workspace: null,
+              at: 0,
+              active: true,
+              pinned: false,
+            },
+          },
+        },
+      ],
+    };
+    const { asked } = coreUntil(
+      "update_project",
+      { stage: "saved", changed: [], behind: 2 },
+      { outcome: "updated", said: "Updated.", files: [], whole: true, lines: [] },
+      elsewhere,
+    );
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+    // That window's tab is not this one's.
+    expect(screen.queryByRole("tab", { name: "Saving" })).toBeNull();
+    act(() => update.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(update).not.toBeInTheDocument());
+    // This window opened its own Saving, which took the update, once.
+    expect(asked()).toBe(1);
+    expect(screen.getByRole("tab", { name: "Saving" })).toBeInTheDocument();
     expect(bar.getByRole("button", { name: "Saving: Saved" })).toHaveFocus();
   });
 

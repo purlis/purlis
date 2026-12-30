@@ -159,6 +159,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homenumbers;
 #[cfg(unix)]
 pub mod homeprojects;
 #[cfg(unix)]
@@ -212,6 +213,7 @@ pub mod onboarding;
 pub mod opencode;
 pub mod openfiles;
 pub mod opening;
+pub mod outputscleared;
 pub mod ownwork;
 pub mod panel;
 pub mod panelinks;

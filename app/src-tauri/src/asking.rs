@@ -302,8 +302,12 @@ pub struct MergeShown {
     /// The required checks still running or not reported, by name, written out inertly: while
     /// there is one, the row offers no press.
     pub waiting: Vec<String>,
-    /// The required checks that failed, by name, written out inertly.
+    /// The required checks that failed, by name, written out inertly: while there is one, the row
+    /// offers no press.
     pub failed: Vec<String>,
+    /// The required checks whose state is not known (#10798), by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub unknown: Vec<String>,
     /// The required checks passed by a status that does not say which app posted it, where the
     /// rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
     /// `app_unchecked`.
@@ -470,6 +474,7 @@ impl MergeShown {
             required_refused: facts.required.stands().as_deref().map(said_in_full),
             waiting: named(&judged.waiting),
             failed: named(&judged.failed),
+            unknown: named(&judged.unknown),
             unconfirmed: named(&judged.unconfirmed),
             app_unchecked: !facts.status_alone().is_empty(),
             other_red: named(&judged.other_red),
@@ -501,7 +506,7 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
-            reason: waits.recorded.reason.as_deref().map(said_in_full),
+            reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
             vouch: waits
                 .recorded

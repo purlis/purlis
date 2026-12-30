@@ -270,8 +270,11 @@ fn the_forges_answer_is_read_as_the_node_it_names_and_nothing_else_names_one() {
 // ---- through the proxy: what `gh pr merge` sends, with this resolver where the forge is ----
 
 use crate::enforcement::Mode;
+use crate::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use crate::forge::mergestance::PolicyMergeStance;
-use crate::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
+use crate::forge::proxy::{
+    ForgeProxy, ForgeRepoId, Inbound, Outcome, Refusal, RequestHead, TokenKind,
+};
 use crate::secrets::keyring::Secret;
 
 struct Person;
@@ -303,13 +306,27 @@ fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outco
         ("PR_down", Err("timed out")),
     ]);
     let objects = run(lookup.clone());
-    let proxy = ForgeProxy::new(Box::new(Person), Box::new(objects)).with_merge_stance(Arc::new(
-        PolicyMergeStance::reading(move || mode, |_, _| {}),
-    ));
+    let proxy = ForgeProxy::new(Box::new(Person), Box::new(objects))
+        .with_standing(Arc::new(|head| {
+            let standing = if head.branch == "topic" {
+                Standing::Own(OwnedTip {
+                    tip: HEAD.to_owned(),
+                    fast_forward_only: false,
+                })
+            } else {
+                Standing::Not(None)
+            };
+            AtMerge::vouched_by(standing, "01JB0000000000000000000009")
+        }))
+        .with_merge_stance(Arc::new(PolicyMergeStance::reading(
+            move || mode,
+            |_, _| {},
+        )));
     let chat = ChatId::new("run-1");
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main")
         .unwrap()
-        .with_own_branches(&[("topic", HEAD)]);
+        .with_own_branches(&[("topic", HEAD)])
+        .with_forge_id(ForgeRepoId::for_a_test(7));
     let sentinel = proxy.enrol(&chat, vec![repo]);
     let body =
         serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": variables }))

@@ -42,7 +42,8 @@ pub const TERM: &str = "xterm-256color";
 pub const OWN_TERMINAL: &str = "/dev/purlis-own-terminal";
 
 /// What to run, where, and at what size.
-#[derive(Debug, Clone)]
+// Its `Debug` names its environment's variables and shows no value: some are secrets.
+#[derive(Clone)]
 pub struct Spec {
     pub program: OsString,
     pub args: Vec<OsString>,
@@ -50,6 +51,9 @@ pub struct Spec {
     /// does not exist is refused, never silently replaced.
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
+    /// [`Self::env`] as it was before a value that is kept nowhere was put in it (#10618), where
+    /// one was: what whoever starts the program may keep of it ([`Self::env_to_keep`]).
+    pub env_kept: Option<Vec<(OsString, OsString)>>,
     /// Taken OUT of the program's environment, before anything is put in.
     ///
     /// A session inherits the app's environment, and the app inherits whatever started it.
@@ -72,13 +76,39 @@ pub struct Spec {
     pub ends_what_left_its_group: bool,
 }
 
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = |env: &[(OsString, OsString)]| -> Vec<OsString> {
+            env.iter().map(|(name, _)| name.clone()).collect()
+        };
+        f.debug_struct("Spec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field("env", &names(&self.env))
+            .field("env_without", &self.env_without)
+            .field("env_clear", &self.env_clear)
+            .field("size", &self.size)
+            .field("holds", &self.holds)
+            .field("ends_what_left_its_group", &self.ends_what_left_its_group)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Spec {
+    /// What may be kept of [`Self::env`] past the program's start, in a file or in memory: all of
+    /// it but the values its chat's profile handed it.
+    pub fn env_to_keep(&self) -> &[(OsString, OsString)] {
+        self.env_kept.as_deref().unwrap_or(&self.env)
+    }
+
     pub fn new(program: impl Into<OsString>, size: Size) -> Self {
         Self {
             program: program.into(),
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            env_kept: None,
             env_without: Vec::new(),
             env_clear: false,
             size,

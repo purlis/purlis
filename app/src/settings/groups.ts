@@ -276,6 +276,12 @@ export type LiveSetting = Named & {
    * filter still finds the row by its words; it is drawn when the hook says so.
    */
   useShown?: () => boolean;
+  /**
+   * **Whether this build has no such row** (#10707), asked outside a render by what lists settings
+   * without drawing them ({@link notYet}), where only a running build can say. Its `useShown`
+   * says the same of the page.
+   */
+  absent?: () => boolean;
   useControl: () => {
     control: (ids: RowIds) => ReactNode;
     reset?: Reset;
@@ -306,9 +312,10 @@ export type Setting = FileSetting | LiveSetting;
  */
 export const useNotYet = (): boolean => false;
 
-/** Whether `setting` is hidden by {@link useNotYet} (#10505): listed and found nowhere. */
+/** Whether `setting` is hidden by {@link useNotYet} (#10505), or this build has none of it
+ *  (`absent`, #10707): listed and found nowhere. */
 export const notYet = (setting: Setting): boolean =>
-  !inAFile(setting) && setting.useShown === useNotYet;
+  !inAFile(setting) && (setting.useShown === useNotYet || setting.absent?.() === true);
 
 /** Whether `setting` is declared over a file, rather than drawn by a hook of its own. */
 export function inAFile(setting: Setting): setting is FileSetting {

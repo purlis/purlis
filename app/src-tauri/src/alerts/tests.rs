@@ -458,3 +458,149 @@ fn an_open_resolve_is_said_at_once_with_when_it_was_opened() {
     assert_eq!(row.since, Some(since));
     assert_eq!(row.way, AlertWay::OpenResolve { files: 2 });
 }
+
+fn git_in(folder: &Path, args: &[&str]) -> String {
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    let ran = purlis_core::forklock::output(&mut command).expect("git runs");
+    assert!(ran.status.success(), "{args:?}");
+    String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+}
+
+/// A project that merges its own save requests, and `repos` in its workspace `alpha` that do too,
+/// each with an open request that stands `state` with merging and `branches` of its remote's.
+fn a_project_whose_requests_stand(
+    state: &str,
+    repos: &[String],
+    branches: usize,
+) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut manifest = "[plane]\nmode = \"pr-merge\"\n".to_owned();
+    let mut journal = String::new();
+    let committed = |folder: &Path, name: &str| {
+        git_in(folder, &["init", "-q", "-b", "main"]);
+        let origin = format!("https://github.com/acme/{name}.git");
+        git_in(folder, &["remote", "add", "origin", &origin]);
+        git_in(
+            folder,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "one",
+            ],
+        );
+        git_in(folder, &["rev-parse", "HEAD"])
+    };
+    for name in repos {
+        manifest.push_str(&format!(
+            "[repos.{name}]\nmode = \"pr-merge\"\nbranch = \"main\"\n"
+        ));
+        let clone = root.join("workspaces/alpha").join(name);
+        std::fs::create_dir_all(&clone).unwrap();
+        let head = committed(&clone, name);
+        let packed: String = (0..branches)
+            .map(|n| format!("{head} refs/remotes/origin/work-{n:04}\n"))
+            .collect();
+        std::fs::write(clone.join(".git/packed-refs"), packed).unwrap();
+        let line = serde_json::json!({
+            "at": now(), "target": format!("repo:alpha/{name}"), "outcome": "pr-open",
+            "commit": head, "pr": format!("https://github.com/acme/{name}/pull/12"),
+            "merge": {"state": state, "why": "1 check failed: lint"},
+        });
+        journal.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(root.join("charter.toml"), manifest).unwrap();
+    committed(root, "plane");
+    let at = purlis_core::planegit::journal_path(root);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, journal).unwrap();
+    dir
+}
+
+/// #11020: a workspace repo's red request is still said, with where its answers go.
+#[test]
+fn a_repos_red_request_is_said_from_its_kept_standing() {
+    let dir = a_project_whose_requests_stand("red", &["api".to_owned()], 0);
+    let rows = requests_red(dir.path());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].detail,
+        "the pull request #12 of api is red, so purlis did not merge it: 1 check failed: lint"
+    );
+    assert!(
+        matches!(
+            &rows[0].way,
+            AlertWay::SaveRequest { workspace: Some(ws), repo: Some(repo), target: Some(target), .. }
+                if ws == "alpha" && repo == "api" && target == "main"
+        ),
+        "{:?}",
+        rows[0].way
+    );
+}
+
+/// #11020: the window asks for the alerts at every focus, every minute and as git moves. Once each
+/// standing is kept, an ask starts no git where no request is red, however many repos there are.
+#[test]
+fn alerts_asked_again_start_no_program_where_no_request_is_red() {
+    use purlis_core::forklock::counting::counted;
+    let repos = ["api".to_owned(), "web".to_owned()];
+    let dir = a_project_whose_requests_stand("waiting", &repos, 0);
+    // A save whose request is still open: what the title bar says, and the alerts read git for.
+    let head = git_in(dir.path(), &["rev-parse", "HEAD"]);
+    std::fs::write(
+        purlis_core::planegit::push_record_path(dir.path()),
+        serde_json::json!({"at": now(), "head": head, "outcome": "pr-open", "branch": "main"})
+            .to_string(),
+    )
+    .unwrap();
+    let ask = || counted(|| rows(dir.path()));
+
+    let (_, first) = ask();
+    assert!(
+        first.started > 0,
+        "the standings are read once: the control"
+    );
+    let (_, again) = ask();
+    assert_eq!(again.started, 0, "{:?}", again.programs);
+}
+
+/// **The measurement behind #11020**, by hand: `cargo test --lib alerts::tests::measure -- \
+/// --ignored --nocapture`. A project with 12 repos that merge their own requests, each with 1,800
+/// branches of its remote's, asked for its alerts as the window asks: what every ask cost before,
+/// and what it costs now.
+#[test]
+#[ignore = "a measurement, printed: run by hand"]
+// The numbers are the measurement's whole point, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn measure_the_alerts() {
+    let repos: Vec<String> = (0..12).map(|n| format!("repo-{n:02}")).collect();
+    let dir = a_project_whose_requests_stand("waiting", &repos, 1_800);
+    let root = dir.path();
+    let _ = rows(root);
+    for _ in 0..3 {
+        let began = std::time::Instant::now();
+        let _ = crate::saving::saving_kept(root);
+        let _ = crate::saving::repos_saving(root, "alpha");
+        let before = began.elapsed().as_millis();
+        let began = std::time::Instant::now();
+        let _ = rows(root);
+        println!(
+            "before: the Saving view's rows alone, {before} ms; now: every alert, {} ms",
+            began.elapsed().as_millis()
+        );
+    }
+}

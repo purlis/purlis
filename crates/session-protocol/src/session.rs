@@ -916,9 +916,28 @@ use crate::view::{Limits, Views};
 /// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
 /// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
 /// written for it, and a host before it does neither.
+///
+/// 1.135 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
+/// asks where the start's answer was lost. A host names itself anew each time it starts
+/// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
+/// answers is the one it asked before the start. A host before 1.135 refuses both
+/// `unknown_command`.
+///
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
+/// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
+/// window carries each stop out itself, as before; a window before it presses none here.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 134,
+    minor: 136,
+};
+
+/// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
+pub const HOME_STOPS: Version = Version {
+    major: 1,
+    minor: 136,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -961,6 +980,12 @@ impl Drop for GivenMasks {
 pub const KNOWS_STAND_DOWN: Version = Version {
     major: 1,
     minor: 128,
+};
+
+/// The version that first says what a start came to (#10845).
+pub const SAYS_WHAT_STARTED: Version = Version {
+    major: 1,
+    minor: 135,
 };
 
 /// The version whose host may be the home of a project (#10618).
@@ -2003,6 +2028,18 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Which host this is** (1.135, #10845): the name it gave itself as it started, another one
+    /// each time and kept in its memory alone, so a window can tell the host it is about to send a
+    /// start to from one that took its place. Answered [`Answer::ThisHost`]. The window's, as
+    /// `programs_of` is ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
+    WhichHost,
+    /// **What the start that was to begin `run` came to** (1.135, #10845), asked by the window that
+    /// sent it and had no answer. The answer names the host that gives it, for the window to hold
+    /// against the one it asked [`Command::WhichHost`] before the start; the question does not say
+    /// which that was. A host that says nothing started refuses that start if it comes after.
+    /// Answered [`Answer::StartCameTo`]. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]), and answered only of the window's own starts.
+    StartCameTo { project: String, run: String },
     /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
     /// that no client has closed, ended or not, with its chat's own id where its start named it,
     /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
@@ -3811,6 +3848,11 @@ pub enum Answer {
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
+    ThisHost { host: String },
+    /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
+    /// answers it: [`Command::StartCameTo`] (1.135).
+    StartCameTo { host: String, came_to: StartCameTo },
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
@@ -4021,6 +4063,20 @@ pub struct OpenChat {
     /// Whether its program has ended: its tab is still open, and it holds no claim any more.
     #[serde(default)]
     pub ended: bool,
+}
+
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.135).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartCameTo {
+    /// It is still being started: ask again.
+    Starting {},
+    /// Its program ran, whether or not it still does, sandboxed so, as the host applied it.
+    Ran { sandbox: RunSandbox },
+    /// Nothing started, and nothing will: the host refuses that start if it comes now.
+    Nothing {},
+    /// This host cannot say: the start is not the asking window's, or it no longer knows.
+    NotKnown {},
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -4519,6 +4575,14 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
+    /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
+    HomeMoved {
+        project: String,
+    },
     /// The link a relaying host reaches the other host over is down, and why (1.17, #2496):
     /// what the client has there, its chats and browsers among them, is on that other host,
     /// which this host is linking to again. Until [`Pushed::LinkBack`] every command it would
@@ -4841,6 +4905,8 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    WhichHost => "which_host",
+    StartCameTo => "start_came_to",
     OpenChatsOf => "open_chats_of",
     BuildSlots => "build_slots",
     Quit => "quit",
@@ -4955,9 +5021,11 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } | Command::BuildSlots => {
-                Power::ProgramsOf
-            }
+            Command::ProgramsOf { .. }
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
+            | Command::OpenChatsOf { .. }
+            | Command::BuildSlots => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -5030,6 +5098,7 @@ impl Pushed {
             Pushed::Heard { .. } => Some(Power::Heard),
             Pushed::NotHeld { .. } => Some(Power::Hold),
             Pushed::Saving { .. } | Pushed::WhoIsMidTurn { .. } => Some(Power::Save),
+            Pushed::HomeMoved { .. } => Some(Power::Board),
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
@@ -5068,6 +5137,8 @@ wire_words!(Answer {
     AtHome => "at_home",
     HomeProjects => "home_projects",
     Programs => "programs",
+    ThisHost => "this_host",
+    StartCameTo => "start_came_to",
     OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
@@ -5123,6 +5194,7 @@ wire_words!(Pushed {
     Sandbox => "sandbox",
     Saving => "saving",
     WhoIsMidTurn => "who_is_mid_turn",
+    HomeMoved => "home_moved",
     LinkDown => "link_down",
     LinkBack => "link_back",
     NotHeld => "not_held",
@@ -5572,6 +5644,9 @@ impl Lane {
             | Command::MidTurn { .. }
             // A read of what the host already holds, which waits for no move (H1.1).
             | Command::OpenChatsOf { .. }
+            // Nor a start still on its way: it is closed off as the host says it never came.
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
             // Each reads the project's folder, and the host's list keeps their order (1.131).
@@ -7525,6 +7600,7 @@ impl Subscribed {
                 | Pushed::Sandbox { .. }
                 | Pushed::Saving { .. }
                 | Pushed::WhoIsMidTurn { .. }
+                | Pushed::HomeMoved { .. }
                 | Pushed::LinkDown { .. }
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }

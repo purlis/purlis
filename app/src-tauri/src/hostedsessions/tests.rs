@@ -20,6 +20,8 @@ use super::*;
 mod browsers_back;
 #[cfg(unix)]
 mod draining;
+#[cfg(unix)]
+mod lost_starts;
 mod movingcode;
 mod upgrading;
 
@@ -233,7 +235,7 @@ fn a_chat_on_a_link_nothing_else_holds_is_told_as_its_pool_is_removed() {
 fn a_pool_removed_is_no_longer_held_untrusted_by_its_name() {
     let window = Arc::new(Connection::default());
     let pool = window.to_a_pool("builds");
-    let _ = pool.ran_unsandboxed();
+    let _ = pool.ran_unsandboxed(&not_said());
     assert!(window.untrusts("builds"));
     window.pool_removed("builds", false);
     assert!(!window.untrusts("builds"));
@@ -701,6 +703,18 @@ fn a_chat_keeps_the_number_it_already_answers_to_and_numbers_are_dealt_past_it()
     assert_eq!(hosted.sessions.running(), [7, 8]);
     assert_eq!(hosted.sessions.dealt(), 8);
     assert_eq!(hosted.sessions.process_id(7), Some(4242));
+}
+
+/// #10618: the host a window asks may not be the project's home, so what that home dealt since the
+/// window opened is read before each deal.
+#[test]
+fn a_window_deals_past_what_the_projects_home_dealt_since_it_opened() {
+    let hosted = hosted();
+    assert_eq!(hosted.sessions.deal(), 1);
+
+    purlis_core::homenumbers::keep(&hosted.root, 9, None).unwrap();
+
+    assert_eq!(hosted.sessions.deal(), 10);
 }
 
 #[test]
@@ -4431,11 +4445,14 @@ fn a_pool_a_chat_ran_on_without_the_sandbox_is_untrusted_though_its_record_canno
         Arc::new(move |pool: &str| ended.lock().unwrap().push(pool.to_owned()))
     });
 
-    assert!(window.ran_unsandboxed().is_ok(), "no pool");
+    assert!(window.ran_unsandboxed(&not_said()).is_ok(), "no pool");
     assert!(ended.lock().unwrap().is_empty());
 
     let pool = window.to_a_pool("builds");
-    assert!(pool.ran_unsandboxed().is_err(), "its record cannot be read");
+    assert!(
+        pool.ran_unsandboxed(&not_said()).is_err(),
+        "its record cannot be read"
+    );
     assert!(window.untrusts("builds") && pool.untrusts("builds"));
     assert!(!window.untrusts("other"));
     assert_eq!(*ended.lock().unwrap(), ["builds"]);

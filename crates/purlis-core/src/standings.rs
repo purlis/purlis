@@ -248,6 +248,13 @@ impl<V: Clone + PartialEq> Shared<V> {
             .told = told;
     }
 
+    /// Who [`Shared::tell`] named for `repo`.
+    pub fn told(&self, repo: &Path) -> Option<Told> {
+        let slot = self.slot(repo);
+        let state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.told.clone()
+    }
+
     /// The kept answer, when it is current: nothing touched the repo since it started, the
     /// repo's git files ([`Stamp`]) are as they were, and it is younger than it is kept for.
     fn current(&self, state: &State<V>, repo: &Path) -> Option<V> {
