@@ -40,8 +40,8 @@ pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
     About, Agent, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
     CreateProjectReason, Deleted, Device, Event, Fact, Feature, GetProjectReason, GitReason,
-    LOOK_EVERY, LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE,
-    Sends, Sent, SignInReason, Standing, StartChatReason, Terms, Thing, UsageData, Used,
+    Happened, LOOK_EVERY, LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request,
+    SENT_FILE, Sends, Sent, SignInReason, Standing, StartChatReason, Terms, Thing, UsageData, Used,
 };
 
 use crate::harness::Harness;
