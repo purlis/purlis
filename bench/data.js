@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798612086153,
+  "lastUpdate": 1798613585287,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93198,6 +93198,48 @@ window.BENCHMARK_DATA = {
             "value": 101.27909299999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.860, 101.251, 101.279, 101.571, 101.614 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a74b2be6472dd93cad1704621c1e5b85df362fbd",
+          "message": "A held merge takes no press while a required check has failed, reads the base's rules once, and waits longer for a slow forge (#10985)\n\n* Tests: a failed required check offers no merge, one press reads the rules once, and a slow read acts in the same press (#10798, #10800, #10801)\n\nThey fail as main stands. The fake forge gives a base's required checks as a ruleset of their own, as GitHub does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q1G81DGJ0HAJG9GV5FR9N\nPurlis-Persona: steward\n\n* A held merge takes no press while a required check failed, reads the base's rules once, and waits longer for a slow forge (#10798, #10800, #10801)\n\nA required check that failed, or whose state purlis cannot tell, takes the press away, and the row names it and says what to do. The press comes back when the check passes at the same head.\n\nOne read of the base's rules gives both the lock and the required checks. What that read could not say is asked for as before, so no rule is missed.\n\nA press's read that came late is asked for once more, for twice as long: 30 seconds at most. The row says it is still reading, and a fact not read is never taken as read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q1G81DGJ0HAJG9GV5FR9N\nPurlis-Persona: steward\n\n* Pictures: a held merge whose required check failed, and one whose check's state is not known (#10798)\n\nDrawn by the pull request's own stories run, in Chromium and WebKit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q1G81DGJ0HAJG9GV5FR9N\nPurlis-Persona: steward\n\n* Marker: this run draws the guard oracle's whole list; the next commit removes it (#10798, #10800, #10801)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q1G81DGJ0HAJG9GV5FR9N\nPurlis-Persona: steward\n\n* The guard oracle's marker goes: its whole list was drawn and is clean (#10798, #10800, #10801)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q1G81DGJ0HAJG9GV5FR9N\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T04:50:16Z",
+          "tree_id": "04be0a42c2cdaa247865d5779c3fcaa095efca71",
+          "url": "https://github.com/purlis/purlis/commit/a74b2be6472dd93cad1704621c1e5b85df362fbd"
+        },
+        "date": 1798613566730,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5693010000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.561, 0.569, 0.573, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2769435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.142, 16.219, 16.277, 16.309, 16.314 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8128145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.914, 100.781, 100.813, 101.205, 101.687 ms"
           }
         ]
       }
