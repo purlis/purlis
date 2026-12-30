@@ -116,6 +116,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "cancel_create_project",
             "cancel_get_project",
             "cancel_smart_close",
+            "changes_looked_at",
             "charter_windows",
             "chat_doings",
             "chat_hibernated",

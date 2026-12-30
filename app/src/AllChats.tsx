@@ -13,6 +13,7 @@ import type { AskMeasure } from "./bindings";
 import { Notice } from "./Notice";
 import { useNow } from "./rowClock";
 import { CHAT_STATE_NAMES, type ChatState } from "./shownState";
+import { askedAndNotAnswered } from "./stopping";
 import { Button, ButtonRow, ToggleButton } from "./ui/button/Button";
 import { ChatMark } from "./ui/chat-mark/ChatMark";
 import { Checkbox } from "./ui/choice/Checkbox";
@@ -124,10 +125,14 @@ const chatsSaid = (count: number) => (count === 1 ? "1 chat" : `${count} chats`)
 /** What Stop asks: one chat by its name, several by how many, and what a task gets first. */
 function stopSaid(chats: readonly FleetChat[]): string {
   const which = chats.length === 1 ? chats[0].name : chatsSaid(chats.length);
-  const tasks = chats.some((one) => one.task)
+  const tasks = chats.some((one) => one.task && !one.unanswered)
     ? " A task gets one short turn to write what it did."
     : "";
-  return `Stop ${which}? It ends the program it runs.${tasks}`;
+  // Asked to stop before, with no answer: the core ends each now (#2226).
+  const now = chats
+    .filter((one) => one.unanswered)
+    .map((one) => ` ${askedAndNotAnswered(one.name)} This ends it now.`);
+  return `Stop ${which}? It ends the program it runs.${tasks}${now.join("")}`;
 }
 
 export function AllChats({

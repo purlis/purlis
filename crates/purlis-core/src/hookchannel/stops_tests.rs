@@ -43,7 +43,7 @@ impl purlis_host::Hands for Program {
         Ok(())
     }
 
-    fn ends(&self, _program: &str) -> Result<(), String> {
+    fn ends(&self, _program: &str, _told: bool) -> Result<(), String> {
         self.ended.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -253,4 +253,31 @@ fn nothing_is_typed_under_a_permission_ask_that_waits_in_the_home() {
 
     until("its end", || stage.program.has_ended());
     assert_eq!(stage.program.typed(), Vec::<String>::new());
+}
+
+/// A line typed only at an empty prompt (#10601) is told to the channel as any other of purlis's, so
+/// a stop may still write its own there. It never does where a key of the person's may be.
+#[test]
+fn a_stop_asks_for_a_report_after_a_line_of_purlis_s_and_not_after_a_key_of_the_person_s() {
+    for (whose, is_asked) in [
+        (session::Whose::Purlis, true),
+        (session::Whose::Person, false),
+    ] {
+        let stage = Stage::new();
+        stage.says(Event::UserPromptSubmit);
+        stage.says(Event::Stop);
+        stage.channel.typed(TASK, Some(whose), b"a line\r");
+
+        stage.is_pressed();
+
+        if is_asked {
+            until("its line", || {
+                let typed = stage.program.typed();
+                typed.contains(&crate::stops::sent_as(true))
+            });
+        } else {
+            until("its end", || stage.program.has_ended());
+            assert_eq!(stage.program.typed(), Vec::<String>::new());
+        }
+    }
 }

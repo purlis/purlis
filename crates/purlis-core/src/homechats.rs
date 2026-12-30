@@ -1,0 +1,645 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The chats a project's home started** (#10618): what lets a window that opens the project
+//! later take each back, and never end one it does not know.
+//!
+//! **A file of its own**, `<state>/app/chat-records/home.json`: the record of open chats
+//! ([`crate::reopen`]) is the window's alone to write, and this one is the home's alone. Whoever
+//! opens the project reads both, as one list ([`open_here`]).
+//!
+//! **It decides what starts, so no chat reads or writes it**: it is in the folder every sandboxed
+//! chat is denied. It names what a chat was started by and holds no secret, no message and no
+//! title.
+//!
+//! **An entry is written before its program starts** and says so ([`HomeChat::began`]): one a home
+//! that died left behind before its program ran is a chat that never was, and is not brought back.
+//!
+//! **A file that cannot be read says nothing about which chats are open**: whoever asks is told
+//! why, starts none by it and ends none for want of it.
+
+use std::collections::HashSet;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use crate::chatrecords;
+
+/// The file, beside the closed chats' records.
+pub const FILE_NAME: &str = "home.json";
+
+const VERSION: u32 = 1;
+
+/// The most of the file that is read, and the most that is written.
+const MOST_BYTES: u64 = 1024 * 1024;
+
+/// How a chat's program was started, for the sandbox: a later start is never held to less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sandboxed {
+    /// In the sandbox.
+    On,
+    /// Without it, as the person who started it chose.
+    Off,
+    /// Without it, with nobody's choice: its project has none, or it is a shell.
+    None,
+}
+
+/// **A chat the home started**, by its names alone.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HomeChat {
+    /// Its ULID (ADR 0066): what it is matched by, in every record.
+    pub id: String,
+    /// Its number in its project.
+    pub number: u32,
+    /// The run its start began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Whether its program was started. `false` from before the start until the host has it.
+    #[serde(default)]
+    pub began: bool,
+    /// Whether it is a shell, and no harness.
+    #[serde(default)]
+    pub shell: bool,
+    /// The harness it runs, where its start named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// Where it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// How it was started for the sandbox. `None` where the entry does not say, or says what this
+    /// build does not know: such a chat is still the home's, and is not started
+    /// ([`Self::may_start`]).
+    #[serde(default, deserialize_with = "known_or_none")]
+    pub sandbox: Option<Sandboxed>,
+}
+
+/// Which chat it is and how far it got: where it runs and as whom is nobody's to read in a log.
+impl std::fmt::Debug for HomeChat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HomeChat")
+            .field("id", &self.id)
+            .field("number", &self.number)
+            .field("began", &self.began)
+            .field("sandbox", &self.sandbox)
+            .finish_non_exhaustive()
+    }
+}
+
+fn known_or_none<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<Sandboxed>, D::Error> {
+    use serde::Deserialize as _;
+    let said = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(said).ok())
+}
+
+impl HomeChat {
+    /// What is kept of `chat`, about to start.
+    #[cfg(unix)]
+    pub fn of(chat: &purlis_host::ChatAtHome) -> HomeChat {
+        use purlis_session_protocol::session::{ProgramKind, RunSandbox};
+        HomeChat {
+            id: chat.id.clone(),
+            number: chat.number,
+            run: chat.run.clone(),
+            began: false,
+            shell: chat.kind == ProgramKind::Shell,
+            harness: chat.harness.clone(),
+            profile: chat.profile.clone(),
+            workspace: chat.workspace.clone(),
+            persona: chat.persona.clone(),
+            cwd: chat.cwd.clone(),
+            sandbox: Some(match (&chat.sandbox, chat.without_sandbox) {
+                (RunSandbox::By(_), _) => Sandboxed::On,
+                (RunSandbox::Off, true) => Sandboxed::Off,
+                (RunSandbox::Off, false) => Sandboxed::None,
+            }),
+        }
+    }
+
+    /// This chat as the window's record spells one, to be taken back as it runs: it is no start, so
+    /// no choice is read from it.
+    fn as_open(&self, root: &Path) -> crate::reopen::Chat {
+        let declared = crate::profiles::current(root);
+        let program = self
+            .profile
+            .as_deref()
+            .and_then(|profile| declared.get(profile))
+            .and_then(|profile| profile.command.first().cloned())
+            .or_else(|| self.harness.clone())
+            .unwrap_or_default();
+        crate::reopen::Chat {
+            program,
+            cwd: self.cwd.clone(),
+            name: format!("chat {}", self.number),
+            profile: self.profile.clone(),
+            persona: self.persona.clone(),
+            number: Some(self.number),
+            unsandboxed: self.sandbox == Some(Sandboxed::Off),
+            no_sandbox: self.sandbox == Some(Sandboxed::None),
+            identity: crate::reopen::Identity {
+                id: Some(self.id.clone()),
+                run: self.run.clone(),
+                ..crate::reopen::Identity::default()
+            },
+            ..crate::reopen::Chat::default()
+        }
+    }
+
+    /// Whether it may be started again by this entry, and how it was started for the sandbox; or
+    /// why not. Whatever this answers, the start is decided as any new one is.
+    pub fn may_start(&self) -> Result<Sandboxed, String> {
+        if !self.began {
+            return Err(format!("chat {} never started", self.number));
+        }
+        self.sandbox.ok_or_else(|| {
+            format!(
+                "whether chat {} ran in the sandbox is not known, so it is not started again",
+                self.number
+            )
+        })
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OnDisk {
+    v: u32,
+    chats: Vec<HomeChat>,
+}
+
+/// The file in the project at `root`.
+pub fn path(root: &Path) -> PathBuf {
+    chatrecords::path(root).with_file_name(FILE_NAME)
+}
+
+fn unsound(why: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned())
+}
+
+fn read_file(root: &Path) -> std::io::Result<Vec<HomeChat>> {
+    crate::fence::hold(crate::fence::Act::Read, root);
+    let file = path(root);
+    let open = match crate::contain::open_no_link(root, &file) {
+        Ok(open) => open,
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    crate::reopen::refuse_unusable_over(&file, &open.metadata()?, MOST_BYTES)?;
+    let mut text = String::new();
+    open.take(MOST_BYTES).read_to_string(&mut text)?;
+    let kept = serde_json::from_str::<OnDisk>(&text)
+        .ok()
+        .filter(|kept| kept.v == VERSION)
+        .ok_or_else(|| unsound("it is not a file this build of purlis wrote"))?;
+    let mut ids = HashSet::new();
+    let mut numbers = HashSet::new();
+    let sound = kept.chats.iter().all(|chat| {
+        crate::reopen::a_ulid(&chat.id).as_deref() == Some(chat.id.as_str())
+            && chat.number > 0
+            && ids.insert(chat.id.as_str())
+            && numbers.insert(chat.number)
+    });
+    if !sound {
+        return Err(unsound("a chat in it has no id or number of its own"));
+    }
+    Ok(kept.chats)
+}
+
+/// **Every chat the home of the project at `root` started and has not let go of**, in the order
+/// they were started; or why that cannot be told.
+pub fn every(root: &Path) -> Result<Vec<HomeChat>, String> {
+    read_file(root).map_err(|why| {
+        format!(
+            "which chats this project's home started could not be read ({}: {why})",
+            path(root).display()
+        )
+    })
+}
+
+/// Changes the file whole under the folder's lock. One that cannot be read is never written over.
+fn change(
+    root: &Path,
+    change: impl FnOnce(&mut Vec<HomeChat>) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let changed = || -> std::io::Result<()> {
+        let _held = chatrecords::locked(root)?;
+        let was = read_file(root)?;
+        let mut chats = was.clone();
+        change(&mut chats)?;
+        if chats == was {
+            return Ok(());
+        }
+        let text = serde_json::to_string(&OnDisk { v: VERSION, chats })
+            .map_err(std::io::Error::other)?
+            + "\n";
+        if u64::try_from(text.len()).map_or(true, |bytes| bytes > MOST_BYTES) {
+            return Err(std::io::Error::other("it holds too many chats"));
+        }
+        crate::rewrite::replace(
+            root,
+            &path(root),
+            text.as_bytes(),
+            crate::rewrite::Mode::Private,
+        )
+    };
+    changed().map_err(|why| {
+        format!(
+            "the chats this project's home started could not be kept in {}: {why}",
+            path(root).display()
+        )
+    })
+}
+
+/// **Keeps `chat` as one the home is about to start**: said to have begun only by [`began`]. One
+/// started again under its id takes its earlier entry's place, and one whose number is another
+/// chat's here is refused: a number is one chat's, and a file that said otherwise would not be read.
+pub fn starting(root: &Path, chat: HomeChat) -> Result<(), String> {
+    let chat = HomeChat {
+        began: false,
+        ..chat
+    };
+    change(root, |chats| {
+        let is_anothers = |kept: &HomeChat| kept.number == chat.number && kept.id != chat.id;
+        if chats.iter().any(is_anothers) {
+            let why = format!("chat {} is another chat there", chat.number);
+            return Err(std::io::Error::other(why));
+        }
+        match chats.iter_mut().find(|kept| kept.id == chat.id) {
+            Some(kept) => *kept = chat,
+            None => chats.push(chat),
+        }
+        Ok(())
+    })
+}
+
+impl HomeChat {
+    fn is_run(&self, id: &str, run: Option<&str>) -> bool {
+        self.id == id && self.run.as_deref() == run
+    }
+}
+
+/// The program of run `run` of the chat `id` was started.
+pub fn began(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    change(root, |chats| {
+        if let Some(kept) = chats.iter_mut().find(|kept| kept.is_run(id, run)) {
+            kept.began = true;
+        }
+        Ok(())
+    })
+}
+
+/// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. An entry
+/// of another run of that chat stays.
+pub fn forget(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    change(root, |chats| {
+        chats.retain(|kept| !kept.is_run(id, run));
+        Ok(())
+    })
+}
+
+/// **The chats of the home of the project at `root` that were not closed since**, or why that
+/// cannot be told. One closed while no host was there to hear it is still in the home's file, and the
+/// closed chats' record holds it under the number it has here: where that record cannot be read, any
+/// of them may be closed.
+pub fn open_at_home(root: &Path) -> Result<Vec<HomeChat>, String> {
+    let mut chats = every(root)?;
+    if chats.is_empty() {
+        return Ok(chats);
+    }
+    let closed = chatrecords::every_strictly(root).ok_or_else(|| {
+        format!(
+            "which of the chats this project's home started were closed could not be read ({})",
+            chatrecords::path(root).display()
+        )
+    })?;
+    chats.retain(|chat| {
+        !closed
+            .iter()
+            .any(|one| one.id == chat.id && one.answers_to(chat.number))
+    });
+    Ok(chats)
+}
+
+/// **The home's chats that stand open beside a window's record**, by number: those whose program
+/// began, or `runs` now whatever its entry says, that the window's record does not name (`named`)
+/// and that no closed chat's record holds (`closed`). What the window names is the window's to put
+/// back, so no chat is started twice.
+pub fn open_here(
+    chats: &[HomeChat],
+    named: impl Fn(&str) -> bool,
+    closed: impl Fn(&str) -> bool,
+    runs: impl Fn(&str) -> bool,
+) -> Vec<&HomeChat> {
+    let mut open: Vec<&HomeChat> = chats
+        .iter()
+        .filter(|chat| (chat.began || runs(&chat.id)) && !named(&chat.id) && !closed(&chat.id))
+        .collect();
+    open.sort_by_key(|chat| chat.number);
+    open
+}
+
+/// **Whether the window may end the program `id` it does not know** in the project at `root`: never
+/// one the home's own file names, a start under way among them, unless it was closed since, and
+/// none where either cannot be told ([`open_at_home`]).
+pub fn may_end(root: &Path) -> Result<impl Fn(&str) -> bool + use<>, String> {
+    let homes: HashSet<String> = open_at_home(root)?
+        .into_iter()
+        .map(|chat| chat.id)
+        .collect();
+    Ok(move |id: &str| !homes.contains(id))
+}
+
+/// **The chats of the project's home that the window takes back beside `record`**, last, by number:
+/// those that run now (`runs`), which `record` names neither by id nor by number and that were not
+/// closed since, nor `dropped` as this window opens the project. Nothing here is started.
+pub fn to_take_back(
+    root: &Path,
+    record: &crate::reopen::Record,
+    dropped: &[crate::reopen::Chat],
+    runs: impl Fn(&crate::reopen::Chat) -> bool,
+) -> Result<Vec<crate::reopen::Chat>, String> {
+    let chats = open_at_home(root)?;
+    let was_dropped = |id: &str| {
+        let is = |chat: &crate::reopen::Chat| chat.identity.id.as_deref() == Some(id);
+        dropped.iter().any(is)
+    };
+    let named = |id: &str| {
+        let has = |chat: &crate::reopen::Chat| chat.identity.id.as_deref() == Some(id);
+        record.chats.iter().any(has)
+    };
+    Ok(open_here(&chats, named, was_dropped, |_| true)
+        .into_iter()
+        .filter(|chat| {
+            !record
+                .chats
+                .iter()
+                .any(|one| one.number == Some(chat.number))
+        })
+        .map(|chat| chat.as_open(root))
+        .filter(|chat| runs(chat))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ONE: &str = "01K6W0RKER000000000000000A";
+    const TWO: &str = "01K6W0RKER000000000000000B";
+
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join(crate::plane::MANIFEST), "").unwrap();
+        (dir, root)
+    }
+
+    fn chat(id: &str, number: u32) -> HomeChat {
+        HomeChat {
+            id: id.into(),
+            number,
+            run: None,
+            began: false,
+            shell: false,
+            harness: Some("claude".into()),
+            profile: Some("work".into()),
+            workspace: Some("alpha".into()),
+            persona: None,
+            cwd: Some("/work/alpha".into()),
+            sandbox: Some(Sandboxed::On),
+        }
+    }
+
+    fn written(root: &Path, text: &str) {
+        std::fs::create_dir_all(path(root).parent().unwrap()).unwrap();
+        std::fs::write(path(root), text).unwrap();
+    }
+
+    #[test]
+    fn a_chat_is_open_from_when_its_program_began_until_it_is_let_go_of() {
+        let (_dir, root) = project();
+        starting(&root, chat(TWO, 8)).unwrap();
+        starting(&root, chat(ONE, 7)).unwrap();
+        began(&root, TWO, None).unwrap();
+        let with = |root: &Path, runs: fn(&str) -> bool| -> Vec<u32> {
+            open_here(&every(root).unwrap(), |_| false, |_| false, runs)
+                .iter()
+                .map(|chat| chat.number)
+                .collect()
+        };
+        let open = |root: &Path| with(root, |_| false);
+        assert_eq!(
+            open(&root),
+            [8],
+            "chat 7's home died before its program ran"
+        );
+        assert_eq!(with(&root, |id| id == ONE), [7, 8], "one that runs is open");
+        began(&root, ONE, None).unwrap();
+        assert_eq!(open(&root), [7, 8]);
+        forget(&root, TWO, None).unwrap();
+        assert_eq!(open(&root), [7]);
+    }
+
+    #[test]
+    fn a_window_takes_back_what_runs_that_its_record_does_not_name_and_ends_none_of_the_homes() {
+        const THREE: &str = "01K6W0RKER000000000000000C";
+        let (_dir, root) = project();
+        for (id, number) in [(ONE, 7), (TWO, 8), (THREE, 9)] {
+            starting(&root, chat(id, number)).unwrap();
+        }
+        let record = crate::reopen::Record {
+            chats: vec![crate::reopen::Chat {
+                number: Some(7),
+                identity: crate::reopen::Identity {
+                    id: Some(ONE.into()),
+                    ..crate::reopen::Identity::default()
+                },
+                ..crate::reopen::Chat::default()
+            }],
+            ..crate::reopen::Record::default()
+        };
+        let back = to_take_back(&root, &record, &[], |chat| chat.number != Some(9)).unwrap();
+        assert_eq!(back.len(), 1, "one is the window's, and one does not run");
+        assert_eq!(back[0].identity.id.as_deref(), Some(TWO));
+        assert_eq!(back[0].profile.as_deref(), Some("work"));
+
+        let may_end = may_end(&root).unwrap();
+        assert!(!may_end(THREE) && may_end("01K6W0RKER000000000000000D"));
+
+        written(&root, "not json");
+        assert!(super::may_end(&root).is_err());
+        assert!(to_take_back(&root, &record, &[], |_| true).is_err());
+    }
+
+    #[test]
+    fn what_is_said_of_one_run_changes_no_other_run_of_its_chat() {
+        let (_dir, root) = project();
+        let next = HomeChat {
+            run: Some("next".into()),
+            ..chat(ONE, 7)
+        };
+        starting(&root, next).unwrap();
+
+        began(&root, ONE, Some("first")).unwrap();
+        forget(&root, ONE, Some("first")).unwrap();
+        let kept = every(&root).unwrap();
+        assert_eq!((kept.len(), kept[0].began), (1, false));
+
+        began(&root, ONE, Some("next")).unwrap();
+        assert!(every(&root).unwrap()[0].began);
+        forget(&root, ONE, Some("next")).unwrap();
+        assert!(every(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_chat_whose_number_is_anothers_is_not_kept_and_the_file_still_reads() {
+        let (_dir, root) = project();
+        starting(&root, chat(ONE, 7)).unwrap();
+
+        let why = starting(&root, chat(TWO, 7)).unwrap_err();
+
+        assert!(why.contains("chat 7 is another chat"), "{why}");
+        let kept = every(&root).unwrap();
+        assert_eq!((kept.len(), kept[0].id.as_str()), (1, ONE));
+        starting(&root, chat(TWO, 8)).unwrap();
+    }
+
+    /// Closed in the window while no host was there to hear it: the home's file names it still.
+    #[test]
+    fn a_chat_that_was_closed_is_not_taken_back_and_may_end() {
+        let (_dir, root) = project();
+        starting(&root, chat(ONE, 7)).unwrap();
+        starting(&root, chat(TWO, 8)).unwrap();
+        let closed = |id: &str, number| chatrecords::ChatRecord {
+            number,
+            id: id.into(),
+            title: "chat".into(),
+            started: "2026-12-30T00:00:00Z".into(),
+            ended: "2026-12-30T01:00:00Z".into(),
+            started_by: chatrecords::StartedBy::Person,
+            place: "alpha".into(),
+            earlier: Vec::new(),
+            chat: None,
+        };
+        // Chat 8's entry is of when it had another number: it was started again since.
+        chatrecords::keep_all(&root, &[closed(ONE, 7), closed(TWO, 3)]).unwrap();
+
+        let record = crate::reopen::Record::default();
+        let back = to_take_back(&root, &record, &[], |_| true).unwrap();
+        let back: Vec<_> = back.iter().map(|chat| chat.number).collect();
+        assert_eq!(back, [Some(8)]);
+        let may_end = may_end(&root).unwrap();
+        assert!(may_end(ONE) && !may_end(TWO));
+    }
+
+    /// Any of them may be closed: none is taken back, none ends, and what is said names the file.
+    #[test]
+    fn where_the_closed_chats_cannot_be_read_none_is_taken_back_and_none_may_end() {
+        let (_dir, root) = project();
+        let closed = chatrecords::path(&root);
+        std::fs::create_dir_all(closed.parent().unwrap()).unwrap();
+        std::fs::write(&closed, "not json").unwrap();
+        let record = crate::reopen::Record::default();
+        assert!(
+            to_take_back(&root, &record, &[], |_| true)
+                .unwrap()
+                .is_empty(),
+            "the home started none, so nothing is in doubt"
+        );
+        starting(&root, chat(ONE, 7)).unwrap();
+
+        let why = to_take_back(&root, &record, &[], |_| true).unwrap_err();
+        assert!(why.contains("closed.json"), "{why}");
+        let why = may_end(&root).err().expect("none may end");
+        assert!(why.contains("closed.json"), "{why}");
+    }
+
+    #[test]
+    fn a_chat_dropped_as_the_project_opens_is_not_taken_back() {
+        let (_dir, root) = project();
+        starting(&root, chat(ONE, 7)).unwrap();
+        starting(&root, chat(TWO, 8)).unwrap();
+        let dropped = [chat(ONE, 7).as_open(&root)];
+
+        let record = crate::reopen::Record::default();
+        let back = to_take_back(&root, &record, &dropped, |_| true).unwrap();
+
+        let back: Vec<_> = back.iter().map(|chat| chat.number).collect();
+        assert_eq!(back, [Some(8)]);
+    }
+
+    #[test]
+    fn a_chat_that_never_began_is_not_started_again() {
+        let never = chat(ONE, 7);
+        assert_eq!(never.may_start().unwrap_err(), "chat 7 never started");
+    }
+
+    #[test]
+    fn a_chat_the_window_names_or_that_closed_is_not_the_homes_to_bring_back() {
+        let chats: Vec<HomeChat> = [chat(ONE, 7), chat(TWO, 8)]
+            .into_iter()
+            .map(|chat| HomeChat {
+                began: true,
+                ..chat
+            })
+            .collect();
+        let numbers =
+            |open: Vec<&HomeChat>| -> Vec<u32> { open.iter().map(|chat| chat.number).collect() };
+        assert_eq!(
+            numbers(open_here(&chats, |id| id == ONE, |_| false, |_| true)),
+            [8]
+        );
+        assert_eq!(
+            numbers(open_here(&chats, |_| false, |id| id == TWO, |_| true)),
+            [7]
+        );
+    }
+
+    #[test]
+    fn a_chat_whose_sandbox_is_missing_or_not_known_stays_the_homes_and_is_not_started() {
+        for mark in ["", r#","sandbox":"some_day""#, r#","sandbox":null"#] {
+            let (_dir, root) = project();
+            written(
+                &root,
+                &format!(r#"{{"v":1,"chats":[{{"id":"{ONE}","number":7,"began":true{mark}}}]}}"#),
+            );
+            let chats = every(&root).unwrap();
+            assert_eq!(chats.len(), 1, "{mark}");
+            let why = chats[0].may_start().unwrap_err();
+            assert!(why.contains("sandbox is not known"), "{mark}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_is_refused_and_never_written_over() {
+        let twice = format!(r#"{{"id":"{ONE}","number":7}}"#);
+        for text in [
+            "not json".to_owned(),
+            r#"{"v":2,"chats":[]}"#.to_owned(),
+            r#"{"v":1,"chats":[{"id":"../../x","number":7}]}"#.to_owned(),
+            format!(r#"{{"v":1,"chats":[{twice},{twice}]}}"#),
+        ] {
+            let (_dir, root) = project();
+            written(&root, &text);
+            assert!(every(&root).is_err(), "{text}");
+            assert!(starting(&root, chat(TWO, 8)).is_err(), "{text}");
+            assert!(forget(&root, ONE, None).is_err(), "{text}");
+            assert_eq!(std::fs::read_to_string(path(&root)).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn what_is_printed_of_a_chat_says_not_where_it_runs_or_as_whom() {
+        let said = format!("{:?}", chat(ONE, 7));
+        for word in ["alpha", "work", "claude"] {
+            assert!(!said.contains(word), "{said}");
+        }
+        assert!(said.contains(ONE), "{said}");
+    }
+}

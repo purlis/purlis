@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { useEffect } from "react";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { LayoutPanes } from "./LayoutPanes";
@@ -174,6 +175,78 @@ const written = (what: RegExp) =>
     ),
   );
 
+const PARSED = new Map(
+  SOURCE.map(({ file, text }) => [
+    file,
+    ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
+  ]),
+);
+
+/** Where the component `name` is written, as `file` names it: there, or where it imports it from.
+ *  Nothing for one of a package's. */
+function writtenAt(file: string, name: string): { file: string; node: ts.Node } | undefined {
+  for (const one of PARSED.get(file)?.statements ?? []) {
+    if (ts.isFunctionDeclaration(one) && one.name?.text === name) return { file, node: one };
+    if (ts.isVariableStatement(one)) {
+      const node = one.declarationList.declarations.find((each) => each.name.getText() === name);
+      if (node) return { file, node };
+    }
+    if (!ts.isImportDeclaration(one) && !ts.isExportDeclaration(one)) continue;
+    const names = ts.isImportDeclaration(one) ? one.importClause?.namedBindings : one.exportClause;
+    if (!names || !(ts.isNamedImports(names) || ts.isNamedExports(names))) continue;
+    const from = one.moduleSpecifier;
+    const as = [...names.elements].find((each) => each.name.text === name);
+    if (!as || !from || !ts.isStringLiteral(from) || !from.text.startsWith(".")) continue;
+    const at = resolve("/", dirname(file), from.text).slice(1);
+    const next = [`${at}.tsx`, `${at}/index.tsx`].find((each) => PARSED.has(each));
+    return next === undefined ? undefined : writtenAt(next, (as.propertyName ?? as.name).text);
+  }
+  return undefined;
+}
+
+/** What gives each dialog it holds a boundary. */
+const EDGES = ["DialogEdge", "DialogEdges"];
+
+/** Every place in `node` that draws a dialog outside all of {@link EDGES}, as the components it is
+ *  drawn through: a dialog reached two ways is two places, and one drawn twice is there twice. */
+function bareDialogs(file: string, node: ts.Node, through: readonly string[] = []): string[] {
+  const found: string[] = [];
+  const read = (one: ts.Node): void => {
+    if (ts.isJsxElement(one) && EDGES.includes(one.openingElement.tagName.getText())) return;
+    if (ts.isJsxOpeningElement(one) || ts.isJsxSelfClosingElement(one)) {
+      const name = one.tagName.getText();
+      const at = writtenAt(file, name);
+      if (at?.file === "ui/dialog/Dialog.tsx") found.push(through.join(" > "));
+      // One that draws itself has been read already.
+      else if (at && !through.includes(name))
+        found.push(...bareDialogs(at.file, at.node, [...through, name]));
+    }
+    ts.forEachChild(one, read);
+  };
+  read(node);
+  return found;
+}
+
+/** Every dialog among the window's notices with no boundary, and how often it is drawn (#11035): an
+ *  error in one still takes the window. One given a `DialogEdge` leaves this list; none is added. */
+const STILL_BARE = {
+  "SessionBusNotice > MidTurn": 1,
+  "PoolPinChangedNotice > RemovePool": 2,
+  "ForgeSignInEnded > ForgeGitLabSignIn": 1,
+  "ForgeSignInEnded > ForgeDeviceSignIn": 1,
+  "Onboarding > Welcome > GetProject > YourRepos > ForgeTokenSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeDeviceSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeGitLabSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeTokenSignIn": 2,
+};
+
+/** How often each of `places` is there. */
+const counted = (places: readonly string[]) => {
+  const count: Record<string, number> = {};
+  for (const place of places) count[place] = (count[place] ?? 0) + 1;
+  return count;
+};
+
 describe("the source", () => {
   it("draws what a pane holds only from the function its edge is around", () => {
     expect(written(/<(ViewPane|SessionPane|EmptyPane)\b/g)).toEqual({ "LayoutPanes.tsx": 3 });
@@ -189,10 +262,35 @@ describe("the source", () => {
     expect(written(/<OnlyInFront\b/g)).toEqual({ "DialogEdges.tsx": 1 });
   });
 
-  it("draws the one dialog among the window's notices inside a boundary of its own", () => {
-    const app = SOURCE.find(({ file }) => file === "App.tsx")?.text;
-    expect(written(/<AddDockerPoolHost\b/g)).toEqual({ "App.tsx": 1 });
-    expect(app).toMatch(/<DialogEdge\b[^<]*>\s*<AddDockerPoolHost\b/);
+  it("draws no other dialog among the window's notices outside a boundary of its own", () => {
+    const app = PARSED.get("App.tsx") as ts.SourceFile;
+    const lists: ts.Node[] = [];
+    const look = (one: ts.Node): void => {
+      if (ts.isJsxElement(one) && one.openingElement.tagName.getText() === "NoticeList")
+        lists.push(one);
+      ts.forEachChild(one, look);
+    };
+    look(app);
+
+    expect(lists).toHaveLength(1);
+    expect(counted(bareDialogs("App.tsx", lists[0]))).toEqual(STILL_BARE);
+  });
+
+  it("names each place a dialog is drawn bare, one already found elsewhere too", () => {
+    const file = "made-up.tsx";
+    const text = `
+      import { Dialog } from "./ui/dialog/Dialog";
+      function Asks() { return <Dialog title="Sure?" />; }
+      function One() { return <Asks />; }
+      function Two() { return <>{open && <Asks />}</>; }
+      function Held() { return <DialogEdge><Asks /></DialogEdge>; }
+      const list = <><One /><Two /><Held /><One /></>;`;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    PARSED.set(file, source);
+    const list = source.statements[source.statements.length - 1];
+
+    expect(counted(bareDialogs(file, list))).toEqual({ "One > Asks": 2, "Two > Asks": 1 });
+    PARSED.delete(file);
   });
 
   it("starts the window under its last boundary, and nothing else starts one", () => {

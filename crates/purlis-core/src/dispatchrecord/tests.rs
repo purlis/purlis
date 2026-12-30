@@ -673,6 +673,40 @@ fn a_reopen_record_that_cannot_be_read_settles_nothing() {
     assert!(read(&root, &opened.id).unwrap().running());
 }
 
+/// #10618: the project's home started the dispatch's chat, and no reopen record names it.
+#[test]
+fn a_dispatch_of_a_chat_the_projects_home_started_is_not_settled_as_the_project_opens() {
+    let its = |chat: &ChatRef| {
+        let id = chat.id.as_deref().expect("it has an id");
+        let number = chat.chat;
+        format!(r#"{{"v":1,"chats":[{{"id":"{id}","number":{number}}}]}}"#)
+    };
+    let another = r#"{"v":1,"chats":[{"id":"01K6AN0THER000000000000000","number":70}]}"#;
+    for (home, settled) in [
+        (its(&devops()), 0),
+        (another.to_owned(), 1),
+        ("not json".to_owned(), 0),
+    ] {
+        let (_d, root) = project();
+        let opened = open(&root, a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
+        let file = crate::homechats::path(&root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &home).unwrap();
+
+        assert_eq!(
+            settle_on_open(&root, at("2026-10-08T09:00:00Z")),
+            settled,
+            "{home}"
+        );
+
+        assert_eq!(
+            read(&root, &opened.id).unwrap().running(),
+            settled == 0,
+            "{home}"
+        );
+    }
+}
+
 #[test]
 fn a_session_record_lists_the_dispatches_its_chat_asked_for() {
     let (_d, root) = project();
@@ -4477,6 +4511,37 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
     );
     assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
     assert_eq!(ending.usage, Some(cost));
+}
+
+/// #10983's review: a report settled in the project's home answers the fix, so a launch does not
+/// tell the task to carry on with it.
+#[test]
+fn a_fix_reported_with_no_window_there_is_owed_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = waiting_fixture::waiting_task_fixture(root).record.id;
+    let follow_up = crate::dispatchtalk::Kind::FollowUp;
+    let sent = at("2026-12-27T12:00:00Z");
+    said_by(root, &id, follow_up, None, "The build is red.", sent).unwrap();
+    let owes_the_fix = || read(root, &id).unwrap().waits.unwrap().fix_owed;
+    assert!(owes_the_fix(), "precondition");
+
+    let settling = AtHome {
+        lands: crate::taskreport::Lands::WhileItWaits,
+        ending: Ending {
+            report: Some(done("Fixed.")),
+            usage: None,
+        },
+        owes: waiting_fixture::WAITING,
+        undelivered: None,
+        unread: false,
+        by: None,
+        way: None,
+    };
+    assert!(settled_at_home(root, &id, settling, at("2026-12-27T12:30:00Z")).unwrap());
+
+    assert!(!owes_the_fix());
+    assert!(read(root, &id).unwrap().running());
 }
 
 #[test]

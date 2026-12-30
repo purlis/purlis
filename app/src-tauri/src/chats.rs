@@ -396,6 +396,28 @@ pub(crate) fn run_attributes(
     }
 }
 
+/// **What an open chat is, for whoever counts that it was used** (#10711).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InUse {
+    /// Its lasting id.
+    pub id: String,
+    /// Its agent, or none for one purlis does not ship.
+    pub harness: Option<Harness>,
+    /// Whether it works on a task another chat, or the person from one, gave it.
+    pub is_a_task: bool,
+    pub on_a_runner: bool,
+}
+
+/// A chat whose own agent has just started ([`Chats::when_an_agent_has_started`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStarted {
+    pub chat: Option<InUse>,
+    /// Not one purlis put back or started again: that is no new use of it.
+    pub is_new: bool,
+    /// Asked for by the person, in the window or from their phone, and not by another chat.
+    pub by_the_person: bool,
+}
+
 /// Why a chat is being started, which is what decides why its run begins (ADR 0066).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Why {
@@ -998,7 +1020,7 @@ pub struct Chats {
     starting: Mutex<Option<Starting>>,
     /// Told once a chat's own agent has started ([`Self::when_an_agent_has_started`]).
     #[allow(clippy::type_complexity)]
-    agent_started: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    agent_started: Mutex<Option<Box<dyn Fn(AgentStarted) + Send + Sync>>>,
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
@@ -2354,7 +2376,7 @@ impl Chats {
     /// Calls `tell` once each chat's own agent has started, its program running: not for a chat
     /// that is reattached, whose agent never stopped, nor for the person's own shell, nor for a
     /// grade's chat, which is purlis's (#10710).
-    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn() + Send + Sync>) {
+    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn(AgentStarted) + Send + Sync>) {
         *lock(&self.agent_started) = Some(tell);
     }
 
@@ -7162,7 +7184,11 @@ impl Chats {
         // (#6309): the values themselves go to its start.
         let signed_in_with = (!handed.is_empty()).then(|| {
             (
-                handed.named(&self.project, identity.id.as_deref()),
+                handed.named(
+                    &self.project,
+                    identity.id.as_deref(),
+                    identity.run.as_deref(),
+                ),
                 handed.known(),
             )
         });
@@ -7900,6 +7926,11 @@ impl Chats {
                     "purlis: chat {session}'s number was not kept with its read-here folder ({why})"
                 );
             }
+            // What it is handed from now on is named for its run (#10618).
+            if let Some(id) = &identity.id {
+                let run = identity.run.as_deref();
+                purlis_core::secrets::handedto::begins(&self.project, session, id, run);
+            }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.
             if let Some((named, known)) = &signed_in_with {
@@ -8387,7 +8418,11 @@ impl Chats {
             && (harness.is_some() || declared.is_some())
             && let Some(tell) = lock(&self.agent_started).as_ref()
         {
-            tell();
+            tell(AgentStarted {
+                chat: self.in_use(session),
+                is_new: why == Why::New,
+                by_the_person: chat.from.as_ref().is_none_or(|from| from.by_person),
+            });
         }
         // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
@@ -8454,6 +8489,30 @@ impl Chats {
         lock(&self.open)
             .get(&session)
             .is_some_and(|one| a_persons(&one.chat))
+    }
+
+    /// Chat `session`, for whoever counts that it was used: none for the person's own shell, for a
+    /// chat that is purlis's ([`Self::is_a_persons`]), and for one with no id.
+    pub fn in_use(&self, session: u32) -> Option<InUse> {
+        let mut chat = {
+            let open = lock(&self.open);
+            let one = open.get(&session)?;
+            if !a_persons(&one.chat) || (one.harness.is_none() && one.declared.is_none()) {
+                return None;
+            }
+            InUse {
+                id: one.chat.identity.id.clone()?,
+                harness: one.harness,
+                is_a_task: one
+                    .chat
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| from.mode == purlis_core::reopen::Mode::Task),
+                on_a_runner: false,
+            }
+        };
+        chat.on_a_runner = self.pool_of(session).is_some();
+        Some(chat)
     }
 
     /// Ends a chat. It is no longer one a quit would record.
@@ -9315,7 +9374,8 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
             chat: Some(id.to_owned()),
-            teller: None,
+            // Read for its mode alone: no merge goes through it.
+            teller: std::sync::Arc::new(purlis_core::forge::mergestance::TellsNobody),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
@@ -10985,6 +11045,18 @@ impl Chats {
 
     /// What was open, to write down.
     pub fn record(&self) -> Record {
+        self.record_with(|session| self.sessions.process_id(session))
+    }
+
+    /// **The chats of [`Self::record`], but for the process each runs as**: no program is asked, so
+    /// it never waits for one that is being ended. A merge is judged by it, on the forge route's
+    /// own thread (#10664).
+    pub(crate) fn recorded_chats(&self) -> Vec<Chat> {
+        self.record_with(|_| None).chats
+    }
+
+    /// [`Self::record`], each chat's process as `process_of` says it.
+    fn record_with(&self, process_of: impl Fn(u32) -> Option<u32>) -> Record {
         // The chats a launch has still to start are written as they were recorded, each in
         // its place: a record written before one starts still holds it.
         let coming = lock(&self.coming).clone();
@@ -10993,7 +11065,7 @@ impl Chats {
         // and nothing else may wait on `open` that long (R2-2).
         let pids: HashMap<u32, Option<u32>> = ordered
             .iter()
-            .map(|&session| (session, self.sessions.process_id(session)))
+            .map(|&session| (session, process_of(session)))
             .collect();
         let models = lock(&self.models).clone();
         let attendance = lock(&self.attendance).clone();
@@ -12406,6 +12478,21 @@ impl Chats {
         let KeepingLeft { screens, by, chats } = keeping;
         screens.wait_until(by);
         self.sessions.close_left(&chats);
+    }
+
+    /// Closes each of `dropped` that the session host left running, by its number and its run.
+    pub(crate) fn close_dropped_left(&self, dropped: &[Chat]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let left = self.sessions.runs_left();
+        let numbers: Vec<u32> = dropped
+            .iter()
+            .filter_map(|chat| chat.number.zip(chat.identity.run.clone()))
+            .filter(|its| left.contains(its))
+            .map(|(number, _)| number)
+            .collect();
+        self.sessions.close_left(&numbers);
     }
 
     /// Ends every chat, and does not return until their programs are gone.
