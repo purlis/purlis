@@ -1,0 +1,97 @@
+/* PROTOTYPE (#10909), throwaway: never merged. Panes without a chat, and panes at rest. Only attack 4's values:
+   distances 4, 8, 12, 16, 24; text 12, 13, 15 at 400 and 600; radii 4, 6, 8; icons 12 and 16 at stroke 1.5. */
+.p-bar label, .p-bar select { font: inherit; color: #111; }
+.p-bar select { block-size: 24px; max-inline-size: 168px; border: 1px solid #111; border-radius: 0; background: #fff; }
+
+/* ---- A tab: a thing begins with a bare drawing, a chat with its square ---- */
+.w-page-icon > svg { stroke-width: 1.5; }
+.p-dot { position: absolute; z-index: 2; inset: 0 12px 0 auto; margin-block: auto; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--text-secondary); pointer-events: none; }
+.w-tab[data-unsaved]:not([data-on]) > button[role="tab"] { padding-inline-end: 28px !important; }
+/* The dot has the cross's place; the pointer or the keyboard on the tab brings the cross back. */
+.w-tab[data-unsaved] .w-tab-close { opacity: 0; }
+.w-tab[data-unsaved][data-on]:is(:hover, :focus-within) .w-tab-close { opacity: 1; }
+.w-tab[data-unsaved][data-on]:is(:hover, :focus-within) > .p-dot { display: none; }
+
+/* ---- One head ---- */
+.w-window .w-tab[data-on] { min-inline-size: 208px; }
+.w-window .w-tab[data-on][data-split] { min-inline-size: 240px; }
+.p-others { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 12px; }
+.p-others > .calm-shape { inline-size: 12px; block-size: 12px; }
+.p-head .w-page-icon { inline-size: 24px; block-size: 24px; }
+.p-head .p-fact { line-height: 16px; color: var(--text-muted); }
+.p-fact > svg { display: inline-block; inline-size: 12px; block-size: 12px; margin-inline-end: 4px; vertical-align: -2px; }
+.p-head > [data-scope="button"] { flex: none; }
+
+/* ---- What a thing has under its head ---- */
+.p-file { flex: 1 1 0; min-block-size: 0; display: flex; flex-direction: column; }
+.p-file > .text-editor { flex: 1 1 0; min-block-size: 0; max-block-size: none; display: flex; }
+.w-window .p-file .cm-editor { flex: 1 1 0; min-inline-size: 0; border: 0 !important; border-radius: 0 !important; background: transparent !important; outline: none !important; }
+.w-window .p-file :is(.cm-gutters, .cm-scroller) { background: transparent !important; border: 0; }
+.w-window .p-file :is(.cm-content, .cm-gutters) { font: 13px/20px var(--terminal-font-family, var(--font-mono)); font-variant-ligatures: none; }
+.p-page { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; align-items: stretch; gap: 12px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+.p-page p { margin: 0; max-inline-size: 60ch; }
+.p-page h3 { margin: 12px 0 -4px; font: 600 12px/16px var(--font-ui); color: var(--text-muted); }
+.p-page ul { margin: 0; padding: 0; list-style: none; }
+.p-page li { display: flex; align-items: center; gap: 8px; block-size: 36px; }
+.p-page dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; }
+.p-page dt { color: var(--text-muted); }
+.p-page dd { margin: 0; }
+.p-page b, .p-line b { color: var(--text-primary); font-weight: 600; }
+.p-acts { display: flex; align-items: center; gap: 8px; }
+.p-acts > [data-scope="field"], .p-acts > [data-scope="text-field"] { flex: 0 1 280px; min-inline-size: 0; }
+/* A pane that only says something says it where a chat's first words stand, never in the middle. */
+.p-say { align-items: flex-start; gap: 4px; }
+.p-say > span { max-inline-size: 60ch; }
+.p-say > :is(.p-acts, [data-scope="button"]) { margin-block-start: 12px; }
+.p-none { color: var(--text-muted); }
+.p-secrets { inline-size: 100%; border-collapse: collapse; }
+.p-secrets :is(th, td) { block-size: 36px; padding: 0 12px 0 0; text-align: start; font-weight: 400; white-space: nowrap; }
+.p-secrets thead th { block-size: 24px; color: var(--text-muted); font-size: 12px; }
+.p-secrets tbody th { color: var(--text-primary); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; max-inline-size: 0; inline-size: 45%; }
+.p-secrets code { font-family: var(--font-mono); }
+.p-secrets :is(td, th):last-child { padding: 0; text-align: end; }
+.p-secrets td:last-child > * { display: inline-flex; vertical-align: middle; }
+.p-secrets tbody tr:hover { background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
+.p-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+@container (width < 420px) { .p-secrets :is(td, th):nth-child(3) { display: none; } }
+.p-browser { position: relative; flex: 1 1 0; min-block-size: 0; display: flex; flex-direction: column; }
+.p-address { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px 8px; }
+.p-address > :last-child { flex: 1 1 0; min-inline-size: 0; }
+.w-window .p-web { flex: 1 1 0; min-block-size: 0; overflow: hidden; margin: 0 12px; padding: 0; border: 0; border-radius: 6px; text-align: start; display: block; }
+.w-window .p-web:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.p-web-in { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 360px); gap: 8px; align-content: start; block-size: 100%; padding: 24px; background: #fbfaf7; color: #26231d; font: 13px/20px system-ui, sans-serif; }
+.p-web b { font: 600 18px/24px system-ui, sans-serif; }
+.p-web-in > span { display: flex; justify-content: space-between; padding-block: 8px; border-block-end: 1px solid #dedad0; }
+.p-web i { font-style: normal; }
+.p-web em { justify-self: start; margin-block-start: 8px; padding: 8px 16px; border-radius: 4px; background: #26231d; color: #fbfaf7; font-style: normal; }
+.p-hint { margin: 0; padding: 8px 16px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+
+/* ---- A pane at rest: the last screen, and the line in its prompt's place ---- */
+.p-rest { flex: 1 1 0; min-block-size: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.p-kept { flex: 0 1 auto; min-block-size: 0; align-self: stretch; overflow: auto; margin-inline: 4px; padding: 2px 8px 0 14px; border-radius: 6px; user-select: text; }
+.p-kept:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* Where the terminal had them, so that no word moves as a chat comes to rest or goes on. */
+.p-kept pre { margin: 0; font: 13px/17px var(--terminal-font-family, var(--font-mono)); white-space: pre-wrap; word-break: break-all; font-variant-ligatures: none; color: var(--text-secondary); }
+.p-line { flex: none; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 8px 8px; max-inline-size: calc(100% - 16px); padding: 8px 8px 8px 10px; border-radius: 8px; background: var(--surface-overlay); box-shadow: var(--elevation-overlay); font-size: 13px; line-height: 18px; animation: p-come 150ms ease-out; }
+/* purlis does it by itself: words alone, and nothing for the first 300 ms, since most are back by then. */
+.p-line[data-plain] { background: none; box-shadow: none; animation: p-come 150ms ease-out 300ms backwards; }
+@keyframes p-come { from { opacity: 0; } }
+.p-line-says { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 440px; display: grid; }
+.p-line-says > * { overflow-wrap: anywhere; text-wrap: pretty; }
+.p-line-says > span { color: var(--text-secondary); }
+.p-line-says .calm-shape { display: inline-block; inline-size: 12px; block-size: 12px; margin-inline-end: 8px; vertical-align: -1px; }
+.p-line-acts { flex: none; display: flex; align-items: center; gap: 4px; }
+.p-broke { padding: 4px 8px; }
+.p-window { display: block; }
+.p-window > .p-broke { padding: 24px; }
+html[data-contrast="more"] .p-line:not([data-plain]) { box-shadow: inset 0 0 0 1px var(--text-muted); }
+html[data-contrast="more"] .p-kept pre { color: var(--text-primary); }
+@media (forced-colors: active) { .p-line:not([data-plain]) { border: 1px solid CanvasText; } .p-dot { background: CanvasText; } }
+@media (prefers-reduced-motion: reduce) { .p-line { animation: none; } }
+
+/* ---- A second line in a row of Chats ---- */
+.w-view[data-view="chats"] [data-row][data-two] { block-size: 52px !important; }
+.w-view[data-view="chats"] [data-row][data-two] [role="gridcell"] > :not(.p-second), .w-view[data-view="chats"] [data-row][data-two] > :not([role="gridcell"]) { margin-block-end: 16px; }
+.p-second { position: absolute; inset: 28px 8px auto auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.p-second[data-grave] { color: var(--state-failed); }
+.p-second button { padding: 0; border: 0; background: none; font: inherit; color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
