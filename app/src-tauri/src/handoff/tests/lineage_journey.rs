@@ -971,22 +971,37 @@ fn a_vouch_heard_from_a_pool_is_refused() {
 }
 
 impl Lineage {
-    /// What `request` waits as in Asks for chat `chat`, and the person's press of Merge on it with
-    /// what its row showed, as the window sends it.
+    /// The person merges `request`, which waits in Asks for chat `chat`: both presses, as the window
+    /// sends them, the second with what the row showed.
     fn the_person_merges(&self, chat: u32, request: &Opened) {
         let number = u32::try_from(request.number).expect("its number");
+        // The first press reads the request again and asks; the second merges.
+        crate::mergeholds::reread(
+            &*self.held,
+            chat,
+            "acme/app",
+            number,
+            &request.head,
+            purlis_core::mergehold::Reread::AsksOnceMore,
+        )
+        .expect("the person is asked once more");
         let waits = crate::mergeholds::waiting_now(&*self.held)
             .into_iter()
             .find(|one| one.session == chat)
             .expect("the held merge waits in Asks");
-        crate::mergeholds::pressed(
-            &self.held,
+        // As the window's command presses it, with the fake in the place of the forge.
+        let over = |on: &purlis_core::forge::pr::Repo| {
+            on.forge.backend_over(Arc::clone(&self.over) as Arc<_>)
+        };
+        crate::mergeholds::pressed_in(
+            &*self.held,
             chat,
             "acme/app",
             number,
             &request.head,
             waits.facts.ruleset.seen(),
-            &waits.facts.digest(waits.act),
+            &waits.digest(),
+            &over,
         )
         .expect("the person's press merges it");
     }
