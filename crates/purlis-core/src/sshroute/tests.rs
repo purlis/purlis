@@ -229,13 +229,13 @@ fn the_probe_runs_pinned_and_checks_only_the_socket_a_route_names() {
     let found = Route::parse("ssh://me@box").unwrap();
     let args = probe_args(&found, "build", Path::new("/k")).unwrap();
     assert_eq!(option(&args, "StrictHostKeyChecking"), Some("yes"));
-    assert_eq!(args.last().unwrap(), PROBE);
+    assert!(args.last().unwrap().contains(PROBE));
     let named = Route::parse("ssh://me@box/run/podman/podman.sock").unwrap();
     let args = probe_args(&named, "build", Path::new("/k")).unwrap();
     assert!(
         args.last()
             .unwrap()
-            .starts_with("s=/run/podman/podman.sock;")
+            .starts_with("exec sh -c 's=/run/podman/podman.sock;")
     );
 }
 
@@ -606,8 +606,9 @@ fn a_file_is_kept_there_in_a_folder_of_its_own_and_only_that_folder_let_go() {
     .unwrap();
     assert_eq!(
         args.last().unwrap(),
-        "umask 077 && d=$(mktemp -d -p /run/user/1000/podman purlis-kept.XXXXXXXX) && cat > \
-         \"$d/runner-seccomp-engine.json\" && printf '%s\\n' \"$d/runner-seccomp-engine.json\""
+        "exec sh -c 'umask 077 && d=$(mktemp -d -p /run/user/1000/podman purlis-kept.XXXXXXXX) \
+         && cat > \"$d/runner-seccomp-engine.json\" && echo \
+         \"purlis-answers:$d/runner-seccomp-engine.json\"'"
     );
     assert_eq!(option(&args, "StrictHostKeyChecking"), Some("yes"));
     for (beside, name) in [

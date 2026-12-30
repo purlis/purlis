@@ -664,7 +664,7 @@ fn socket_found(
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
     )
     .map_err(Finding::Here)?;
-    let found = probed.printed.lines().next().unwrap_or_default().trim();
+    let found = super::answered(&probed.printed).unwrap_or_default();
     match probed.code {
         Some(0) => route.clone().with_socket(found).map_err(Finding::Here),
         Some(super::PROBE_NOT_ALLOWED) => Err(Finding::NotAllowed {
