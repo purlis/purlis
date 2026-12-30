@@ -17,6 +17,9 @@ use super::{LAST_TURN, Way};
 use crate::decider::{StopUnderWay, StopsHere};
 use crate::dispatchlimits::Reached;
 
+/// A chat asked of again by its press: its place in that press, the run, how it is stopped, and by whom.
+type AskedAgain = (usize, Pressed, Way, Whose);
+
 /// How long a press goes unanswered before the home is told it again.
 pub const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
@@ -246,8 +249,7 @@ impl Asked {
             .map(|one| one.program.as_str())
             .collect();
         let mut over = Vec::new();
-        let mut asked_again: BTreeMap<(String, String), Vec<(usize, Pressed, Way, Whose)>> =
-            BTreeMap::new();
+        let mut asked_again: BTreeMap<(String, String), Vec<AskedAgain>> = BTreeMap::new();
         for (chat, one) in &mut self.chats {
             let Some(home) = one.home.clone() else {
                 continue;
