@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798626238016,
+  "lastUpdate": 1798631018617,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93324,6 +93324,48 @@ window.BENCHMARK_DATA = {
             "value": 102.60931,
             "unit": "ms",
             "extra": "median of 5 runs: 101.873, 102.260, 102.609, 102.653, 102.905 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "556ad7b96742f0d74e760f6aba35c40377df2842",
+          "message": "A phone is shown a chat from before an update once the person says so, and says why until then (#10585) (#10841)\n\n* A phone is shown a chat from before an update once the person says so, and says why until then (#10585)\n\nA chat that began before what purlis knows of its secrets shows a phone its conversation only, and nothing took that back while it was open. Settings, under Phones, now lists these chats, each with one press that lets phones be shown it whole. The press is kept until more becomes unknown.\n\nThe phone is told that this is the reason (client protocol 1.11, session protocol 1.132). Its page says where the press is and offers no Try again, and a watched screen comes by itself once it is pressed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The palette's count knows the Older chats row (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* An older chat's press is never drawn as at work, as its row goes with it (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Session protocol 1.131 is listed as held for #10618 (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The press on an older chat is listed as a consent, and shows its work as the other Settings presses do (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Pictures of an older chat on the phone and of its press in Settings, in both engines (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The story of an older chat's press waits for its row to go (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Older chats keep their places and can be taken back; tests of the press, before its fixes (#10585)\n\nThe window and the phone are as they are to be. Six places of the Rust side are left as they fail, so that CI shows each new test failing: a look-up overtaken by a press, a press on a chat that is not listed for it, one that reaches the chat resumed from, the phone told of a press where there is none, a press that outlives more becoming unknown, and one taken back that comes back after a stop. The next commit puts them right.\n\nThe iPhone bridge's client is as on main but for what this changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* A press on an older chat holds for that chat alone, and until it is taken back or more becomes unknown (#10585)\n\nA look-up of when a resumed chat began counts what the person had said as it began, so one a press overtakes is made again. A press is taken only for a chat that is listed for it. The phone is told of the press only where there is one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* Taking an older chat back stops at the chats that are followed back over (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* The changes of an older chat say they can't be shown here, its test reads a chat phones read, and pictures (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* Pictures of the changes of an older chat on the phone, in both engines (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* List the Older chats setting with the grants that are no ask's row\n\nMain's guard (#11015) holds every file that draws a grant to a settle\nguard or to a reason. Older chats is a setting on a page the person\nopened, and its rows hold their place while it is in use.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1YHSAX9AVZ9ABSNRS6V8Q6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T09:29:35Z",
+          "tree_id": "7c0a0d3ae24fb50ffd5078f5522299688c777e95",
+          "url": "https://github.com/purlis/purlis/commit/556ad7b96742f0d74e760f6aba35c40377df2842"
+        },
+        "date": 1798630999354,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5694870000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.561, 0.569, 0.575, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.153688000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.119, 16.135, 16.154, 16.262, 16.284 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.63158000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.109, 100.366, 100.632, 100.693, 101.952 ms"
           }
         ]
       }
