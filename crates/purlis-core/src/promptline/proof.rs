@@ -13,20 +13,24 @@
 //! - The report is the last line sent, and no key was written since its Enter. A key may put the
 //!   line back, or stop the turn that was to take it.
 //! - No line before it is the same, or was one that could not be followed whole. Its report may be
-//!   the one heard.
+//!   the one heard. Once the harness says it sits idle, none of theirs is still to come. Where it
+//!   never says so, a quiet minute at rest is taken for it ([`super::Followed::never_says_idle`]).
 //! - Every key of the chat's run was seen.
 //!
 //! An interrupt, an idle notice and a turn's end prove nothing.
 //!
 //! **The words being typed are held only where they may prove something, and only at the harness's
-//! own prompt** ([`Proof::holds_words`]): not before the run's first report says it is there, not
-//! while a question may be open, and not after a command, which may open a dialog no hook tells of.
+//! own prompt, as far as the hooks tell** ([`Proof::holds_words`]): not before the run said that its
+//! session started, not while a question may be open, and not after a command, or a line that may be
+//! one, which may open a dialog no hook tells of. That is over with the report of that very line, or
+//! of a later one ([`Proof::reported`]), and never with another's. A dialog the harness opens with no
+//! line sent and no hook run is not known of here.
 
 use crate::harness::Harness;
 use crate::skillspan::PromptSalt;
 
-/// The most lines kept while no report proves one. Past it, nothing is proven for the rest of the
-/// chat's run.
+/// The most lines kept while no report proves one. Past it, nothing is proven until the harness says
+/// that it sits idle.
 const MOST_LINES: usize = 32;
 
 /// What the digest is made of besides the prompt, so it is never one of
@@ -76,8 +80,9 @@ impl WholePrompt {
     pub(crate) fn lenient<'de, D: serde::Deserializer<'de>>(
         from: D,
     ) -> Result<Option<Box<Self>>, D::Error> {
-        let said = <Option<String> as serde::Deserialize>::deserialize(from)?;
-        Ok(said.as_deref().and_then(Self::of_hex).map(Box::new))
+        let said = <Option<serde_json::Value> as serde::Deserialize>::deserialize(from)?;
+        let said = said.as_ref().and_then(serde_json::Value::as_str);
+        Ok(said.and_then(Self::of_hex).map(Box::new))
     }
 }
 
@@ -130,25 +135,26 @@ struct Sent {
     digest: Option<WholePrompt>,
     /// As [`Taken::after_the_first`] says.
     after_the_first: bool,
+    /// Whether it is a command, or may be one: it may open a dialog.
+    may_open_a_dialog: bool,
 }
 
 /// **The lines sent that no report was matched with**, in order, as digests alone.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Proof {
-    /// None once nothing can be proven any more: a key was missed, or more lines went unmatched than
-    /// are kept.
+    /// None once nothing can be proven any more: a key was missed.
     key: Option<PromptSalt>,
     sent: Vec<Sent>,
+    /// Whether more lines went unmatched than are kept: any of them may be the one reported.
+    too_many: bool,
     /// How many of them were sent before the last Ctrl+S.
     before_put_aside: usize,
     /// Whether no key was written since the last line's Enter.
     untouched: bool,
     /// Whether every key of the chat's run was seen.
     saw_every_key: bool,
-    /// Whether the harness may show a question: it said so, and no turn began or ended since.
-    asked: bool,
-    /// Whether it may show a dialog no hook tells of: none of its reports has said since that it is
-    /// at its own prompt.
+    /// Whether the harness may show a dialog no hook tells of: a line that may be a command was sent,
+    /// and neither it nor a later one was reported.
     may_show_a_dialog: bool,
 }
 
@@ -166,9 +172,9 @@ impl Proof {
             key: Some(key),
             sent: Vec::new(),
             before_put_aside: 0,
+            too_many: false,
             untouched: false,
             saw_every_key: true,
-            asked: false,
             may_show_a_dialog: true,
         }
     }
@@ -179,9 +185,9 @@ impl Proof {
             key: None,
             sent: Vec::new(),
             before_put_aside: 0,
+            too_many: false,
             untouched: false,
             saw_every_key: false,
-            asked: false,
             may_show_a_dialog: true,
         }
     }
@@ -189,22 +195,24 @@ impl Proof {
     /// Whether the words typed now are held: they may prove something, and go to the harness's own
     /// prompt.
     pub(super) fn holds_words(&self) -> bool {
-        self.key.is_some() && !self.asked && !self.may_show_a_dialog
+        self.key.is_some() && !self.too_many && !self.may_show_a_dialog
     }
 
-    /// The harness may show a question from now on.
-    pub(super) fn asks(&mut self) {
-        self.asked = true;
+    /// The harness reported that a session started, so it is at its own prompt: not where two lines
+    /// that may be commands were sent, as the later one may have opened a dialog since.
+    pub(super) fn session_started(&mut self) {
+        let commands = self.sent.iter().filter(|line| line.may_open_a_dialog);
+        if !self.too_many && commands.count() < 2 {
+            self.may_show_a_dialog = false;
+        }
     }
 
-    /// The chat's own turn began or ended, which no question of it outlasts.
-    pub(super) fn asks_no_more(&mut self) {
-        self.asked = false;
-    }
-
-    /// The harness reported a prompt or a session's start, so it is at its own prompt.
-    pub(super) fn at_its_prompt(&mut self) {
-        self.may_show_a_dialog = false;
+    /// **The harness sits idle, so no report of a line sent before is still to come**: a line it
+    /// took was reported, and a command of its own never is.
+    pub(super) fn none_is_to_be_reported(&mut self) {
+        self.sent.clear();
+        self.before_put_aside = 0;
+        self.too_many = false;
     }
 
     /// A key was written, or purlis wrote something.
@@ -234,14 +242,15 @@ impl Proof {
     pub(super) fn line_sent(&mut self, words: Option<&[u8]>, after_the_first: bool) {
         self.untouched = true;
         // A command may open a dialog that asks for anything, and no hook tells of it.
-        self.may_show_a_dialog |=
+        let may_open_a_dialog =
             words.is_none_or(|words| words.trim_ascii_start().starts_with(b"/"));
+        self.may_show_a_dialog |= may_open_a_dialog;
         let Some(key) = &self.key else {
             return;
         };
-        if self.sent.len() >= MOST_LINES {
-            self.key = None;
-            self.sent.clear();
+        if self.too_many || self.sent.len() >= MOST_LINES {
+            self.none_is_to_be_reported();
+            self.too_many = true;
             return;
         }
         let digest = words
@@ -250,15 +259,25 @@ impl Proof {
         self.sent.push(Sent {
             digest,
             after_the_first,
+            may_open_a_dialog,
         });
     }
 
     /// The harness reported it took the prompt `said`: the line that was, where that is known. **The
-    /// lines before it stay**: a report of one may still come, and would be taken for a later line's
-    /// of the same words.
-    pub(super) fn reported(&mut self, said: &WholePrompt) -> Option<Taken> {
+    /// lines before it stay** until it sits idle: a report of one may still come, and would be taken
+    /// for a later line's of the same words.
+    ///
+    /// `only_line` says that the turn begun now can only be the last line's
+    /// ([`super::Followed::took_the_only_line`]). So a last line that was not followed whole is
+    /// known by it, and proves nothing.
+    pub(super) fn reported(&mut self, said: &WholePrompt, only_line: bool) -> Option<Taken> {
         let is_it = |line: &Sent| line.digest.is_some_and(|line| line == *said);
         if !self.sent.iter().any(is_it) {
+            if only_line && self.sent.last().is_some_and(|last| last.digest.is_none()) {
+                self.sent.pop();
+                self.before_put_aside = self.before_put_aside.min(self.sent.len());
+                self.may_show_a_dialog = false;
+            }
             return None;
         }
         // The oldest it may be: one not followed whole may be the same words.
@@ -270,6 +289,10 @@ impl Proof {
         let since_put_aside = at >= self.before_put_aside;
         if !since_put_aside {
             self.before_put_aside -= 1;
+        }
+        // It went to the prompt, and so no dialog of a line before it is open.
+        if line.digest.is_some() && !self.sent[at..].iter().any(|line| line.may_open_a_dialog) {
+            self.may_show_a_dialog = false;
         }
         line.digest.map(|_| Taken {
             since_put_aside,
@@ -309,6 +332,12 @@ mod tests {
         line.own_turn_ended();
         line.moved(ended);
         assert!(line.sits_idle(ended + WITHIN, WITHIN), "it counts");
+    }
+
+    /// Its turn ended with nothing of its own out, as the host hears it.
+    fn ends(line: &mut Followed) {
+        line.own_turn_ended();
+        line.asks_no_more();
     }
 
     /// The harness took `prompt`, as its hook reports it.
@@ -435,17 +464,26 @@ mod tests {
     }
 
     #[test]
-    fn a_line_before_it_that_was_not_followed_whole_may_be_the_one_reported() {
+    fn a_line_not_followed_whole_is_known_only_by_a_turn_that_can_be_no_other_s() {
+        // Sent alone, at rest.
+        let mut line = proving();
+        types(&mut line, ChatIs::AtRest, b"go n\x1b[Do\r");
+        took(&mut line, "go on");
+        sent_in_a_turn(&mut line, "go on");
+        took(&mut line, "go on");
+        assert_eq!(
+            line.left(),
+            InPrompt::Nothing,
+            "it is in no later one's way"
+        );
+
+        // Sent in a turn, the report heard may be one of a prompt somebody else began.
         let mut line = proving();
         types(&mut line, ChatIs::InATurn, b"go n\x1b[Do\r");
-        // A prompt somebody else began: its harness is at its own prompt.
         took(&mut line, "another");
         sent_in_a_turn(&mut line, "go on");
         took(&mut line, "go on");
         assert_eq!(line.left(), InPrompt::NotKnown);
-        sent_in_a_turn(&mut line, "and on");
-        took(&mut line, "and on");
-        assert_eq!(line.left(), InPrompt::Nothing);
     }
 
     #[test]
@@ -609,7 +647,52 @@ mod tests {
     }
 
     #[test]
-    fn past_the_most_lines_kept_nothing_is_proven() {
+    fn after_ctrl_s_a_line_begun_in_the_first_one_s_turn_does_not_count() {
+        let mut line = proving();
+        types(&mut line, ChatIs::AtRest, b"aside\x13");
+        types(&mut line, ChatIs::AtRest, b"one\r");
+        took(&mut line, "one");
+        types(&mut line, ChatIs::InATurn, b"two");
+        rests(&mut line);
+        types(&mut line, ChatIs::AtRest, b"\r");
+        took(&mut line, "two");
+        assert_eq!(
+            line.left(),
+            InPrompt::NotKnown,
+            "the words come back after it"
+        );
+        rests(&mut line);
+        types(&mut line, ChatIs::AtRest, b"three\r");
+        took(&mut line, "three");
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn commands_never_reported_and_lines_edited_take_no_room_for_good() {
+        let mut line = proving();
+        let mut at = Instant::now();
+        for _ in 0..=MOST_LINES {
+            for keys in [&b"/a-command\r"[..], b"go n\x1b[Do\r"] {
+                line.person_typed(ChatIs::AtRest, keys, at, WITHIN);
+                at += WITHIN;
+            }
+            took(&mut line, "go on");
+            ends(&mut line);
+            line.moved(at);
+            at += WITHIN;
+            assert!(line.sits_idle(at, WITHIN), "it counts");
+        }
+        types(&mut line, ChatIs::AtRest, b"aside\x13");
+        types(&mut line, ChatIs::AtRest, b"one\r");
+        took(&mut line, "one");
+        rests(&mut line);
+        types(&mut line, ChatIs::AtRest, b"two\r");
+        took(&mut line, "two");
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn past_the_most_lines_kept_nothing_is_proven_until_it_sits_idle() {
         let mut line = proving();
         for number in 0..=MOST_LINES {
             types(
@@ -623,6 +706,15 @@ mod tests {
         types(&mut line, ChatIs::InATurn, b"\r");
         took(&mut line, "go on");
         assert_eq!(line.left(), InPrompt::NotKnown);
+
+        rests(&mut line);
+        // The last of them was not followed whole, so it may be a command: this one says it is not.
+        line.lapse(Instant::now() + 2 * WITHIN, WITHIN);
+        types(&mut line, ChatIs::AtRest, b"and on\r");
+        took(&mut line, "and on");
+        sent_in_a_turn(&mut line, "go on");
+        took(&mut line, "go on");
+        assert_eq!(line.left(), InPrompt::Nothing);
     }
 
     #[test]
@@ -665,17 +757,18 @@ mod tests {
     }
 
     #[test]
-    fn a_command_may_open_a_dialog_so_no_words_are_held_until_the_next_report() {
+    fn a_command_may_open_a_dialog_so_no_words_are_held_until_a_later_line_is_reported() {
         for command in [
             b"/a-command\r".as_slice(),
             b" /a-command\r",
             b"/a-c\x1b[B\r",
         ] {
             let mut line = proving();
-            types(&mut line, ChatIs::AtRest, command);
+            let at = Instant::now();
+            line.person_typed(ChatIs::AtRest, command, at, WITHIN);
             types(&mut line, ChatIs::AtRest, b"made-up");
             assert!(!line.holds_words(), "{command:?}");
-            types(&mut line, ChatIs::AtRest, b"\r");
+            line.person_typed(ChatIs::AtRest, b"\r", at + WITHIN, WITHIN);
             took(&mut line, "made-up");
             types(&mut line, ChatIs::InATurn, b"made-up");
             assert!(line.holds_words(), "{command:?}: it is at its prompt");
@@ -683,7 +776,49 @@ mod tests {
     }
 
     #[test]
-    fn a_question_wipes_the_words_and_none_are_held_until_a_turn_begins_or_ends() {
+    fn only_the_report_of_a_command_or_of_a_later_line_says_that_no_dialog_is_open() {
+        // One sent before it, whose report is heard after it.
+        let mut line = proving();
+        sent_in_a_turn(&mut line, "go on");
+        types(&mut line, ChatIs::InATurn, b"/a-command\r");
+        took(&mut line, "go on");
+        let mut its_own = line.clone();
+        types(&mut line, ChatIs::InATurn, b"made-up");
+        assert!(!line.holds_words(), "a line's before it");
+        took(&mut its_own, "/a-command");
+        types(&mut its_own, ChatIs::InATurn, b"made-up");
+        assert!(its_own.holds_words(), "its own");
+
+        // One no line of the person's began, where work of the chat's own was out.
+        let mut line = proving();
+        line.work_is_out();
+        let at = Instant::now();
+        line.person_typed(ChatIs::AtRest, b"/a-command\r", at, WITHIN);
+        line.person_typed(ChatIs::AtRest, b"a-code\r", at + WITHIN, WITHIN);
+        took(&mut line, "a task ended");
+        types(&mut line, ChatIs::InATurn, b"made-up");
+        assert!(!line.holds_words(), "a task's");
+    }
+
+    #[test]
+    fn a_session_that_starts_says_that_no_dialog_is_open_unless_two_commands_were_sent() {
+        let cases: [(&[&[u8]], bool); 2] = [
+            (&[b"/clear\r"], true),
+            (&[b"/clear\r", b"/a-command\r"], false),
+        ];
+        for (commands, held) in cases {
+            let mut line = proving();
+            for command in commands {
+                types(&mut line, ChatIs::AtRest, command);
+            }
+            line.session_started();
+            types(&mut line, ChatIs::AtRest, b"made-up");
+            assert_eq!(line.holds_words(), held, "{commands:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_wipes_the_words_and_none_are_held_until_a_turn_ends() {
         let mut line = proving();
         types(&mut line, ChatIs::InATurn, b"made-up");
         line.asks();
@@ -692,7 +827,12 @@ mod tests {
         types(&mut line, ChatIs::InATurn, b"an-answer");
         assert!(!line.holds_words());
         types(&mut line, ChatIs::InATurn, b"\x03");
-        line.own_turn_ended();
+        // A line sent before it was asked is taken while it is open.
+        took(&mut line, "go on");
+        types(&mut line, ChatIs::InATurn, b"an-answer");
+        assert!(!line.holds_words(), "a report says nothing of the question");
+        types(&mut line, ChatIs::InATurn, b"\x03");
+        ends(&mut line);
         types(&mut line, ChatIs::AtRest, b"made-up");
         assert!(line.holds_words());
         // And where only the board shows one, a digit picks an option of it.
@@ -730,7 +870,7 @@ mod tests {
         let sent = serde_json::to_string(&digest).expect("it is sent");
         let read = WholePrompt::lenient(&mut serde_json::Deserializer::from_str(&sent));
         assert_eq!(read.expect("it is read"), Some(Box::new(digest)));
-        for bad in ["\"5f\"", "\"zz\"", "null"] {
+        for bad in ["\"5f\"", "\"zz\"", "null", "7", "[1]", "{}"] {
             let read = WholePrompt::lenient(&mut serde_json::Deserializer::from_str(bad));
             assert_eq!(read.expect("the report is still read"), None, "{bad}");
         }

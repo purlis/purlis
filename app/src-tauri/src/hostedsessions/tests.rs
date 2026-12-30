@@ -23,6 +23,7 @@ mod draining;
 #[cfg(unix)]
 mod lost_starts;
 mod movingcode;
+mod prompts;
 mod upgrading;
 
 /// The window's connection to the host `hosting` serves as, over in-memory links, run on

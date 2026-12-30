@@ -232,9 +232,27 @@ impl LinesTyped {
     /// to begin. Marked before the line is sent, in the lane a hibernation takes its turn in, so
     /// neither a hibernation nor the report of the turn the line begins can come between the
     /// send and the mark. A line the host refused leaves the mark to its bound: part of it may
-    /// have reached the program.
-    pub fn typed(&self, session: u32, at: std::time::Instant) {
-        self.lines().insert(session, at);
+    /// have reached the program. Answers the mark that was there, for [`Self::not_typed`].
+    pub fn typed(&self, session: u32, at: std::time::Instant) -> Option<std::time::Instant> {
+        self.lines().insert(session, at)
+    }
+
+    /// **The line marked at `at` was not typed into chat `session` after all**, for certain: the
+    /// mark `before` it holds again. Not where a turn began since, which every line is behind.
+    pub fn not_typed(
+        &self,
+        session: u32,
+        at: std::time::Instant,
+        before: Option<std::time::Instant>,
+    ) {
+        let mut lines = self.lines();
+        if lines.get(&session) != Some(&at) {
+            return;
+        }
+        match before {
+            Some(before) => lines.insert(session, before),
+            None => lines.remove(&session),
+        };
     }
 
     /// Chat `session`'s own harness said a turn began: every line typed before it is behind it.
@@ -1496,6 +1514,28 @@ mod tests {
         lines.typed(3, at);
         lines.forget(3);
         assert!(!lines.unbegun(3, at), "its chat is gone");
+    }
+
+    #[test]
+    fn a_line_that_was_not_typed_after_all_leaves_the_mark_of_the_one_before_it() {
+        let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+        let first = std::time::Instant::now();
+        let second = first + std::time::Duration::from_secs(5);
+        let lines = LinesTyped::default();
+        assert_eq!(lines.typed(3, second), None);
+        lines.not_typed(3, second, None);
+        assert_eq!(lines.lapses(3, second), None, "none was typed before");
+
+        lines.typed(3, first);
+        let before = lines.typed(3, second);
+        lines.not_typed(3, second, before);
+        assert_eq!(lines.lapses(3, second), Some(first + bound));
+
+        // A turn that began meanwhile took the line before it.
+        let before = lines.typed(3, second);
+        lines.turn_began(3);
+        lines.not_typed(3, second, before);
+        assert_eq!(lines.lapses(3, second), None);
     }
 
     #[test]

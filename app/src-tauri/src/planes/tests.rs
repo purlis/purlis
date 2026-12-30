@@ -10793,6 +10793,54 @@ fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_
 }
 
 #[test]
+fn a_line_for_an_empty_prompt_is_kept_out_where_the_host_knows_of_something_there() {
+    // #10601: keys from a terminal, or over another link, are none the window follows.
+    use crate::smartclose::{NotEmpty, Unsure};
+    use purlis_core::dispatched::InPrompt;
+    use purlis_session_protocol::session::PromptHolds;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    host.prompts_hold(Some(PromptHolds::Something));
+
+    let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::Holds(
+                InPrompt::NotKnown,
+                Unsure::NotFollowed
+            )))
+        ),
+        "{typed:?}"
+    );
+    assert!(host.typed(session).is_empty());
+    // Nothing was sent, so no turn is waited for and the window knows what it knew.
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Nothing);
+    assert!(!crate::hibernation::facts_of(&held, session, false).line_coming);
+    // A line typed before it is still waited for.
+    held.lines_typed().typed(session, held.looked_now());
+    let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+    assert!(typed.is_err(), "{typed:?}");
+    assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_by_the_window_s_own_word_where_the_host_can_t_say() {
+    use purlis_session_protocol::session::PromptHolds;
+    for holds in [None, Some(PromptHolds::NotKnown)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.prompts_hold(holds);
+
+        let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+
+        assert!(typed.is_ok(), "{holds:?}: {typed:?}");
+        assert_eq!(host.typed(session), [b"a line\r".to_vec()], "{holds:?}");
+    }
+}
+
+#[test]
 fn a_line_for_an_empty_prompt_whose_turn_never_comes_is_said_not_to_have_been_typed() {
     use crate::smartclose::NotEmpty;
     let dir = tempfile::tempdir().expect("a directory");

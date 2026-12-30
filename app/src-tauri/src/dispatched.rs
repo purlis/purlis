@@ -4970,7 +4970,8 @@ fn handed_or_out_of_time(
 /// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
 ///
 /// Only a prompt known to be empty takes the line ([`InPrompt`], ADR 0139 as amended
-/// 2026-12-26). Read from the keys followed on this computer, never from what the terminal shows.
+/// 2026-12-26). Read from the keys followed on this computer, by the window or, where it did not
+/// follow them from the chat's start, by the session host; never from what the terminal shows.
 /// The chat itself takes the person's own line there all the same, which is what each refusal says
 /// to send.
 fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
@@ -4991,7 +4992,7 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
                 .to_owned(),
         );
     }
-    match held.closing().left_in_prompt_and_why(chat) {
+    match held.left_in_prompt_for_a_phone(chat) {
         (InPrompt::Nothing, _) => None,
         (left, cause) => Some(refused_by_its_prompt(NotEmpty::Holds(left, cause))),
     }
@@ -5284,7 +5285,12 @@ pub(crate) fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
     }
     let seen = seen(held, chat);
     // And as the line is typed, for a phone's message ([`Held::type_at_an_empty_prompt`]).
-    let (prompt, cause) = held.closing().left_in_prompt_and_why(chat);
+    let for_a_phone = held.tasks().ledger().holds_a_line_for_a_phone(chat);
+    let (prompt, cause) = if for_a_phone {
+        held.left_in_prompt_for_a_phone(chat)
+    } else {
+        held.closing().left_in_prompt_and_why(chat)
+    };
     let (landed, begun) = {
         let mut ledger = held.tasks().ledger();
         let landed = ledger.nudge_step_at(chat, seen, prompt);
