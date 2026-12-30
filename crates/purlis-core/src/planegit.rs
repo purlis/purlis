@@ -2375,10 +2375,10 @@ fn left_waiting(root: &Path, branch: &str, head: &str, files: &[String], say: Si
 const IN_THE_WAY_NEXT: &str = "  They wait, and nothing was pushed. Save those changes, or move \
      what is in the way, then save again.";
 
-/// The commits of the project's own replayed onto `onto_id`, the remote's `branch` as fetched, or
-/// how it stopped: said, recorded as a push that did not land, and nothing here changed. `head`
-/// is the commit they end at. What a push that met a moved remote does, and what a save that
-/// brings the remote in does before it pushes.
+/// Replays the project's own commits onto `onto_id`, the remote's `branch` as fetched. `None`
+/// once they are; otherwise how it stopped: said, recorded as a push that did not land, and
+/// nothing here changed. `head` is the commit they end at. What a push that met a moved remote
+/// does, and what a save that brings the remote in does before it pushes.
 fn replayed_onto(
     root: &Path,
     branch: &str,
@@ -2387,17 +2387,17 @@ fn replayed_onto(
     sign: bool,
     deadline: Duration,
     say: Sink,
-) -> Result<(), PushResult> {
+) -> Option<PushResult> {
     // Known before anything starts: what is unsaved is never written over, so where git
     // cannot say what it is, nothing is replayed.
     let unsaved = match changed_paths(root) {
         Ok(unsaved) => unsaved,
         Err(why) => {
-            return Err(unread_so_not_brought_in(root, branch, head, &why, say));
+            return Some(unread_so_not_brought_in(root, branch, head, &why, say));
         }
     };
     match rebase_onto_fetched(root, onto_id, sign, deadline) {
-        Rebased::Replayed => Ok(()),
+        Rebased::Replayed => None,
         Rebased::Conflict(conflicts) => {
             // Nothing was started at the root: the replay was made off to the side.
             say(Say::Warn(
@@ -2414,7 +2414,7 @@ fn replayed_onto(
                     conflicts.join(", ")
                 )
             };
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2429,7 +2429,7 @@ fn replayed_onto(
             // laptop, where re-signing it is the operator's to do, while a push is
             // public and final. The remote never gets an unsigned copy of a commit the
             // operator asked to sign.
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2444,7 +2444,7 @@ fn replayed_onto(
         Rebased::Refused(said) => {
             // git wrote nothing, so nothing is put back: the file it named holds the
             // only copy of what is in it.
-            Err(not_brought_in(
+            Some(not_brought_in(
                 root,
                 branch,
                 head,
@@ -2459,7 +2459,7 @@ fn replayed_onto(
             // git refusing purlis's own call is purlis's fault, not a rebase that
             // failed (#7627).
             let refused = said.starts_with(bringin::REFUSED_BY_GIT);
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2492,7 +2492,7 @@ fn replayed_onto(
                  their own terminal."
                     .into(),
             ));
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2508,7 +2508,7 @@ fn replayed_onto(
                 format!("Committed locally, but {detail}.").into(),
             ));
             say(Say::Info(IN_THE_WAY_NEXT.into()));
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2521,7 +2521,7 @@ fn replayed_onto(
             // Not a conflict, and not called one: nothing says the trees disagree,
             // only that git did not finish. The push that started this is what failed
             // to land.
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2925,7 +2925,7 @@ fn push_head_within(
                     Err(why) => return unread_so_not_brought_in(root, &branch, &head, &why, say),
                 };
                 if let Some(to) = &reach.to
-                    && let Err(stopped) =
+                    && let Some(stopped) =
                         replayed_onto(root, &branch, &head, to, sign, deadline, say)
                 {
                     return stopped;
@@ -5140,7 +5140,7 @@ fn bring_in_first(
         let Some(head) = head_now() else {
             return waits("git could not read the commits".into(), say);
         };
-        if let Err(stopped) = replayed_onto(root, &branch, &head, to, sign, WRITE, say) {
+        if let Some(stopped) = replayed_onto(root, &branch, &head, to, sign, WRITE, say) {
             attempt.ended(&stopped);
             return Err(0);
         }
