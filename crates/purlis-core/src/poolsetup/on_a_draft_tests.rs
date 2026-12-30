@@ -159,11 +159,12 @@ fn add_a_pool_carries_the_machine_the_wait_and_the_operators_image_and_discard_c
     assert_eq!(draft.admin, before.admin);
 
     drafts::discard(config.path(), draft).unwrap();
-    assert_eq!(read_choices(config.path()).unwrap(), {
-        let mut none = Choices::default();
-        none.tried_from_chats = read_choices(config.path()).unwrap().tried_from_chats;
-        none
-    });
+    let kept = read_choices(config.path()).unwrap();
+    let none = Choices {
+        tried_from_chats: kept.tried_from_chats,
+        ..Choices::default()
+    };
+    assert_eq!(kept, none);
 }
 
 #[test]

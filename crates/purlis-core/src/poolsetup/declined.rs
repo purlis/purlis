@@ -103,7 +103,7 @@ const REASON_MOST: usize = 600;
 
 /// **Keeps that the add of pool `pool`, asked for `on`, was refused**, for `why`, in place of any
 /// earlier refusal, in the draft it was asked in.
-pub fn keep(to: impl Into<On<'_>>, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
+pub fn keep<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
     let on = place(on);
     let to = to.into();
     let mut choices = to.choices()?;
@@ -124,7 +124,7 @@ pub fn keep(to: impl Into<On<'_>>, pool: &str, on: &str, why: &Refused) -> Resul
 
 /// **Keeps the refusal of pool `pool`, unless this machine already keeps a pool of that name**: a
 /// name turned away for being taken is no refused pool, and the pool that stands is not Refused.
-pub fn keep_unless_kept(to: impl Into<On<'_>>, pool: &str, on: &str, why: &Refused) {
+pub fn keep_unless_kept<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) {
     let to = to.into();
     let kept = runners::pool_names(to.config).is_ok_and(|kept| kept.iter().any(|one| one == pool));
     if !kept {
@@ -134,7 +134,7 @@ pub fn keep_unless_kept(to: impl Into<On<'_>>, pool: &str, on: &str, why: &Refus
 
 /// **Forgets the refusal of pool `pool` asked for `on`**, where one is kept for that very pool:
 /// it was made after all. A pool of another name, or of the same name elsewhere, clears nothing.
-pub fn forget(to: impl Into<On<'_>>, pool: &str, on: &str) -> Result<(), Refused> {
+pub fn forget<'a>(to: impl Into<On<'a>>, pool: &str, on: &str) -> Result<(), Refused> {
     let on = place(on);
     let to = to.into();
     let mut choices = to.choices()?;
@@ -153,8 +153,8 @@ pub fn forget(to: impl Into<On<'_>>, pool: &str, on: &str) -> Result<(), Refused
 /// `Err` is kept as the pool's reason and handed back as it was; an add that made the pool
 /// (`was_made`) forgets that pool's refusal. A refusal that can't be kept is not allowed to hide
 /// the first.
-pub fn kept_after<T>(
-    to: impl Into<On<'_>>,
+pub fn kept_after<'a, T>(
+    to: impl Into<On<'a>>,
     pool: &str,
     on: &str,
     added: Result<T, Refused>,
@@ -174,7 +174,7 @@ pub fn kept_after<T>(
 
 /// **Forgets whatever refusal is kept**, whichever pool it is of: the person forgets the refused
 /// pool from the status bar, where no pool was made to forget by any other way.
-pub fn forget_kept(to: impl Into<On<'_>>) -> Result<(), Refused> {
+pub fn forget_kept<'a>(to: impl Into<On<'a>>) -> Result<(), Refused> {
     let to = to.into();
     let mut choices = to.choices()?;
     if choices.declined.is_none() {

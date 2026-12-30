@@ -15,7 +15,11 @@ use super::*;
 pub(super) fn forget(config: &Path, machine: &Chosen) {
     let Some(files) = &machine.tls else { return };
     let kept = crate::dockercontext::kept_tls_dir(config);
-    let Some(folder) = files.ca.parent().filter(|at| at.parent() == Some(&kept)) else {
+    let Some(folder) = files
+        .ca
+        .parent()
+        .filter(|at| at.parent() == Some(kept.as_path()))
+    else {
         return;
     };
     let Some(_pools) = crate::machine::Lock::named_within(

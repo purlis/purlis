@@ -189,8 +189,8 @@ pub fn waiting_on(choices: &Choices, context: Option<&str>) -> bool {
 
 /// **Keeps that the person sent the words to their admin** (#4496), about the context chosen on
 /// Where, at `now`, from `project`. Refused where no cluster was chosen.
-pub fn asked(
-    on: impl Into<On<'_>>,
+pub fn asked<'a>(
+    on: impl Into<On<'a>>,
     project: Option<&std::path::Path>,
     now: u64,
 ) -> Result<(), Refused> {
@@ -212,7 +212,7 @@ pub fn asked(
 
 /// **Forgets that the person waits for their admin** (#4496): they answered its entry, stopped
 /// waiting, or the setup went on.
-pub fn forget(on: impl Into<On<'_>>) -> Result<(), Refused> {
+pub fn forget<'a>(on: impl Into<On<'a>>) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
     if choices.admin.is_none() {
@@ -226,8 +226,8 @@ pub fn forget(on: impl Into<On<'_>>) -> Result<(), Refused> {
 /// it isn't ready yet, asks the cluster as Check the cluster does, and once doctor no longer
 /// shows they can't install (or the operator runs, or they join their team's install), marks it
 /// ready at `now`. Whether it became ready on this call, which is what raises its entry, once.
-pub fn recheck(
-    on: impl Into<On<'_>>,
+pub fn recheck<'a>(
+    on: impl Into<On<'a>>,
     kubectl: Result<&crate::clusterpool::Kubectl, String>,
     now: u64,
 ) -> Result<bool, Refused> {

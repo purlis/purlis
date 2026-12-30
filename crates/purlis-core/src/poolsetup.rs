@@ -2390,7 +2390,7 @@ fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
 }
 
 /// **Keeps the kind chosen on Where.** It changes nothing else on this machine.
-pub fn choose_kind(on: impl Into<On<'_>>, kind: Kind) -> Result<(), Refused> {
+pub fn choose_kind<'a>(on: impl Into<On<'a>>, kind: Kind) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
     choices.kind = Some(kind);
@@ -2403,8 +2403,8 @@ pub fn choose_kind(on: impl Into<On<'_>>, kind: Kind) -> Result<(), Refused> {
 
 /// **Keeps the machine picked or typed on Connect** (#6266), or forgets it (`None`): never a pin,
 /// which only [`trusted`] keeps. Refused for an address too long to be one.
-pub fn choose_machine(
-    on: impl Into<On<'_>>,
+pub fn choose_machine<'a>(
+    on: impl Into<On<'a>>,
     route: Option<&str>,
     identity: Option<&Path>,
 ) -> Result<(), Refused> {
@@ -2444,8 +2444,8 @@ pub fn choose_machine(
 /// **Keeps the TLS files named under Connect's Options** (#6267), or forgets them (`None`), for
 /// the `tcp://` machine chosen: their paths and a vault entry's names, never what they hold. A
 /// trust kept before is forgotten with them, since it was of the files as they were.
-pub fn choose_tls_files(
-    on: impl Into<On<'_>>,
+pub fn choose_tls_files<'a>(
+    on: impl Into<On<'a>>,
     files: Option<crate::tlsroute::Files>,
 ) -> Result<(), Refused> {
     let on = on.into();
@@ -2480,8 +2480,8 @@ pub fn choose_tls_files(
 /// sure. The window's alone (`pool_setup_choose_owned`). Refused where no machine is trusted yet,
 /// since the answer is for the machine as pinned, and for `shown`, a pin that is no longer the
 /// one trusted.
-pub fn choose_owned(
-    on: impl Into<On<'_>>,
+pub fn choose_owned<'a>(
+    on: impl Into<On<'a>>,
     owned: bool,
     shown: &serde_json::Value,
 ) -> Result<(), Refused> {
@@ -2507,7 +2507,7 @@ pub fn choose_owned(
 }
 
 /// **Forgets the machine Connect read** (#6266), once a pool is made on it.
-pub fn forget_machine(on: impl Into<On<'_>>) -> Result<(), Refused> {
+pub fn forget_machine<'a>(on: impl Into<On<'a>>) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
     if choices.connect.take().is_some() {
@@ -2518,7 +2518,7 @@ pub fn forget_machine(on: impl Into<On<'_>>) -> Result<(), Refused> {
 
 /// **Puts the machine Connect read back as it was** (#7191): what `before` held, trust and who
 /// can sign in included, once a press that trusted it on the way to a pool made nothing.
-pub fn restore_machine(on: impl Into<On<'_>>, before: &Chosen) -> Result<(), Refused> {
+pub fn restore_machine<'a>(on: impl Into<On<'a>>, before: &Chosen) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
     // A draft discarded since is not brought back.
@@ -2531,7 +2531,7 @@ pub fn restore_machine(on: impl Into<On<'_>>, before: &Chosen) -> Result<(), Ref
 
 /// **Keeps what the person trusted on Connect** (#6266): the route with its socket, and the pin
 /// the Pool step's pool is made with.
-pub fn trusted(on: impl Into<On<'_>>, remote: &crate::runners::Remote) -> Result<(), Refused> {
+pub fn trusted<'a>(on: impl Into<On<'a>>, remote: &crate::runners::Remote) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
     choices.kind = Some(Kind::RemoteDocker);
@@ -2551,14 +2551,17 @@ pub fn trusted(on: impl Into<On<'_>>, remote: &crate::runners::Remote) -> Result
 
 /// **Keeps what the person trusted on Connect over Docker's TLS API** (#6267): the route, its
 /// files and the CA pin the Pool step's pool is made with.
-pub fn trusted_tls(on: impl Into<On<'_>>, remote: &crate::tlsroute::Remote) -> Result<(), Refused> {
+pub fn trusted_tls<'a>(
+    on: impl Into<On<'a>>,
+    remote: &crate::tlsroute::Remote,
+) -> Result<(), Refused> {
     trusted_tls_read_from(on, remote, &remote.files)
 }
 
 /// [`trusted_tls`], for a remote whose files are purlis's own copies of `read_from`, the files
 /// Connect kept (#6268): the Docker context they were read from stays kept with them.
-pub fn trusted_tls_read_from(
-    on: impl Into<On<'_>>,
+pub fn trusted_tls_read_from<'a>(
+    on: impl Into<On<'a>>,
     remote: &crate::tlsroute::Remote,
     read_from: &crate::tlsroute::Files,
 ) -> Result<(), Refused> {
@@ -2598,8 +2601,8 @@ fn context_kept(chosen: Option<&Chosen>, route: &str) -> Option<String> {
 /// or TLS route its endpoint names, with its TLS material's paths, and its name beside them. One
 /// on this machine's own socket is the local kind, chosen as such; one purlis doesn't use is
 /// refused in its own words and keeps nothing.
-pub fn choose_docker_context(
-    on: impl Into<On<'_>>,
+pub fn choose_docker_context<'a>(
+    on: impl Into<On<'a>>,
     context: &crate::dockercontext::DockerContext,
 ) -> Result<(), Refused> {
     use crate::dockercontext::Endpoint;
@@ -2660,15 +2663,15 @@ pub fn prefill_of(
 /// **Keeps that the person chose their team's cluster on Where, through kubeconfig context
 /// `context`** (#4492): its name alone, nothing of what it signs in with. Refused for a name no
 /// context could have.
-pub fn choose_cluster(on: impl Into<On<'_>>, context: &str) -> Result<(), Refused> {
+pub fn choose_cluster<'a>(on: impl Into<On<'a>>, context: &str) -> Result<(), Refused> {
     choose_cluster_in(on, None, context)
 }
 
 /// **Keeps the cluster chosen on Where, with the one kubeconfig file its context is read from**
 /// (#7192): `None` is kubectl's own default file. The file is named, never inherited from
 /// `KUBECONFIG` (#3292), and never several merged: an absolute path to a file that exists.
-pub fn choose_cluster_in(
-    on: impl Into<On<'_>>,
+pub fn choose_cluster_in<'a>(
+    on: impl Into<On<'a>>,
     kubeconfig: Option<&Path>,
     context: &str,
 ) -> Result<(), Refused> {
@@ -2705,7 +2708,7 @@ pub fn choose_cluster_in(
 /// **Keeps the folder a context's credential plugin is in** (#7192), named where purlis found it
 /// in none of the usual install folders. Only this folder is added to a run's `PATH`. Refused
 /// unless it is an absolute folder that exists, with no `:` in it, which would add several.
-pub fn choose_plugin_folder(on: impl Into<On<'_>>, folder: &Path) -> Result<(), Refused> {
+pub fn choose_plugin_folder<'a>(on: impl Into<On<'a>>, folder: &Path) -> Result<(), Refused> {
     let on = on.into();
     let text = folder.display().to_string();
     if text.contains(':') || text.contains('\n') || !folder.is_absolute() || !folder.is_dir() {
@@ -2757,8 +2760,8 @@ pub fn plugin_folder_typed(typed: &str, home: Option<&Path>) -> Result<PathBuf, 
 
 /// **Keeps the folder typed for a context's credential plugin** ([`plugin_folder_typed`], then
 /// [`choose_plugin_folder`]).
-pub fn choose_plugin_folder_typed(
-    on: impl Into<On<'_>>,
+pub fn choose_plugin_folder_typed<'a>(
+    on: impl Into<On<'a>>,
     typed: &str,
     home: Option<&Path>,
 ) -> Result<(), Refused> {
@@ -2784,8 +2787,8 @@ fn under_way<T>(
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
 /// person's own sign-in through `kubectl`, on Install's own button. Refused where no cluster was
 /// chosen, so nothing is applied to a context the person didn't pick.
-pub fn install_part(
-    on: impl Into<On<'_>>,
+pub fn install_part<'a>(
+    on: impl Into<On<'a>>,
     kubectl: &crate::clusterpool::Kubectl,
     part: install::PartId,
 ) -> Result<(), Refused> {
@@ -2892,8 +2895,8 @@ pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolP
 /// **Makes the Pool `name` in the cluster chosen on Where** (#4494), of runner image `image` by
 /// digest, with the person's own sign-in, on the Pool step's own button. Refused where no
 /// cluster was chosen.
-pub fn create_cluster_pool(
-    on: impl Into<On<'_>>,
+pub fn create_cluster_pool<'a>(
+    on: impl Into<On<'a>>,
     kubectl: &crate::clusterpool::Kubectl,
     name: &str,
     image: &str,
@@ -2920,7 +2923,10 @@ pub fn create_cluster_pool(
 
 /// **Keeps the cluster operator's image named under Install's Options** (#4493), or none. Refused
 /// for an image not named by its digest, so the operator runs only what was checked.
-pub fn choose_operator_image(on: impl Into<On<'_>>, image: Option<&str>) -> Result<(), Refused> {
+pub fn choose_operator_image<'a>(
+    on: impl Into<On<'a>>,
+    image: Option<&str>,
+) -> Result<(), Refused> {
     let on = on.into();
     if let Some(image) = image
         && !install::is_by_digest(image)
@@ -2938,7 +2944,7 @@ pub fn choose_operator_image(on: impl Into<On<'_>>, image: Option<&str>) -> Resu
 /// **Keeps the name given on the Pool step**, or none, so a person who comes back finds it.
 ///
 /// Refused for a name no pool could have, so the file stays small and what it holds stays a name.
-pub fn choose_name(on: impl Into<On<'_>>, name: Option<&str>) -> Result<(), Refused> {
+pub fn choose_name<'a>(on: impl Into<On<'a>>, name: Option<&str>) -> Result<(), Refused> {
     let on = on.into();
     if let Some(name) = name {
         runners::usable_pool_name(name).map_err(Refused::Other)?;
@@ -2967,7 +2973,7 @@ fn kept_pools(config: &Path) -> Result<Vec<String>, Refused> {
 
 /// **Keeps that this setup goes on with pool `name`**, once it has made it. Refused for a pool
 /// this machine doesn't keep.
-pub fn choose_pool(on: impl Into<On<'_>>, name: &str) -> Result<(), Refused> {
+pub fn choose_pool<'a>(on: impl Into<On<'a>>, name: &str) -> Result<(), Refused> {
     let on = on.into();
     if !kept_pools(on.config)?.iter().any(|one| one == name) {
         return Err(Refused::Other(format!(
