@@ -23865,8 +23865,8 @@ export type StopPhase =
 /**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
 "still_waiting" | 
 /**
- *  The session host has not answered for its stop, so it may be running still: it is drawn as
- *  stopping only once the host says so. Stopped again, it ends now.
+ *  The session host has not answered for its stop for some time, so it may be running still: it
+ *  is drawn as stopping no more, until the host says so. Stopped again, it ends now.
  */
 "unanswered";
 

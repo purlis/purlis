@@ -59,10 +59,10 @@ impl AtHome {
         self.pressed.lock().unwrap().clone()
     }
 
-    /// Its stops are over, and its window asks.
+    /// Its stops are over, and its window is told that they moved.
     fn has_ended_them(&self, held: &Held) {
         self.under_way.lock().unwrap().clear();
-        held.hooks().home().changed();
+        held.hooks().home().moved();
     }
 }
 
@@ -223,7 +223,7 @@ fn a_window_that_comes_back_draws_the_stop_its_home_goes_on_with() {
         program: format!("run-{task}"),
         limit: None,
     });
-    held.hooks().home().changed();
+    held.hooks().home().moved();
 
     until("it is drawn as stopping", || {
         held.stopping().is_stopping(task)
@@ -256,7 +256,7 @@ fn a_chat_below_one_the_home_is_stopping_starts_none_though_that_one_is_not_open
             program: program.to_owned(),
             limit: None,
         }];
-        held.hooks().home().changed();
+        held.hooks().home().moved();
         until("the window hears of it", || {
             let there = held.hooks().home().stopping_there();
             there.iter().any(|one| one.program == program)
@@ -354,7 +354,7 @@ fn a_stop_begun_here_gives_way_to_the_home_that_says_it_is_stopping_the_chat() {
         limit: None,
     });
     says_so.store(true, Ordering::SeqCst);
-    held.hooks().home().changed();
+    held.hooks().home().moved();
 
     until("its stop is the home's", || {
         crate::stopping::is_at_home_in_a_test(&held, task)

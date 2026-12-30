@@ -6101,11 +6101,14 @@ fn a_home_that_moved_is_asked_what_it_holds_and_another_project_s_is_not() {
 
     moves("01J9PRJCTANOTHER0000000000".to_owned());
     assert!(woken.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(!relayed.home().is_to_ask_what_moved());
 
     moves(purlis_core::scaffold::planefile::id_to_hold_by(&root).unwrap());
     woken
         .recv_timeout(PATIENCE)
         .expect("the home is asked what it holds");
+    // Asked though this window has nothing new to tell it.
+    assert!(relayed.home().is_to_ask_what_moved());
 }
 
 /// A host that answers each telling as one that takes masks does, and keeps whether it was given any.

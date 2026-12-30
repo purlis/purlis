@@ -5893,7 +5893,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             Told::Pushed(Pushed::HomeMoved { project }) => {
                 let hears = lock(&shared.hearing).get(&project).cloned();
                 if let Some(hears) = hears {
-                    hears.home().changed();
+                    hears.home().moved();
                 }
             }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {

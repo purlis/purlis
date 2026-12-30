@@ -298,6 +298,8 @@ struct Tells {
     held: Weak<Held>,
     /// The person pressed Accept since the home was last told.
     accepted: bool,
+    /// The home said that what it holds moved, and was not asked what since.
+    moved: bool,
     /// What this window took over of what the home settled, and the home was not told so yet.
     knows: std::collections::BTreeSet<String>,
     /// What the home of a teller last said of the stops it carries out (#2226), and that teller's
@@ -435,6 +437,13 @@ impl HomeTold {
         }
     }
 
+    /// **The home said that what it holds moved** (#2226): it is asked what, though this window has
+    /// nothing new to tell it. Returns at once, as [`Self::changed`] does.
+    pub(crate) fn moved(&self) {
+        self.state().moved = true;
+        self.changed();
+    }
+
     /// **Whether the home of now carries a stop out itself** (#2226), as it last said.
     pub(crate) fn stops_chats(&self) -> bool {
         self.state().stops_there().is_some()
@@ -568,14 +577,17 @@ impl HomeTold {
 
     /// Tells it once: whether it is to be told again at once, or none where it was not told.
     fn tell_once(&self, held: &Held, said: &mut Said, unknown: &mut Unknown) -> Option<bool> {
-        let (teller, accepted, knows, home) = {
+        let (teller, accepted, moved, knows, home) = {
             let mut state = self.state();
             let Some(teller) = state.teller.clone() else {
                 return Some(false);
             };
             let knows: Vec<String> = state.knows.iter().cloned().collect();
             let home = state.stops_there().map(|stops| stops.home.clone());
-            (teller, std::mem::take(&mut state.accepted), knows, home)
+            let accepted = std::mem::take(&mut state.accepted);
+            // Taken before it is asked: one that moves meanwhile is asked again.
+            let moved = std::mem::take(&mut state.moved);
+            (teller, accepted, moved, knows, home)
         };
         let (of, tell) = teller;
         if said.of != Some(of) {
@@ -591,7 +603,7 @@ impl HomeTold {
         for one in &mut chats {
             one.masks_know = masks_know(held, since, unknown, one.chat, one.id.as_deref());
         }
-        let asks = held.stopping().asks_the_home_in().is_some();
+        let asks = moved || held.stopping().asks_the_home_in().is_some();
         let presses = held.stopping().tells_the_home(home.as_deref());
         let mut facts = Telling {
             knows: knows.clone(),
@@ -601,7 +613,8 @@ impl HomeTold {
                 .unwrap_or_default()
         };
         if asks && facts == Telling::default() {
-            // A home told nothing answers nothing, and this window waits to hear of a stop.
+            // A home told nothing answers nothing, and this window waits to hear of a stop, or of
+            // what moved.
             facts.project = Some(project.clone());
         }
         let is_whole = facts.whole;
@@ -666,6 +679,11 @@ impl HomeTold {
         let (wake, woken) = mpsc::sync_channel(1);
         self.state().wake = Some(wake);
         woken
+    }
+
+    /// Whether the home is to be asked what moved, for a test with no project that follows.
+    pub(crate) fn is_to_ask_what_moved(&self) -> bool {
+        self.state().moved
     }
 }
 
