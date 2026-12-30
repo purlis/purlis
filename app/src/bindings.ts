@@ -712,7 +712,7 @@ export const commands = {
 	reportsSent: () => typedError<SentReport[], string>(__TAURI_INVOKE("reports_sent")),
 	/**
 	 *  What this machine holds of Usage data: the answer, what waits, and every send with its exact
-	 *  bytes. The window's alone. On a blocking thread.
+	 *  bytes; and what there is to ask, with a sample. The window's alone. On a blocking thread.
 	 */
 	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
 	/**
@@ -25160,6 +25160,22 @@ export type UsageDataOutcome = "taken" |
 /**  No answer came: it may have arrived, and what it held is sent again on another day. */
 "no_answer";
 
+/**  What this build asks the person about Usage data, and what it would send. */
+export type UsageDataQuestion = {
+	/**
+	 *  Whether the person is to be asked now: not answered, or a yes to other terms. Never while
+	 *  `DO_NOT_TRACK` is set, which wins over any answer.
+	 */
+	asks: boolean,
+	/**  What a yes is a yes to. */
+	terms: UsageDataTerms,
+	/**
+	 *  What a send holds, byte for byte, with made-up values: made by the code that makes a real
+	 *  one, for every kind of fact there is.
+	 */
+	sample: string,
+};
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -25194,6 +25210,11 @@ export type UsageDataStanding = {
 	waiting: string | null,
 	/**  Every send, newest first. */
 	sent: UsageDataSent[],
+	/**
+	 *  What there is to ask, or none in a build with nobody to send to, or where no sample could
+	 *  be made to show with it.
+	 */
+	question: UsageDataQuestion | null,
 };
 
 export type UsageDataTerms = {
