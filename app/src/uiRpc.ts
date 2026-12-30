@@ -4941,7 +4941,9 @@ export type CarriedEnding =
 /**  The forge refused it, for this reason: its own words, as data. */
 { is: "refused"; reason: string } | 
 /**  The forge did not answer. It may have merged. */
-{ is: "no-answer" };
+{ is: "no-answer" } | 
+/**  The forge queued it, and its merge queue let it go without merging it. */
+{ is: "left-queue" };
 
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
@@ -10605,6 +10607,11 @@ export type MergeShown = {
 	 *  sentence names it.
 	 */
 	owner: string | null,
+	/**
+	 *  The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+	 *  pushed the head is not known then.
+	 */
+	pushes_unread: string | null,
 	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
 	vouch: VouchShown | null,
 };

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { OwnerSaid, VouchSaid } from "./MergeRecords";
+import { OwnerSaid, PushesUnread, VouchSaid } from "./MergeRecords";
 import { Inert } from "./ui/secret-ask/SecretAsk";
 import type { LookShown, MergeShown, RulesetShown } from "./bindings";
 
@@ -141,7 +141,16 @@ export function MergeFacts({ facts }: { facts: MergeShown }) {
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && (
-        <> {facts.owner === null ? NOT_PUSHED_HERE : <OwnerSaid owner={facts.owner} />}</>
+        <>
+          {" "}
+          {facts.owner !== null ? (
+            <OwnerSaid owner={facts.owner} />
+          ) : facts.pushes_unread !== null ? (
+            <PushesUnread path={facts.pushes_unread} />
+          ) : (
+            NOT_PUSHED_HERE
+          )}
+        </>
       )}
       {facts.vouch !== null && (
         <>

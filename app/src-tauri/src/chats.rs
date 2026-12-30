@@ -9365,7 +9365,8 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
             chat: Some(id.to_owned()),
-            teller: None,
+            // Read for its mode alone: no merge goes through it.
+            teller: std::sync::Arc::new(purlis_core::forge::mergestance::TellsNobody),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
@@ -11035,6 +11036,18 @@ impl Chats {
 
     /// What was open, to write down.
     pub fn record(&self) -> Record {
+        self.record_with(|session| self.sessions.process_id(session))
+    }
+
+    /// **The chats of [`Self::record`], but for the process each runs as**: no program is asked, so
+    /// it never waits for one that is being ended. A merge is judged by it, on the forge route's
+    /// own thread (#10664).
+    pub(crate) fn recorded_chats(&self) -> Vec<Chat> {
+        self.record_with(|_| None).chats
+    }
+
+    /// [`Self::record`], each chat's process as `process_of` says it.
+    fn record_with(&self, process_of: impl Fn(u32) -> Option<u32>) -> Record {
         // The chats a launch has still to start are written as they were recorded, each in
         // its place: a record written before one starts still holds it.
         let coming = lock(&self.coming).clone();
@@ -11043,7 +11056,7 @@ impl Chats {
         // and nothing else may wait on `open` that long (R2-2).
         let pids: HashMap<u32, Option<u32>> = ordered
             .iter()
-            .map(|&session| (session, self.sessions.process_id(session)))
+            .map(|&session| (session, process_of(session)))
             .collect();
         let models = lock(&self.models).clone();
         let attendance = lock(&self.attendance).clone();
