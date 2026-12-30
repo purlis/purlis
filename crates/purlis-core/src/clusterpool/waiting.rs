@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The wait for a claimed runner to be vouched for** (ADR 0078 as amended 2026-12-30). Time a
-//! runner waits for a node or for its image isn't counted.
+//! runner waits for a node or for its image isn't counted, and a read that fails is asked again.
 //!
 //! What a Claim says of itself is not signed: it only lengthens or shortens the wait. The signed
 //! statement is what vouches ([`super::checked`]).
@@ -10,7 +10,10 @@
 use super::{Claimed, Kubectl, NOT_PULLED, PoolPin, Refused, Vouched, statement_of};
 use std::time::{Duration, Instant};
 
-/// The most characters of the cluster's words a refusal repeats.
+/// The most one read of the claim takes, so a kubectl that never answers is asked again.
+const READ_WITHIN: Duration = Duration::from_secs(30);
+
+/// The most characters of the cluster's or kubectl's words a refusal repeats.
 const MOST_REPEATED: usize = 400;
 
 /// How long a claim is waited on, and how often it is read.
@@ -42,6 +45,10 @@ pub(super) fn vouched_within(
     claimed: &Claimed,
     waits: &Waits,
 ) -> Result<Vouched, Refused> {
+    let within = kubectl
+        .within
+        .map_or(READ_WITHIN, |within| within.min(READ_WITHIN));
+    let kubectl = kubectl.clone().within(within);
     let start = Instant::now();
     let mut read = start;
     // The time that counts against the pool's own wait.
@@ -49,20 +56,26 @@ pub(super) fn vouched_within(
     // What the claim last said.
     let mut said = None;
     loop {
-        let on_its_way = match kubectl.claim_json(&claimed.namespace, &claimed.name)? {
-            Some(held) => {
+        // Whether the runner is on its way, or why the claim couldn't be read.
+        let (on_its_way, unread) = match kubectl.claim_json(&claimed.namespace, &claimed.name) {
+            Ok(Some(held)) => {
                 if let Some(signed) = statement_of(&held) {
                     return super::checked(pin, claimed, &signed);
                 }
                 said = said_of(&held);
-                on_its_way(&held)
+                (on_its_way(&held), None)
             }
-            None => {
+            Ok(None) => {
                 return Err(Refused::Other(format!(
                     "the claim {}/{} was deleted before the cluster operator vouched for its \
                      runner",
                     claimed.namespace, claimed.name
                 )));
+            }
+            Err(why) => {
+                let why = why.to_string();
+                let why = crate::shown::one_line(why.trim_end_matches('.'), MOST_REPEATED);
+                (false, Some(why))
             }
         };
         let now = Instant::now();
@@ -76,9 +89,13 @@ pub(super) fn vouched_within(
                 .as_ref()
                 .map(|said| format!(" The claim says: {said}."))
                 .unwrap_or_default();
+            let unread = unread
+                .as_ref()
+                .map(|why| format!(" The last read of the claim failed: {why}."))
+                .unwrap_or_default();
             format!(
                 "the cluster operator did not vouch for the runner of claim {}/{} within {}, so \
-                 purlis deleted the claim.{said}",
+                 purlis deleted the claim.{said}{unread}",
                 claimed.namespace,
                 claimed.name,
                 time_said(whole)
