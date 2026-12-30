@@ -1974,7 +1974,10 @@ fn fetch_back_pool(
         for (repo, ended) in owed {
             purlis_core::codelink::retire_runs(&repo, &ended);
         }
-        for host in asked {
+        // A chat's own runner goes whole, and a chat started again on it is sent no branch
+        // (#4569): it needs the folder it left.
+        let whole = pool.contains("/fresh-");
+        for host in asked.into_iter().filter(|_| !whole) {
             may_go.push(MayGo {
                 host,
                 pool: pool.to_owned(),

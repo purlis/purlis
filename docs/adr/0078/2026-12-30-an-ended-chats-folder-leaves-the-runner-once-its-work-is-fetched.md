@@ -29,7 +29,8 @@ now removed for a later one where nothing in it would be lost.
    git step. Each removal is a line in the runner's event log.
 6. **When it is asked**: as the last chat in a branch folder ends, at each fetch that settles, and
    before a task starts on a branch. A folder kept is asked about again after ten minutes, or once a
-   chat ends.
+   chat ends. A chat's own runner is never asked: it goes whole, and its chat started again there is
+   sent no branch (#4569).
 7. **Before a start, the person's own branch must have the commit**, since the new task starts from
    that branch: a commit home on another branch only is not enough. The folder goes before the code
    is sent. Where it stays, the start is refused as before, and says what the folder still holds.

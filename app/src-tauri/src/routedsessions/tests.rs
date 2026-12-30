@@ -2170,6 +2170,25 @@ fn a_fetch_is_noted_before_any_folder_is_asked_for() {
     );
 }
 
+/// **A chat's own runner is asked for no folder** (#10328): it goes whole once its work is home,
+/// and a chat started again on it is sent no branch (#4569), so it needs the folder it left.
+#[test]
+fn a_chats_own_runner_is_asked_for_no_folder() {
+    let (world, fresh) = a_world_with_a_fresh_runner();
+
+    assert_eq!(world.sessions.fetches_back_from(FRESH, "app"), [""; 0]);
+
+    assert_eq!(fresh.fetched(), [("app".to_owned(), FRESH.to_owned())]);
+    assert_eq!(fresh.folders_asked(), []);
+
+    // The pool's own runner is asked, by the same fetch.
+    assert_eq!(world.sessions.fetches_back_from("builds", "app"), [""; 0]);
+    assert_eq!(
+        world.builds.folders_asked(),
+        [("app".to_owned(), "builds".to_owned())]
+    );
+}
+
 /// A chat of `app` about to start again on `builds`, having last run as chat 7 (#9798).
 fn a_resuming_chat() -> crate::runnerresume::Resuming {
     crate::runnerresume::Resuming {
