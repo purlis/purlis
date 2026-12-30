@@ -2264,6 +2264,56 @@ mod pr_saves {
         );
     }
 
+    /// A request somebody closed is never replaced in the run that finds it closed.
+    #[test]
+    fn a_pull_that_finds_the_request_closed_stops_and_the_next_save_opens_a_new_one() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let plane = plane("closed-pull-push.test", "pr");
+        plane.opened("work.md", 12);
+        plane.their_commit("incoming.md", "incoming");
+        let pushed = plane.remote(SAVE);
+        plane.state(12, false);
+        plane.lookup(None);
+        let created = plane.created(13, &["work.md", "more.md"]);
+        std::fs::write(plane.root.join("more.md"), "more").unwrap();
+
+        let mut said = String::new();
+        let code = planegit::save_and_pull(
+            &Request {
+                root: &plane.root,
+                message: Some("more.md"),
+                sign: false,
+                no_push: false,
+                cwd: &plane.root,
+                provenance: None,
+                for_a_chat: false,
+            },
+            &mut |line: Say| said.push_str(&format!("{line}\n")),
+        );
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(said.matches("closed without merging").count(), 1, "{said}");
+        assert!(said.contains("1 incoming commit not brought in"), "{said}");
+        assert!(!was_asked(&created), "{said}");
+        assert_eq!(plane.remote(SAVE), pushed, "nothing is pushed");
+        assert_eq!(
+            git(&plane.root, &["show", "-s", "--format=%s", "HEAD"]),
+            "more.md",
+            "the commit stays"
+        );
+        assert_eq!(plane.last_journal()["outcome"], "blocked", "{said}");
+        assert_eq!(plane.record()["outcome"], "blocked", "{said}");
+
+        let (code, said) = plane.save_as(None, Trigger::Manual);
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(plane.standing().stage, Stage::PrOpen, "{said}");
+        assert_eq!(plane.standing().pr, Some(plane.url(13)), "{said}");
+    }
+
     /// A save that pulls and pushes nothing has no later step that says what stopped the request.
     #[test]
     fn a_pull_with_no_push_says_why_the_request_brings_nothing_in() {

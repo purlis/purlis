@@ -715,6 +715,106 @@ fn an_ignored_folder_that_holds_nothing_is_in_no_moves_way() {
     );
 }
 
+/// The last commit has a folder of the name, which is no file: what stands there now is in no commit.
+#[test]
+fn an_ignored_file_in_place_of_a_folder_the_last_commit_has_is_in_the_way() {
+    let project = Project::new();
+    write_at(&project.root, "cache.log/a", "one\n");
+    git(&project.root, &["add", "-f", "cache.log/a"]);
+    git(&project.root, &["commit", "-q", "-m", "a folder"]);
+    git(
+        &project.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    project.remote_commits(|root| write_at(root, "cache.log/b", "theirs\n"));
+    std::fs::remove_dir_all(project.root.join("cache.log")).unwrap();
+    std::fs::write(project.root.join("cache.log"), "mine, ignored\n").unwrap();
+
+    assert_eq!(
+        reach(&project.root, "refs/remotes/origin/main"),
+        Ok(Reach {
+            to: None,
+            waits_for: vec!["cache.log".into()],
+        })
+    );
+}
+
+#[test]
+fn a_file_deleted_here_waits_only_for_a_move_that_does_not_delete_it_too() {
+    let theirs = "refs/remotes/origin/main";
+    for deleted_there in [true, false] {
+        let project = Project::new();
+        project.remote_commits(|root| {
+            if deleted_there {
+                std::fs::remove_file(root.join("a.md")).unwrap();
+            } else {
+                std::fs::write(root.join("a.md"), "theirs\n").unwrap();
+            }
+        });
+        std::fs::remove_file(project.root.join("a.md")).unwrap();
+
+        let found = in_the_way(&project.root, "HEAD", theirs);
+
+        if !deleted_there {
+            assert_eq!(found, Ok(vec!["a.md".to_owned()]));
+            continue;
+        }
+        assert_eq!(found, Ok(Vec::new()));
+        // git makes the move, and leaves nothing unsaved.
+        git(&project.root, &["reset", "-q", "--keep", theirs]);
+        assert!(project.is_clean());
+        assert!(!project.root.join("a.md").exists());
+    }
+}
+
+/// Deleted by the remote, and another text of it is here.
+#[test]
+fn a_file_changed_here_that_the_remote_deleted_is_in_the_way() {
+    let project = Project::new();
+    project.remote_commits(|root| std::fs::remove_file(root.join("a.md")).unwrap());
+    std::fs::write(project.root.join("a.md"), "mine\n").unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", "refs/remotes/origin/main"),
+        Ok(vec!["a.md".to_owned()])
+    );
+}
+
+/// Each way an ignored file can be in a folder: alone, in a folder git ignores whole, beside a
+/// file git tracks, and beside one nobody has saved.
+#[test]
+fn an_ignored_file_in_a_folder_is_found_whatever_is_beside_it() {
+    let project = Project::new();
+    let root = &project.root;
+    for (path, text) in [
+        ("alone/x.log", "x"),
+        ("whole.log/x", "x"),
+        ("sub/x.log", "x"),
+        ("beside/x.log", "x"),
+        ("beside/new.md", "x"),
+        ("plain/new.md", "x"),
+    ] {
+        write_at(root, path, text);
+    }
+    std::fs::create_dir_all(root.join("empty.log/deep")).unwrap();
+
+    for (folder, holds) in [
+        ("alone", true),
+        ("whole.log", true),
+        ("sub", true),
+        ("beside", true),
+        ("plain", false),
+        ("held", false),
+        ("empty.log", false),
+    ] {
+        assert_eq!(
+            holds_what_no_commit_has(root, folder),
+            Ok(holds),
+            "{folder}"
+        );
+    }
+}
+
 /// The remote's newest commit names a tree that is not here, so no difference to it can be listed.
 #[test]
 fn nothing_comes_in_while_git_cannot_list_what_the_remotes_commits_change() {

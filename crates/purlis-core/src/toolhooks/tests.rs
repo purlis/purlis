@@ -540,6 +540,36 @@ fn a_memory_outside_the_project_is_warned_of_once_for_each_value() {
     }
 }
 
+/// The value that is news is the one named, not another the chat was told of before.
+#[test]
+fn a_memory_outside_the_project_names_the_kind_that_is_news() {
+    let p = Plane::new();
+    let token = crate::secretshape::escaped::token();
+    let key = ["AKIA", "QZ7RTP2MNK4WXV3B"].concat();
+    let kind = |text: &str| crate::secretshape::sightings(None, text)[0].kind;
+    let (of_token, of_key) = (kind(&token), kind(&key));
+    assert_ne!(of_token, of_key, "the premise: two kinds");
+    let told = |first: &str, second: &str| {
+        let answer = p.ask(
+            edit_of(
+                "/plane/personas/ops/memory/key.md",
+                &format!("it is {first}\nand {second}"),
+            ),
+            posttooluse,
+        );
+        format!("{answer:?}")
+    };
+
+    let first = told(&key, "no more");
+    let then = told(&key, &token);
+    let last = told(&key, &token);
+
+    assert!(first.contains(of_key), "the first is not named by its kind");
+    assert!(then.contains(of_token), "the news is not named by its kind");
+    assert!(!then.contains(of_key), "what was told is told again");
+    assert!(last == format!("{:?}", Answer::Nothing));
+}
+
 #[test]
 fn a_memory_that_holds_a_secret_is_flagged_by_kind() {
     let p = Plane::new();

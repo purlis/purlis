@@ -87,18 +87,23 @@ pub fn of_an_edit(
     })
 }
 
+/// The rule that finds `kind`, for a finding that names its kind alone.
+pub fn rule_of(kind: &str) -> &'static str {
+    crate::secretshape::leak_rules()
+        .iter()
+        .find(|(_, one)| *one == kind)
+        .map_or("credential-assignment", |(id, _)| *id)
+}
+
 /// [`of_an_edit`] for a memory or ref purlis could not read where it is, from what the tool said
-/// it wrote: named by its file name and `kind` alone.
+/// it wrote: named by its file name and `kind` alone, which `rule` found.
 pub fn of_a_memory_unread(
     root: &Path,
     chat: Option<&str>,
     name: &str,
+    rule: &'static str,
     kind: &str,
 ) -> Option<String> {
-    let rule = crate::secretshape::leak_rules()
-        .iter()
-        .find(|(_, one)| *one == kind)
-        .map_or("credential-assignment", |(id, _)| *id);
     spoken(root, chat, rule).then(|| {
         format!(
             "⚠ SECURITY: the memory/ref you just wrote ({}) looks like it holds a secret \

@@ -3472,15 +3472,15 @@ fn too_large_and_new(root: &Path, path: &str) -> Option<u64> {
     (large && !in_head(root, path)).then_some(meta.len())
 }
 
-/// Whether the last commit has a file at `path`. False where git cannot say, and then a large file
-/// is held back rather than saved unread.
+/// Whether the last commit has a file at `path`: a folder of that name is none. False where git
+/// cannot say, and then a large file is held back rather than saved unread.
 fn in_head(root: &Path, path: &str) -> bool {
     git::run(
         root,
-        &["cat-file", "-e", &format!("HEAD:{path}")],
+        &["cat-file", "-t", &format!("HEAD:{path}")],
         git::READ,
     )
-    .is_ok_and(|run| run.ok())
+    .is_ok_and(|run| run.ok() && run.line().trim() == "blob")
 }
 
 /// [`read_on_disk`]'s findings alone.
@@ -5150,6 +5150,22 @@ fn bring_in_first(
     } else {
         prsave::Settled::Nothing
     };
+    // What stopped the request stops the save here, as it stops a push: a push after it would ask
+    // again, know no request any more, and open a new one in this same run.
+    if let prsave::Settled::Blocked(stopped) = &request_is
+        && !request.no_push
+    {
+        say(Say::Fail(
+            format!(
+                "Blocked: {} not brought in and nothing pushed: {}.",
+                commits(behind),
+                stopped.detail
+            )
+            .into(),
+        ));
+        attempt.ended(stopped);
+        return Err(0);
+    }
     let settled = request_is == prsave::Settled::Moved;
     let mine = count(root, &format!("{theirs}..HEAD")).unwrap_or(0);
     let reach = if settled {
@@ -5179,6 +5195,12 @@ fn bring_in_first(
         }
     } else if by_request && !settled && mine > 0 {
         let why = match request_is {
+            // The push asks the same and says why it waits.
+            prsave::Settled::Waiting(why) | prsave::Settled::Unknown(why)
+                if !why.is_empty() && !request.no_push =>
+            {
+                return Ok(());
+            }
             // What stopped the request is why they wait, and a save that pushes nothing has no
             // later step that says it.
             prsave::Settled::Blocked(PushResult { detail: why, .. })
