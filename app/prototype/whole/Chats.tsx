@@ -1,6 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ListFilter, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
@@ -59,6 +59,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     const made = (one: Chat): Node => ({
       id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
       fact: one.open ? "No sandbox" : undefined, under: below(one),
+      second: s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
     });
     const roots = under.get(undefined) ?? [];
     const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
@@ -68,7 +69,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, beside, asking]);
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, s.second, beside, asking]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -241,11 +242,11 @@ export function Chats({ groups }: { groups: Group[] }) {
           />
         )}
       </div>
+      {/* Under the list, never over a row; there only while one that waits is out of sight. */}
       {below > 0 && (
-        <button type="button" className="w-below" onClick={() => waitingBelow(scroller.current!)[0]?.scrollIntoView({ block: "center" })}>
-          <Shape state="needs" alone />
-          {below === 1 ? "1 more waits below" : `${below} more wait below`}
-        </button>
+        <div className="n-below" data-from="chats"><button type="button" onClick={() => waitingBelow(scroller.current!)[0]?.scrollIntoView({ block: "center" })}>
+          <Shape state="needs" alone /><span>{below === 1 ? "1 more waits below" : `${below} more wait below`}</span><ChevronDown aria-hidden="true" />
+        </button></div>
       )}
     </>
   );
@@ -253,7 +254,9 @@ export function Chats({ groups }: { groups: Group[] }) {
 
 /** The rows that wait for you and stand under the list's lower edge. */
 function waitingBelow(box: HTMLElement): HTMLElement[] {
-  const edge = box.getBoundingClientRect().bottom - 32;
+  // Measured to where the list ends without the slot, so that the slot never brings itself about.
+  const slot = box.parentElement?.querySelector<HTMLElement>(':scope > .n-below');
+  const edge = box.getBoundingClientRect().bottom + (slot?.offsetHeight ?? 0) - 20;
   return [...box.querySelectorAll<HTMLElement>('[role="row"]')].filter(
     (row) => row.getBoundingClientRect().top > edge && row.dataset.row?.startsWith("finished") !== true && row.dataset.waits !== undefined && row.dataset.waits !== "0",
   );

@@ -2,6 +2,7 @@
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
 import { useState, type ReactNode } from "react";
+import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
 import { AlertDialog, Dialog } from "../../src/ui/dialog/Dialog";
 import { TextArea, TextField } from "../../src/ui/field/Field";
 import { Select } from "../../src/ui/select/Select";
@@ -11,6 +12,7 @@ import { Mark } from "../calm/parts";
 import { SAID } from "../calm/Shape";
 import { PERSONAS } from "../world";
 import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTerminal, under, workspacesOf, wrote, wsOf } from "./store";
+import { discard, KEEP, save } from "./things";
 import { useAll, useLook } from "./ui";
 
 export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "workspace" };
@@ -21,11 +23,11 @@ const close = () => set({ dialog: null });
 const Choose = ({ label, children }: { label: string; children: ReactNode }) => <div className="dg-field"><span aria-hidden="true">{label}</span>{children}</div>;
 const all = (list: readonly string[]) => list.map((one) => ({ value: one, label: one }));
 
-const MODELS: Record<string, string[]> = { "Claude Code": ["The harness's own", "Opus", "Sonnet"], Codex: ["The harness's own"], "A shell": [] };
+const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"], "A shell": [] };
 function Start() {
   const [who, setWho] = useState("steward");
   const [harness, setHarness] = useState("Claude Code");
-  const [model, setModel] = useState("The harness's own");
+  const [model, setModel] = useState("Claude Code's default");
   const [where, setWhere] = useState("mac");
   const [first, setFirst] = useState("");
   const [steps, setSteps] = useState(false);
@@ -45,7 +47,7 @@ function Start() {
         <TextArea label="First words" value={first} onChange={setFirst} rows={3} placeholder="What is to be done? Leave it empty to write in the chat." />
         <div className="dg-two">
           <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(PERSONAS)} onValueChange={setWho} /></Choose>
-          <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel("The harness's own"); }} /></Choose>
+          <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
         </div>
         {/* It keeps its place where it is off, and says why. */}
         <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
@@ -107,7 +109,11 @@ function NewWorkspace() {
 }
 
 export function Dialogs() {
-  const { dialog } = useAll();
+  const { dialog, leaving, chats, it } = useAll();
+  if (leaving) {
+    const { ids, go } = leaving;
+    return <LeaveQuestion names={ids.map((id) => chats[id].name)} moved={ids.includes(KEEP) && it.changed} busy={false} onKeep={() => set({ leaving: null })} onDiscard={() => { set({ leaving: null }); discard(ids); go(); }} onSave={() => { set({ leaving: null }); ids.forEach(save); go(); }} />;
+  }
   if (dialog === null) return null;
   return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : <NewWorkspace />;
 }

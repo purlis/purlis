@@ -1,5 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. All of the window's state, in memory: a reload
 // starts again.
+import type { How } from "./cases";
+import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
@@ -42,14 +44,18 @@ export type S = {
   bell: string | null;
   /** The changes of a diff that were thrown away, until Undo. */
   discarded: string[];
-  /** Pages with words that are not saved. */
-  unsaved: string[];
+  /** Pages with words that are not saved; what is asked to close with such words in it. */
+  unsaved: string[]; leaving: { ids: string[]; go: () => void } | null;
+  /** What the file, the vault, the browser and the shell know. */
+  it: It;
+  /** What was typed on a chat that wakes; a chat that moves at its next pause; a second line in its row; what could not be drawn. */
+  words: Record<string, string>; toMove: string | null; second: Record<string, { says: string; act?: string; grave?: boolean }>; broke: "split" | "window" | null;
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "welcome" | "create" | "clone" | "signin" | "trust" | "empty" | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
   dialog: { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | null; finds: { id: string; asked: number } | null;
-  rest: Record<string, "back" | "gone" | "offline" | "key" | "turn">; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
+  rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
@@ -91,7 +97,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -155,7 +161,15 @@ export function openChat(id: string) {
 export const focusPane = (id: string) => { const tab = tabOf(state); if (tab && tab.focus !== id) set({ tabs: putTab(tab.id, { focus: id }), ...lookedAt(id) }); };
 /** `stay`: the arrows on the strip, which keep the keyboard there. */
 export const showTab = (id: string, stay = false) => { set((s) => ({ front: { ...s.front, [`${s.project}/${wsOf(s)}`]: id } })); if (isTwo && !stay) toTerminal(); };
+/** What is not saved is asked about before it goes. */
+function asksFirst(ids: string[], go: () => void) {
+  const mine = ids.filter((one) => state.unsaved.includes(one));
+  if (mine.length > 0) set({ leaving: { ids: mine, go } });
+  return mine.length > 0;
+}
 export function closeTab(id: string) {
+  const whole = state.tabs.find((one) => one.id === id);
+  if (whole && asksFirst(panesOf(whole.tree), () => closeTab(id))) return;
   const all = tabsOf(state);
   const at = all.findIndex((one) => one.id === id);
   const next = all[at + 1] ?? all[at - 1];
@@ -238,7 +252,7 @@ export function split(id: string, dir: "row" | "column", beside?: string) {
   }
   const chat = beside === undefined ? newChat() : state.chats[beside];
   const tree = splitIn(tab.tree, id, dir, chat.id);
-  set((s) => ({ refused: null, chats: { ...s.chats, [chat.id]: chat }, order: s.order.includes(chat.id) || chat.id.startsWith("page:") ? s.order : [chat.id, ...s.order], tabs: putTab(tab.id, { tree, focus: chat.id }) }));
+  set((s) => ({ refused: null, chats: { ...s.chats, [chat.id]: chat }, order: s.order.includes(chat.id) || chat.id.startsWith("page:") ? s.order : [chat.id, ...s.order], tabs: putTab(tab.id, { tree, focus: chat.id }).filter((one) => one.id === tab.id || one.tree.kind !== "chat" || one.tree.id !== chat.id) }));
   toTerminal();
 }
 export function closePane(id: string) {
@@ -246,6 +260,7 @@ export function closePane(id: string) {
   if (!tab) return;
   const tree = swap(tab.tree, id, () => null);
   if (tree === null) return closeTab(tab.id);
+  if (asksFirst([id], () => closePane(id))) return;
   const before = { tabs: state.tabs };
   set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : panesOf(tree)[0] }) });
   say(id.startsWith("page:") ? "Closed" : "Pane closed. Its chat goes on.", before);

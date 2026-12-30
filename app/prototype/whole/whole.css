@@ -111,8 +111,6 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-scopes { display: flex; gap: var(--d4); }
 .w-scroll { flex: 1 1 0; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .w-scroll:hover { scrollbar-color: var(--scrollbar-thumb) transparent; }
-.w-below { position: absolute; inset: auto 8px 8px; display: flex; align-items: center; justify-content: center; gap: var(--d8); block-size: 28px; border-radius: var(--radius-control); background: var(--surface-overlay) !important; box-shadow: var(--elevation-overlay); color: var(--text-secondary) !important; animation: w-rise var(--ms150) ease-out; }
-.w-below:hover { color: var(--text-primary) !important; }
 .w-empty { padding: var(--d8) var(--d16); color: var(--text-muted); display: grid; gap: var(--d12); justify-items: start; }
 .w-group { padding: var(--d8) var(--d16) var(--d4) !important; color: var(--text-quiet); font-size: var(--t12) !important; }
 .w-on-hover { opacity: 0; transition: opacity var(--ms100) ease-out; }

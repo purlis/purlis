@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway. The window's keys: the app's own map (app/src/keys/registry.ts), in one place. On a
 // Mac only ⌘ is the window's, so ⌃K and ⌃J stay the terminal's. And one Tab stop in each bar, head, list and
 // strip, with the arrows inside it.
+import { save } from "../whole/things";
 import { useEffect } from "react";
 import { get, handled, listen, set, showEnd, showTab, startChat, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, workspacesOf, lowOpen, ends, type Side } from "../whole/store";
 import { inWalk } from "../notices/Hand";
@@ -68,6 +69,7 @@ export function useWindowKeys() {
       if (alt && key.startsWith("Arrow")) return done(() => paneTo(key));
       if (code === "KeyB" && !up) return done(() => side(alt ? "right" : "left"));
       if (alt) return undefined;
+      if (!up && low === "s") return done(() => { const id = frontOf(s); if (id) save(id); });
       if (up && low === "i") return done(inWalk);
       if (up && low === "c") return view("chats", "left");
       if (up && low === "e") return view("explorer", "left");

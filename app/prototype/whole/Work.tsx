@@ -22,6 +22,7 @@ import { Working } from "../calm/Working";
 import { details } from "./quiet";
 import { Joined, Lead, useTabs } from "./Tabs";
 import { kindOf, Page } from "./pages";
+import { Broke } from "./rests";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook, useSlot } from "./ui";
 
@@ -53,7 +54,7 @@ export function Work() {
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
-        {tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
+        {s.broke === "split" ? <Broke what="split" /> : tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
           <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Line /><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
         )}
       </div>

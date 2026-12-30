@@ -41,6 +41,8 @@ import { goBack, keyTo } from "../notices/place";
 import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
+import { Broke } from "../whole/rests";
+import { openPage } from "../whole/pages";
 import { Dialogs } from "../whole/dialogs";
 import { OnlyHere, WayIn, wayTo, type Way } from "../whole/first";
 import { switches } from "../notices/switches";
@@ -141,6 +143,7 @@ const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Prov
 
 function App() {
   useSettings();
+  const { broke } = useAll();
   const look = lookNow();
   useLayoutEffect(() => lay(look), [look]);
   const theme = useMemo(() => themeOf(look), [look]);
@@ -149,7 +152,7 @@ function App() {
   return (
     <Look.Provider value={{ theme, choices, two: true }}>
       <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: inWalk }}>
-        <Shell key={run} />
+        {broke === "window" ? <div className="w-window w-window-broke"><Broke what="window" /></div> : <Shell key={run} />}
         <Announcer /><Settled /><Dialogs /><WayIn begin={() => { opened.clear(); start(SCENES.empty.size); setRun(run + 1); }} />
       </Slot.Provider>
       {asked.get("bar") !== "off" && (
@@ -168,4 +171,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings } });
+Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage } });

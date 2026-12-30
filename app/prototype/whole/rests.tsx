@@ -1,77 +1,180 @@
 // PROTOTYPE (#10909), throwaway: never merged. A bad day, by two rules.
-// Where a chat cannot take words, its prompt's place says what happened, what became of the work and the one next step.
-// The terminal keeps its size; its last screen stays where one exists; the state is in the head. No band. A view or a page that has nothing to show says so where its first row would stand, in one shape:
-// a sign, a line, one button. Being read is not said before 300 ms; after 10 s the line says that it is slow.
-import { useEffect, useLayoutEffect, useState } from "react";
-import { CircleAlert, CloudOff, Inbox, TriangleAlert } from "lucide-react";
+// Where a chat cannot take your words, the place of its prompt says what happened, what became of the work, and the one next
+// step (2606's rule, cases and words: `cases.ts`). The last screen stays above it where the app has one; its head has the state.
+// Nothing lies over the text: the line has the prompt's own rows, and where it needs more the screen goes up by whole rows.
+// A view or a page with nothing to show says so where its first row would stand: a sign, a line, one button. Being read is not
+// said before 300 ms; after 10 s the line says that it is slow.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CircleAlert, CloudOff, Inbox } from "lucide-react";
+import type { Terminal } from "@xterm/xterm";
+import { Shape } from "../calm/Shape";
 import { Working } from "../calm/Working";
 import { Button } from "../../src/ui/button/Button";
-import { get, say, set, toTerminal, type Bad } from "./store";
+import { tell } from "../notices/place";
 import { put as putAsks } from "../notices/queue";
 import { terms } from "../notices/Term";
+import { CASES, type Act, type Case, type How } from "./cases";
+import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad } from "./store";
 import { useAll } from "./ui";
 
-const change = (id: string, to: object) => set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], ...to } } }));
-const without = (id: string) => set((s) => { const rest = { ...s.rest }; delete rest[id]; return { rest }; });
-type How = "back" | "ended" | "asleep" | "gone" | "offline" | "key" | "turn";
-/** Puts the chat of a pane in one of these; `back` and `offline` end by themselves. */
-export function restAs(id: string, how: How) {
-  const was = get().chats[id];
-  // What was said of it before is over.
-  set({ result: null });
-  if (how === "ended") return change(id, { state: "ended", doing: "Ended at 09:12" });
-  if (how === "asleep") return change(id, { state: "hibernated", doing: "Hibernated" });
-  const doing = { back: "Coming back", gone: "Its runner is away", offline: "Waiting for the network", key: "Its runner's key changed", turn: "Its last turn was lost" }[how];
-  change(id, { doing, ...(how === "gone" || how === "key" ? { state: "cant-tell" } : how === "turn" ? { state: "failed" } : {}) });
-  set((s) => ({ rest: { ...s.rest, [id]: how } }));
-  if (how === "back" || how === "offline") setTimeout(() => { if (get().rest[id] !== how) return; without(id); change(id, { doing: was.doing, state: was.state }); }, how === "back" ? 4000 : 12_000);
+const later = new Map<string, number>();
+/** A chat comes to rest, or goes on: its head, its tab and its row say one thing. */
+export function rest(id: string, how: How | null) {
+  clearTimeout(later.get(id));
+  set((s) => {
+    const { [id]: _, ...others } = s.rest;
+    const chat = s.chats[id];
+    if (!chat) return {};
+    const to = how === null ? { state: "idle" as const, doing: "Idle" } : { state: CASES[how].state, doing: CASES[how].head };
+    return { rest: how === null ? others : { ...others, [id]: how }, chats: { ...s.chats, [id]: { ...chat, ...to, held: [] } } };
+  });
 }
-const wake = (id: string, says: string) => { without(id); change(id, { state: "idle", doing: "Idle" }); say(says); toTerminal(); };
+/** Back to work: the same press for Resume, Reopen, Wake and Try again. What was typed meanwhile stands in its prompt. */
+function goOn(id: string, how: How, ms = 2200) {
+  // A last screen that stands stays until the terminal goes on.
+  rest(id, how === "hibernated" ? "waking" : CASES[how].screen ? "resuming" : "restoring");
+  later.set(id, window.setTimeout(() => {
+    const here = document.activeElement?.closest(`[data-pane="${id}"]`) != null;
+    const typed = get().words[id];
+    rest(id, null);
+    set((s) => { const words = { ...s.words }; delete words[id]; return { words }; });
+    if (typed) setTimeout(() => terms.get(id)?.input(typed), 50);
+    if (here && frontOf(get()) === id) toTerminal();
+  }, ms));
+}
+/** For the Try menu: `restoring`, `waking`, `link` and `moving` end by themselves, as purlis would end them. */
+export function restAs(id: string, how: How) {
+  set({ result: null });
+  rest(id, how);
+  if (how === "restoring" || how === "waking" || how === "resuming" || how === "link" || how === "moving") later.set(id, window.setTimeout(() => rest(id, null), how === "link" ? 12_000 : 4000));
+}
+/** Every launch: eight chats at once, three of them in sight. One does not start. */
+export function eightBack() {
+  const s = get();
+  const ids = s.order.filter((id) => s.chats[id].project === s.project && s.chats[id].ws === wsOf(s) && s.chats[id].state !== "needs" && s.chats[id].from === undefined).slice(0, 8);
+  ids.slice().reverse().forEach((id) => openChat(id));
+  if (panesOf(tabOf(get())!.tree).length === 1) { split(ids[0], "row", ids[1]); split(ids[1], "column", ids[2]); }
+  set({ result: null });
+  ids.forEach((id, at) => { rest(id, "restoring"); later.set(id, window.setTimeout(() => rest(id, at === 2 ? "not-back" : null), 2600 + at * 700)); });
+}
 
-/** What happened, what became of the work, the one next step. `screen`: its last screen exists, so it stays above.
- *  `warn`: only for a lost turn, a lost conversation or a changed key. No `step`: purlis goes on by itself. */
-const SAYS: Record<How, { says: string; work: string; step?: [string, (id: string) => void]; screen?: boolean; warn?: boolean }> = {
-  back: { says: "Coming back after the launch.", work: "Its conversation is kept." },
-  offline: { says: "No network.", work: "It goes on by itself when there is one.", screen: true },
-  ended: { says: "Its task has ended.", work: "Its files and its answer are kept.", step: ["Resume", (id) => wake(id, "Resumed")], screen: true },
-  asleep: { says: "Hibernated to free memory.", work: "Its conversation is kept.", step: ["Wake", (id) => wake(id, "Awake")], screen: true },
-  gone: { says: "runner-2 has not answered since 11:20.", work: "What the chat wrote is on that runner.", step: ["Try again", (id) => wake(id, "runner-2 answers again")] },
-  key: { says: "The key of runner-2 is not the one it had.", work: "Nothing was sent to it.", step: ["Compare the keys", () => putAsks({ settings: "page" })], warn: true },
-  turn: { says: "Its last turn was lost when purlis stopped.", work: "What it wrote to files is kept.", step: ["Go on", (id) => wake(id, "Going on")], screen: true, warn: true },
-};
-/** Where the prompt stood, on the terminal's own rows; at the top left where no last screen exists. The terminal keeps its size. */
-export function Resting({ id }: { id: string }) {
-  const s = useAll();
-  const state = s.chats[id].state;
-  const how: How | undefined = s.rest[id] ?? (state === "ended" ? "ended" : state === "hibernated" ? "asleep" : undefined);
-  const [spot, setSpot] = useState<{ top: number; left: number } | null>(null);
-  const [late, setLate] = useState(false);
-  const it = how && SAYS[how];
-  useLayoutEffect(() => {
-    const term = terms.get(id);
-    if (!term || !it) { setSpot(null); setLate(false); return undefined; }
-    // It takes no words: they would go nowhere.
-    term.options.disableStdin = true;
-    const place = () => {
-      const grid = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect(), box = term.element?.closest(".n-term-box")?.getBoundingClientRect();
-      if (!grid || !box) return;
-      const row = it.screen ? term.buffer.active.cursorY + term.buffer.active.baseY - term.buffer.active.viewportY : 0;
-      setSpot({ top: grid.top - box.top + (row * grid.height) / term.rows, left: grid.left - box.left });
-    };
-    place();
-    const seen = [term.onResize(place), term.onScroll(place), term.onRender(place)];
-    const at = setTimeout(() => setLate(true), 300);
-    return () => { seen.forEach((one) => one.dispose()); clearTimeout(at); term.options.disableStdin = false; };
-  }, [id, it]);
-  if (!it || !spot || (!it.step && !late)) return null;
-  const { step } = it;
+const SETTLE = 1500;
+/** A place that was drawn or moved under 1.5 s ago takes no press: it was meant for what stood there. */
+function useSettled() {
+  const box = useRef<HTMLDivElement>(null);
+  const last = useRef({ x: 0, y: 0, at: performance.now() });
+  const look = () => {
+    const now = box.current?.getBoundingClientRect();
+    if (now && (Math.abs(now.x - last.current.x) > 2 || Math.abs(now.y - last.current.y) > 2)) last.current = { x: now.x, y: now.y, at: performance.now() };
+  };
+  useLayoutEffect(look);
+  useEffect(() => { const timer = setInterval(look, 100); return () => clearInterval(timer); }, []);
+  const settled = (on: Element, act: () => void) => {
+    look();
+    if (performance.now() - last.current.at >= SETTLE) return act();
+    const at = on.getBoundingClientRect();
+    tell("Not counted. This has just come here", at.left + at.width / 2, at.top);
+  };
+  return { box, settled };
+}
+/** What happened, what became of the work, and what to press. Without a press it is plain words, with no box. */
+function Line({ of, typed, onAct }: { of: Pick<Case, "says" | "then" | "acts" | "grave"> & { state?: Case["state"] }; typed?: string; onAct: (act: Act) => void }) {
+  const { box, settled } = useSettled();
+  const [busy, setBusy] = useState(false);
+  const press = (act: Act, on: Element) => settled(on, () => {
+    if (busy) return;
+    if (act.to !== "try") return onAct(act);
+    setBusy(true);
+    setTimeout(() => { setBusy(false); onAct(act); }, 1400);
+  });
   return (
-    <div className="w-rests" data-screen={it.screen || undefined} data-box={step ? "" : undefined} style={{ insetBlockStart: spot.top, insetInlineStart: spot.left }} role="status">
-      {it.warn && <TriangleAlert aria-hidden="true" />}
-      <p><b>{it.says}</b> {it.work}</p>
-      {step && <Button size="sm" onPress={() => step[1](id)}>{step[0]}</Button>}
+    <div ref={box} className="w-rests" data-box={of.acts.length > 0 ? "" : undefined} role="group" aria-label={of.says}>
+      <div className="w-rests-says" role="status">
+        <b>{of.grave && of.state && <Shape state={of.state} alone />}{of.says}</b>
+        <span>{of.then}</span>
+        {typed && <span>Kept until it wakes: <q>{typed}</q></span>}
+      </div>
+      {of.acts.length > 0 && <div className="w-rests-acts">{of.acts.map((act, at) => <Button key={act.to} size="sm" variant={at === 0 ? "secondary" : "ghost"} aria-busy={busy && act.to === "try"} onPress={(event) => press(act, event.target)}>{busy && act.to === "try" ? "Trying…" : act.says}</Button>)}</div>}
     </div>
   );
+}
+
+/** The first row of the prompt: the rule over it, or the row the cursor is on. */
+function promptRow(term: Terminal) {
+  const now = term.buffer.active;
+  let row = now.baseY + now.cursorY;
+  for (let up = 1; up <= 5; up += 1) if (/^\s*[─╭]{8,}|^\s*╭─/.test(now.getLine(row - up)?.translateToString(true) ?? "")) { row -= up; break; }
+  return row - now.viewportY;
+}
+export const howOf = (s: ReturnType<typeof get>, id: string): How | undefined => s.rest[id] ?? (s.chats[id].state === "ended" ? "ended" : s.chats[id].state === "hibernated" ? "hibernated" : undefined);
+/** It lies on the prompt's rows and on those below, or on the whole box where the app has no last screen. */
+export function Resting({ id }: { id: string }) {
+  const s = useAll();
+  const how = howOf(s, id);
+  const it = how && CASES[how];
+  const cover = useRef<HTMLDivElement>(null);
+  const [late, setLate] = useState(false);
+  const plain = it !== undefined && it.acts.length === 0;
+  // purlis does it by itself: nothing for the first 300 ms, since most are back by then.
+  useEffect(() => { setLate(false); const at = setTimeout(() => setLate(true), 300); return () => clearTimeout(at); }, [plain]);
+  const up = it !== undefined && (!plain || late);
+  useLayoutEffect(() => {
+    const term = terms.get(id), on = cover.current, box = on?.parentElement;
+    if (!term || !it || !on || !box) return undefined;
+    term.options.disableStdin = true;
+    let lift = 0;
+    const place = () => {
+      const grid = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect(), all = box.getBoundingClientRect();
+      if (!grid?.height) return;
+      const high = grid.height / term.rows, from = grid.top + lift - all.top;
+      on.style.paddingInlineStart = `${grid.left - all.left + 12}px`;
+      if (!it.screen) { on.style.insetBlockStart = "0px"; on.style.paddingBlockStart = `${from}px`; return; }
+      const top = from + promptRow(term) * high;
+      const need = (on.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
+      const lack = Math.min(top, top + need + 12 - all.height);
+      const next = term.buffer.active.viewportY < term.buffer.active.baseY || lack <= 0 ? 0 : Math.ceil(lack / high) * high;
+      if (next !== lift) { lift = next; box.style.setProperty("--lift", `${-lift}px`); }
+      on.style.insetBlockStart = `${top - lift}px`;
+    };
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(box);
+    if (on.firstElementChild) size.observe(on.firstElementChild);
+    const seen = [term.onResize(place), term.onScroll(place), term.onRender(place)];
+    return () => { size.disconnect(); seen.forEach((one) => one.dispose()); box.style.removeProperty("--lift"); term.options.disableStdin = false; };
+  }, [id, it, up]);
+  // The terminal keeps the keyboard and takes no words: Tab goes on to the answer, and typing on a hibernated chat wakes it.
+  useEffect(() => {
+    const box = cover.current?.parentElement;
+    if (!box || !how) return undefined;
+    const key = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || !(event.target as Element).closest(".n-term")) return;
+      if (event.key !== "Tab" && event.key.length !== 1 && !["Enter", "Backspace"].includes(event.key)) return;
+      event.stopPropagation();
+      if (event.key === "Tab") return;
+      event.preventDefault();
+      if ((how !== "hibernated" && how !== "waking") || event.key.length !== 1) return;
+      set((was) => ({ words: { ...was.words, [id]: (was.words[id] ?? "") + event.key } }));
+      if (how === "hibernated") goOn(id, how);
+    };
+    box.addEventListener("keydown", key, true);
+    return () => box.removeEventListener("keydown", key, true);
+  }, [id, how]);
+  if (!it) return null;
+  const act = ({ to }: Act) => {
+    if (to === "back") { goOn(id, how); toTerminal(); }
+    else if (to === "clear") { if (s.rest[id]) rest(id, "ended"); closePane(id); }
+    else if (to === "new") startChat();
+    else if (to === "try") say("build-box did not answer. purlis goes on trying");
+    else if (to === "show") { rest(id, null); toTerminal(); }
+    else putAsks({ settings: "page" });
+  };
+  return <div ref={cover} className="w-prompt" data-screen={it.screen || undefined}>{up && <Line key={how} of={it} typed={s.words[id]} onAct={act} />}</div>;
+}
+/** The same line one step up: the split, or the whole window, could not be drawn. */
+export function Broke({ what }: { what: "split" | "window" }) {
+  const of = { says: `purlis could not draw this ${what === "split" ? "tab's split" : "window"}`, then: "The chats in it go on.", acts: [{ says: "Show it again", to: "show" as const }] };
+  return <div className="w-broke" data-what={what}><Line of={of} onAct={() => { set({ broke: null }); toTerminal(); }} /></div>;
 }
 
 const WORDS: Record<string, { name: string; empty: string; add: string }> = {

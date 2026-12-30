@@ -10,7 +10,9 @@ import { add, make, put as putAsks } from "../notices/queue";
 import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { openPage } from "../whole/pages";
-import { restAs } from "../whole/rests";
+import { eightBack, restAs } from "../whole/rests";
+import { CASES, type How } from "../whole/cases";
+import { KEEP, putIt } from "../whole/things";
 import { askFor } from "../whole/dialogs";
 import { wayTo } from "../whole/first";
 import { findInPane } from "../notices/Term";
@@ -113,15 +115,21 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
   return (
     <div className="one-panel one-try" role="group" aria-label="Try">
       <h2>A pane that is no chat</h2>
-      <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}</div>
+      <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"], ["vault", "A vault", "Lantern staging"], ["browser", "A browser", "Your basket"], ["shell", "A shell", "web-shop"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}<button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file, not saved</button><button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, changed: true, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, result: null, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file that changed on disk</button><button type="button" onClick={after(() => { openPage("shell", "web-shop"); putIt({ byHand: true }); })}>An agent started by hand in a shell</button></div>
       <h2>The way in</h2>
       <div>{([["launch", "Launch"], ["welcome", "Welcome"], ["create", "New project"], ["clone", "Clone"], ["signin", "Sign in"], ["trust", "Open this project?"], ["empty", "No workspace yet"]] as const).map(([way, says]) => <button key={way} type="button" onClick={after(() => wayTo(way))}>{says}</button>)}<button type="button" onClick={after(() => set((s) => ({ way: null, local: !s.local })))}>Only on this Mac, or not</button></div>
       <h2>A list with a page</h2>
       <div><button type="button" onClick={after(() => openPage("saving", "all"))}>Saving, with a conflict</button><button type="button" onClick={after(() => openPage("skills", "all"))}>Skill studio</button></div>
       <h2>A dialog</h2>
       <div><button type="button" onClick={after(() => askFor({ is: "start" }))}>Start a chat</button><button type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) askFor({ is: "end", id }); })}>End the chat in front</button><button type="button" onClick={after(() => askFor({ is: "workspace" }))}>New workspace</button><button type="button" onClick={after(() => add(make("secret", frontOf(get()) ?? null)))}>A chat asks for a secret</button><button type="button" onClick={after(findInPane)}>Find in the pane</button></div>
-      <h2>The pane in front rests</h2>
-      <div>{([["back", "Coming back"], ["ended", "Ended"], ["asleep", "Asleep"], ["gone", "Its machine is gone"], ["offline", "Its network is gone"], ["key", "Its runner's key changed"], ["turn", "Its last turn was lost"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{says}</button>)}</div>
+      <h2>A chat that cannot take your words</h2>
+      <div>{(Object.keys(CASES) as How[]).map((how) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{CASES[how].bench}</button>)}</div>
+      <div>
+        <button type="button" onClick={after(eightBack)}>Eight come back after a launch</button>
+        <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id || id.startsWith("page:")) return; set((s) => ({ toMove: id, chats: { ...s.chats, [id]: { ...s.chats[id], state: "working", doing: "Working, moves to build-box at its next pause" } } })); })}>Moves at its next pause</button>
+        <button type="button" onClick={after(() => set({ broke: "split" }))}>The split broke</button><button type="button" onClick={after(() => set({ broke: "window" }))}>The window broke</button>
+        <button type="button" onClick={after(() => set((s) => { const ids = s.order.filter((id) => s.chats[id].project === s.project && s.chats[id].ws === wsOf(s) && s.chats[id].from === undefined); return { second: Object.keys(s.second).length ? {} : { [ids[0]]: { says: "2 browsers, one is yours" }, [ids[1]]: { says: "Restarts once its turn ends" }, [ids[2]]: { says: "At its limit of 3 tasks", act: "Limits" }, [ids[3]]: { says: "Did not restart: its folder is gone", grave: true } } }; }))}>Second lines in Chats, or not</button>
+      </div>
       <h2>Memory, Repos and an open page</h2>
       <div>{([["reading", "Are read"], ["slow", "Are read for 10 s"], ["empty", "Are empty"], ["failed", "Failed"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => set({ bad: { how: how === "slow" ? "reading" : how, at: Date.now() - (how === "slow" ? 9000 : 0) } }))}>{says}</button>)}<button type="button" onClick={after(() => set({ bad: null }))}>As usual</button></div>
       <h2>Something happens</h2>

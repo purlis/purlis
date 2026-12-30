@@ -83,7 +83,7 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
   { title: "Panes that are no chat, and bad days", lines: [
     { says: "A chat's tab begins with a square, a thing's with a bare drawing.", show: () => { work(); openPage("file", "src/basket/keep.ts"); point(".w-tab[data-on]"); } },
     { says: "No pane has a foot. The head's second line holds the one fact, \"No sandbox\" and Undo.", show: at(".w-pane[data-front] .w-pane-head") },
-    { says: "Where a chat cannot take words, its prompt's place says what happened, what became of the work and the one next step.", show: () => { work(); const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, "turn"); point(".w-rests"); } },
+    { says: "Where a chat cannot take words, its prompt's place says what happened, what became of the work and the one next step.", show: () => { work(); const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, "host-turn"); point(".w-rests"); } },
   ] },
   { title: "One set of values", lines: [
     { says: "Distances 4, 8, 12, 16, 24. Text 12, 13, 15, 18. Corners 4, 6, 8, 12. Icons 16 and 12. Times 100, 150, 200 ms." },

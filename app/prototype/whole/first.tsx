@@ -127,7 +127,7 @@ export function WayIn({ begin }: { begin: () => void }) {
       <div className="wi-main">
         {way === "launch" ? <Launch /> : way === "create" ? <Create /> : way === "clone" ? <Clone /> : way === "signin" ? <SignIn /> : way === "trust" ? <Trust /> : way === "empty" ? <Empty begin={begin} /> : (
           <Step title="Welcome to purlis" says="A project is a folder that keeps your chats, their memory and their settings.">
-            <div className="wi-goes">
+            <div className="wi-goes" data-tree="">
               <Go icon={<FolderPlus aria-hidden="true" />} name="New project" says="Starts empty, on this Mac" act={() => wayTo("create")} />
               <Go icon={<CloudDownload aria-hidden="true" />} name="Clone a project" says="One your team has already" act={() => wayTo("clone")} />
               <Go icon={<FolderOpen aria-hidden="true" />} name="Open a folder" says="One that is on this Mac" act={() => wayTo("trust")} />

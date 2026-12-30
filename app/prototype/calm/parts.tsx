@@ -44,6 +44,8 @@ export type Node = {
   news?: boolean;
   /** One fact, as plain words. */
   fact?: string;
+  /** A second line, only while there is something to say. */
+  second?: { says: string; act?: string; grave?: boolean; go?: () => void };
   /** It is open in another pane: a small picture of where. Only the last round draws it. */
   beside?: ReactNode;
   /** Its context is nearly used up. Only the last round draws it. */
@@ -140,6 +142,7 @@ export function CalmTree({
         onAction={() => onOpen(node.id)}
         style={line && lineStyle(line)}
         data-row={node.id}
+        data-two={node.second ? "" : undefined}
         data-turn={line && line.drawn > 0 ? "" : undefined}
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
@@ -155,7 +158,12 @@ export function CalmTree({
                 )}
               </RowLead>
             )}
-            <RowLabel>{node.name}</RowLabel>
+            <RowLabel>{node.second ? (
+              <>
+                <span className="calm-line-1">{node.name}</span>
+                <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
+              </>
+            ) : node.name}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
             {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
