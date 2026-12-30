@@ -4,13 +4,13 @@
 //! **An ended task's folder leaves a Docker pool's runner once its work is fetched** (#10328),
 //! on a real pool, over four tasks on one branch:
 //!
-//! 1. the first commits, ends, and its commit comes home;
-//! 2. the second, in another folder on the same branch, starts on the same runner at that commit,
-//!    and the first one's folder is gone from there;
-//! 3. it commits and ends, a window started again fetches, and its folder is gone with no start
-//!    asking for it. A later chat in the same folder starts there again, at what was fetched;
-//! 4. while that chat is open its folder stays, and so it does once ended with an ignored `.env`
-//!    in it: a fourth task does not start there, and is told why.
+//! 1. the first commits, and its commit comes home while it is open: its folder stays;
+//! 2. it ends. The second, in another folder on the same branch, starts on the same runner at that
+//!    commit, and the first one's folder is gone from there;
+//! 3. it commits and ends, the window fetches, and its folder is gone with no start asking for
+//!    it. A later chat in the same folder starts there again, at what was fetched;
+//! 4. that chat ends with an ignored `.env` in its folder, which stays: a fourth task does not
+//!    start on the branch, and is told why.
 
 use super::*;
 
@@ -158,16 +158,19 @@ fn in_a_docker_pool() {
     a_profile_of(&target, "codex", "work", &program);
     let runner = target.runner.as_ref().expect("a pool's runner");
 
-    // The first task, whose commit comes home. Nothing has asked for its folder yet.
+    // The window started again fetches as the app does; the first one's links go before.
+    again.cut();
+    let window = again.sessions_of(&target.root);
+    let fetches = || {
+        assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
+        desk.tip()
+    };
+
+    // The first task, whose commit comes home while it is open.
     let first = desk.folder("first-1a2b");
     let cut = desk.tip();
-    let id = starts_at(target.sessions.as_ref(), &first, &cut);
-    target.sessions.close(id).expect("it closes");
-    assert_eq!(
-        target.sessions.fetch_back(WORKSPACE, &pool),
-        [] as [&str; 0]
-    );
-    let home = desk.tip();
+    let id = starts_at(&window, &first, &cut);
+    let home = fetches();
     assert_ne!(home, cut, "its commit is on its branch here");
     let there = There {
         runner,
@@ -176,32 +179,27 @@ fn in_a_docker_pool() {
             target.project_on_its_runner(runner)
         ),
     };
-    assert!(there.stands("first-1a2b"));
+    assert!(there.stands("first-1a2b"), "a chat is open in it");
+    window.close(id).expect("it closes");
 
     // A second task on its branch, in a folder of its own.
     let second = desk.folder("second-3c4d");
-    let id = starts_at(target.sessions.as_ref(), &second, &home);
+    let id = starts_at(&window, &second, &home);
     assert!(
         !there.stands("first-1a2b"),
         "the first one's folder made way"
     );
     assert!(there.stands("second-3c4d"));
 
-    // It ends, and a window started again fetches what its pool owes.
-    target.sessions.close(id).expect("it closes");
-    again.cut();
-    let window = again.sessions_of(&target.root);
-    assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
-    let home = desk.tip();
+    // It ends, and what it committed is fetched.
+    window.close(id).expect("it closes");
+    let home = fetches();
     assert!(!there.stands("second-3c4d"), "it left with its work home");
     assert!(!there.has_the_branch(), "and its branch with it");
 
-    // A later chat in the same folder here, on the same branch.
+    // A later chat in the same folder here, on the same branch, leaves an ignored file of
+    // settings, and ends.
     let id = starts_at(&window, &second, &home);
-    assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
-    assert!(there.stands("second-3c4d"), "a chat is open in it");
-
-    // It leaves an ignored file of settings, and ends.
     let folder = there.folder("second-3c4d");
     runner.runs(
         false,
@@ -212,7 +210,7 @@ fn in_a_docker_pool() {
         b"",
     );
     window.close(id).expect("it closes");
-    assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
+    assert_ne!(fetches(), home, "its commit is here");
     assert!(there.stands("second-3c4d"), "its settings are nowhere else");
     let fourth = desk.folder("fourth-5e6f");
     let why = window
