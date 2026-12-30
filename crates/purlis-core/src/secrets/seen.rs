@@ -58,8 +58,11 @@ pub(crate) use kept::AS_A_MARK_IS_MADE;
 pub(crate) use kept::{folder, make_a_mark};
 
 pub use kept::{
-    DIR, began, began_here, keep_across_restarts, root, unknown_before, write_what_is_owed,
+    DIR, began, began_here, is_shown_whole, keep_across_restarts, root, show_whole,
+    show_whole_no_more, times_said, unknown_before, write_what_is_owed,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
 pub use marked::{

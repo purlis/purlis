@@ -15,7 +15,9 @@
 //!   stops that write (`StateUnwritable`), or purlis sees the sandbox hold it first and answers
 //!   as for a chat with no app; either way nothing is removed. macOS applies the
 //!   profile with Seatbelt, Linux with purlis's own wrap; a macOS process that is itself
-//!   sandboxed cannot apply one, so there that half says so and passes, and on CI a skip fails.
+//!   sandboxed cannot apply one, so there that half says so and passes, and on CI a skip fails;
+//! - such a chat starts no task that waits for disk either (#8208, R-264): no command names Start
+//!   anyway, and the sandbox stops its write to the record the waiting tasks are kept in.
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -314,4 +316,51 @@ fn a_chat_that_hides_its_identity_gains_nothing() {
             "{args:?}: git's registration in place"
         );
     }
+}
+
+#[test]
+fn a_chat_that_hides_its_identity_cannot_start_a_waiting_task() {
+    let p = Project::new();
+    let kept = p.root.join(".charter").join(purlis_core::reopen::IN_STATE);
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    // A record that says a task waits: what a chat would change to start it.
+    let record = r#"{"schema":1,"chats":[],"dealt":7,"waiting_for_disk":[{"number":7}]}"#;
+    std::fs::write(&kept, record).unwrap();
+    let profile = floor_profile(&p);
+    for args in [
+        &["dispatch", "start-anyway", "7"][..],
+        &["dispatch", "start", "7", "--anyway"][..],
+        &["task-start-anyway", "7"][..],
+        &["task_start_anyway", "7"][..],
+    ] {
+        let mut command = p.purlis_with(&p.data, &[]);
+        command.args(args);
+        let Some(out) = inside(&profile, &mut command) else {
+            return;
+        };
+        assert!(!out.status.success(), "{args:?}: {}", said(&out));
+    }
+    // Nor by hand: its write to that record is stopped.
+    let mut by_hand = Command::new("/bin/sh");
+    by_hand
+        .args(["-c", "printf x > \"$1\"", "sh"])
+        .arg(&kept)
+        .current_dir(&p.root);
+    let Some(out) = inside(&profile, &mut by_hand) else {
+        return;
+    };
+    assert!(
+        !out.status.success(),
+        "the write was let through: {}",
+        said(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&kept).unwrap(),
+        record,
+        "the tasks that wait are as they were"
+    );
+    assert!(
+        !p.root.join("workspaces/alpha/.worktrees").exists(),
+        "nothing was cut"
+    );
 }

@@ -19,6 +19,7 @@ fn spelled(trigger: Trigger) -> &'static str {
         Trigger::Prune => "prune",
         Trigger::FirstSweep => "first_sweep",
         Trigger::SettingChanged => "setting_changed",
+        Trigger::DiskWait => "disk_wait",
     }
 }
 
@@ -34,6 +35,7 @@ fn every_trigger_writes_its_own_string() {
         Trigger::Prune,
         Trigger::FirstSweep,
         Trigger::SettingChanged,
+        Trigger::DiskWait,
     ];
     let (_dir, removed) = store();
     for (n, trigger) in every.into_iter().enumerate() {

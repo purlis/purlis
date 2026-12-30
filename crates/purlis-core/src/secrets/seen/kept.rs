@@ -21,7 +21,9 @@
 //! **Where it cannot be used it is taken as empty, and says from when** ([`unknown_before`]): a
 //! chat begun before that may have drawn a value the masks do not know, so a phone is shown its
 //! conversation only. A chat is one of them unless the app saw it begin since ([`began_here`]),
-//! whatever time its id has.
+//! whatever time its id has, or the person said at this machine that a phone is shown it whole
+//! ([`show_whole`]), which holds until they take it back ([`show_whole_no_more`]) or more becomes
+//! unknown.
 //!
 //! **What is learned is marked until it is written** ([`UNWRITTEN`]): a small file beside this one
 //! is there from the moment a value is learned until a write that holds it has landed. A start that
@@ -40,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -84,6 +86,9 @@ const FROM_BEFORE_KEPT: usize = 256;
 
 /// The most chats kept by their ids as begun since something became unknown ([`Kept::begun_since`]).
 const BEGUN_SINCE_KEPT: usize = 4096;
+
+/// The most chats kept by their ids as shown to a phone whole ([`Kept::shown_whole`]).
+const SHOWN_WHOLE_KEPT: usize = 4096;
 
 /// The least time between two writes, but for the one as the app quits.
 const WRITTEN_EVERY: Duration = Duration::from_secs(1);
@@ -308,6 +313,9 @@ struct Kept {
     /// The chats the app saw begin since that time, by their ids, where there is one. Any other is
     /// from before it, whatever time its id has: a clock may have been set anew in between.
     begun_since: BTreeSet<String>,
+    /// The chats from before that time a phone is shown whole all the same, by their ids: the person
+    /// said so of each ([`show_whole`]).
+    shown_whole: BTreeSet<String>,
     /// Whether this process knows more than the file is to hold: what came before the next start
     /// is then unknown to it.
     more_known: bool,
@@ -325,6 +333,9 @@ struct File {
     /// The chats the app saw begin since that time.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     begun_since: BTreeSet<String>,
+    /// The chats from before it a phone is shown whole, as the person said.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    shown_whole: BTreeSet<String>,
     /// Whether the app knew more than is here as it wrote this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     more_known: bool,
@@ -520,6 +531,7 @@ impl Kept {
             values: Arc::default(),
             unknown_before: None,
             begun_since: BTreeSet::new(),
+            shown_whole: BTreeSet::new(),
             more_known: false,
             owed: false,
         };
@@ -598,6 +610,7 @@ impl Kept {
         self.values = Arc::new(values);
         self.unknown_before = file.unknown_before;
         self.begun_since = file.begun_since;
+        self.shown_whole = file.shown_whole;
         self.on_disk = vec![file.epoch];
         self.behind = false;
         if let Some(now) = unknown_now {
@@ -606,12 +619,15 @@ impl Kept {
         Ok(file.more_known)
     }
 
-    /// What came before `at` is unknown from now on, and no chat is known to have begun since.
+    /// What came before `at` is unknown from now on, and no chat is known to have begun since. What the
+    /// person said of a chat was said of less, so it goes too.
     fn is_unknown_before(&mut self, at: u64) {
         self.unknown_before = self.unknown_before.max(Some(at));
         self.begun_since.clear();
+        self.shown_whole.clear();
         self.behind = true;
         self.owed = true;
+        is_said_anew();
     }
 
     /// Chat `id` begins, which is kept while something from before is unknown. A file without it says
@@ -624,6 +640,26 @@ impl Kept {
             self.begun_since.pop_first();
         }
         self.owed = true;
+    }
+
+    /// The person lets a phone be shown chat `id` whole, which is kept while something from before is
+    /// unknown. A file without it says less of the chat and never more, so it needs no new epoch.
+    fn shows_whole(&mut self, id: String) {
+        if self.unknown_before.is_none() || !self.shown_whole.insert(id) {
+            return;
+        }
+        while self.shown_whole.len() > SHOWN_WHOLE_KEPT {
+            self.shown_whole.pop_first();
+        }
+        self.owed = true;
+    }
+
+    /// The person lets a phone be shown chat `id` whole no more. A file that still has it says more of
+    /// the chat, so it is behind until it is written, as with a value learned: the caller [`settles`].
+    fn shows_whole_no_more(&mut self, id: &str) {
+        if self.shown_whole.remove(id) {
+            self.is_learned();
+        }
     }
 
     /// What is to be done before what was learned counts as learned, or a write begins: none where the
@@ -700,6 +736,7 @@ impl Kept {
             epoch: epoch.to_owned(),
             unknown_before: self.unknown_before,
             begun_since: self.begun_since.clone(),
+            shown_whole: self.shown_whole.clone(),
             more_known: self.more_known || left_out,
             values: self.values.iter().map(ValueLine::of).collect(),
             chats,
@@ -909,6 +946,8 @@ struct State {
     unwritten: bool,
     /// The chats that began in this process until the file is open, by their ids.
     began_here: BTreeSet<String>,
+    /// The chats the person said a phone is shown whole, until the file is open.
+    shown_whole: BTreeSet<String>,
 }
 
 impl State {
@@ -919,10 +958,25 @@ impl State {
         dir: None,
         unwritten: false,
         began_here: BTreeSet::new(),
+        shown_whole: BTreeSet::new(),
     };
 }
 
 static STATE: Mutex<State> = Mutex::new(State::NEW);
+
+/// How often what the person said of the chats changed ([`times_said`]).
+static SAID: AtomicU64 = AtomicU64::new(0);
+
+/// What the person said of the chats is another from here on. Called once it is.
+fn is_said_anew() {
+    SAID.fetch_add(1, Ordering::SeqCst);
+}
+
+/// **How often the chats a phone is shown whole changed**, by the person or as more became unknown.
+/// What is worked out from [`is_shown_whole`] is out of date once this has moved since before it was.
+pub fn times_said() -> u64 {
+    SAID.load(Ordering::SeqCst)
+}
 
 /// Told where the file is behind.
 static BEHIND: Condvar = Condvar::new();
@@ -1032,7 +1086,11 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         for id in std::mem::take(&mut held.began_here) {
             kept.begins(id);
         }
+        for id in std::mem::take(&mut held.shown_whole) {
+            kept.shows_whole(id);
+        }
         held.kept = Some(kept);
+        is_said_anew();
     }
     settles();
     super::told_remembered();
@@ -1162,6 +1220,49 @@ pub fn began(id: &str) -> Option<u64> {
     })
 }
 
+/// **The person lets a phone be shown chat `id` whole**, though it is from before what is unknown now
+/// (#10585): what it showed then may hold a value the masks do not know. It holds in later runs too,
+/// until more becomes unknown than was as they said it.
+pub fn show_whole(id: &str) {
+    let mut held = state();
+    if let Some(kept) = held.kept.as_mut() {
+        kept.shows_whole(id.to_owned());
+        if kept.owed {
+            BEHIND.notify_all();
+        }
+    } else {
+        held.shown_whole.insert(id.to_owned());
+    }
+    is_said_anew();
+}
+
+/// **The person lets a phone be shown chat `id` whole no more** ([`show_whole`]): it is as it was
+/// before they said so, in later runs too, also where this one ends before the file is written.
+pub fn show_whole_no_more(id: &str) {
+    {
+        let mut held = state();
+        if let Some(kept) = held.kept.as_mut() {
+            kept.shows_whole_no_more(id);
+            if kept.owed {
+                BEHIND.notify_all();
+            }
+        } else {
+            held.shown_whole.remove(id);
+        }
+        is_said_anew();
+    }
+    settles();
+}
+
+/// Whether the person lets a phone be shown chat `id` whole ([`show_whole`]).
+pub fn is_shown_whole(id: &str) -> bool {
+    let held = state();
+    match &held.kept {
+        Some(kept) => kept.shown_whole.contains(id),
+        None => held.shown_whole.contains(id),
+    }
+}
+
 /// `change` made to what is kept, and the writer told; `None` where the file is not open.
 fn changed<T>(change: impl FnOnce(&mut Kept) -> T) -> Option<T> {
     let mut held = state();
@@ -1217,6 +1318,46 @@ pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::Ra
 /// `learned`, which the caller [`settles`].
 pub(super) fn now_told(next: Told, learned: bool) {
     changed(|kept| kept.now_told(next, learned, now_ms()));
+}
+
+/// **Keeps what this process remembers in `dir`**, as an app does that starts with no file there: for
+/// a test elsewhere that has the process to itself (`testrun::has_the_process_to_itself`).
+#[cfg(any(test, feature = "test-support"))]
+pub fn keep_in_for_tests(dir: &Path) {
+    #[derive(Default)]
+    struct InMemory(Mutex<Option<String>>);
+    impl InMemory {
+        fn holds(&self) -> MutexGuard<'_, Option<String>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+    impl Item for InMemory {
+        fn read(&self) -> Option<String> {
+            self.holds().clone()
+        }
+        fn is_the_apps(&self, value: &str) -> bool {
+            self.holds().as_deref() == Some(value)
+        }
+        fn make(&self, value: &str) -> io::Result<()> {
+            self.change(value)
+        }
+        fn change(&self, value: &str) -> io::Result<()> {
+            *self.holds() = Some(value.to_owned());
+            Ok(())
+        }
+    }
+    let keys = Keys::of(b"a test's values", b"a test's file");
+    if let (Some(keys), Some((dir, started))) = (keys, begins(true, Some(dir.join(DIR)))) {
+        let epochs = Epochs::of(Arc::new(InMemory::default()));
+        open(keys, epochs, &dir, started);
+    }
+}
+
+/// **What came before `at` becomes unknown** while the app runs, as where it lets go of what a chat
+/// told: for a test elsewhere, after [`keep_in_for_tests`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn more_becomes_unknown_for_tests(at: u64) {
+    changed(|kept| kept.is_unknown_before(at));
 }
 
 /// Writes what is owed and lets go of the file, as the app's end does.

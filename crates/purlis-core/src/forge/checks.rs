@@ -181,6 +181,9 @@ pub struct Judged {
     pub waiting: Vec<String>,
     /// The required checks that failed.
     pub failed: Vec<String>,
+    /// **The required checks whose state is not known** (#10798): the forge gave one purlis does
+    /// not know, or the checks were not read, and then every required one is here.
+    pub unknown: Vec<String>,
     /// **The required checks that passed by a status that does not say its app**, where the rule
     /// names one: only the forge can tell whether that app posted it.
     pub unconfirmed: Vec<String>,
@@ -208,29 +211,36 @@ impl Checks {
 
     /// **These checks, judged by the ones the base requires** (#10785). A required check that has
     /// not reported is waited for, as one that runs is. Where the forge names no required check,
-    /// or the checks were not read, the word is every check's, as [`Checks::ci`] has it.
+    /// or the checks were not read, the word is every check's, as [`Checks::ci`] has it. A
+    /// required check whose state is not known is named as that, never as passed (#10798).
     pub fn judged(&self, required: &Required) -> Judged {
         let mut judged = Judged {
             ci: self.ci,
             by_required: false,
             waiting: Vec::new(),
             failed: Vec::new(),
+            unknown: Vec::new(),
             unconfirmed: Vec::new(),
             other_red: Vec::new(),
         };
         let Required::Named(named) = required else {
             return judged;
         };
-        if named.is_empty() || self.total.is_none() {
-            return judged;
-        }
-        judged.by_required = true;
-        judged.ci = Ci::Passed;
         let add = |to: &mut Vec<String>, name: &String| {
             if !to.contains(name) {
                 to.push(name.clone());
             }
         };
+        if self.total.is_none() {
+            for one in named {
+                add(&mut judged.unknown, &one.name);
+            }
+        }
+        if named.is_empty() || self.total.is_none() {
+            return judged;
+        }
+        judged.by_required = true;
+        judged.ci = Ci::Passed;
         for one in named {
             let ci = self
                 .each
@@ -246,7 +256,8 @@ impl Checks {
                 Ci::Passed if !self.each.iter().any(|check| one.confirmed_by(check)) => {
                     add(&mut judged.unconfirmed, &one.name);
                 }
-                Ci::Passed | Ci::Unknown => {}
+                Ci::Passed => {}
+                Ci::Unknown => add(&mut judged.unknown, &one.name),
             }
         }
         for check in &self.each {
@@ -661,9 +672,10 @@ fn each_of(runs: &[Value], statuses: &[Value]) -> Vec<EachCheck> {
 }
 
 /// **The checks GitHub's answers say a branch requires** (#10785): those of its rulesets' rules
-/// (`rules/branches/{branch}`), then those of its classic protection as the branch itself shows
-/// it to any reader (`branches/{branch}`). A rule of that type in words purlis does not know is an
-/// error, never no check.
+/// (`rules/branches/{branch}`, or the details of those that apply to it), then those of its
+/// classic protection as the branch itself shows it to any reader (`branches/{branch}`). A rule of
+/// that type in words purlis does not know is an error, never no check. They are in order of name,
+/// so two reads that give the same checks are the same.
 pub(super) fn github_required(rules: &[Value], branch: Option<&Value>) -> Required {
     match github_named(rules, branch) {
         Ok(named) => Required::Named(named),
@@ -713,6 +725,7 @@ fn github_named(rules: &[Value], branch: Option<&Value>) -> Result<Vec<RequiredC
             }
         }
     }
+    required.sort_by(|a, b| (&a.name, a.app).cmp(&(&b.name, b.app)));
     Ok(required)
 }
 
@@ -791,8 +804,8 @@ mod tests {
     }
 
     /// #10785: GitHub's answers in the shapes it gave for this repo's own main on 2026-12-27: a
-    /// ruleset's checks and the classic protection's are one list, and protection switched off
-    /// adds none.
+    /// ruleset's checks and the classic protection's are one list in order of name, and protection
+    /// switched off adds none.
     #[test]
     fn the_checks_a_branch_requires_are_its_rulesets_and_its_classic_protections() {
         let rules = [
@@ -809,7 +822,7 @@ mod tests {
                 "checks": [{"context": "gate", "app_id": 15368}, {"context": "web", "app_id": null}],
             }}})
         };
-        let of_the_rules = [required("gate", Some(15368)), required("docs", None)];
+        let of_the_rules = [required("docs", None), required("gate", Some(15368))];
 
         let named = |list: &[RequiredCheck]| Required::Named(list.to_vec());
         assert_eq!(github_required(&rules, None), named(&of_the_rules));
@@ -820,8 +833,8 @@ mod tests {
         assert_eq!(
             github_required(&rules, Some(&branch("everyone"))),
             named(&[
-                required("gate", Some(15368)),
                 required("docs", None),
+                required("gate", Some(15368)),
                 required("web", None)
             ])
         );

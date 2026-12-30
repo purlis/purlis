@@ -1197,6 +1197,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["phone_chat_states"],
     ),
     (
+        "phonereads.rs",
+        "the person's yes to phones being shown a chat, kept for this machine: a consent, not a \
+         setting, listed for every open project in one place",
+        &["show_chat_on_phones"],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[
@@ -1484,6 +1490,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "foldersapply.rs",
         "removes the folders the person said yes to",
         &["folders_apply"],
+    ),
+    (
+        "startanyway.rs",
+        "starts a task that waits for disk",
+        &["task_start_anyway"],
     ),
     (
         "settings.rs",

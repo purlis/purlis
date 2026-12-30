@@ -59,6 +59,7 @@ fn a_measure_pass_emits_at_most_one_event_a_second() {
                 let (told, clock) = (Arc::clone(&told), Arc::clone(&clock));
                 Arc::new(move || told.lock().unwrap().push(clock.monotonic()))
             }),
+            room: None,
             timer_fallback: false,
         },
         Carried::default(),

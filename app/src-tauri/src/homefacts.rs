@@ -93,7 +93,8 @@ impl Unknown {
 /// repeat** (#10619), to a home that takes masks and began at `since`; to one that takes none, never.
 ///
 /// Not of a chat whose conversation began before that home did: what it did in the last home's
-/// time may be known to that one alone.
+/// time may be known to that one alone. Nor of one for the person's word that phones may be shown it
+/// (#10585), which says nothing of what is known.
 fn masks_know(
     held: &Held,
     since: Option<u64>,
@@ -115,8 +116,7 @@ fn masks_know(
     if Unknown::names(&unknown.to_come, chat, id, from) {
         return false;
     }
-    chats.began_at(chat).is_some_and(|began| began > since)
-        && !crate::phonereads::may_have_drawn_what_is_not_known(chats, chat)
+    crate::phonereads::began_with_all_known(chats, chat).is_some_and(|began| began > since)
 }
 
 /// What this process masks, for the home of a project whose window kept every value its chats told

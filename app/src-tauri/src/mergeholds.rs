@@ -2061,37 +2061,39 @@ fn reread_as(
 ) -> Result<(MergeKey, mergehold::Facts, Refreshed), Unread> {
     let holds = project.holds();
     let (was, on) = waiting(holds, session, repo, number, head).map_err(Unread::Said)?;
-    let ask_the_forge = || {
+    let ask_the_forge = |within| {
         phase("reading the request again", || {
-            project.read(
-                &on,
-                u64::from(number),
-                mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
-                TheLock::Read,
-            )
+            project.read(&on, u64::from(number), within, TheLock::Read)
         })
     };
-    let mut read = ask_the_forge().map_err(|why| {
+    let mut read = ask_the_forge(mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN);
+    // What came late is asked for once more inside the press (#10785), for twice as long, since a
+    // busy machine is slow (#10801): a slow read is not the person's to press again for. The
+    // second read stands, with what only the first gave.
+    let late = !matches!(&read, Ok(read) if !read.facts.still_to_read());
+    if why != Reread::Watches && late {
+        let again = ask_the_forge(mergehold::THE_FORGE_IS_READ_ONCE_MORE_WITHIN);
+        read = match (read, again) {
+            (Ok(first), Ok(again)) => {
+                let same = again.at.sha == first.at.sha && again.at.base == first.at.base;
+                Ok(purlis_core::mergehold::Read {
+                    facts: if same {
+                        first.facts.kept(again.facts)
+                    } else {
+                        again.facts
+                    },
+                    at: again.at,
+                })
+            }
+            (Ok(first), Err(_)) => Ok(first),
+            (Err(_), again) => again,
+        };
+    }
+    let read = read.map_err(|why| {
         Unread::Said(format!(
             "purlis could not read it from the forge again ({why})."
         ))
     })?;
-    // A fact that came late is asked for once more inside the press (#10785): a slow read is not
-    // the person's to press again for. The second read stands, with what only the first gave.
-    if why != Reread::Watches
-        && read.facts.still_to_read()
-        && let Ok(again) = ask_the_forge()
-    {
-        let same = again.at.sha == read.at.sha && again.at.base == read.at.base;
-        read = purlis_core::mergehold::Read {
-            facts: if same {
-                read.facts.kept(again.facts)
-            } else {
-                again.facts
-            },
-            at: again.at,
-        };
-    }
     let now = key_at(&was, &read.at).map_err(|why| Unread::Said(why.to_string()))?;
     // Said before the ask is refreshed, so the person is asked once more of this too, and a press
     // finds what changed of it; an ask that moved is told of it once it waits at its new head.
@@ -2266,6 +2268,8 @@ impl Refused {
             | NotMerged::RulesetChanged => Some(Told::AskedAgain { why: said.clone() }),
             // Nothing the press did: the ask waits, its question as it was (#10785).
             NotMerged::WaitsForChecks { .. }
+            | NotMerged::ChecksFailed { .. }
+            | NotMerged::ChecksUnknown { .. }
             | NotMerged::RequiredUnread { .. }
             | NotMerged::RequiredRefused { .. }
             | NotMerged::StatusAlone { .. }

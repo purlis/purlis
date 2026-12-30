@@ -3028,6 +3028,16 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
+    /// Nothing has started **yet**: the dispatch was let through, and the disk its folder would be
+    /// cut on is below its floor, or a task waits for that disk already (#8208). It starts by
+    /// itself, as `chat`, the number a wait, a list and a cancel take. The chat is sent nothing
+    /// more until its task reports.
+    WaitingForDisk {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
+    },
     /// What became of an ask after a dispatched task (#1441).
     Task(Box<crate::dispatched::Answered>),
     /// **Held for the person's Approve because it moves work** (#4536, the person's ruling of

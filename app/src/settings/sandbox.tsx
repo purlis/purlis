@@ -34,7 +34,7 @@ import {
 } from "../ProjectExpectsNotice";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import { key, onOffAt, textAt, valueAt, type Control, type Shown } from "./fileControls";
-import type { RowIds } from "./components";
+import { focusSetting, type RowIds } from "./components";
 import type { Collection, LiveSetting } from "./groups";
 import { showPersona } from "./links";
 import { OutLink } from "./OutLink";
@@ -495,6 +495,9 @@ function PersonaHostsAllow({
   return (
     <div
       id={ids.id}
+      role="group"
+      // Focusable by script alone: the Allow goes once it is answered, and the keyboard stays.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
@@ -502,13 +505,16 @@ function PersonaHostsAllow({
       {one.allowed || !asks ? null : said === undefined ? (
         <Button
           variant="grants"
-          onPress={() =>
-            void allowPersonaHosts(plane, one).then((answer) =>
+          onPress={() => {
+            const held = document.activeElement;
+            void allowPersonaHosts(plane, one).then((answer) => {
+              // Only a keyboard still on the button that goes: one moved on since is left alone.
+              if (document.activeElement === held) focusSetting(ids.id);
               setSaid(
                 "state" in answer ? `Allowed on this machine. ${FROM_NEXT_START}` : answer.refused,
-              ),
-            )
-          }
+              );
+            });
+          }}
         >
           {allowLabel(one)}
         </Button>
@@ -623,6 +629,7 @@ function ExpectsHere({
   const offered = left.locked === null && left.items.some(allowable) && mayAnswerExpects() && !busy;
   const allow = () => {
     setBusy(true);
+    focusSetting(ids.id);
     setSaid(undefined);
     void commands
       .allowProjectExpects(plane, asDrawn(left.items))
@@ -647,6 +654,8 @@ function ExpectsHere({
     <div
       id={ids.id}
       role="group"
+      // Focusable by script alone: the Allow goes as it is pressed, and the keyboard stays here.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}

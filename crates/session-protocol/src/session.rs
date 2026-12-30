@@ -930,13 +930,19 @@ use crate::view::{Limits, Views};
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 ///
-/// 1.137 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.139 has the home give a window what it masks alone (#10619): what its chats read while no window
 /// was there. The home's answer names the list, and the window takes it part by part
 /// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
 /// repeat what it does not know, as it did.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 139,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
@@ -948,7 +954,7 @@ pub const HOME_STOPS: Version = Version {
 /// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
 pub const GIVES_MASKS: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 139,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -1966,7 +1972,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         masks: Option<GivenMasks>,
     },
-    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.137, #10619), which
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.139, #10619), which
     /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
     /// alone, and refused to one that has not given the home its own.
     HomeMasks {
@@ -3862,7 +3868,7 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
-    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.137).
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.139).
     HomeMasks(GivenMasks),
     /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
     AtHome(AtHome),

@@ -2226,7 +2226,10 @@ and its tab says so (#3787).
   (1); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
   `unknown_before`, where there is one, the time in milliseconds since 1970 before which a chat may
   have drawn a value that is not here; `begun_since`, where there are any, the ids of the chats the app
-  saw begin since that time, the newest 4,096; `more_known`, true where the app knew
+  saw begin since that time, the newest 4,096; `shown_whole`, where there are any, the ids of the
+  chats from before it that the person lets phones be shown whole, 4,096 at most ([as amended
+  2026-12-28](adr/0138/2026-12-28-a-chat-from-before-is-shown-whole-once-the-person-says-so.md));
+  `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
   digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
   tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
@@ -2254,7 +2257,9 @@ and its tab says so (#3787).
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
   began, and as one from before where that cannot be told. While there is an `unknown_before`, a chat
-  that is not in `begun_since` is from before it whatever time its id has.
+  that is not in `begun_since` is from before it whatever time its id has. One in `shown_whole` is
+  shown whole all the same, and so is one resumed from it, until the person takes it back, which gives
+  the file a new `epoch`. Both lists are emptied where more becomes unknown.
 - **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
   sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
   rebuilt whole. A value still in its vault is learned again as it is next read. One changed or
@@ -8166,6 +8171,7 @@ unread.
 | `views[].split` | number | absent | where the view's divider was, as its first side's share of the tab in percent: the file tab's tree beside its preview (FM-2). Written only once the divider was moved. **Read only between 1 and 99** (rounded to a whole percent); any other number is forgotten and the tab still comes back. The window holds the tree between 10% and 70% |
 | `focus` | object | absent | the branch the window's explorer was focused on, its cockpit (FM-5, #1108): `{"workspace": "<name>", "repo": "<name>", "piece": "<name>"}`, with `piece` empty for the repo's own folder. Kept with `views`, and written only while a branch is focused, so a window that never focused one writes the record it always wrote. Held on the way in: a name purlis would not mint, or a value that is not such an object, reads as absent. Not something a launch asks about: a record holding only a focus puts nothing back to ask about. **Since N1 it is the front workspace's entry of `focuses`**, still written for a build that reads only it (the dev and stable builds share one state) |
 | `focuses` | object | absent | **each workspace's narrowing** (R-377, N1, #8178): `{"<workspace>": <a focus, as `focus` is written>}`, the branch folder or repo's own folder Files is narrowed to in each workspace of the window, which also says where its next chat starts. A workspace on its whole has no entry, and the key is absent while none is narrowed, so such a window writes the record it always wrote. **A record with only `focus` reads as that workspace's entry, and where both name a workspace and disagree, `focuses` wins.** Held on the way in: an entry that does not read as `focus` does, or names another workspace than its key, is dropped, and a value that is not an object reads as absent. **A key naming a workspace the plane no longer has is pruned as the record is written** (a listing of `workspaces/` that fails prunes nothing), and `purlis workspace rename` re-keys it (`wscmd::rename::Move::focuses`). Not a format change, for `chats[].pinned`'s reason: an older build ignores it. **Tier:** Clone state, device-bound in content (ADR 0069; R-486): a copy of the project, a backup restore among them, is written back with no workspace's entry but the front one's, whose `focus` is kept as it always was (`reopen::arrival`); a moved project keeps it whole |
+| `waiting_for_disk[]` | list | absent | **the tasks waiting for disk** (R-263, D5, #8208), oldest first: each a chat's task that was let through, dealt its number and not cut yet, with what its start needs: among it who let it through (`let_by`: `standing`, `chat` or `once`), the persona that asked (`asking_as`), the branch it is cut from where the asking chat's folder goes meanwhile (`repo.branch`), and the pool the asking chat ran on (`pool`), whose task only the person starts after a launch. Written as a task joins and as it leaves, and absent while none waits, so such a window writes the record it always wrote. One that is starting stays until its dispatch has a record, so an app that ends at any moment neither loses it nor starts it twice: a launch puts each back waiting, but for one whose dispatch has a record or whose number a recorded chat has. The brief is written once: `stamp` is what the first message has before it (`message`, the whole of it, only where it does not end with the brief). The tasks take at most half of what a launch reads of this file (`diskwait::MOST_BYTES_KEPT`, 512 KiB): past it a dispatch that would wait is refused, and no task or chat is dropped. An entry purlis would not write is dropped, and a value that is not a list reads as absent. `purlis workspace rename` re-keys it. Not a format change, for `chats[].pinned`'s reason: an older build ignores it. **Tier:** Clone state, device-bound in content (ADR 0069; R-486): a copy of the project, a backup restore among them, drops it (`reopen::arrival`), since the disk and the chat that asked are the original's; a moved project keeps it |
 | `tabs[]` | list | absent | **every tab as a binary tree of panes** (#4751, ruled on #4587), in each strip's order from the left, so a split, its sizes, its views and its empty panes come back after a restart. **Absent in every record written before tabs were recorded, which is how such a record is told apart and read the old way, once, into a layout** (`reopen::upgrade`, #4758, as ruled on #4587: from each chat's `beside`, `shows` and `pinned`, and `views[]`, the tab in front at quit stays, a tab with a split, a view or a pin stays, a plain one-chat tab closes into the sidebar, the plane root's strip and every strip left with no tab get one, showing its first chat in the old strip order, pinned first, or an empty pane; the next write stores `tabs`); present, even as `[]`, once the window has reported a layout. Written by the window's `window_layout` whenever its tabs change, a press included, in the same call, so a task the person presses onto is held from that moment. The app refuses a layout that names a chat in two panes across the project's windows, or a chat that is not open, and says why. **What is on screen is derived from it**: every chat in a pane of the front tab of `strip` in the project window, and of the front tab of each tab window; empty panes and views count as nothing. That is what holds a reported task's end and a notification about a chat on screen (with the window in front). The stored layout stands from a launch until the window reports. A chat in a pane is only drawn where the record also brings that chat back: nothing here starts anything. At most 256 tabs are read; a tab of more than 64 panes is dropped whole. A value that is not a list reads as absent |
 | `tabs[].workspace` | str | default `""` | the strip the tab is on: a workspace's name, or empty for the strip outside every workspace (ADR 0036 as amended by #4587). A name that is not a workspace's reads as empty. A chat is still filed by where it works, never by the tab it sits in |
 | `tabs[].pinned` | bool | default `false`; written only when `true` | whether the tab is pinned: the one pin a tab has (#4762; ADR 0039, amended 2026-11-02), exempt from the strip's collapse |
@@ -8429,7 +8435,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     a launch could not start again **that the person then ended** (End task on its row). Absent for every
     other dispatch. Its `report` is then `{"outcome": "failed", "text": "it did not start:
     <reason>"}`, where the text is purlis's own sentence around the reason the start gave, on
-    one line, cut at a character with `…` past 3600 bytes.
+    one line, cut at a character with `…` past 3600 bytes. **A task cancelled while it waited for
+    disk** (#8208: by its asking chat, by the person's stop of that chat, or by "Start fresh") has
+    the key too, and its `report` is `{"outcome": "cancelled", "text": <why>}`: it reads as
+    cancelled, never as failed.
   - `attempts` — how many starts of the task were refused, where the asking chat tried again
     and it was more than one: an integer of 2 or more. Absent for one. Each try writes a
     record; the newest counts the earlier ones of the same asking chat and task name that did
@@ -11046,8 +11055,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   line's shape is `sweep::RemovedLine`. A line carries `v`, `id` (the removal's mark, a ULID),
   `ts`, `repo`, `title`, `branch_name`, `piece`, `base`, `last_commit` (`sha`, `subject`, `at`),
   `checkout_bytes`, `why` (with its `kind`), `trigger`, `branch` (`kept`, `deleted` or `gone`) and
-  `bytes_freed`. `trigger` is always one of eight words: `pr_merge_seen`, `chat_closed`,
-  `project_opened`, `timer`, `you`, `prune`, `first_sweep` or `setting_changed`. A `pr_merge_seen`
+  `bytes_freed`. `trigger` is always one of nine words: `pr_merge_seen`, `chat_closed`,
+  `project_opened`, `timer`, `you`, `prune`, `first_sweep`, `setting_changed` or `disk_wait` (a task
+  began to wait for disk, #8208). A `pr_merge_seen`
   line also carries `trigger_request`, the number of the pull request seen merged; no other line
   has it (D26.10). A line whose `trigger` is another word, a `pr_merge_seen` line without its
   `trigger_request`, or a line of another trigger with one does not parse. `title` and
