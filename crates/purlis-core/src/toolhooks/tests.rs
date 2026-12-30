@@ -1768,8 +1768,8 @@ fn the_warning_runs_as_the_credential_family_does() {
     }
 }
 
-/// #10579: the longest file the hook reads. Its time is printed, and is far inside the time the
-/// harness gives the hook; the figure that counts is a release build's, in the pull request.
+/// #10579: the longest file the hook reads, twenty times. The times are printed, and CI's log keeps
+/// them (`.config/nextest.toml`); each is far inside the time the harness gives the hook.
 #[test]
 fn a_file_of_one_mebibyte_is_read_well_inside_the_hooks_time() {
     let p = repository();
@@ -1777,18 +1777,25 @@ fn a_file_of_one_mebibyte_is_read_well_inside_the_hooks_time() {
     let mut text = line.repeat((1 << 20) / line.len());
     text.truncate((1 << 20) - HELD.len());
     text.push_str(HELD);
-    let started = std::time::Instant::now();
-    let told = told_of(&p, "file_path", "Write", "docs/long.md", &text);
-    let took = started.elapsed();
-    println!("a 1 MiB file took {took:?}");
-    assert!(told.is_some());
-    let given = crate::hookreg::HOOKS
+    let mut took: Vec<std::time::Duration> = (0..20)
+        .map(|n| {
+            let started = std::time::Instant::now();
+            // A file of its own each time: a chat is told of a value in a file once.
+            let told = told_of(&p, "file_path", "Write", &format!("docs/{n}.md"), &text);
+            assert!(told.is_some(), "file {n}");
+            started.elapsed()
+        })
+        .collect();
+    took.sort_unstable();
+    let (median, p95, most) = (took[9], took[18], took[19]);
+    println!("a 1 MiB file, 20 times: median {median:?}, p95 {p95:?}, most {most:?}");
+    let given = crate::hookreg::HANDLERS
         .iter()
         .find(|hook| hook.name == "posttooluse")
         .expect("wired")
         .timeout;
     assert!(
-        took.as_secs() < u64::from(given) / 2,
-        "{took:?} of {given} s"
+        most.as_secs() < u64::from(given) / 2,
+        "{most:?} of {given} s"
     );
 }

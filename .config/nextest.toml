@@ -135,6 +135,12 @@ filter = "package(purlis-app) & test(/::b5_two_runners_that_start_browsers_at_on
 threads-required = "num-test-threads"
 success-output = "immediate"
 
+# What the check of a write costs on the largest file it reads (#10579): the times are the test's
+# output, shown as it ends so a passing run's are in the job's log.
+[[profile.ci.overrides]]
+filter = "package(purlis-core) & test(/^toolhooks::tests::a_file_of_one_mebibyte_is_read_well_inside_the_hooks_time$/)"
+success-output = "immediate"
+
 # The guard oracle (O2 of the guard plan, #7056) is a judge: a retry would turn its red into a
 # warning, so it gets none, and two minutes before it is called hung. Each test prints one line, a
 # check's pass or fail and its counts in a fixed grammar, shown as it ends so the job's log holds it.
