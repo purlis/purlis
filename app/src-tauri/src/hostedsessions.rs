@@ -6561,7 +6561,7 @@ impl HostedSessions {
         }
         if !named.its_code_is_there {
             // Before the branch is sent: one checked out there is not moved by a send (#10328).
-            if let Some(pool) = self.connection.pool() {
+            if let Some(pool) = link.pool_reached().map(pool_named) {
                 let there = crate::runnercode::fetchedfolders::There {
                     link,
                     project,

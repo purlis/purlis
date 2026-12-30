@@ -8,7 +8,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
-use std::time::Duration;
 
 use purlis_host::{ChatsHere, Clears as _, KnownChat, OpenHere};
 use purlis_session_protocol::session::FolderCameTo;
@@ -56,7 +55,11 @@ fn while_one_is_removed<T: Send>(
     (first, second)
 }
 
-/// [`while_one_is_removed`], and whether the second ended before the first.
+/// How often the second is looked at before it is given up on.
+const LOOKS: usize = 20_000_000;
+
+/// [`while_one_is_removed`], and whether the second ended before the first. It did not where it
+/// waits on the runner's clock, as one waits for its turn.
 fn beside_a_removal<T: Send>(
     second: impl FnOnce(&super::Bench, &Quiet, &str) -> T + Send,
 ) -> (FolderCameTo, bool, T) {
@@ -80,14 +83,23 @@ fn beside_a_removal<T: Send>(
     let came = std::thread::scope(|scope| {
         let first = scope.spawn(|| runner.fetched(&slow, plane, &asked));
         at_it.recv().unwrap();
+        let waits = bench.clock.waits_begun();
         let second = scope.spawn(|| {
             let came = second(&bench, &quick, &commit);
             ended.send(()).unwrap();
             came
         });
-        let early = ends.recv_timeout(Duration::from_millis(300)).is_ok();
+        let early = (0..LOOKS).find_map(|_| {
+            if ends.try_recv().is_ok() {
+                return Some(true);
+            }
+            std::thread::yield_now();
+            (bench.clock.waits_begun() > waits).then_some(false)
+        });
         go.send(()).unwrap();
-        (first.join().unwrap(), early, second.join().unwrap())
+        let (first, second) = (first.join().unwrap(), second.join().unwrap());
+        let early = early.expect("the second neither ended nor waited for its turn");
+        (first, early, second)
     });
     assert!(!one.exists());
     came

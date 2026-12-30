@@ -25,7 +25,8 @@
 //! own place and no link. Anything else is not there, or is kept.
 
 use std::path::Path;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use purlis_host::ChatsHere;
@@ -34,6 +35,7 @@ use purlis_session_protocol::session::{FetchedFolder, FolderCameTo};
 use super::{At, OnARunner, folder_at, later, not_known, records, stands_in};
 use crate::eventlog::Entry;
 use crate::finished;
+use crate::forge::budget::Time;
 use crate::pieces::Who;
 use crate::sweep::{
     self, Asked, Asker, BranchPolicy, FOLDER_GONE_KIND, Folder, Mode, Removal, Scope, Swept,
@@ -41,46 +43,57 @@ use crate::sweep::{
 };
 use crate::worktree::{self, git};
 
-/// **One at a time**: a look, or a request for a folder.
-#[derive(Default)]
+/// **One at a time**: a look, or a request for a folder. Waited for on the runner's own clock.
 pub(super) struct Turn {
-    taken: Mutex<bool>,
-    free: Condvar,
+    taken: AtomicBool,
+    time: Arc<dyn Time>,
 }
 
 /// A [`Turn`] had, until this is dropped.
 pub(super) struct Taken<'a>(&'a Turn);
 
 impl Turn {
+    pub(super) fn on(time: Arc<dyn Time>) -> Turn {
+        Turn {
+            taken: AtomicBool::new(false),
+            time,
+        }
+    }
+
     /// The turn, as soon as it is free.
     pub(super) fn wait(&self) -> Taken<'_> {
-        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        *self
-            .free
-            .wait_while(taken, |taken| *taken)
-            .unwrap_or_else(PoisonError::into_inner) = true;
-        Taken(self)
+        loop {
+            if let Some(taken) = self.by(u64::MAX) {
+                return taken;
+            }
+        }
     }
 
     /// The turn, or `None` where it did not come free `within`.
     fn within(&self, within: Duration) -> Option<Taken<'_>> {
-        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut taken, waited) = self
-            .free
-            .wait_timeout_while(taken, within, |taken| *taken)
-            .unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() {
-            return None;
+        let within = u64::try_from(within.as_millis()).unwrap_or(u64::MAX);
+        self.by(self.time.monotonic().saturating_add(within))
+    }
+
+    /// The turn, or `None` where it did not come free before the clock reads `at`.
+    fn by(&self, at: u64) -> Option<Taken<'_>> {
+        loop {
+            if !self.taken.swap(true, Ordering::SeqCst) {
+                return Some(Taken(self));
+            }
+            // Ended by the wake of whoever lets go of it: another may have it by then.
+            let free = || !self.taken.load(Ordering::SeqCst);
+            if self.time.wait_until_or(at, &free) {
+                return None;
+            }
         }
-        *taken = true;
-        Some(Taken(self))
     }
 }
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) = false;
-        self.0.free.notify_all();
+        self.0.taken.store(false, Ordering::SeqCst);
+        self.0.time.wake();
     }
 }
 
@@ -555,19 +568,30 @@ pub(super) fn left_half_done(records: &sweep::intent::StateRecords) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::Turn;
+    use crate::forge::budget::VirtualClock;
 
     /// A request does not wait for ever: a runner that is measuring a large folder answers it.
     #[test]
     fn a_turn_that_does_not_come_free_is_given_up_and_then_had() {
         crate::unsteered!();
-        let turn = Turn::default();
+        let clock = Arc::new(VirtualClock::new(0, 0));
+        let turn = Turn::on(Arc::clone(&clock) as _);
         let look = turn.wait();
-        assert!(turn.within(Duration::from_millis(1)).is_none());
-        drop(look);
-        assert!(turn.within(Duration::from_millis(1)).is_some());
+        std::thread::scope(|scope| {
+            let asks = scope.spawn(|| turn.within(Duration::from_secs(20)).is_some());
+            clock.until_waiting(1);
+            clock.advance(20_000);
+            assert!(!asks.join().unwrap(), "the time it is given is over");
+
+            let asks = scope.spawn(|| turn.within(Duration::from_secs(20)).is_some());
+            clock.until_waiting(2);
+            drop(look);
+            assert!(asks.join().unwrap(), "it came free in time");
+        });
         assert!(turn.within(Duration::ZERO).is_some(), "it is let go of");
     }
 }

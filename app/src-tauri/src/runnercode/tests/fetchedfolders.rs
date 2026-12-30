@@ -16,13 +16,16 @@ use purlis_session_protocol::version::Version;
 use super::{Runs, World, committed, faults, git};
 use crate::host::{Named, SessionHost};
 
+/// Told as the runner is asked, and what it then waits for.
+type Wait = (mpsc::Sender<()>, mpsc::Receiver<()>);
+
 /// **What the runner was asked to let go of**, and what it answers: that it has no such folder,
 /// unless a test says.
 #[derive(Clone, Default)]
 pub(super) struct Folders {
     asked: Arc<Mutex<Vec<FetchedFolder>>>,
     /// Told as it is asked, and then waited on.
-    waits: Arc<Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>>,
+    waits: Arc<Mutex<Option<Wait>>>,
     answers: Arc<Mutex<Option<FolderCameTo>>>,
 }
 
@@ -43,7 +46,9 @@ impl Clears for Folders {
 
     fn fetched(&self, _: &dyn ChatsHere, _: &Path, asked: &FetchedFolder) -> FolderCameTo {
         self.asked.lock().unwrap().push(asked.clone());
-        if let Some((reached, go)) = self.waits.lock().unwrap().take() {
+        // Let go of before the wait, so another ask meanwhile is answered.
+        let waits = self.waits.lock().unwrap().take();
+        if let Some((reached, go)) = waits {
             reached.send(()).unwrap();
             go.recv().unwrap();
         }
@@ -264,7 +269,9 @@ fn an_answer_from_before_a_chat_ended_is_asked_again() {
 
     std::thread::scope(|scope| {
         let fetch = scope.spawn(|| task.after_a_fetch());
-        at_it.recv().unwrap();
+        at_it
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the runner is asked");
         task.world.sessions.chat_ended_on(POOL);
         go.send(()).unwrap();
         fetch.join().unwrap();
@@ -286,7 +293,9 @@ fn a_fetch_asks_for_no_folder_a_chat_is_starting_in() {
 
     std::thread::scope(|scope| {
         let start = scope.spawn(|| task.starts());
-        at_it.recv().unwrap();
+        at_it
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the runner is asked");
         task.after_a_fetch();
         go.send(()).unwrap();
         let _ = start.join().unwrap();

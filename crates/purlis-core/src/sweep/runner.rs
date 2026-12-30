@@ -180,9 +180,9 @@ impl OnARunner {
     /// [`OnARunner::here`], through what a test gives it.
     pub fn with(with: With) -> Self {
         Self {
+            turn: fetched::Turn::on(Arc::clone(&with.time)),
             with,
             limits: Limits::default(),
-            turn: fetched::Turn::default(),
             seen: Mutex::new(Seen {
                 pressure: Pressure::Off,
                 projects: HashMap::new(),
