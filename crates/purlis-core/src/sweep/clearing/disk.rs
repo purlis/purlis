@@ -7,7 +7,7 @@
 //!
 //! - **One folder at a time** (R-613): free space is read again after each, before the next.
 //! - **Which go, in what order and until when** (R-238, R-614) is [`crate::sweep::order`]'s one
-//!   rule, a runner's too: here it is asked for a person's computer.
+//!   rule, a runner's too.
 //! - **[`may_clear`] is asked before every clearing**, at the pressure the pass began under: one
 //!   that began at the floor goes on to its stop, and one that did not never begins there.
 //! - **What cannot be read ends the pass** (fail closed): nothing more goes on that disk.
@@ -17,7 +17,7 @@ use std::io;
 use jiff::Timestamp;
 
 use super::{ClearedBecause, Limits, Pressure, may_clear};
-use crate::sweep::order::{Candidate, Due, Room, Whose, order};
+use crate::sweep::order::{Candidate, Due, Room, order};
 
 /// **What a pass over one filesystem did.**
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +55,7 @@ pub fn pass(
         folders: 0,
         bytes: 0,
     };
-    for due in order(candidates, Whose::Computer, &pressure, limits, at) {
+    for due in order(candidates, &pressure, limits, at) {
         let Some(because) = due.reason(|| now.is_short(limits)) else {
             continue;
         };

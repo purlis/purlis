@@ -206,16 +206,12 @@ fn hours_later(bench: &Bench, outputs: &[PathBuf]) -> jiff::Timestamp {
         .unwrap()
 }
 
-/// **R-234, as D-DISK-5 changes it**: whatever the disk, with no yes asked. Until #10749 only the
-/// yes took them above the floor.
+/// **R-234, as #10749 changes it**: every kind of them while the disk is low, with no yes asked.
+/// With room they stay, for no chat is known to have ended there: before, the yes took them.
 #[test]
-fn a_reached_base_folder_loses_its_unused_build_outputs_at_any_free_space() {
+fn a_reached_base_folder_loses_every_unused_build_output_while_the_disk_is_low() {
     purlis_core::unsteered!();
-    for (free, why) in [
-        (ROOM, ClearedBecause::ReachedBase),
-        (LOW, ClearedBecause::Pressure),
-        (FLOOR, ClearedBecause::Pressure),
-    ] {
+    for free in [LOW, FLOOR] {
         let (bench, outputs) = both();
         let work = bench.at("one").join("notes.txt");
         std::fs::write(&work, "uncommitted").unwrap();
@@ -225,7 +221,11 @@ fn a_reached_base_folder_loses_its_unused_build_outputs_at_any_free_space() {
 
         let case = format!("{free} GB free: {did:?}");
         let one: Vec<_> = did.iter().filter(|(piece, _)| piece == "one").collect();
-        assert_eq!(one.first().map(|(_, why)| *why), Some(why), "{case}");
+        assert_eq!(
+            one.first().map(|(_, why)| *why),
+            Some(ClearedBecause::Pressure),
+            "{case}"
+        );
         assert!(!outputs[0].exists(), "target: {case}");
         assert!(!outputs[1].exists(), "node_modules: {case}");
         assert_eq!(std::fs::read_to_string(&work).unwrap(), "uncommitted");
@@ -428,14 +428,7 @@ fn a_run_counts_what_waits_in_the_trash_as_free() {
     let mut low = Pass::of(&bench, LOW);
     low.sizes = bench.sizes("one", &[("target", 60 * GB)]);
     let first = low.run(&bench, &read, now);
-    assert_eq!(
-        first,
-        [
-            ("one".to_owned(), ClearedBecause::Pressure),
-            // Its commits reached its base: it goes whatever the disk.
-            ("two".to_owned(), ClearedBecause::ReachedBase),
-        ]
-    );
+    assert_eq!(first, [("one".to_owned(), ClearedBecause::Pressure)]);
 
     let bench = Bench::new(&["one", "two"]);
     ahead(&bench.at("one"));
@@ -527,8 +520,7 @@ fn a_run_keeps_a_target_whose_last_build_wrote_only_deep_in_it() {
     assert!(target.exists());
 }
 
-/// A run of some folders cannot say which comes first: it clears none for low disk space, and
-/// still takes the outputs of one whose commits reached its base, with room on the disk.
+/// A run of some folders cannot say which comes first: it clears none for low disk space.
 #[test]
 fn a_run_of_some_folders_clears_nothing_for_low_disk() {
     purlis_core::unsteered!();
@@ -542,16 +534,12 @@ fn a_run_of_some_folders_clears_nothing_for_low_disk() {
         };
         assert_eq!(some.run(&bench, &read, now), [], "{free} GB free");
     }
-    let some = Pass {
-        whole: false,
-        ..Pass::of(&bench, ROOM)
-    };
-    let did = some.run(&bench, &read, now);
-    assert_eq!(did, [("one".to_owned(), ClearedBecause::ReachedBase)]);
+    // The control: one that read them all does.
+    assert!(!Pass::of(&bench, LOW).run(&bench, &read, now).is_empty());
 }
 
 /// **R-233**: with *Remove finished* off no folder goes, and a finished one's unused build
-/// outputs still do, with no yes asked.
+/// outputs still do while the disk is low, with no yes asked.
 #[test]
 fn with_remove_finished_off_an_unused_reached_base_target_is_still_cleared() {
     purlis_core::unsteered!();
@@ -566,9 +554,9 @@ fn with_remove_finished_off_an_unused_reached_base_target_is_still_cleared() {
     assert_eq!(read.proposed.len(), 1, "{read:?}");
     assert!(read.removed.is_empty());
 
-    let did = Pass::of(&bench, ROOM).run(&bench, &read, now);
+    let did = Pass::of(&bench, LOW).run(&bench, &read, now);
 
-    assert_eq!(did, [("one".to_owned(), ClearedBecause::ReachedBase)]);
+    assert_eq!(did, [("one".to_owned(), ClearedBecause::Pressure)]);
     assert!(one.join("work.txt").exists() && !one.join("target").exists());
 }
 

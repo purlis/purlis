@@ -28,5 +28,11 @@ byte of it can be built again.
   ever stood in has no ended chat.
 - **A build still running keeps them**, one in the background too.
 - **The runner and the Mac hold one rule**, `sweep::ended::folders` and `sweep::order`.
+- **A chat that hibernated, or stopped with the app or the machine, has not ended.** Neither writes
+  that record.
+- **A merged folder no chat ended in keeps its outputs while the disk has room.** D4.2 of the Repos
+  view clears it at any free space, behind the first yes of #8194, which is not built. This does not
+  switch that on. While the disk is low such a folder goes first, as D-DISK-6 orders. Whoever builds
+  #8194 decides whether D4.2's clearing with room comes back.
 - **Opening the chat again works as before.** Its first build is a full one, and the compile cache
   (#7060) shortens it. A `target/` shared by all lanes is still not taken (D-DISK-3).

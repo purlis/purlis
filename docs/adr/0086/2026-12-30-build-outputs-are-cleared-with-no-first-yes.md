@@ -7,7 +7,7 @@
 - **Clearing waits for no yes.** The yes stays for removing finished folders (#8194). Low disk clears unused build outputs whether or not it was given.
 - **Clearing stops one step above low**, always: 105 GB on 1 TB, 30 GB on 100 GB. The earlier stop, one step above the floor, was for the time before the yes, and is gone.
 - **An ended chat's outputs go after an hour unused, whatever the free space**, merged or not ([ADR 0110's amendment](../0110/2026-12-30-an-ended-chat-s-build-outputs-are-cleared.md)).
-- **A folder whose commits reached its base loses its outputs at any free space only where no chat is open in it.** An open chat's outputs go only while the disk is low.
+- **With room on the disk only an ended chat's outputs go.** That a folder's commits reached its base puts it first while the disk is low, and is no reason by itself. Its clearing at any free space, after the yes, is not switched on.
 
 **While every window is hidden.** V8 pauses polls, and this adds none. A chat that ends leaves one due time, an hour on, for the one folder it left; the sweeper sleeps until then, as it does for its half-hour timer. The run reads that folder and no other. An output used since gives the folder one more due time, an hour after that use, and a folder with nothing left to clear gives none. So with no ended chat's outputs waiting, nothing runs that did not before.
 

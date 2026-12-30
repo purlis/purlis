@@ -63,7 +63,6 @@ impl Kept {
             folder,
             reached_base,
             ended: false,
-            open: false,
             unused_since: Timestamp::from_second(hours * 3_600).unwrap(),
             bytes: gb * GB,
         };
@@ -156,7 +155,7 @@ fn clearing_goes_reached_base_then_longest_unused_then_largest_and_stops_at_its_
     assert_eq!(on(20, 1).into_the_trash().pass(), order[..4]);
     let mut waits = on(1_000, 90);
     waits.room.coming = 15 * GB;
-    assert_eq!(waits.pass(), ["reached-old", "reached-new"]);
+    assert_eq!(waits.pass(), [""; 0]);
 }
 
 /// **R-614, as D-DISK-5 changes it**: a clearing that began at the floor stops one step past the
@@ -197,10 +196,10 @@ fn a_clearing_batch_is_one_folder_and_free_space_is_re_read_after_each() {
     assert_eq!((passed.room.free, passed.threshold), (105 * GB, 100 * GB));
 }
 
-/// **R-234's when**: a folder whose commits reached its base goes at any free space. Until #10749
-/// it waited for the person's yes, or for the floor.
+/// **R-234's when, as #10749 has it**: a folder whose commits reached its base goes first, and only
+/// while its disk is low. #8207 took it with room on the disk too, once the person had said yes.
 #[test]
-fn a_reached_base_folder_goes_at_any_free_space_with_no_yes_asked() {
+fn a_reached_base_folder_goes_first_and_only_while_its_disk_is_low() {
     crate::unsteered!();
     let at = |size, free| {
         Kept::of(size, free)
@@ -208,7 +207,7 @@ fn a_reached_base_folder_goes_at_any_free_space_with_no_yes_asked() {
             .with("ahead", false, 1, 1)
             .pass()
     };
-    assert_eq!(at(1_000, 200), ["reached"]);
+    assert_eq!(at(1_000, 200), [""; 0]);
     for (size, free) in [(1_000, 16), (1_000, 14), (20, 1), (20, 2)] {
         assert_eq!(at(size, free), ["reached!", "ahead!"], "{free} of {size}");
     }

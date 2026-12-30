@@ -31,7 +31,7 @@ use purlis_host::{ChatsHere, OpenHere};
 use super::clearing::{self, Clearing, OpenChat, OpenNow};
 use super::ended::{self, folder_at};
 use super::intent::{MarkFile, StateRecords, last_step};
-use super::order::{Candidate, Due, Room, Whose, order};
+use super::order::{Candidate, Due, Room, order};
 use super::removed::Clocks;
 use super::{
     CLEARED_KIND, Cleared, ClearedBecause, Folder, LastCommit, Limits, Step, Trigger, here,
@@ -293,7 +293,7 @@ impl OnARunner {
             })
             .collect();
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
-        for due in order(&candidates, Whose::Runner, pressure, &self.limits, now) {
+        for due in order(&candidates, pressure, &self.limits, now) {
             let Some(because) = due.reason(|| self.is_short(root, projects, now)) else {
                 *left = true;
                 continue;
@@ -517,8 +517,8 @@ impl OnARunner {
             .and_then(|each| each.into_iter().max())
             .and_then(|used| Timestamp::from_nanosecond(used).ok())
             .ok_or(later)?;
-        let (unused_since, is_open) = if ended {
-            (used, false)
+        let unused_since = if ended {
+            used
         } else {
             // Its open chats must be idle too, and count from their last turn.
             let unused = clearing::unused(
@@ -531,24 +531,19 @@ impl OnARunner {
                 at.now,
             )
             .map_err(|_| after(at.now, self.limits.measure_closed_every))?;
-            (
-                unused.since.map_or(used, |since| since.max(used)),
-                unused.since.is_some(),
-            )
+            unused.since.map_or(used, |since| since.max(used))
         };
         project.unread.remove(folder);
         let mut candidate = Candidate {
             folder: folder.clone(),
             reached_base,
             ended,
-            open: is_open,
             unused_since,
             bytes: 0,
         };
         // Measured only where it may go now: a walk of a large `target/` is slow.
         if order(
             std::slice::from_ref(&candidate),
-            Whose::Runner,
             pressure,
             &self.limits,
             at.now,

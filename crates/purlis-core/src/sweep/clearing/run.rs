@@ -49,7 +49,7 @@ pub struct Clears<'a> {
     /// The other projects of this machine, whose trash may wait on the same disks.
     pub elsewhere: &'a [Found],
     /// Whether the run read every folder of the project on this device. A run of some folders
-    /// cannot say which comes first, so on a low disk it clears only what an ended chat left.
+    /// cannot say which comes first, so it clears only what an ended chat left.
     pub whole: &'a dyn Fn(u64) -> bool,
     /// The pressure last known of the filesystem on a device.
     pub was: &'a dyn Fn(u64) -> Pressure,
@@ -236,13 +236,13 @@ struct OnDisk<'a> {
     was: Pressure,
     /// Those of its folders that may lose something.
     folders: Vec<&'a Clearable>,
-    /// Whether only what an ended chat left may go: it is low, and the run did not read it whole.
+    /// Whether only what an ended chat left may go: it has room, or the run did not read it whole.
     only_ended: bool,
 }
 
 /// **The filesystems of `folders`, each with those of them that may lose something**: one a chat
-/// that ended was started in (`named`), any while the disk is low, and one whose commits may have
-/// reached their base while it is not. A filesystem that cannot be named or read is left out.
+/// that ended was started in (`named`), and any while the disk is low. A filesystem that cannot be
+/// named or read is left out.
 fn disks<'a>(
     with: &Clears<'_>,
     folders: &[&'a Clearable],
@@ -268,15 +268,8 @@ fn disks<'a>(
             let was = (with.was)(mount.device);
             let (free, size) = with.volume.free(&mount.name).ok()?;
             let low = Pressure::next(free, size, &was, with.limits).is_on();
-            let only_ended = low && !(with.whole)(mount.device);
-            folders.retain(|one| {
-                named(&one.folder)
-                    || if low {
-                        !only_ended
-                    } else {
-                        one.reached_base != ReachedBase::No
-                    }
-            });
+            let only_ended = !low || !(with.whole)(mount.device);
+            folders.retain(|one| !only_ended || named(&one.folder));
             (size > 0 && !folders.is_empty()).then_some(OnDisk {
                 mount,
                 was,
@@ -348,7 +341,6 @@ fn candidate(
         folder: folder.clone(),
         reached_base,
         ended,
-        open: false,
         unused_since: Timestamp::MIN,
         bytes: 0,
     };
@@ -391,7 +383,6 @@ fn candidate(
         now,
     )?;
     if let Some(since) = idle.since {
-        candidate.open = true;
         candidate.unused_since = candidate.unused_since.max(since);
     }
     Ok((candidate, paths))

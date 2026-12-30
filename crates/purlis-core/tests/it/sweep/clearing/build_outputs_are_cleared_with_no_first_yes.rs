@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **R-006, as D-DISK-5 changes D17.5**: purlis asks for no yes before it clears build outputs by
-//! itself, a folder whose commits are on its base and an ended chat's at any free space, any other
-//! only while the disk is low. Until #10749 nothing went above the floor before the first yes. Each
-//! clearing has a Removed line. The person's own clearing is the person's act.
+//! itself: an ended chat's at any free space, any other only while the disk is low. Until #10749
+//! nothing went above the floor before the first yes. Each clearing has a Removed line. The
+//! person's own clearing is the person's act.
 
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::{ClearedBecause, Limits, RemovedWhy, may_clear};

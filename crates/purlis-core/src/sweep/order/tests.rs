@@ -19,7 +19,6 @@ fn one(piece: &str, minutes: i64, gb: u64) -> Candidate {
         },
         reached_base: false,
         ended: false,
-        open: false,
         unused_since: now()
             .checked_sub(jiff::SignedDuration::from_mins(minutes))
             .unwrap(),
@@ -46,16 +45,10 @@ const LOW: Pressure = Pressure::On {
 };
 
 fn names(candidates: &[Candidate], pressure: &Pressure) -> Vec<String> {
-    order(
-        candidates,
-        Whose::Runner,
-        pressure,
-        &Limits::default(),
-        now(),
-    )
-    .into_iter()
-    .map(|due| due.folder.piece)
-    .collect()
+    order(candidates, pressure, &Limits::default(), now())
+        .into_iter()
+        .map(|due| due.folder.piece)
+        .collect()
 }
 
 #[test]
@@ -67,13 +60,7 @@ fn with_room_on_the_disk_only_an_ended_chats_outputs_go_and_only_after_the_hour(
         ended("ended", 60, 1),
     ];
     assert_eq!(names(&each, &Pressure::Off), ["ended"]);
-    let due = &order(
-        &each,
-        Whose::Runner,
-        &Pressure::Off,
-        &Limits::default(),
-        now(),
-    )[0];
+    let due = &order(&each, &Pressure::Off, &Limits::default(), now())[0];
     assert_eq!(due.because, ClearedBecause::ChatEnded);
     assert!(!due.only_while_short());
 }
@@ -112,13 +99,7 @@ fn at_the_floor_only_an_ended_chats_outputs_do_not_wait_the_hour() {
         one("open", 59, 1),
         reached("merged", 59, 1),
     ];
-    let due = order(
-        &each,
-        Whose::Runner,
-        &Pressure::Floor,
-        &Limits::default(),
-        now(),
-    );
+    let due = order(&each, &Pressure::Floor, &Limits::default(), now());
     assert_eq!(due.len(), 1, "{due:?}");
     assert_eq!(due[0].folder.piece, "ended");
     assert_eq!(due[0].because, ClearedBecause::ChatEnded);
@@ -151,80 +132,56 @@ fn clearing_stops_one_step_past_the_threshold_on_a_small_disk_and_a_large_one() 
     assert!(!short(55, 0, 500));
 }
 
-/// A folder whose commits reached their base, with an open chat idle in it.
-fn reached_and_open(piece: &str, minutes: i64, gb: u64) -> Candidate {
-    Candidate {
-        open: true,
-        ..reached(piece, minutes, gb)
-    }
-}
-
-/// Until #10749 one with an open chat in it went too.
+/// #8207 took it from a person's computer with room on the disk, once they had said yes.
 #[test]
-fn on_a_computer_merged_work_goes_with_room_on_the_disk_too_after_the_hour() {
-    let each = [
-        one("open", 9000, 40),
-        reached("merged", 60, 1),
-        reached("merged-lately", 59, 90),
-        reached_and_open("merged-and-open", 9000, 40),
-    ];
-    let due = order(
-        &each,
-        Whose::Computer,
-        &Pressure::Off,
-        &Limits::default(),
-        now(),
-    );
-    assert_eq!(due.len(), 1, "{due:?}");
-    assert_eq!(due[0].folder.piece, "merged");
-    assert_eq!(due[0].because, ClearedBecause::ReachedBase);
+fn merged_work_no_chat_ended_in_stays_while_the_disk_has_room() {
+    let merged = [reached("merged", 9000, 40)];
+    assert!(names(&merged, &Pressure::Off).is_empty());
+    assert_eq!(names(&merged, &LOW), ["merged"]);
+    // One a chat ended in goes for that, merged or not.
+    let ended = [Candidate {
+        ended: true,
+        ..reached("merged", 60, 40)
+    }];
+    let due = order(&ended, &Pressure::Off, &Limits::default(), now());
+    assert_eq!(due[0].because, ClearedBecause::ChatEnded);
 }
 
 #[test]
-fn an_ended_chats_outputs_go_on_a_computer_as_on_a_runner() {
-    let each = [
-        one("open", 9000, 40),
-        ended("lately", 59, 40),
-        ended("ended", 60, 1),
-    ];
-    let due = |whose, pressure| order(&each, whose, &pressure, &Limits::default(), now());
-    for whose in [Whose::Runner, Whose::Computer] {
-        let roomy = due(whose, Pressure::Off);
-        assert_eq!(roomy.len(), 1, "{whose:?}: {roomy:?}");
-        assert_eq!(roomy[0].folder.piece, "ended");
-        assert_eq!(roomy[0].reason(|| false), Some(ClearedBecause::ChatEnded));
-        // At the floor one used a minute ago goes too, while the disk is short.
-        let floor = due(whose, Pressure::Floor);
-        let lately = floor
-            .iter()
-            .find(|due| due.folder.piece == "lately")
-            .unwrap();
-        assert_eq!(lately.reason(|| true), Some(ClearedBecause::ChatEnded));
-        assert_eq!(lately.reason(|| false), None);
-    }
-}
-
-#[test]
-fn once_the_disk_has_room_again_only_a_computers_merged_work_still_goes() {
+fn once_the_disk_has_room_again_only_an_ended_chats_unused_outputs_still_go() {
     let each = [
         reached("merged", 90, 1),
-        reached_and_open("merged-and-open", 85, 1),
-        one("open", 80, 1),
+        ended("ended", 80, 1),
+        ended("lately", 1, 1),
+        one("open", 70, 1),
     ];
-    let reasons = |whose, short: bool| -> Vec<_> {
-        order(&each, whose, &LOW, &Limits::default(), now())
+    let reasons = |short: bool| -> Vec<_> {
+        order(&each, &Pressure::Floor, &Limits::default(), now())
             .iter()
-            .map(|due| due.reason(|| short))
+            .map(|due| (due.folder.piece.clone(), due.reason(|| short)))
             .collect()
     };
-    let low = Some(ClearedBecause::Pressure);
-    for whose in [Whose::Runner, Whose::Computer] {
-        assert_eq!(reasons(whose, true), [low, low, low]);
-    }
-    assert_eq!(reasons(Whose::Runner, false), [None, None, None]);
+    let (low, its) = (ClearedBecause::Pressure, ClearedBecause::ChatEnded);
+    let of = |each: [(&str, Option<ClearedBecause>); 4]| {
+        each.map(|(piece, why)| (piece.to_owned(), why)).to_vec()
+    };
     assert_eq!(
-        reasons(Whose::Computer, false),
-        [Some(ClearedBecause::ReachedBase), None, None]
+        reasons(true),
+        of([
+            ("merged", Some(low)),
+            ("ended", Some(its)),
+            ("lately", Some(its)),
+            ("open", Some(low)),
+        ])
+    );
+    assert_eq!(
+        reasons(false),
+        of([
+            ("merged", None),
+            ("ended", Some(its)),
+            ("lately", None),
+            ("open", None),
+        ])
     );
 }
 

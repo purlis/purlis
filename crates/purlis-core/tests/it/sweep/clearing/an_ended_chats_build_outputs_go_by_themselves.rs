@@ -261,6 +261,80 @@ fn only_a_folder_whose_every_chat_is_known_to_have_ended_loses_its_outputs() {
     assert_eq!(did, [("one".to_owned(), ClearedBecause::ChatEnded)]);
 }
 
+/// A folder the person cut by hand, its commits on their base: with room on the disk nothing goes
+/// from it, for no chat ended there. D4.2 took it once the person had said yes.
+#[test]
+fn a_merged_folder_made_by_hand_keeps_its_outputs_while_the_disk_has_room() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(&["one"]);
+    reaches_its_base(&bench, "one");
+    let outputs = ["target", "node_modules"].map(|name| bench.build("one", name));
+    keeps("with room", &bench, &outputs, &Pass::of(&bench, ROOM));
+
+    let now = after(&bench, &outputs, 120);
+    let low = Pass::of(&bench, LOW).run(&bench, &reads(&bench), now);
+    assert_eq!(low, [("one".to_owned(), ClearedBecause::Pressure)]);
+
+    // The same folder, had a chat ended there.
+    let outputs = [bench.build("one", "target")];
+    closed(&bench, CHAT, "one");
+    let now = after(&bench, &outputs, 120);
+    let did = Pass::of(&bench, ROOM).run(&bench, &reads(&bench), now);
+    assert_eq!(did, [("one".to_owned(), ClearedBecause::ChatEnded)]);
+}
+
+/// A chat that hibernated, or stopped with the app or the machine, has not ended: it has no
+/// closed record, and beside one that closed it still stands in the folder.
+#[test]
+fn a_chat_that_hibernated_or_stopped_with_the_app_has_not_ended() {
+    purlis_core::unsteered!();
+    let hibernated = |bench: &Bench| {
+        // As the app says it: open by its id, standing there, and no program of its runs.
+        let mut who = nobody();
+        who.open.live = Some(vec![Live {
+            id: ANOTHER.to_owned(),
+            chat: Some(7),
+            back: false,
+            title: None,
+        }]);
+        who.open.stand_at = vec![bench.at("one")];
+        who
+    };
+    let stopped = |bench: &Bench| {
+        // Before the app's chats are back only the record of what was open names it, by where it
+        // stood.
+        let mut who = nobody();
+        who.open.unnamed = true;
+        who.open.stand_at = vec![bench.at("one")];
+        who
+    };
+    for (what, who) in [
+        ("hibernated", &hibernated as &dyn Fn(&Bench) -> OpenNow),
+        ("stopped with the app", &stopped),
+    ] {
+        // Alone in its folder: nothing says that a chat closed.
+        let bench = Bench::new(&["one"]);
+        ahead(&bench.at("one"));
+        let outputs = [bench.build("one", "target")];
+        let pass = Pass {
+            who: who(&bench),
+            ..Pass::of(&bench, ROOM)
+        };
+        keeps(what, &bench, &outputs, &pass);
+
+        // Beside one that closed. The control: it goes once that is the only one.
+        let (bench, outputs) = ended();
+        let pass = Pass {
+            who: who(&bench),
+            ..Pass::of(&bench, ROOM)
+        };
+        keeps(what, &bench, &outputs, &pass);
+        let now = after(&bench, &outputs, 120);
+        let did = Pass::of(&bench, ROOM).run(&bench, &reads(&bench), now);
+        assert_eq!(did.len(), 1, "{what}");
+    }
+}
+
 /// A task that has not ended keeps its folder though its chat is not open: it may wait to start.
 #[test]
 fn a_task_that_has_not_ended_keeps_the_outputs_of_its_folder() {

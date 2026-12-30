@@ -83,10 +83,10 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   way, as deep in a `target/` as a build writes.
 - **The sweeper clears build outputs by itself**, with no first yes (#8207, #10749,
   `sweep/clearing/run.rs`). An ended chat's go once they are unused for an hour, whatever the free
-  space, merged or not, and so do those of a folder whose commits reached their base with no chat
-  open in it. While the disk is low an idle open chat's go too, and at the floor an ended chat's do
-  not wait the hour. One disk and one folder at a time: commits on their base, then ended chats,
-  then the longest unused, then the largest. The folder a chat left is read again an hour later. It
+  space, merged or not. While the disk is low those of every folder no chat worked in for an hour go
+  too, and at the floor an ended chat's do not wait the hour. With room on the disk a folder no chat
+  ended in keeps its outputs, merged or not. One disk and one folder at a time: commits on their
+  base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
   waits until this computer's clock has been steady for half an hour. A chat standing in a folder
   cleared for low disk is told at its next turn.
 - **Whether a chat ended is read the same way on the Mac and a runner** (`sweep/ended.rs`). On the
