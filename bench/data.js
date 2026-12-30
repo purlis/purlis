@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798636692623,
+  "lastUpdate": 1798636784661,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93492,6 +93492,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3560675,
             "unit": "ms",
             "extra": "median of 5 runs: 100.360, 101.057, 101.356, 101.487, 102.127 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b99d354d7e1ebc8591acbb241ba247d7e8b462ad",
+          "message": "The wheel scrolls from anywhere on a list, cut names and code included (#10940) (#11008)\n\n* Stories that turn a real wheel over a cut name, a code box and a list's end (#10940)\n\nThey fail until the fix in the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB08CNZKPXH3KYTX44H51EFK\nPurlis-Persona: steward\n\n* The wheel scrolls from anywhere: only what scrolls stops at its end (#10940)\n\noverscroll-behavior: none on every element stopped the Mac's bounce, and\nkept the wheel in boxes with nothing to scroll: a name cut by overflow:\nhidden, a code box that only scrolls sideways. The build now adds it to\neach rule that makes a box scroll, on the axes it scrolls.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB08CNZKPXH3KYTX44H51EFK\nPurlis-Persona: steward\n\n* The list's end story turns the page first, so WebKit can show it moves (#10940)\n\nTurned last, the page stayed at 0 in WebKit, so the story did not prove\nthat the window could have moved at the list's end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB08CNZKPXH3KYTX44H51EFK\nPurlis-Persona: steward\n\n* The list's end is proven on a box around it, which both engines scroll (#10940)\n\nIn WebKit the wheel moved no story's page, whichever was turned first, so\nthe page could not show that the list keeps its wheel. A box that scrolls\nstands around the list instead. Each play also waits for its rows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB08CNZKPXH3KYTX44H51EFK\nPurlis-Persona: steward\n\n* Fold's first line is pictured with its words level with their count (#10940)\n\nThe old rule was on the line's cut title too. In Chromium that alone drew the title's words a pixel away from their count where the line stands on part of a pixel; no box moves. Drawn by the pull request's own stories run, six compact looks in Chromium.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB08CNZKPXH3KYTX44H51EFK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T11:07:37Z",
+          "tree_id": "6fe3ed06458f24b08c641805b64356262ca92586",
+          "url": "https://github.com/purlis/purlis/commit/b99d354d7e1ebc8591acbb241ba247d7e8b462ad"
+        },
+        "date": 1798636762332,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.699104,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.688, 0.699, 0.707, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.539280499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.524, 16.539, 16.572, 16.629 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.297884,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.753, 101.178, 101.298, 101.497, 101.781 ms"
           }
         ]
       }
