@@ -580,10 +580,11 @@ impl ConfirmedRecorded {
     }
 
     /// **What the app's records say of a merge of `head` that `chat` sends** (#10655, #10660), each
-    /// read once: how the chat stands to it, what the vouches for it come to, and who can give one
-    /// where none counts. A *ready* counts only where its chat is one of `open`, the project's
-    /// chats open now, and may still vouch ([`Judged::counts`]). So the vouch of a chat of a copy
-    /// of the project, whose open chats have ids of their own, counts for nothing here.
+    /// read once: how the chat stands to it, whether another chat's record holds its base (#10663),
+    /// what the vouches for it come to, and who can give one where none counts. A *ready* counts
+    /// only where its chat is one of `open`, the project's chats open now, and may still vouch
+    /// ([`Judged::counts`]). So the vouch of a chat of a copy of the project, whose open chats have
+    /// ids of their own, counts for nothing here.
     fn at_merge(
         &self,
         project: &Path,
@@ -616,11 +617,19 @@ impl ConfirmedRecorded {
             (Some(by), Vouched::NotReady(who)) if may_merge => by.title_of(who),
             _ => None,
         };
+        let base = may_merge
+            .then(|| {
+                pushes.base_held_from(project_id, chat, head, &|owner| {
+                    judged.as_ref().and_then(|by| by.title_of(owner))
+                })
+            })
+            .flatten();
         AtMerge {
             standing,
             vouched,
             who_can,
             not_ready_by,
+            base,
         }
     }
 }
