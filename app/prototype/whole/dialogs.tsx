@@ -18,8 +18,9 @@ import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTermin
 import { discard, KEEP, save } from "./things";
 import { Dot } from "./place";
 import { useAll, useLook } from "./ui";
+import { modalOf, Shaped } from "../one/shapes";
 
-export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" };
+export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 export const askFor = (dialog: Asked) => { came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
@@ -46,6 +47,10 @@ function Start() {
   const first = words.value;
   const [steps, setSteps] = useState(false);
   const models = MODELS[harness];
+  const [open, setOpen] = useState(false), [reason, setReason] = useState("");
+  // A program nobody has approved yet, and a start without the sandbox, are grants: pressed, never found by a key.
+  const fresh = harness === "Codex", grants = fresh || open;
+  const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
   const why = where === "runner-2" ? "runner-2 does not answer. Choose this Mac or runner-1." : steps && !first.trim() ? "Steps need first words to start from." : undefined;
   const start = () => {
     close();
@@ -53,11 +58,12 @@ function Start() {
     startChat(who);
     const id = tabOf(get())?.focus;
     if (id && first.trim()) wrote(id, first);
+    if (id && open) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], open: true } } }));
   };
   return (
     <Dialog title="Start a chat" subtitle={`In ${wsOf(get())}`} onClose={close} initialFocus="field" returnFocus={() => get().dialog !== null}
       summary={why ? <span className="dg-why" id="dg-why" role="status">{why}</span> : undefined}
-      main={{ children: "Start", unavailable: why !== undefined, "aria-describedby": why && "dg-why", byReturn: false, byChord: true, onPress: () => { if (!why) start(); } }}>
+      main={{ children: yes, unavailable: why !== undefined, "aria-describedby": why && "dg-why", ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true, reserveGrant: true }), onPress: () => { if (!why) start(); } }}>
       <div className="dg-form">
         <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What is to be done? Leave it empty to write in the chat." />
         {/* Where it works, in one line; what can be changed of it comes when it is pressed. */}
@@ -78,6 +84,9 @@ function Start() {
           <Radio value="runner-2" description="No answer since 11:20">runner-2</Radio>
         </RadioGroup>
         <Checkbox isSelected={steps} onChange={setSteps} description="It writes a plan first and waits for your yes.">Start with steps</Checkbox>
+        <Checkbox isSelected={open} onChange={setOpen} description="This project runs every chat sandboxed: it reaches only the hosts the project allows, and never your vaults. Ticked, this one chat runs without it, its tab says so, and purlis records that you turned it off. Nothing inherits it: a relaunch or a resume asks the sandbox again.">Start without the sandbox</Checkbox>
+        {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this machine with the record that this chat ran without the sandbox." />}
+        {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
       </div>
     </Dialog>
   );
@@ -85,8 +94,8 @@ function Start() {
 
 const LIVE = ["working", "needs", "stuck", "waiting"];
 const reach = (id: string) => [id, ...under(get(), id)].filter((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));
-/** A stop that reaches another workspace shows every chat it stops, by workspace, and stops those and no other. */
-export const stopAsks = (id: string) => { const ids = reach(id); if (new Set(ids.map((one) => get().chats[one].ws)).size > 1) askFor({ is: "stop", id, ids }); else stopTree(id); };
+/** Every stop asks, as today, and shows each chat it stops by its workspace; it stops those and no other (137). */
+export const stopAsks = (id: string) => { const ids = reach(id); if (ids.length > 0) askFor({ is: "stop", id, ids }); };
 function byPlace(ids: string[]): [string, string[]][] {
   const s = get(), out = new Map<string, string[]>([[wsOf(s), []]]);
   for (const id of ids) out.set(s.chats[id].ws, [...(out.get(s.chats[id].ws) ?? []), id]);
@@ -103,9 +112,15 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
     const since = reach(id).filter((one) => !ids.includes(one));
     if (since.length > 0) setTimeout(() => askFor({ is: "stop", id, ids: since, more: true }), 120);
   };
+  const { name, from } = s.chats[id], one = ids.length === 1, only = s.chats[ids[0]];
+  const title = more ? `Stop ${chats(ids.length)} more?` : one ? `Stop chat ${only.name}?` : `Stop chat ${name} and everything below it?`;
+  const below = ids.filter((each) => each !== id).length;
+  const line = more ? "Started while you read the list. There is no undo."
+    : !one ? `${ids.includes(id) ? `${name} and the ${below} ${below === 1 ? "chat" : "chats"} below it end` : `The ${below} chats below ${name} end`}, deepest first. A chat that another chat started gets one short turn first, to write what it did, and the chat that asked is told you stopped it. Nothing outside them is touched. There is no undo.`
+      : only.from !== undefined || (only.id !== id && from !== undefined) ? `${only.name} gets one short turn to write what it did, then it ends. The chat that asked is told you stopped it. There is no undo.` : `${only.name} ends. There is no undo.`;
   return (
-    <AlertDialog title={more ? `Stop ${chats(ids.length)} more?` : `Stop ${chats(ids.length)}?`} onClose={close} description={<p>{more ? "Started while you read the list." : "What they wrote to files stays."}</p>} main={{ children: `Stop ${chats(ids.length)}`, variant: "danger", onPress: stop }}>
-      {byPlace(ids).map(([ws, all]) => (
+    <AlertDialog title={title} onClose={close} description={<p>{line}</p>} main={{ children: one && !more ? "Stop chat" : `Stop ${chats(ids.length)}`, variant: "danger", onPress: stop }}>
+      {(!one || more) && byPlace(ids).map(([ws, all]) => (
         <section key={ws} className="dg-place-group"><h3>{ws === wsOf(s) ? "Here" : <><Dot ws={ws} /><span>In {ws}</span></>}</h3>
           <ul className="dg-list" aria-label={ws === wsOf(s) ? "Here" : `In ${ws}`}>{all.map((one) => <li key={one}><Mark who={s.chats[one].who} state={s.chats[one].state} theme={theme} /><span>{s.chats[one].name}</span><small>{SAID[s.chats[one].state]}</small></li>)}</ul>
         </section>
@@ -121,24 +136,40 @@ function End({ id }: { id: string }) {
   // Its chats of this workspace stop with it; those in another one work on, and stand there under its name.
   const all = [id, ...under(s, id)].map((one) => s.chats[one]).filter((one) => LIVE.includes(one.state));
   const live = all.filter((one) => one.ws === chat.ws), on = byPlace(all.filter((one) => one.ws !== chat.ws).map((one) => one.id));
-  const end = () => {
+  const others = live.filter((one) => one.id !== id);
+  const [theirs, setTheirs] = useState("keep");
+  const end = (smart = false) => {
     close();
-    stopTree(id, live.map((one) => one.id));
-    const before = { chats: get().chats, order: get().order, tabs: get().tabs };
+    stopTree(id, theirs === "stop" ? live.map((one) => one.id) : [id]);
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
-    say(`Ended: ${chat.name}`, before);
+    say(smart ? `${chat.name} wrote its record and closed` : `Closed: ${chat.name}`);
     toTerminal();
   };
   return (
-    <AlertDialog title={`End ${chat.name}?`} onClose={close}
-      description={<p>{live.length > 1 ? `${live.length} chats stop. What they wrote to files stays.` : "It stops. What it wrote to files stays."}{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
-      main={{ children: live.length > 1 ? `End ${live.length} chats` : "End chat", variant: "danger", onPress: end }}>
-      <ul className="dg-list" data-work={choices.work} aria-label="Chats that stop" tabIndex={live.length > 6 ? 0 : undefined}>
-        {live.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{SAID[one.state]}</small></li>)}
-      </ul>
+    <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus="main"
+      description={<p>Ends the program it runs. There is no undo. Smart close first asks the chat to write its session record, and closes it once the record is saved.{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
+      alternative={{ children: "Close", variant: "danger", onPress: () => end() }}
+      main={{ children: "Smart close", onPress: () => end(true) }}>
+      {others.length > 0 && <>
+        <RadioGroup aria-label="Chats it started" value={theirs} onChange={setTheirs} className="dg-radios dg-theirs">
+          <span className="dg-label" aria-hidden="true">{others.length === 1 ? "1 chat it started is still at work" : `${others.length} chats it started are still at work`}</span>
+          <Radio value="keep" description="They go on working. A task's report goes to this chat's workspace, where the next chat to start reads it.">Keep them running</Radio>
+          <Radio value="stop" description="They are stopped now, and so are the chats they started: each gets one short turn to write what it did, then ends. There is no undo.">Stop them</Radio>
+        </RadioGroup>
+        <ul className="dg-list" data-work={choices.work} aria-label="Chats it started" tabIndex={others.length > 6 ? 0 : undefined}>
+          {others.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{SAID[one.state]}</small></li>)}
+        </ul>
+      </>}
     </AlertDialog>
   );
+}
+
+/** A chat works in the folder: it is said before the change goes, not after (53). */
+function DiscardThere({ id, at, file }: { id: string; at: string; file: string }) {
+  const { chats, discarded } = useAll();
+  return <AlertDialog title={`Discard this change while ${chats[id].name} works?`} onClose={close} description={<p>Discarding now changes {file} in the folder it works in.</p>}
+    main={{ children: "Discard anyway", variant: "danger", onPress: () => { close(); set({ discarded: [...discarded, at] }); say(`Discarded a change in ${file.split("/").at(-1)}`, { discarded }); } }} />;
 }
 
 function NewWorkspace() {
@@ -189,6 +220,17 @@ export function Dialogs() {
     return <LeaveQuestion names={ids.map((id) => chats[id].name)} moved={ids.includes(KEEP) && it.changed} busy={false} onKeep={() => set({ leaving: null })} onDiscard={() => { set({ leaving: null }); discard(ids); go(); }} onSave={() => { set({ leaving: null }); ids.forEach(save); go(); }} />;
   }
   if (dialog === null) return null;
+  if (dialog.is === "discard") return <DiscardThere {...dialog} />;
+  if (dialog.is === "modal") {
+    const of = modalOf(dialog.row, dialog.name), { row, chat } = dialog;
+    return of ? <Shaped key={row} of={of} onDone={(answer) => {
+      close();
+      if (answer === of.escape || of.answers[0].words === answer) return;
+      if (row === 2) return set({ way: "reopen" });
+      if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
+      say(row === 76 ? "Saved all 3" : row === 14 ? `Policy accepted for ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
+    }} /> : null;
+  }
   return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */

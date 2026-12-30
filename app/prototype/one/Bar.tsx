@@ -19,6 +19,7 @@ import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
 import { MORE_ELSEWHERE, SCENES_ELSEWHERE } from "./elsewhere";
 import { useAll } from "../whole/ui";
+import { Every, showEvery } from "./every";
 
 declare const __ONE_BUILD__: { n: number; at: string };
 
@@ -56,6 +57,7 @@ export function Bar(props: Props) {
           ))}
         </div>
       )}
+      <Every />
       {open === "try" && <Try {...props} done={() => setOpen(null)} onSmall={setSmall} />}
       {small && (
         <div className="one-small" role="dialog" aria-label="A small window">
@@ -90,11 +92,11 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <h2>A pane that is no chat</h2>
       <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"], ["vault", "A vault", "Lantern staging"], ["browser", "A browser", "Your basket"], ["shell", "A shell", "web-shop"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}<button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file, not saved</button><button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, changed: true, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, result: null, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file that changed on disk</button><button type="button" onClick={after(() => { openPage("shell", "web-shop"); putIt({ byHand: true }); })}>An agent started by hand in a shell</button></div>
       <h2>The way in</h2>
-      <div>{([["launch", "Launch"], ["welcome", "Welcome"], ["create", "New project"], ["clone", "Clone"], ["signin", "Sign in"], ["pick", "Open a folder"], ["trust", "Open this project?"]] as const).map(([way, says]) => <button key={way} type="button" onClick={after(() => { harness.is = "ready"; wayTo(way); })}>{says}</button>)}<button type="button" onClick={after(() => { harness.is = "missing"; wayTo("pick"); })}>Claude Code is not installed</button><button type="button" onClick={after(() => { harness.is = "out"; wayTo("pick"); })}>Claude Code is signed out</button><button type="button" onClick={after(() => set((s) => ({ way: null, local: !s.local })))}>Only on this Mac, or not</button></div>
+      <div>{([["launch", "Launch"], ["reopen", "Reopen your sessions?"], ["welcome", "Welcome"], ["create", "New project"], ["clone", "Clone"], ["signin", "Sign in"], ["pick", "Open a folder"], ["trust", "Open this project?"]] as const).map(([way, says]) => <button key={way} type="button" onClick={after(() => { harness.is = "ready"; wayTo(way); })}>{says}</button>)}<button type="button" onClick={after(() => { harness.is = "missing"; wayTo("pick"); })}>Claude Code is not installed</button><button type="button" onClick={after(() => { harness.is = "out"; wayTo("pick"); })}>Claude Code is signed out</button><button type="button" onClick={after(() => set((s) => ({ way: null, local: !s.local })))}>Only on this Mac, or not</button></div>
       <h2>A list with a page</h2>
       <div><button type="button" onClick={after(() => openPage("saving", "all"))}>Saving, with a conflict</button><button type="button" onClick={after(() => openPage("skills", "all"))}>Skill studio</button></div>
       <h2>A dialog</h2>
-      <div><button type="button" onClick={after(() => askFor({ is: "start" }))}>Start a chat</button><button type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) askFor({ is: "end", id }); })}>End the chat in front</button><button type="button" onClick={after(() => askFor({ is: "workspace" }))}>New workspace</button><button type="button" onClick={after(() => askFor({ is: "repo" }))}>Add a repo</button><button type="button" onClick={after(() => add(make("secret", frontOf(get()) ?? null)))}>A chat asks for a secret</button><button type="button" onClick={after(findInPane)}>Find in the pane</button></div>
+      <div><button type="button" onClick={after(() => showEvery(1))}>Every modal</button><button type="button" onClick={after(() => askFor({ is: "start" }))}>Start a chat</button><button type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) askFor({ is: "end", id }); })}>End the chat in front</button><button type="button" onClick={after(() => askFor({ is: "workspace" }))}>New workspace</button><button type="button" onClick={after(() => askFor({ is: "repo" }))}>Add a repo</button><button type="button" onClick={after(() => add(make("secret", frontOf(get()) ?? null)))}>A chat asks for a secret</button><button type="button" onClick={after(findInPane)}>Find in the pane</button></div>
       <h2>A chat that cannot take your words</h2>
       <div>{(Object.keys(CASES) as How[]).map((how) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{CASES[how].bench}</button>)}</div>
       <div>

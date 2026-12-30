@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
 import { fade } from "../one/glide";
+import { askFor } from "./dialogs";
 import { Ring } from "./gauge";
 import { placeRows } from "./place";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -206,7 +207,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: placeRows(id) },
           { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
-          { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+          { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, ...(chat.open ? [] : [{ id: "bare", says: "Restart without the sandbox…", act: () => askFor({ is: "modal", row: 42, name: chat.name, chat: id }) }]), { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ]}
       />
       <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />

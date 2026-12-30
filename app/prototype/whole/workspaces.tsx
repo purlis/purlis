@@ -63,7 +63,7 @@ export function Workspaces() {
               groups={[
                 { rows: [{ id: "pin", says: dashed ? "Pin" : "Unpin", act: () => pinWs(one) }, ...(at > 0 ? [{ id: "left", says: "Move left", act: () => movePin(one, -1) }] : []), ...(at >= 0 && at < pins.length - 1 ? [{ id: "right", says: "Move right", act: () => movePin(one, 1) }] : [])] },
                 { rows: [{ id: "rename", says: "Rename… (not drawn)", act: nothing }, { id: "colour", says: "Colour… (not drawn)", act: nothing }, { id: "fork", says: "Fork… (not drawn)", act: nothing }] },
-                { rows: [{ id: "delete", says: "Delete… (not drawn)", danger: true, act: nothing }] },
+                { rows: [{ id: "delete", says: "Delete…", act: () => askFor({ is: "modal", row: 67, name: one }) }] },
               ]}
             />
           </span>

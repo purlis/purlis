@@ -35,6 +35,7 @@ export function Palette() {
     ["Start a chat with choices…", "", () => askFor({ is: "start" })],
     ["New workspace…", "", () => askFor({ is: "workspace" })],
     ["Find in the pane", "⌘F", findInPane],
+    ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),

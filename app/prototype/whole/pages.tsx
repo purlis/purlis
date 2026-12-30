@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { branchNamed, branchOf, type Chat } from "./data";
 import { frontOf, get, openChat, say, set, split, startChat, tabOf, panesOf, wsOf } from "./store";
 import { SaveNow, Saving, Studio } from "./listpage";
+import { askFor } from "./dialogs";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
 import { useAll, useLook } from "./ui";
@@ -92,7 +93,9 @@ const Line = ({ at, text, is }: { at: number | string; text: string; is?: "new" 
 
 /** Discards are kept in the store's own record, so that Undo on the foot brings one back. */
 function DiffIn({ of }: { of: string }) {
-  const { discarded } = useAll();
+  const { discarded, chats } = useAll();
+  // A chat works in this folder: Discard asks first, so the press itself throws nothing away.
+  const there = Object.values(chats).find((one) => ["working", "needs"].includes(one.state) && branchOf(one)?.name === of);
   const [shut, setShut] = useState<string[]>([]);
   const left = changedIn(of, discarded);
   if (left.length === 0) return <div className="w-empty"><p>Nothing differs from main.</p></div>;
@@ -105,7 +108,7 @@ function DiffIn({ of }: { of: string }) {
           let at = hunk.from;
           return (
             <div key={hunk.id} className="pg-hunk">
-              <div><span>{hunk.at}</span><Button size="sm" variant="ghost" data-discard="" aria-label={`Discard the change in ${hunk.at}`} onPress={() => { const was = get().discarded; set({ discarded: [...was, hunk.id] }); say(`Discarded a change in ${file.split("/").at(-1)}`, { discarded: was }); }}><Undo2 aria-hidden="true" />Discard</Button></div>
+              <div><span>{hunk.at}</span><Button size="sm" variant="ghost" data-discard={there ? undefined : ""} aria-label={`Discard the change in ${hunk.at}`} onPress={() => { if (there) return askFor({ is: "discard", id: there.id, at: hunk.id, file }); const was = get().discarded; set({ discarded: [...was, hunk.id] }); say(`Discarded a change in ${file.split("/").at(-1)}`, { discarded: was }); }}><Undo2 aria-hidden="true" />Discard</Button></div>
               <ol className="pg-code">{hunk.lines.map((text, n) => { const is = text[0] === "+" ? "new" as const : text[0] === "-" ? "gone" as const : undefined; return <Line key={n} at={is === "gone" ? "" : at++} text={text.slice(2)} is={is} />; })}</ol>
             </div>
           );

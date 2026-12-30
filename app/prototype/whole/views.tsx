@@ -1,7 +1,8 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { askFor } from "./dialogs";
 import { Shape } from "../calm/Shape";
 import { useMemo, useState, type ReactNode } from "react";
-import { Archive, ArrowLeft, Bell, Brain, Check, FileText, Folder, FolderGit2, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
 import { Button } from "../../src/ui/button/Button";
@@ -408,13 +409,13 @@ function Repos({ groups, low }: Props) {
   const { branch, discarded, first } = useAll();
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <FolderGit2 aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).map(([repo, branches]): Node => ({
-    id: repo, name: repo, icon: <FolderGit2 aria-hidden="true" />,
+  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).map(([repo, branches]): Node => ({
+    id: repo, name: repo, icon: <Book aria-hidden="true" />,
     under: branches.map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
   })), [discarded, first]);
   return (
     <>
-      <Head name="Repos" groups={groups} />
+      <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
       <div className="w-scroll">
         <CalmTree
           files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
