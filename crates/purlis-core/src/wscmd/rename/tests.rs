@@ -466,8 +466,8 @@ fn a_workspace_is_renamed_and_everything_that_names_it_follows() {
 fn a_file_held_back_stays_held_back_under_the_workspaces_new_name() {
     let plane = a_plane();
     let (old, new) = (
-        "workspaces/alpha/notes/run.log",
-        "workspaces/beta/notes/run.log",
+        "workspaces/alpha/work/run.log",
+        "workspaces/beta/work/run.log",
     );
     let held = || -> Vec<String> {
         crate::planegit::standing(&plane.root)
