@@ -27,8 +27,10 @@ known to the home alone (#10619, under #10606).*
   writes the list's chats into `remembered/marked-chats` for the next start, on every platform and
   whatever else is kept of what this app remembers. So it does with each chat that is given words of one of
   them. The next start has them marked for good. They are marked for good in this window too as soon as
-  another home answers it, or none is there: what the last one had still to name is not known. One that
-  has no id is marked for good at once.
+  another home answers it, or none is there: what the last one had still to name is not known. So is a chat
+  that is given their words then, though the words were judged before. While the window has no link to the
+  home, no phone reads them, as it reads no chat of the project. One that has no id is marked for good at
+  once.
 - **A chat that also read what no window is given** is named as such to every window, whatever list it is
   in, and each marks it for good as it hears so.
 - **The same home over another link** offers each list again, so a link that ends before the home heard that

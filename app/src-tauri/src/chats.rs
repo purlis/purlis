@@ -471,8 +471,9 @@ pub(crate) struct Words {
     /// When they were given, where they wait for that.
     since: Option<std::time::Instant>,
     /// The chat they are of may repeat a value that only this process masks, so the one they are given to is
-    /// marked from the next start on, and is as any other until then.
-    is_for_the_next_start: bool,
+    /// marked from the next start on, and is as any other until then. Which home that was judged under
+    /// ([`MarkedNext::homes`]): as another has come, their reader is marked for good.
+    is_for_the_next_start: Option<u64>,
 }
 
 /// How long words that were given wait for the home to say what the chat they are of may repeat. Past it
@@ -525,6 +526,8 @@ struct MarkedNext {
     chats: std::collections::BTreeSet<(Option<u32>, Option<String>)>,
     /// The id each chat of this run began with, by its number: one is told of before the other is looked up.
     ids: std::collections::BTreeMap<u32, String>,
+    /// How often another home has come, or none was left: what was judged before says nothing of now.
+    homes: u64,
 }
 
 impl MarkedNext {
@@ -4375,9 +4378,11 @@ impl Chats {
     pub(crate) fn mark_from_the_next_start(&self, every: &[(u32, Option<String>)]) {
         for (session, id) in every {
             let words = self.words_for(*session, id.as_deref(), true);
-            if words.id.is_some() || lock(&self.marked_next).ids.contains_key(session) {
-                self.is_marked_next_unwritten(&words);
+            let mut next = lock(&self.marked_next);
+            if words.id.is_some() || next.ids.contains_key(session) {
+                next.adds(words.number, words.id.as_deref());
             } else {
+                drop(next);
                 self.is_handed_unwritten(&words);
             }
         }
@@ -4387,18 +4392,33 @@ impl Chats {
     /// **The home is another one from now on, or there is none**: what the last one would have named of a chat
     /// is not known any more, so each marked from the next start on is marked for good. Whether any was.
     pub(crate) fn marks_those_of_the_next_start(&self) -> bool {
-        let every = std::mem::take(&mut lock(&self.marked_next).chats);
-        for (number, id) in &every {
-            self.is_handed_unwritten(&Words {
-                number: *number,
-                id: id.clone(),
-                ..Words::default()
-            });
+        let mut any = false;
+        loop {
+            let every = {
+                let mut next = lock(&self.marked_next);
+                next.homes += 1;
+                next.chats.clone()
+            };
+            if every.is_empty() {
+                break;
+            }
+            any = true;
+            for (number, id) in &every {
+                self.is_handed_unwritten(&Words {
+                    number: *number,
+                    id: id.clone(),
+                    ..Words::default()
+                });
+            }
+            // Off this list only once it is marked: whoever asks meanwhile finds it on one of the two. One
+            // that was given its words meanwhile is taken the next time round.
+            let mut next = lock(&self.marked_next);
+            next.chats.retain(|one| !every.contains(one));
         }
-        if !every.is_empty() {
+        if any {
             purlis_core::secrets::seen::marks_are_written();
         }
-        !every.is_empty()
+        any
     }
 
     /// How many chats are marked from the next start on.
@@ -4406,29 +4426,46 @@ impl Chats {
         lock(&self.marked_next).chats.len()
     }
 
-    /// The chat `words` are given to is marked from the next start on, in memory alone.
-    fn is_marked_next_unwritten(&self, words: &Words) {
-        lock(&self.marked_next).adds(words.number, words.id.as_deref());
+    /// The chat `words` are given to is marked from the next start on, in memory alone, as they were judged
+    /// `under` a home ([`Self::is_of_one_marked_next`]). Where another has come since, the chat they are of
+    /// was marked for good as it did, and so is this one.
+    fn is_marked_next_unwritten(&self, words: &Words, under: u64) {
+        {
+            let mut next = lock(&self.marked_next);
+            if next.homes == under {
+                next.adds(words.number, words.id.as_deref());
+                return;
+            }
+        }
+        self.is_handed_unwritten(&Words {
+            number: words.number,
+            id: words.id.clone(),
+            ..Words::default()
+        });
     }
 
-    /// Whether the chat that words are `of` is marked from the next start on, or one it goes on from is.
-    fn is_of_one_marked_next(&self, of: &Of) -> bool {
-        let ids: std::collections::BTreeSet<String> = {
+    /// Whether the chat that words are `of` is marked from the next start on, or one it goes on from is:
+    /// under which home that is so ([`MarkedNext::homes`]).
+    fn is_of_one_marked_next(&self, of: &Of) -> Option<u64> {
+        let (ids, under) = {
             let next = lock(&self.marked_next);
             if next.chats.is_empty() {
-                return false;
+                return None;
             }
             if matches!(of, Of::Number(session) if next.has(*session)) {
-                return true;
+                return Some(next.homes);
             }
-            next.chats.iter().filter_map(|(_, id)| id.clone()).collect()
+            let ids = next.chats.iter().filter_map(|(_, id)| id.clone());
+            let ids: std::collections::BTreeSet<String> = ids.collect();
+            (ids, next.homes)
         };
         let is_one = |id: &str| ids.contains(id);
-        match of {
+        let is_it = match of {
             Of::Number(session) => self.is_one_of(*session, &is_one),
             Of::Id(id) => self.goes_on_from_one(id.clone(), &is_one),
             Of::NotKnown => true,
-        }
+        };
+        is_it.then_some(under)
     }
 
     /// **Whether chat `session` may repeat a value that is not masked**: it was handed one, or a chat it
@@ -4624,15 +4661,16 @@ impl Chats {
         // So may each one marked from the next start on.
         let mut others: Vec<usize> = (0..given.len()).collect();
         loop {
-            let (next, rest): (Vec<usize>, Vec<usize>) = others
-                .iter()
-                .partition(|at| self.is_of_one_marked_next(from(at)));
-            others = rest;
-            if next.is_empty() {
+            let before = others.len();
+            others.retain(|at| {
+                let under = self.is_of_one_marked_next(from(at));
+                if let Some(under) = under {
+                    self.is_marked_next_unwritten(&given[*at], under);
+                }
+                under.is_none()
+            });
+            if others.len() == before {
                 break;
-            }
-            for at in next {
-                self.is_marked_next_unwritten(&given[at]);
             }
         }
         // As may each one kept.
@@ -4812,7 +4850,7 @@ impl Chats {
         };
         let words = self.words_said(of, to, id);
         self.is_handed_words(&words);
-        !words.is_for_the_next_start && (words.number.is_some() || words.id.is_some())
+        words.is_for_the_next_start.is_none() && (words.number.is_some() || words.id.is_some())
     }
 
     /// Words given to chat `to`, of id `id` where that is known, of a chat that may repeat a value that
@@ -4838,14 +4876,18 @@ impl Chats {
 
     /// [`Self::words_of`], of the chat they are `of`.
     fn words_said(&self, of: Of, to: u32, id: Option<&str>) -> Words {
+        // In the order a chat goes through them. It is the next before it is the last no more, so one that
+        // moves on meanwhile is found.
+        let is_to_be_heard_of = self.may_be_named(&of);
+        let next = self.is_of_one_marked_next(&of);
         let is_marked = self.is_of_one_marked(&of);
-        let is_to_be_heard_of = !is_marked && self.may_be_named(&of);
+        let is_to_be_heard_of = is_to_be_heard_of && !is_marked;
         let is_known = !is_marked && !is_to_be_heard_of;
-        let is_for_the_next_start = is_known && self.is_of_one_marked_next(&of);
+        let is_for_the_next_start = next.filter(|_| is_known);
         Words {
             from: is_to_be_heard_of.then_some(of),
             is_for_the_next_start,
-            ..self.words_for(to, id, !is_known || is_for_the_next_start)
+            ..self.words_for(to, id, !is_known || is_for_the_next_start.is_some())
         }
     }
 
@@ -4887,8 +4929,8 @@ impl Chats {
             self.what_is_read_moved();
             return;
         }
-        if words.is_for_the_next_start {
-            self.is_marked_next_unwritten(words);
+        if let Some(under) = words.is_for_the_next_start {
+            self.is_marked_next_unwritten(words, under);
             return;
         }
         let mut is_new = false;

@@ -929,6 +929,38 @@ fn tells_all(told: &HomeTold, held: &Held, unknown: &mut Unknown) {
     }
 }
 
+/// Another window on `link` tells `home` that it has chat `one`, and `more`: a home takes a change from none
+/// but the window that told it every chat last.
+#[cfg(unix)]
+fn another_window_tells(
+    home: &Arc<dyn purlis_host::Decider>,
+    link: u64,
+    one: &(u32, String),
+    more: Telling,
+) -> HomeHolds {
+    let telling = Telling {
+        whole: true,
+        chats: vec![ChatFacts {
+            id: Some(one.1.clone()),
+            ..chat(one.0)
+        }],
+        ..more
+    };
+    let telling = serde_json::to_value(telling).expect("it is sent");
+    let holds = home.told(link, telling).expect("it is there");
+    serde_json::from_value(holds).expect("it is read")
+}
+
+/// Another window on `link` holds the project too, with chat `one`, and gives `home` its masks: none.
+#[cfg(unix)]
+fn another_window_comes(home: &Arc<dyn purlis_host::Decider>, link: u64, one: &(u32, String)) {
+    home.held_by(link);
+    another_window_tells(home, link, one, Telling::default());
+    let none = Masks::default().as_a_list(None);
+    let its = serde_json::to_string(&none.parts[0]).expect("it is sent");
+    home.takes_masks(link, &its).expect("it takes it");
+}
+
 /// #10619: the file of what this app remembers has room for fewer digests than a list may have.
 #[cfg(unix)]
 #[test]
@@ -985,15 +1017,13 @@ fn a_chat_that_also_read_a_value_no_window_is_given_is_marked_by_each_window_as_
     its_link_ends(&told, &home, 1);
     home.no_window_took_the_value(session, "read-and-in-a-list-Rr1");
     home.no_window_took_the_value(session, "");
-    home.held_by(one);
-    let its = serde_json::to_string(&Masks::default().as_a_list(None).parts[0]).unwrap();
-    home.takes_masks(one, &its).expect("it takes it");
+    let its = (session, id.clone());
+    another_window_comes(&home, one, &its);
     let marked = Telling {
         marked: vec![(session, Some(id.clone()))],
         ..Telling::default()
     };
-    home.told(one, serde_json::to_value(marked).unwrap())
-        .expect("it is there");
+    another_window_tells(&home, one, &its, marked);
 
     is_linked(&told, &home, other);
     assert!(told.tell(&held, &mut Said::default(), &mut unknown));
@@ -1075,6 +1105,105 @@ fn a_chat_whose_list_was_taken_is_marked_for_good_as_another_home_comes_and_so_i
     assert!(seen::is_marked(&id) && seen::is_marked(reader.1));
     assert!(held.chats().may_repeat_one_not_masked(session));
     held.chats().end_all();
+}
+
+/// #10619: two windows of one home. While this one has no link to it, the other takes what the chat reads.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_list_was_taken_is_read_by_no_phone_while_its_home_has_no_link_to_this_window() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let is_kept = || held.chats().may_repeat_one_not_masked(session);
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    home.no_window_took_the_value(session, "read-and-taken-here-Rr6");
+    is_linked(&told, &home, 2);
+    tells_all(&told, &held, &mut unknown);
+    assert!(!is_kept());
+
+    its_link_ends(&told, &home, 2);
+    let (other, its) = (7, (session, id.clone()));
+    another_window_comes(&home, other, &its);
+    home.no_window_took_the_value(session, "read-and-taken-by-another-Rr7");
+    let mut took = None;
+    for _ in 0..4 {
+        let takes = Telling {
+            took: took.take(),
+            ..Telling::default()
+        };
+        let holds = another_window_tells(&home, other, &its, takes);
+        took = holds.offer.map(|offer| Took {
+            list: offer.list,
+            refused: false,
+        });
+    }
+    assert!(took.is_none(), "the other window has all there is");
+
+    assert!(is_kept(), "it has no link");
+    assert!(!seen::is_marked(&id));
+    drop(home);
+    // The next begins at another time.
+    std::thread::sleep(Duration::from_millis(5));
+    let (_project, next) = a_real_home();
+    assert!(is_kept(), "no home was heard since");
+    is_linked(&told, &next, 3);
+    tells_all(&told, &held, &mut unknown);
+
+    assert!(is_kept() && seen::is_marked(&id));
+    held.chats().end_all();
+}
+
+/// #10619: words are judged before they are given, and the home may be another by then.
+#[cfg(unix)]
+#[test]
+fn words_judged_under_one_home_and_given_under_the_next_mark_their_reader_for_good() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let [at_once, readied, before] = [1, 2, 3].map(|at| {
+        let id = format!("01J9CHAT0000000000000000{at:02}");
+        (session + at, id)
+    });
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    home.no_window_took_the_value(session, "read-in-the-last-homes-time-Rr8");
+    is_linked(&told, &home, 2);
+    tells_all(&told, &held, &mut unknown);
+    let words = |to: &(u32, String)| chats.words_of(session, to.0, Some(&to.1));
+    let (first, second) = (words(&at_once), words(&readied));
+    chats.is_handed_words(&words(&before));
+    let given_later = chats.readies(&second);
+    let marked = || [&at_once, &readied, &before].map(|one| seen::is_marked(&one.1));
+    assert_eq!(marked(), [false; 3]);
+
+    its_link_ends(&told, &home, 2);
+    drop(home);
+    // The next begins at another time.
+    std::thread::sleep(Duration::from_millis(5));
+    let (_project, next) = a_real_home();
+    is_linked(&told, &next, 3);
+    tells_all(&told, &held, &mut unknown);
+    assert_eq!(marked(), [false, false, true]);
+
+    chats.is_handed_words(&first);
+    given_later.are_given();
+    drop(given_later);
+
+    assert_eq!(marked(), [true; 3]);
+    chats.end_all();
 }
 
 /// #10619: a chat is given its id at any moment, also as the words it was given are judged.
