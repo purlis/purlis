@@ -268,8 +268,10 @@ fn in_a_remote_docker_pool() {
     assert!(!runner.has_outputs(), "the build outputs made the room");
     assert_eq!(runner.work(), work, "and nothing of the person's work went");
 
-    // A send that does not fit: the clone's next commit is larger than what is free.
+    // A send that does not fit: the clone's next commit is larger than what is free. It is on a
+    // branch of its own: the runner has `main` checked out, and takes nothing onto such a branch.
     let adds_code = |name: &str| {
+        git(&clone, &["switch", "-q", "-c", &format!("adds-{name}")]);
         std::fs::write(
             clone.join(name),
             pool_journey::data(name.len(), CODE_MIB << 20),
