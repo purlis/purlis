@@ -1642,8 +1642,8 @@ fn said_unreplayed(stopped: replay::Unreplayed, when: When) -> String {
 }
 
 /// **The one move of the root**: `reset --keep` onto `onto`, from the window only. `Err` is the
-/// sentence for the person, naming any file a chat changed that the move would overwrite; nothing
-/// moved.
+/// sentence for the person, naming any file a chat changed, or git ignores, that the move would
+/// overwrite; nothing moved.
 fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
     let stops = sandbox_would_stop(root, onto);
     if !stops.is_empty() {
@@ -1652,6 +1652,12 @@ fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
             super::said_sandbox_stops(&stops)
         )
         .into());
+    }
+    // What git ignores is looked for first: the move would write over it.
+    match ignored_in_the_way(root, onto) {
+        Ok(files) if files.is_empty() => {}
+        Ok(files) => return Err(said_ignored(&files, when).into()),
+        Err(why) => return Err(said_not_looked(&why, when).into()),
     }
     match super::move_keeping(root, onto) {
         Ok(run) if run.ok() => Ok(()),
@@ -1715,6 +1721,50 @@ fn said_held(held: &[String], when: When) -> String {
             "Nothing was started: {named} {are} held back, and the remote's commits change {them} \
              too. Settle {those} first, then press Resolve again."
         ),
+    }
+}
+
+/// The files git ignores that a move of the root onto `onto` would write over
+/// ([`super::update::in_the_way`]). One that is changed and not saved is not among them: git
+/// refuses that one by itself, and says which.
+fn ignored_in_the_way(root: &Path, onto: &str) -> Result<Vec<String>, String> {
+    let unsaved: BTreeSet<String> = super::changed_paths(root)?.into_iter().collect();
+    let mut files = super::update::in_the_way_of(root, &unsaved, "HEAD", onto)?;
+    files.retain(|path| !unsaved.contains(path));
+    Ok(files)
+}
+
+/// The sentence where files git ignores are in the move's way: no save takes them, so saving them
+/// is never asked for.
+fn said_ignored(files: &[String], when: When) -> String {
+    let named = super::update::named(files);
+    let (are, them) = if files.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    match when {
+        When::Moving => format!(
+            "Continue stopped, and nothing moved: {named} {are} ignored by git here, and the \
+             result writes over {them}. Move or rename {them} first, then press Continue. The \
+             resolve folder and your edits are kept."
+        ),
+        When::Starting => format!(
+            "Nothing was started: {named} {are} ignored by git here, and the remote's commits \
+             write over {them}. Move or rename {them} first, then press Resolve again."
+        ),
+    }
+}
+
+/// The sentence where [`ignored_in_the_way`] could not be asked.
+fn said_not_looked(why: &str, when: When) -> String {
+    let why = super::said_unread(&crate::personas::one_line(why));
+    match when {
+        When::Moving => format!(
+            "Continue stopped, and nothing moved: {why}. The resolve folder and your edits are \
+             kept."
+        ),
+        When::Starting => format!("Nothing was started: {why}."),
     }
 }
 

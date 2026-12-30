@@ -885,6 +885,82 @@ fn continue_stopped_by_a_held_file_says_to_settle_that_file_first() {
     );
 }
 
+/// Has git ignore `pattern` in the clone at `root` alone, by the clone's own list.
+fn ignored_here(root: &Path, pattern: &str) {
+    let list = run(root, &["rev-parse", "--git-path", "info/exclude"]);
+    let list = root.join(list.trim());
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(list, format!("{pattern}\n")).unwrap();
+}
+
+/// git writes over an ignored file without a word, so Continue looks for one before it moves.
+#[test]
+fn continue_stops_at_an_ignored_file_in_the_way_and_goes_on_once_it_is_moved() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    ignored_here(&two.mine, "theirs.md");
+    write(&two.mine, "theirs.md", "mine, ignored\n");
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Refused(
+            "Continue stopped, and nothing moved: `theirs.md` is ignored by git here, and the \
+             result writes over it. Move or rename it first, then press Continue. The resolve \
+             folder and your edits are kept."
+                .into()
+        )
+    );
+    assert_eq!(read(&two.mine, "theirs.md"), "mine, ignored\n");
+    root_is_as_it_was(&two, &before);
+    assert!(resolving(&two.mine).is_some(), "the folder is kept");
+    assert_eq!(
+        read(&folder(&two.mine), "shared.md"),
+        "one, both\ntwo\nthree\n"
+    );
+
+    std::fs::rename(two.mine.join("theirs.md"), two.mine.join("kept.md")).unwrap();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    assert_eq!(read(&two.mine, "kept.md"), "mine, ignored\n");
+}
+
+#[test]
+fn resolve_starts_nothing_where_an_ignored_file_is_in_the_way() {
+    let two = Two::new(&[("shared.md", SHARED)]);
+    write(&two.mine, "mine.md", "mine\n");
+    commit(&two.mine, "mine");
+    write(&two.theirs, "theirs.md", "theirs\n");
+    two.land_theirs("theirs");
+    ignored_here(&two.mine, "theirs.md");
+    write(&two.mine, "theirs.md", "mine, ignored\n");
+    let before = two.head();
+
+    let refused = start_fetched(&two.mine, &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Refused(
+            "Nothing was started: `theirs.md` is ignored by git here, and the remote's commits \
+             write over it. Move or rename it first, then press Resolve again."
+                .into()
+        )
+    );
+    assert_eq!(two.head(), before);
+    assert_eq!(read(&two.mine, "theirs.md"), "mine, ignored\n");
+
+    std::fs::rename(two.mine.join("theirs.md"), two.mine.join("kept.md")).unwrap();
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+}
+
 /// What is committed is asked, not what was looked at: a file staged again while the others are being
 /// staged is refused as one that held it from the start.
 #[test]
