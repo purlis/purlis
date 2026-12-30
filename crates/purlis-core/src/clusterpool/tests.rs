@@ -994,7 +994,10 @@ impl FakeCluster {
              *'get pools.runners.purlis.dev'*) cat \"$d/pool.json\";;\n\
              *'create --filename'*) cat \"$d/created.json\";;\n\
              *'get claims.runners.purlis.dev --namespace'*) cat \"$d/claims.json\";;\n\
-             *'get claims.runners.purlis.dev'*) cat \"$d/claim.json\";;\n\
+             *'get claims.runners.purlis.dev'*)\n\
+             n=$(( $(cat \"$d/reads\" 2>/dev/null || echo 0) + 1 )); echo $n > \"$d/reads\"\n\
+             if [ -f \"$d/claim.$n.fails\" ]; then cat \"$d/claim.$n.fails\" >&2; exit 1; fi\n\
+             if [ -f \"$d/claim.$n.json\" ]; then cat \"$d/claim.$n.json\"; else cat \"$d/claim.json\"; fi;;\n\
              *'get pods'*) cat \"$d/pod.json\";;\n\
              *'exec -i'*) cat \"$d/paired.txt\";;\n\
              *'delete claims'*) echo deleted;;\n\
@@ -1044,6 +1047,16 @@ impl FakeCluster {
 
     pub(crate) fn write(&self, name: &str, text: &str) {
         std::fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    /// What the Claim's `at`th read answers (from 1), in place of what every other read does.
+    pub(crate) fn nth_read(&self, at: u32, claim: &serde_json::Value) {
+        self.write(&format!("claim.{at}.json"), &claim.to_string());
+    }
+
+    /// The Claim's `at`th read fails, kubectl saying `why`.
+    pub(crate) fn nth_read_fails(&self, at: u32, why: &str) {
+        self.write(&format!("claim.{at}.fails"), why);
     }
 
     /// Where the stand-in keeps `name`.

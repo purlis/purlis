@@ -314,7 +314,7 @@ spec:
     desktop writes that condition's time in the annotation `runners.purlis.dev/run-again`, which
     you can do by hand too. **That start waits for the runner** (#4403), with the window at its
     usual *Starting…* and its Cancel, until the operator vouches for it, for at most the pool's
-    longest wait for that (`vouchWait`, 5 minutes unless raised); past it, it is refused as any
+    longest wait for that (`vouchWait`, 20 minutes unless changed); past it, it is refused as any
     start on a runner that is down, and the runner still comes back. **A dispatched task waits the
     same way** (#4415), with no second try and no Cancel. The `purlis dispatch` command stops
     listening sooner, so it can say it cannot tell yet whether the chat started; the chat is still

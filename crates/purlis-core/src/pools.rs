@@ -3169,7 +3169,7 @@ pub fn claim_fresh(
 /// How old a fresh Claim of this desktop with no record must be before it is taken for one a
 /// crash left (#4569): far past any start's wait for its runner, so no start still making one is
 /// ever taken for gone.
-pub const ORPHAN_AFTER: u64 = 3600;
+pub const ORPHAN_AFTER: u64 = 2 * 3600;
 
 /// How far a cluster's clock may be from this desktop's for [`sweep_orphan_fresh_claims`] to
 /// tell a claim made since a pool was added from one made before: a claim made less than this
@@ -3307,8 +3307,9 @@ fn adding(config_root: &Path, name: &str) -> crate::machine::Lock {
     crate::machine::Lock::named(config_root, &format!("cluster-add-{name}.lock"))
 }
 
-/// How long adding a cluster pool waits for the cluster operator to vouch for its runner.
-pub const VOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+/// How long adding a cluster pool waits for the cluster operator to vouch for its runner, not
+/// counting the time the runner waits for a node or its image.
+pub const VOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// How often it asks.
 pub const ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);

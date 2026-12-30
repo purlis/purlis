@@ -1395,37 +1395,6 @@ impl Kubectl {
         Ok(named.to_owned())
     }
 
-    /// **What the Claim `namespace`/`name`'s `Ready` condition says**, to show why its runner is
-    /// not vouched for yet; `None` where it says nothing. Only shown, never read to decide.
-    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
-        let held = self
-            .json(
-                &[
-                    "get",
-                    "claims.runners.purlis.dev",
-                    name,
-                    "--namespace",
-                    namespace,
-                    "--output",
-                    "json",
-                ],
-                None,
-            )
-            .ok()?;
-        let ready = held
-            .pointer("/status/conditions")?
-            .as_array()?
-            .iter()
-            .find(|one| one.get("type").and_then(serde_json::Value::as_str) == Some("Ready"))?;
-        let field = |name: &str| ready.get(name).and_then(serde_json::Value::as_str);
-        let said: Vec<&str> = [field("reason"), field("message")]
-            .into_iter()
-            .flatten()
-            .filter(|said| !said.is_empty())
-            .collect();
-        (!said.is_empty()).then(|| crate::shown::short(&said.join(": ")))
-    }
-
     /// **Where the Claim `namespace`/`name`'s runner has got to** (#3709), for a window waiting on
     /// it; `None` where it is not on its way, or the Claim could not be read. Only shown, never
     /// read to decide.
@@ -1522,24 +1491,7 @@ impl Kubectl {
             ],
             None,
         )?;
-        if held
-            .pointer("/metadata/deletionTimestamp")
-            .is_some_and(|since| !since.is_null())
-        {
-            return Ok(None);
-        }
-        let field = |name: &str| {
-            held.pointer(&format!("/status/linkKey/{name}"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        Ok(field("statement")
-            .zip(field("signature"))
-            .map(|(text, signature)| Signed {
-                text,
-                signature,
-                next_signature: field("nextSignature"),
-            }))
+        Ok(statement_of(&held))
     }
 
     /// **Whether the runner of the Claim `namespace`/`name` of the Pool `pool` is still serving**,
@@ -2365,9 +2317,9 @@ pub fn before_link(
 }
 
 /// **Claims a kept runner of `pool` as `name` in `namespace`, and pairs it with `desktop`**
-/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for at most
-/// `patience` until the operator vouches for its key (asked every `every`), then paired over this
-/// desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
+/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for
+/// `patience` until the operator vouches for its key (asked every `every`), and longer while its
+/// runner waits for a node or its image ([`waiting`]), then paired over this desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
 /// the claim last said of itself.
 pub fn claim_and_pair(
     kubectl: &Kubectl,
@@ -2399,8 +2351,13 @@ pub fn claim_and_pair(
         uid,
         requester,
     };
-    let paired = vouched_within(kubectl, pin, &claimed, patience, every)
-        .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
+    let paired = waiting::vouched_within(
+        kubectl,
+        pin,
+        &claimed,
+        &waiting::Waits::given(patience, every),
+    )
+    .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
     if let Ok(paired) = &paired
         && let Err(why) = tell_the_mint_port(
             kubectl,
@@ -2431,35 +2388,27 @@ pub fn claim_and_pair(
     })
 }
 
-/// The statement on `claimed`, once the operator has written one, asked every `every` for at
-/// most `patience`.
-fn vouched_within(
-    kubectl: &Kubectl,
-    pin: &PoolPin,
-    claimed: &Claimed,
-    patience: std::time::Duration,
-    every: std::time::Duration,
-) -> Result<Vouched, Refused> {
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(vouched) = vouched_for(kubectl, pin, claimed)? {
-            return Ok(vouched);
-        }
-        if start.elapsed() >= patience {
-            let said = kubectl
-                .claim_said(&claimed.namespace, &claimed.name)
-                .map(|said| format!(" The claim says: {said}."))
-                .unwrap_or_default();
-            return Err(Refused::WaitRanOut(format!(
-                "the cluster operator did not vouch for the runner of claim {}/{} within {} \
-                 seconds, so purlis deleted the claim.{said}",
-                claimed.namespace,
-                claimed.name,
-                patience.as_secs()
-            )));
-        }
-        std::thread::sleep(every);
+/// The statement and its signatures on the Claim `held`: none on one being deleted
+/// ([`Kubectl::statement`]).
+fn statement_of(held: &serde_json::Value) -> Option<Signed> {
+    if held
+        .pointer("/metadata/deletionTimestamp")
+        .is_some_and(|since| !since.is_null())
+    {
+        return None;
     }
+    let field = |name: &str| {
+        held.pointer(&format!("/status/linkKey/{name}"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    field("statement")
+        .zip(field("signature"))
+        .map(|(text, signature)| Signed {
+            text,
+            signature,
+            next_signature: field("nextSignature"),
+        })
 }
 
 /// What a desktop writes on a Claim to run its idle runner again (#3980):
@@ -2513,6 +2462,10 @@ pub struct RunnerStage {
     pub cluster_said: Option<String>,
 }
 
+/// What the operator's words for an image that can't be pulled hold, before why
+/// (`operator/src/stage.rs`).
+const NOT_PULLED: &str = "is not pulled yet: ";
+
 /// What a stage says where the cluster gave a reason for the wait.
 const STUCK: &str = "This is taking a while. The cluster says why below. Your admin can act on it.";
 
@@ -2548,7 +2501,7 @@ pub fn stage_of(held: &serde_json::Value) -> Option<RunnerStage> {
         "Pulling" => (
             "Downloading the runner image",
             "Only the first runner on a machine needs this. It can take a few minutes.",
-            why("is not pulled yet: "),
+            why(NOT_PULLED),
         ),
         "Starting" => ("Starting your runner", "Almost there.", None),
         "Idle" => (
@@ -2586,6 +2539,7 @@ pub fn deletion_notice_of(held: &serde_json::Value) -> Option<String> {
 }
 
 pub mod idle;
+mod waiting;
 
 #[cfg(test)]
 pub(crate) mod tests;

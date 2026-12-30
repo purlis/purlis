@@ -2935,6 +2935,18 @@ mod cluster {
         assert!(fresh_runners_stay(&pool, &cluster.kubectl(), now).is_err());
     }
 
+    /// A start waits for its runner with no record kept yet, so its claim is never taken for a
+    /// crash's while the longest wait can still be running, with half an hour to spare.
+    #[test]
+    fn a_fresh_claim_is_taken_for_a_crashs_only_well_past_the_longest_vouch_wait() {
+        let longest = crate::poollimits::LimitId::VouchWait.limit();
+        let longest = longest.unit.as_time(longest.most).unwrap().as_secs();
+        assert!(
+            ORPHAN_AFTER >= longest + 30 * 60,
+            "{ORPHAN_AFTER} {longest}"
+        );
+    }
+
     /// **A fresh Claim a crash left with no record goes once it is old, and nothing else does**
     /// (#4569): a record is written before any chat starts there, so it never held work. One an
     /// earlier pool of the name left as it was removed, with its cluster out of reach, stays.
@@ -2970,6 +2982,8 @@ mod cluster {
                 item(&named("0123abcd"), &ours, false, &old),
                 // Made within the hour: a start may still be making it.
                 item(&named("4567abcd"), &ours, false, &at(now - 60)),
+                // Its runner still waits for a node or its image, as long as a start ever waits.
+                item(&named("4567abce"), &ours, false, &at(now - 70 * 60)),
                 // Another desktop's, a kept one, the pool's own, another pool's.
                 item(&named("89abcdef"), "ffffffffffffffff", false, &old),
                 item(&named("fedcba98"), &ours, true, &old),
