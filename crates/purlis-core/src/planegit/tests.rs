@@ -8761,9 +8761,9 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
 
 /// A new file too large to read, and what the person may do about it (ADR 0141, #10577).
 mod large {
-    use super::marking::committing;
+    use super::marking::{committing, told};
     use super::*;
-    use crate::planegit::heldacts::{ignore, include};
+    use crate::planegit::heldacts::{IgnoreAnswer, ignore, include, include_refused};
 
     const ELEVEN_MIB: u64 = 11 << 20;
 
@@ -8899,9 +8899,99 @@ mod large {
         let (code, said) = acting(|say| include(&fixture.root, "huge.bin", say));
 
         assert_eq!(code, 1, "{said}");
-        assert!(said.contains("GitHub takes no file over 100 MB"), "{said}");
+        // The window is told the same before it offers the act.
+        let why = include_refused(&fixture.root, (100 << 20) + 1).expect("too large for GitHub");
+        assert!(why.contains("GitHub takes no file over 100 MB"), "{why}");
+        assert!(said.contains(&why) && said.contains("huge.bin"), "{said}");
+        assert_eq!(include_refused(&fixture.root, 100 << 20), None);
         assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
         assert_eq!(ask(&fixture.root, &["ls-files", "huge.bin"]), "");
+
+        run(
+            &fixture.root,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@gitlab.com:acme/plane.git",
+            ],
+        );
+        assert_eq!(include_refused(&fixture.root, 1 << 30), None, "not GitHub");
+    }
+
+    fn ignoring(fixture: &Fixture, path: &str) -> (IgnoreAnswer, String) {
+        let mut said = String::new();
+        let answer = ignore(&fixture.root, path, &mut |line: Say| {
+            said.push_str(&format!("{line}\n"));
+        });
+        (answer, said)
+    }
+
+    /// Something staged by hand would go into the commit with it.
+    #[test]
+    fn a_file_that_could_not_be_committed_alone_is_not_included() {
+        let staged = committing();
+        std::fs::write(staged.root.join("draft.md"), "a draft\n").unwrap();
+        run(&staged.root, &["add", "draft.md"]);
+        let off = committing();
+        told(&off, "off");
+        for (fixture, why) in [(staged, "staged"), (off, "saving is off")] {
+            large(&fixture, "in.bin", ELEVEN_MIB);
+            let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+            let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+            assert_eq!(code, 1, "{said}");
+            assert!(said.contains(why), "{said}");
+            assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        }
+    }
+
+    #[test]
+    fn ignore_saves_its_line_at_once_and_nothing_else() {
+        let fixture = committing();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        std::fs::write(fixture.root.join("draft.md"), "a draft\n").unwrap();
+
+        let (answer, said) = ignoring(&fixture, "dump.bin");
+
+        assert_eq!(answer, IgnoreAnswer::Saved, "{said}");
+        assert!(said.contains(".gitignore, and saved that."), "{said}");
+        assert_eq!(in_the_last_commit(&fixture), ".gitignore");
+        assert!(ask(&fixture.root, &["show", "HEAD:.gitignore"]).ends_with("/dump.bin\n"));
+        assert_eq!(standing(&fixture.root).changed, ["draft.md"]);
+        assert_eq!(held(&fixture), Vec::new());
+    }
+
+    /// Each leaves the line written for the next save, commits nothing, and answers so.
+    #[test]
+    fn ignore_leaves_its_line_for_the_next_save_where_it_could_not_be_saved_alone() {
+        let edited = committing();
+        let list = std::fs::read_to_string(edited.root.join(".gitignore")).unwrap();
+        std::fs::write(edited.root.join(".gitignore"), format!("{list}*.tmp\n")).unwrap();
+        let staged = committing();
+        std::fs::write(staged.root.join("draft.md"), "a draft\n").unwrap();
+        run(&staged.root, &["add", "draft.md"]);
+        let off = committing();
+        told(&off, "off");
+        for (fixture, why) in [
+            (edited, "other changes that are not saved"),
+            (staged, "staged"),
+            (off, "saving is off"),
+        ] {
+            large(&fixture, "dump.bin", ELEVEN_MIB);
+            let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+            let (answer, said) = ignoring(&fixture, "dump.bin");
+
+            assert_eq!(answer, IgnoreAnswer::Unsaved, "{said}");
+            assert!(said.contains(why), "{said}");
+            assert!(!said.contains("and saved that"), "{said}");
+            assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+            let now = std::fs::read_to_string(fixture.root.join(".gitignore")).unwrap();
+            assert!(now.ends_with("/dump.bin\n"), "{now}");
+            assert_eq!(held(&fixture), Vec::new());
+        }
     }
 
     #[test]
@@ -8919,8 +9009,8 @@ mod large {
         }
 
         for name in ["data/out [1]*.bin", "ends in a blank "] {
-            let (code, said) = acting(|say| ignore(&fixture.root, name, say));
-            assert_eq!(code, 0, "{said}");
+            let (answer, said) = ignoring(&fixture, name);
+            assert_eq!(answer, IgnoreAnswer::Saved, "{said}");
             assert!(said.contains(".gitignore"), "{said}");
             assert!(fixture.root.join(name).exists());
         }
@@ -8931,7 +9021,7 @@ mod large {
         );
         let after = std::fs::read_to_string(&list).unwrap();
         assert!(after.starts_with(&format!("{before}\n/data/")), "{after}");
-        assert_eq!(standing(&fixture.root).changed, [".gitignore"]);
+        assert_eq!(standing(&fixture.root).changed, Vec::<String>::new());
     }
 
     #[test]
@@ -8943,10 +9033,10 @@ mod large {
         let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
 
         for path in ["held.md", "other.md", "gone.md", "../outside.bin"] {
-            for act in [include, ignore] {
-                let (code, said) = acting(|say| act(&fixture.root, path, say));
-                assert_eq!(code, 1, "{path}: {said}");
-            }
+            let (code, said) = acting(|say| include(&fixture.root, path, say));
+            assert_eq!(code, 1, "{path}: {said}");
+            let (answer, said) = ignoring(&fixture, path);
+            assert_eq!(answer, IgnoreAnswer::Refused, "{path}: {said}");
         }
 
         assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
@@ -8987,7 +9077,7 @@ mod marking {
     const NAME: &str = crate::scanallow::NEW_FILE;
 
     /// `fixture`, told to save as `mode` says: an act that commits asks that first.
-    fn told(fixture: &Fixture, mode: &str) {
+    pub(super) fn told(fixture: &Fixture, mode: &str) {
         let settings = format!("[plane]\nname = \"fixture\"\nmode = \"{mode}\"\n");
         std::fs::write(fixture.root.join("charter.toml"), settings).unwrap();
         run(&fixture.root, &["add", "-A"]);

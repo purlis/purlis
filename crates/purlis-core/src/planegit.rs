@@ -4071,6 +4071,12 @@ pub fn paths_unsaved(root: &Path, paths: &[String]) -> Option<String> {
         }
         Some(_) => {}
     }
+    others_staged(root, paths)
+}
+
+/// Why a commit made now would carry more than `paths`: something else is staged, or git cannot
+/// say that nothing is.
+fn others_staged(root: &Path, paths: &[String]) -> Option<String> {
     let staged = git::run(root, &["diff", "--cached", "--name-only", "-z"], git::READ);
     let Some(staged) = staged.ok().filter(git::Run::ok) else {
         return Some(

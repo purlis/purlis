@@ -18,6 +18,7 @@ use std::path::Path;
 use super::{Claim, HeldFor, Request, Sink, Staging, Trigger, blockedby, bringin, gitstate};
 use super::{line_of, literally, ondisk, paths_unsaved, save_staging};
 use crate::forge;
+use crate::planesave::Mode as PlaneMode;
 use crate::repocmd::Say;
 use crate::rewrite::{self, Mode};
 use crate::scanallow::{self, Allowlist, Seen};
@@ -140,28 +141,52 @@ fn held_for_size(root: &Path, path: &str) -> Option<u64> {
         })
 }
 
+/// **Why [`include`] refuses a file of `size` bytes** in the project at `root`, as a sentence for
+/// the person: its forge would refuse the push. `None` where the size is no reason. The window asks
+/// it before it offers the act.
+pub fn include_refused(root: &Path, size: u64) -> Option<String> {
+    (size > GITHUB_TAKES && on_github(root)).then(|| {
+        format!(
+            "This file is {}, and GitHub takes no file over 100 MB. Ignore it, or keep it outside \
+             the project.",
+            crate::browserfiles::bytes_said(size)
+        )
+    })
+}
+
+/// Why the file at `path` cannot be committed now with nothing else in the commit, or `None` where
+/// it can.
+fn not_alone(root: &Path, path: &str) -> Option<String> {
+    if let Some(why) = crate::compat::read_only(root) {
+        return Some(format!("nothing was written: {why}"));
+    }
+    if crate::planesave::Settings::read(root).plane.mode.value == Some(PlaneMode::Off) {
+        return Some("Not saved: this project's saving is off.".to_owned());
+    }
+    if let Some(stopped) = gitstate::stopped(root) {
+        return Some(format!("Not saved: {}.", stopped.why()));
+    }
+    super::others_staged(root, &[path.to_owned()])
+}
+
 /// **Include**: saves the new file at `path`, held back because it is too large to read, as the
 /// person's act. It is committed at once and alone, unread, so nothing has to be remembered of the
 /// choice: from then on it is a file the project has. Refused where the project's forge would
-/// refuse the push.
+/// refuse the push ([`include_refused`]), and where it could not be committed alone.
 pub fn include(root: &Path, path: &str, say: Sink) -> u8 {
     let named = shown::readable(path, shown::DISPLAY_LIMIT);
     let Some(size) = held_for_size(root, path) else {
         return refuse(format!("{named} {LOOK_AGAIN}"), say);
     };
-    if size > GITHUB_TAKES && on_github(root) {
-        return refuse(
-            format!(
-                "{named} is {}, and GitHub takes no file over 100 MB. Ignore it, or keep it \
-                 outside the project.",
-                crate::browserfiles::bytes_said(size)
-            ),
-            say,
-        );
+    if let Some(why) = include_refused(root, size) {
+        return refuse(format!("{named} was not included. {why}"), say);
     }
     let Some(claim) = Claim::of(root) else {
         return refuse(super::ALREADY_SAVING, say);
     };
+    if let Some(why) = not_alone(root, path) {
+        return refuse(why, say);
+    }
     let message = format!("Include {}", blockedby::short_path(path));
     let spec = literally(path);
     save_as_pressed(
@@ -183,70 +208,121 @@ fn on_github(root: &Path) -> bool {
 /// The project's own list of what git leaves alone.
 const IGNORED: &str = ".gitignore";
 
+/// What [`ignore`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IgnoreAnswer {
+    /// The file is not ignored, and what was said is why.
+    Refused,
+    /// The line is in `.gitignore`, and that is saved.
+    Saved,
+    /// The line is in `.gitignore`, and that waits for the next save.
+    Unsaved,
+}
+
 /// **Ignore**: leaves the new file at `path`, held back because it is too large to read, out of
-/// every save, by a line for that one file in the project's `.gitignore`. The file stays on disk,
-/// and the line is a change like any other, which the next save takes.
-pub fn ignore(root: &Path, path: &str, say: Sink) -> u8 {
+/// every save, by a line for that one file in the project's `.gitignore`. The file stays on disk.
+///
+/// The change to `.gitignore` is committed at once and alone, as [`include`] commits its file.
+/// Where `.gitignore` has other changes nobody saved, or a commit of it alone cannot be made, the
+/// line is written and left for the next save: a press takes no change along that it did not name.
+pub fn ignore(root: &Path, path: &str, say: Sink) -> IgnoreAnswer {
+    match ignored(root, path, say) {
+        Ok(answer) => answer,
+        Err(why) => {
+            refuse(why, say);
+            IgnoreAnswer::Refused
+        }
+    }
+}
+
+/// [`ignore`], or why the file is not ignored.
+fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
     let named = shown::readable(path, shown::DISPLAY_LIMIT);
     if held_for_size(root, path).is_none() {
-        return refuse(format!("{named} {LOOK_AGAIN}"), say);
+        return Err(format!("{named} {LOOK_AGAIN}"));
     }
-    let Some(line) = ignoring(path) else {
-        return refuse(
-            format!("{IGNORED} can't name {named}. Rename the file, then choose again."),
-            say,
-        );
-    };
+    let line = ignoring(path).ok_or_else(|| {
+        format!("{IGNORED} can't name {named}. Rename the file, then choose again.")
+    })?;
     // Under the claim, so no save stages the list half-way.
-    let Some(_claim) = Claim::of(root) else {
-        return refuse(super::ALREADY_SAVING, say);
-    };
-    let staged = match super::staged_names(root) {
-        Ok(staged) => staged,
-        Err(why) => return refuse(format!("git could not say what is staged: {why}"), say),
-    };
+    let claim = Claim::of(root).ok_or(super::ALREADY_SAVING)?;
+    let staged = super::staged_names(root)
+        .map_err(|why| format!("git could not say what is staged: {why}"))?;
+    let was_saved = is_saved(root, IGNORED);
     let file = root.join(IGNORED);
     let mut text = match std::fs::read(&file) {
         Ok(text) => text,
         Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(why) => return refuse(format!("{IGNORED} can't be read: {why}"), say),
+        Err(why) => return Err(format!("{IGNORED} can't be read: {why}")),
     };
     if !text.is_empty() && !text.ends_with(b"\n") {
         text.push(b'\n');
     }
     text.extend_from_slice(line.as_bytes());
     text.push(b'\n');
-    if let Err(why) = rewrite::replace(root, &file, &text, Mode::Kept) {
-        return refuse(format!("{IGNORED} can't be written: {why}"), say);
-    }
+    rewrite::replace(root, &file, &text, Mode::Kept)
+        .map_err(|why| format!("{IGNORED} can't be written: {why}"))?;
     // git ignores no file that is staged, so one somebody staged by hand leaves the index.
     if staged.iter().any(|one| one == path)
         && let Err(why) = ondisk::hold_back(root, &[path])
     {
-        return refuse(
-            format!("{IGNORED} names {named} now, but git could not unstage the file: {why}"),
-            say,
-        );
+        return Err(format!(
+            "{IGNORED} names {named} now, but git could not unstage the file: {why}"
+        ));
     }
     // Asked of git: a folder's own list may take the file back.
     let ignored = git::run(root, &["check-ignore", "-q", "--", path], git::READ)
         .is_ok_and(|run| run.code == Some(0));
     if !ignored {
-        return refuse(
-            format!(
-                "{IGNORED} names {named} now, but another {IGNORED} in the project takes it back."
-            ),
-            say,
-        );
+        return Err(format!(
+            "{IGNORED} names {named} now, but another {IGNORED} in the project takes it back."
+        ));
     }
+    let waits = if was_saved {
+        not_alone(root, IGNORED)
+    } else {
+        Some(format!(
+            "Not saved: {IGNORED} has other changes that are not saved."
+        ))
+    };
+    if waits.is_none() {
+        let message = format!("Ignore {}", blockedby::short_path(path));
+        save_one(root, IGNORED, &message, &claim, say);
+    }
+    // Asked of git, not of the save's exit: a push that did not land leaves the commit made.
+    let answer = if waits.is_none() && is_saved(root, IGNORED) {
+        IgnoreAnswer::Saved
+    } else {
+        IgnoreAnswer::Unsaved
+    };
+    let and = match answer {
+        IgnoreAnswer::Saved => ", and saved that",
+        _ => "",
+    };
     say(Say::Done(
         format!(
-            "Added {named} to the project's {IGNORED}. It stays on disk, and no save takes it. \
-             The next save takes the change to {IGNORED}."
+            "Added {named} to the project's {IGNORED}{and}. The file stays on disk, and no save \
+             takes it."
         )
         .into(),
     ));
-    0
+    if let Some(why) = waits {
+        say(Say::Info(why.into()));
+    }
+    Ok(answer)
+}
+
+/// Whether the file at `path` is as the last commit has it, on disk and staged, or in neither.
+/// False where git cannot say.
+fn is_saved(root: &Path, path: &str) -> bool {
+    let args = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "--",
+        &literally(path),
+    ];
+    git::run(root, &args, git::READ).is_ok_and(|run| run.ok() && run.out.is_empty())
 }
 
 /// The line of a `.gitignore` at the top of the project that names the file at `path` and no

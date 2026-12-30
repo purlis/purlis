@@ -2081,7 +2081,8 @@ _Avoid_: ignore, dismiss, false positive, whitelist
 
 **Include / Ignore**:
 The person's two answers to a new file held back for its size, never a chat's. _Include_ saves that
-one file as it is, unread. _Ignore_ names it in the project's `.gitignore`, so no save takes it.
+one file as it is, unread. _Ignore_ names it in the project's `.gitignore`, so no save takes it, and
+saves that change alone.
 _Avoid_: allow, force, skip, exclude
 
 **Sync**:
