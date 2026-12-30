@@ -3457,8 +3457,10 @@ impl Hosting {
                 state.dealt.insert(at.clone(), dealt.max(number));
                 number
             };
-            let starting_as =
-                numbered.then(|| at_home::StartingAs::taken(self, &mut state, &at, number));
+            // A window's own launch does not say, so it may.
+            let resumes = start.resume.is_some() || start.launch.is_some();
+            let starting_as = numbered
+                .then(|| at_home::StartingAs::taken(self, &mut state, &at, number, resumes));
             (program, number, at, starting_as)
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
@@ -3705,7 +3707,7 @@ impl Hosting {
                 sandbox: sandbox.clone(),
                 without_sandbox: start.without_sandbox,
             };
-            if let Err(why) = self.keeps_its_chat(home, chat).await {
+            if let Err(why) = self.keeps_its_chat(home, chat, starting_as.clone()).await {
                 forget(&channel);
                 self.end_confinements_of(&program);
                 at_home::did_not_start(starting_as.as_ref()).await;
@@ -3836,9 +3838,6 @@ impl Hosting {
             at_home::did_not_start(starting_as.as_ref()).await;
             return Err(not_started(STOPPING.into()));
         };
-        if let Some(home) = kept_at {
-            self.its_chat_began(home, &program).await;
-        }
         // Written down before the start is answered, so a host killed from here on leaves it
         // for the next to settle (#2007).
         if let Some(host_record) = &self.inner.host_record {
@@ -3865,6 +3864,11 @@ impl Hosting {
                 end_kept,
             },
         );
+        // Once its end is heard and the host record has it: this may wait on the file's lock.
+        if let Some(home) = kept_at {
+            self.its_chat_began(home, &program, start.run.as_deref())
+                .await;
+        }
         #[cfg(target_os = "linux")]
         if self.keeps_programs() {
             // Before the start is answered, as its host record line is.
@@ -4987,8 +4991,13 @@ impl Hosting {
     }
 
     /// Forgets `program` at once, so its number is free when this answers, and ends it off the
-    /// runtime; its views end with its output.
-    fn close(&self, program: &str) -> Result<Answer, Refusal> {
+    /// runtime; its views end with its output. Answers the run it found.
+    fn close(&self, program: &str) -> Result<at_home::ClosedRun, Refusal> {
+        let found = |at: &HeldAt, run: &Option<String>| at_home::ClosedRun {
+            at: at.clone(),
+            chat: program.to_owned(),
+            run: run.clone(),
+        };
         let (hosted, confinements) = {
             let mut state = self.state();
             let Some(hosted) = state.programs.remove(program) else {
@@ -5006,7 +5015,7 @@ impl Hosting {
                 if let Some(channel) = self.channel(&left.at) {
                     channel.closed_after_its_host(left.number, program, &left.folder);
                 }
-                return Ok(Answer::Done);
+                return Ok(found(&left.at, &left.run));
             };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
@@ -5023,12 +5032,13 @@ impl Hosting {
             channel.forget(hosted.number);
         }
         let (at, run) = (hosted.at.clone(), hosted.run.clone());
+        let closed = found(&at, &run);
         self.its_chat_is_over(at, hosted.number, program, run, move || {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
         });
-        Ok(Answer::Done)
+        Ok(closed)
     }
 
     /// **Ends every program that ends with its window** (1.42, #3274), as a quit would end it:
@@ -6173,8 +6183,9 @@ impl session::Host for Hosting {
             }
             Command::Stop { chat } => self.stop(&chat).await,
             Command::Close { program } => {
-                self.keeps_it_no_more(&program).await;
-                self.close(&program)
+                let closed = self.close(&program)?;
+                self.keeps_it_no_more(closed).await;
+                Ok(Answer::Done)
             }
             Command::Deal { project } => self.deal(&project, peer).await,
             Command::DealtAlready { project, dealt } => self.dealt_already(&project, dealt, peer),

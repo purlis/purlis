@@ -3028,10 +3028,10 @@ impl crate::Homes for HomeOfItsProject {
     fn starts(&self, _: &std::path::Path, _: &crate::ChatAtHome) -> Result<(), String> {
         Ok(())
     }
-    fn began(&self, _: &std::path::Path, _: &str) -> Result<(), String> {
+    fn began(&self, _: &std::path::Path, _: &str, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    fn is_over(&self, _: &std::path::Path, _: &str) -> Result<(), String> {
+    fn is_over(&self, _: &std::path::Path, _: &str, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     fn leave(&self, path: &std::path::Path) -> crate::Left {

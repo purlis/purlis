@@ -8,7 +8,8 @@
   window's alone to write. A chat goes from the file as its start fails or it is closed. It is in the
   folder every sandboxed chat is denied, and holds no secret, no message and no title.
 - **A window that opens the project takes each back as it runs**, matched by its number and its run,
-  after what its own record names. It starts none by that file.
+  after what its own record names. It starts none by that file. One that the closed chats' record
+  holds under the same id and number was closed since: it is not taken back, and ends.
 - **A window ends a program it does not know only when neither its own record nor that file names
   it**, a chat being started among them. Where the file cannot be read it ends none, takes none back
   by it, and says so on the project's row.
@@ -18,6 +19,10 @@
   where the process that wrote it knew which. The end of a run takes off that run's lines, those of
   the runs the home knows came before it, and those that name no run. A line of a later run stays.
 - **A start that failed forgets what it was handed itself**, whether or not it took up its own
-  conversation, and nothing of an earlier run. An earlier run that ended meanwhile is over then.
+  conversation, and nothing of an earlier run. An earlier run that ended meanwhile is over then, unless the
+  start was to go on with its conversation: what it was handed then goes with a later run.
+- **The chats the home's file names count as open as a window opens the project**: for what is swept
+  by age, for the dispatches of chats that are gone and for the worktrees of ended dispatches. Where
+  that file cannot be read, none of these takes anything away.
 - **A number is its start's until the start is over**, also where whoever asked for it is no longer
   answered.

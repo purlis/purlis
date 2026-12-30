@@ -3359,8 +3359,9 @@ pub fn ended_unwatched(root: &Path, id: &str, number: u32, now: jiff::Timestamp)
 }
 
 /// [`settle`] as the app runs it when it opens a project, before any chat starts: the chats
-/// still open are the ones the reopen record ([`crate::reopen`]) brings back. A record that
-/// cannot be read says nothing about which chats are gone, so nothing is ended.
+/// still open are the ones the reopen record ([`crate::reopen`]) brings back, and those the
+/// project's home started ([`crate::homechats`], #10618), which may run on. Where either cannot be
+/// read, nothing says which chats are gone, so nothing is ended.
 ///
 /// First, a handoff an older build opened that still owes its report is made the task it now
 /// is ([`older_owing_handoffs_are_tasks`]), so one whose chat is gone ends as a task that did
@@ -3372,8 +3373,15 @@ pub fn settle_on_open(root: &Path, now: jiff::Timestamp) -> usize {
     let Ok(reopen) = crate::reopen::read_strictly(root) else {
         return 0;
     };
+    let Ok(homes) = crate::homechats::every(root) else {
+        return 0;
+    };
     older_owing_handoffs_are_tasks(root, reopen.as_ref());
-    let live = reopen.as_ref().map(Live::of).unwrap_or_default();
+    let mut live = reopen.as_ref().map(Live::of).unwrap_or_default();
+    live.extend(homes.into_iter().map(|chat| Live {
+        id: Some(chat.id),
+        number: Some(chat.number),
+    }));
     // The chats brought back that resumed another: a task that one asked for has its asking
     // chat back (#1556).
     let resumed: Vec<String> = reopen

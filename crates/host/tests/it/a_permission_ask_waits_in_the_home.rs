@@ -398,10 +398,10 @@ impl Homes for HomeOf {
     fn starts(&self, _: &Path, _: &purlis_host::ChatAtHome) -> Result<(), String> {
         Ok(())
     }
-    fn began(&self, _: &Path, _: &str) -> Result<(), String> {
+    fn began(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    fn is_over(&self, _: &Path, _: &str) -> Result<(), String> {
+    fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     fn leave(&self, path: &Path) -> Left {

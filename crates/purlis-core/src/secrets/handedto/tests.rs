@@ -635,6 +635,23 @@ fn a_start_that_failed_leaves_the_number_to_the_run_before_it() {
 }
 
 #[test]
+fn the_end_of_a_later_run_takes_off_what_the_runs_before_it_were_handed() {
+    // #10618: run 2 was to go on with run 1's conversation and failed, and run 3 did.
+    let (_dir, root) = a_project();
+    let chat = id(71);
+    begins(&root, 71, &chat, Some("run 1"));
+    handed_to(&root, 71, &chat, "first-key", "FAKE-HANDED-VALUE-0058");
+    begins(&root, 71, &chat, Some("run 2"));
+    did_not_begin(&root, 71, &chat, Some("run 2"), true);
+    begins(&root, 71, &chat, Some("run 3"));
+    assert_eq!(keys_named(&root, 71), ["first-key"]);
+
+    forget_run(&root, 71, &chat, Some("run 3"));
+
+    assert!(!file(&root, 71).exists());
+}
+
+#[test]
 fn what_a_window_handed_with_its_own_launch_stays_where_that_did_not_start() {
     let (_dir, root) = a_project();
     let chat = id(69);

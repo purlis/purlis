@@ -9044,10 +9044,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `none`). A `sandbox` that is missing, or is another word, is not known: such a chat is never
   started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
-  again once it did, and as the chat fails to start or is closed: a chat that cannot be kept is not
-  started. Read by a window as it opens the project: a chat it names that still runs, by its
-  number and run, and that `app/reopen.json` does not name is taken back as it runs. No program it
-  names is ended for having no tab. **One that cannot be read, holds an id or a number twice, or is
+  again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat
+  that cannot be kept is not started, nor one whose number is another chat's here. Read by a window
+  as it opens the project: a chat it names that still runs, by its number and run, and that
+  `app/reopen.json` does not name is taken back as it runs. No program it names is ended for having
+  no tab. One that `closed.json` holds under the same `id` and number was closed since: it is not
+  taken back, and ends. What is swept by age at the project's open spares the chats it names, and
+  spares every chat's where it cannot be read. So does what settles the dispatches of chats that
+  are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. **One that cannot be read, holds an id or a number twice, or is
   of another version is never written over**: the window then ends no chat left running, takes none
   back by it, and says so on the project's row. Opened from the project's root following no link.
   Denied a sandboxed chat's reading and writing under every harness, as the rest of the folder is.
@@ -9172,18 +9176,23 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   one; another chat's lines stay, and so does a line that cannot be told. As a run of it is over at
   the project's home, the lines of that run go, with those of the runs that home knows came before
   it and those that name no run: a line of a later run stays (#10618). A start
-  that failed takes off its own. A value whose entry cannot be named here is not handed: the chat is
-  told so, and a chat whose profile's sign-in cannot be is ended as it starts. Denied a sandboxed chat's reading and writing under every
+  that failed takes off its own; where it was to go on with an earlier run's conversation, the lines
+  of a run that ended meanwhile stay until a later run is over. A value whose entry cannot be named
+  here is not handed: the chat is told so, and a chat whose profile's sign-in cannot be is ended as
+  it starts. Denied a sandboxed chat's reading and writing under every
   harness: a chat that rewrote its own would choose what its kept screen is masked with. **Collected
   at the project's open** (`secrets::handedto::on_open`, from `retention::on_open`) once last
-  written 30 days or more before, but a chat's the reopen record will bring back. A file that does
+  written 30 days or more before, but a chat's the reopen record will bring back or `home.json`
+  names, and none where either cannot be read. A file that does
   not read, a line in it that does not, and a line whose own seal is not purlis's as it stands and
   for the chat it names (edited, of an earlier shape, sealed under a key since made again, or one
   purlis did not write), or that the plane has no key to check, leave that task's screen not kept. A
   write keeps every line: one it cannot check stays, and keeps the screen not kept. **A file that
   does not parse is neither written over nor taken off as its chat closes**, so until it is
   collected a chat given that number later is handed nothing either, and is told so. A chat with no
-  id is handed nothing. A window of a screen is masked only where its print matches and it seals the
+  id is handed nothing. **A purlis from before `run` that writes a file again leaves `run` out of its
+  lines**, which their seals then do not cover: those screens are not kept until the file is
+  collected. A window of a screen is masked only where its print matches and it seals the
   same.
 - **Tier:** Clone state — names of vault entries only; lost, a task a crash left keeps its
   screen with what was handed before the crash unmasked, and nothing else is lost.

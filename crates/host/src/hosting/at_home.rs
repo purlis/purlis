@@ -434,23 +434,30 @@ impl Hosting {
             .is_some_and(|homes| homes.is_a_runners() == Ok(false))
     }
 
-    /// Keeps `chat` as this home's, about to start at `home`, or refuses the start.
+    /// Keeps `chat` as this home's, about to start at `home`, or refuses the start. The number is
+    /// `starting_as`'s until it is written, also where the ask is dropped meanwhile: what a dropped
+    /// start leaves is taken off after that.
     pub(super) async fn keeps_its_chat(
         &self,
         home: &HeldAt,
         chat: crate::ChatAtHome,
+        starting_as: Option<StartingAs>,
     ) -> Result<(), Refusal> {
         let path = home.path.clone();
-        self.of_its_numbers(move |homes| homes.starts(&path, &chat))
-            .await
+        self.of_its_numbers(move |homes| {
+            let _starting_as = starting_as;
+            homes.starts(&path, &chat)
+        })
+        .await
     }
 
-    /// The chat `id` kept at `home` runs now. Where that cannot be written it runs all the same:
+    /// The chat `id` kept at `home` runs now, in its run `run`. Where that cannot be written it runs all the same:
     /// it is on the record, and whoever reads that asks this host what runs.
-    pub(super) async fn its_chat_began(&self, home: &HeldAt, id: &str) {
+    pub(super) async fn its_chat_began(&self, home: &HeldAt, id: &str, run: Option<&str>) {
         let (path, chat) = (home.path.clone(), id.to_owned());
+        let run = run.map(str::to_owned);
         if let Err(why) = self
-            .of_its_numbers(move |homes| homes.began(&path, &chat))
+            .of_its_numbers(move |homes| homes.began(&path, &chat, run.as_deref()))
             .await
         {
             crate::say(&format!(
@@ -460,25 +467,18 @@ impl Hosting {
         }
     }
 
-    /// **The chat `id` is over**: no project this host is the home of keeps it. Asked of each, as
-    /// one an earlier host ran is in no list here.
-    pub(super) async fn keeps_it_no_more(&self, id: &str) {
+    /// **What a close found is over**: its project's home keeps that run no more.
+    pub(super) async fn keeps_it_no_more(&self, closed: ClosedRun) {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
             return;
         };
-        let paths: Vec<PathBuf> = self
-            .state()
-            .projects
-            .iter()
-            .filter(|(_, held)| held.home)
-            .map(|(at, _)| at.path.clone())
-            .collect();
-        let chat = id.to_owned();
+        if !is_home_at(&self.state(), &closed.at) {
+            return;
+        }
         let _ = tokio::task::spawn_blocking(move || {
-            for path in paths {
-                if let Err(why) = homes.is_over(&path, &chat) {
-                    crate::say(&format!("chat {chat} is over, and is still kept: {why}"));
-                }
+            let ClosedRun { at, chat, run } = closed;
+            if let Err(why) = homes.is_over(&at.path, &chat, run.as_deref()) {
+                crate::say(&format!("chat {chat} is over, and is still kept: {why}"));
             }
         })
         .await;
@@ -563,6 +563,13 @@ pub(super) fn is_taken(state: &State, at: &HeldAt, number: u32) -> bool {
         || state.numbers_starting.contains_key(&(at.clone(), number))
 }
 
+/// The run a close found and ended.
+pub(super) struct ClosedRun {
+    pub(super) at: HeldAt,
+    pub(super) chat: String,
+    pub(super) run: Option<String>,
+}
+
 /// A closed run that ended while a chat was being started under its number.
 pub(super) struct EndedMeanwhile {
     chat: String,
@@ -583,12 +590,21 @@ struct Reserved {
     /// What it was composed from at its home, until its chat is listed or the binary was told that
     /// it did not start.
     composed: Mutex<Option<StartProgram>>,
+    /// Whether it goes on with an earlier run's conversation.
+    resumes: bool,
     listed: AtomicBool,
     runtime: tokio::runtime::Handle,
 }
 
 impl StartingAs {
-    pub(super) fn taken(hosting: &Hosting, state: &mut State, at: &HeldAt, number: u32) -> Self {
+    /// `resumes` says whether the start goes on with an earlier run's conversation.
+    pub(super) fn taken(
+        hosting: &Hosting,
+        state: &mut State,
+        at: &HeldAt,
+        number: u32,
+        resumes: bool,
+    ) -> Self {
         state
             .numbers_starting
             .insert((at.clone(), number), Vec::new());
@@ -597,6 +613,7 @@ impl StartingAs {
             at: at.clone(),
             number,
             composed: Mutex::default(),
+            resumes,
             listed: AtomicBool::new(false),
             runtime: tokio::runtime::Handle::current(),
         }))
@@ -653,7 +670,7 @@ fn nothing_is_kept_of(hosting: &Hosting, at: &HeldAt, number: u32, start: &Start
     compose.did_not_start(&at.path, number, start);
     if let (Some(homes), Some(chat)) = (hosting.inner.homes.get(), &start.program)
         && start.launch.is_none()
-        && let Err(why) = homes.is_over(&at.path, chat)
+        && let Err(why) = homes.is_over(&at.path, chat, start.run.as_deref())
     {
         crate::say(&format!(
             "chat {chat} did not start, and is still kept: {why}"
@@ -662,9 +679,10 @@ fn nothing_is_kept_of(hosting: &Hosting, at: &HeldAt, number: u32, start: &Start
 }
 
 /// The start that had `number` at `at` failed: the number is free, and what ended meanwhile is
-/// over. A project that start alone kept is let go of: nobody holds it, and there is nothing in it
+/// over, unless the start `resumes`: the next try goes on with the same conversation, so what was
+/// kept of the earlier runs goes with the run that comes of it. A project that start alone kept is let go of: nobody holds it, and there is nothing in it
 /// to come back for.
-fn is_free(hosting: &Hosting, at: HeldAt, number: u32) {
+fn is_free(hosting: &Hosting, at: HeldAt, number: u32, resumes: bool) {
     let (ended, gone) = {
         let mut state = hosting.state();
         let ended = state.numbers_starting.remove(&(at.clone(), number));
@@ -680,7 +698,7 @@ fn is_free(hosting: &Hosting, at: HeldAt, number: u32) {
     };
     // Its hook channel stops outside the hold, as a let go's does.
     drop(gone);
-    for one in ended.unwrap_or_default() {
+    for one in ended.filter(|_| !resumes).unwrap_or_default() {
         hosting.its_chat_is_over(at.clone(), number, &one.chat, one.run, || {});
     }
 }
@@ -691,15 +709,16 @@ impl Drop for Reserved {
             return;
         }
         let (hosting, at, number) = (self.hosting.clone(), self.at.clone(), self.number);
+        let resumes = self.resumes;
         let untold = self.composed().take();
         let Some(start) = untold else {
             let _runtime = self.runtime.enter();
-            return is_free(&hosting, at, number);
+            return is_free(&hosting, at, number, resumes);
         };
         // Its ask was dropped as it was composed: what was kept goes before the number is free.
         self.runtime.spawn_blocking(move || {
             nothing_is_kept_of(&hosting, &at, number, &start);
-            is_free(&hosting, at, number);
+            is_free(&hosting, at, number, resumes);
         });
     }
 }

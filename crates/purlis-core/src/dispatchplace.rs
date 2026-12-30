@@ -3324,9 +3324,13 @@ pub struct AtOpen {
 /// **Read once, where the open reads it** ([`dispatchrecord::settle_on_open`]), and handed to
 /// the look, which runs later on a thread of its own: by then the open has begun rewriting the
 /// record, and a look that read it afresh could find a chat gone that was only being started.
+///
+/// **The chats the project's home started are among them** (#10618): they may run on, and the
+/// record names none of them. Where they cannot be read, nothing is looked at either.
 pub fn at_open(root: &Path) -> Option<AtOpen> {
     let reopen = crate::reopen::read_strictly(root).ok()?;
-    Some(AtOpen {
+    let homes = crate::homechats::every(root).ok()?;
+    let mut at_open = AtOpen {
         live: reopen
             .as_ref()
             .map(dispatchrecord::Live::of)
@@ -3335,7 +3339,15 @@ pub fn at_open(root: &Path) -> Option<AtOpen> {
             .iter()
             .flat_map(|record| record.chats.iter().filter_map(|chat| chat.cwd.clone()))
             .collect(),
-    })
+    };
+    for chat in homes {
+        at_open.live.push(dispatchrecord::Live {
+            id: Some(chat.id),
+            number: Some(chat.number),
+        });
+        at_open.stand_at.extend(chat.cwd);
+    }
+    Some(at_open)
 }
 
 /// [`tidy_all`] as the app runs it once a project is opened, against the chats `at_open`

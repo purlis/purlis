@@ -83,10 +83,11 @@ pub trait Homes: Send + Sync + 'static {
     /// Keeps `chat` as one about to start in the project at `path`, or says why it could not, and
     /// then it does not start. Writes a file, so it blocks, as the two below do.
     fn starts(&self, path: &Path, chat: &ChatAtHome) -> Result<(), String>;
-    /// The program of the chat `id`, kept as about to start, was started.
-    fn began(&self, path: &Path, id: &str) -> Result<(), String>;
-    /// The chat `id` is the home's no more: its start failed, or it was closed.
-    fn is_over(&self, path: &Path, id: &str) -> Result<(), String>;
+    /// The program of run `run` of the chat `id`, kept as about to start, was started.
+    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
+    /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. One
+    /// kept in another run stays.
+    fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
     /// This host is the home of the project at `path`, or that `path` is in, no more.
     fn leave(&self, path: &Path) -> Left;
 }

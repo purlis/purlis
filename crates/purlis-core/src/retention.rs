@@ -368,12 +368,27 @@ pub fn on_select(plane: &Path, now: SystemTime) -> usize {
 /// The reopen record that says which chats come back, or `None` when it cannot: one that does
 /// not parse, is of another version, cannot be read, or was written before a chat kept its
 /// number. No record at all is a project no app has quit in, where no chat comes back.
+///
+/// **The chats the project's home started are in it too** (#10618), by their numbers and ids: they
+/// may run on, and the record names none of them. Where they cannot be read, it is `None`.
 fn returning(plane: &Path) -> Option<crate::reopen::Record> {
-    match crate::reopen::read_strictly(plane) {
-        Ok(None) => Some(crate::reopen::Record::default()),
-        Ok(Some(record)) if record.chats.iter().all(|chat| chat.number.is_some()) => Some(record),
-        _ => None,
-    }
+    let mut record = match crate::reopen::read_strictly(plane) {
+        Ok(None) => crate::reopen::Record::default(),
+        Ok(Some(record)) if record.chats.iter().all(|chat| chat.number.is_some()) => record,
+        _ => return None,
+    };
+    let homes = crate::homechats::every(plane).ok()?;
+    record
+        .chats
+        .extend(homes.into_iter().map(|chat| crate::reopen::Chat {
+            number: Some(chat.number),
+            identity: crate::reopen::Identity {
+                id: Some(chat.id),
+                ..crate::reopen::Identity::default()
+            },
+            ..crate::reopen::Chat::default()
+        }));
+    Some(record)
 }
 
 /// The keys a returning chat's session files are under: its number, which

@@ -793,6 +793,45 @@ fn a_chat_the_projects_home_started_is_taken_back_as_it_runs_and_never_started()
     }
 }
 
+/// #10618: a chat a window took back from the home is in the window's record, so a fresh start drops
+/// it as it drops the rest: the home's file, which names it still, brings it back no more, and it
+/// ends.
+#[cfg(unix)]
+#[test]
+fn a_homes_chat_dropped_at_a_fresh_start_is_not_taken_back_and_ends() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 1);
+    a_home_started_chat_seven(&root, 1);
+    let mut record = reopen::read_or_refusal(&root).expect("the record reads");
+    record.chats.push(reopen::Chat {
+        program: "/bin/sh".to_owned(),
+        name: "chat 7".to_owned(),
+        number: Some(7),
+        identity: reopen::Identity {
+            id: Some("01K6W0RKER000000000000000A".to_owned()),
+            run: Some("its-run".to_owned()),
+            ..reopen::Identity::default()
+        },
+        ..reopen::Chat::default()
+    });
+    reopen::write(&root, &record).expect("the record is written");
+    let host = Pretend::default();
+    host.leaves_running(7, None);
+    host.left_in_run(7, "its-run");
+    let planes = planes_on(&[&host], &dir.path().join("config"));
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+
+    let read = reopen::read_or_refusal(&root);
+    held.reopen(super::STARTING, read, reopen::Choice::StartFresh);
+
+    assert!(held.chats().open_now().is_empty());
+    assert_eq!(host.closed_left(), [7]);
+    let may_end = purlis_core::homechats::may_end(&root).expect("the home's file reads");
+    assert!(may_end("01K6W0RKER000000000000000A"));
+    planes.let_go_of_all();
+}
+
 /// Where the home's file cannot be read, the record's own chats are back, the row says why, and a
 /// Retry puts none back twice.
 #[cfg(unix)]
