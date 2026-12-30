@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658342182,
+  "lastUpdate": 1798661751018,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93870,6 +93870,48 @@ window.BENCHMARK_DATA = {
             "value": 101.651989,
             "unit": "ms",
             "extra": "median of 5 runs: 101.401, 101.407, 101.652, 101.947, 102.576 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5a6840e9bd4be7543862fa92367f43cbac414d70",
+          "message": "C1-09: Journeys L1 to L3 of a task's merge, and a GitLab base another chat holds (#10665) (#11098)\n\n* Journeys L1 to L3 of a task's merge, and a GitLab base another chat holds (#10665)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3HRVBDFFX8EX7SCBPVNWH8\nPurlis-Persona: steward\n\n* Say what a task's merge ran under where the GitLab journey fails (#10665)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3HRVBDFFX8EX7SCBPVNWH8\nPurlis-Persona: steward\n\n* The journeys' policy answers the whole process, so a dispatched task inherits it (#10665)\n\nA dispatch that cuts a branch folder is decided on a thread of its own, where a per-thread answer is not kept.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3HRVBDFFX8EX7SCBPVNWH8\nPurlis-Persona: steward\n\n* The journeys hold their policy only while they run, and say more of what they saw (#10665)\n\nThe policy is set once the process has its routes and put away with the journey. L3 reads the ask's row, and the GitLab case names a chat of another persona and checks what the forge was asked.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3HRVBDFFX8EX7SCBPVNWH8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T19:10:44Z",
+          "tree_id": "a496ff3d97dd455b7a9e9cc530eef030409c1b0b",
+          "url": "https://github.com/purlis/purlis/commit/5a6840e9bd4be7543862fa92367f43cbac414d70"
+        },
+        "date": 1798661723077,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4544025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.441, 0.450, 0.454, 0.456, 0.462 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.432610500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.345, 16.424, 16.433, 16.485, 16.555 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0101905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.777, 100.795, 102.010, 102.219, 103.062 ms"
           }
         ]
       }
