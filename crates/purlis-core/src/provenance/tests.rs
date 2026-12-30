@@ -335,29 +335,30 @@ fn a_process_inside_a_chat_the_home_started_finds_that_chat() {
     let file = crate::homechats::path(plane.path());
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let id = CHAT;
-    let kept = |started: u64| {
+    let kept = |process: crate::homechats::Process| {
         let kept = serde_json::json!({"v": 1, "chats": [{
             "id": id, "number": 3, "began": true, "profile": "claude", "persona": "steward",
-            "process": {"pid": std::process::id(), "started": started},
+            "process": process,
         }]});
         kept.to_string()
     };
     let env = |n: &str| (n == "PURLIS_SESSION_ID").then(|| "3".to_owned());
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let own = crate::homechats::Process::running(std::process::id());
 
-    std::fs::write(&file, kept(now)).unwrap();
+    std::fs::write(&file, kept(own.clone())).unwrap();
     let its = Provenance::in_chat(plane.path(), &env).expect("it is that chat");
     assert_eq!(its.chat.as_deref(), Some(id));
     assert_eq!(its.persona.as_deref(), Some("steward"));
 
-    std::fs::write(&file, kept(1_000_000_000)).unwrap();
+    let another = crate::homechats::Process {
+        started: Some("1".into()),
+        ..own
+    };
+    std::fs::write(&file, kept(another)).unwrap();
     assert_eq!(
         Provenance::in_chat(plane.path(), &env),
         None,
-        "this process has the number of one that began in 2001"
+        "this process has the number of one that began earlier"
     );
 }
 

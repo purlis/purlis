@@ -196,10 +196,8 @@ impl Provenance {
         }
         // One its project's home started, which no window recorded yet (#10618).
         let chat = home_chat_numbered(plane, number)?;
-        let its = chat.process?;
-        if !crate::process::descends_from(its.pid)
-            || its.is_the_one(started_at(its.pid)) != Some(true)
-        {
+        let its = chat.process.as_ref()?;
+        if !crate::process::descends_from(its.pid) || its.runs_now() != Some(true) {
             return None;
         }
         Self::of(plane, &chat.as_open(plane))

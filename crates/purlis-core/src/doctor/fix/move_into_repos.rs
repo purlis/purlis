@@ -294,7 +294,8 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// What stands for the chats the project's home started, where they cannot be read.
-const HOMES_UNREAD: &str = "a chat this project's home started (which ones could not be read)";
+const HOMES_UNREAD: &str = "a chat this project's home started (which ones could not be read: \
+                            its home.json must be readable to you)";
 
 /// **The chats the app's record holds in workspace `ws`**, by the name each is shown under: what
 /// a terminal's move is refused over. Read whether or not an app listens on the plane: while one

@@ -1502,6 +1502,33 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     );
 }
 
+/// #10618: whose key is an ended chat's cannot be told, so none goes.
+#[cfg(unix)]
+#[test]
+fn no_key_goes_where_the_chats_of_the_projects_home_cannot_be_read() {
+    use crate::hookwire::spool;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = project.path();
+    let app = root.join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let socket = app.join("hooks.sock");
+    let dir = spool::dir_for(&socket);
+    let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(&homes, "not json").unwrap();
+    let log = a_log_in(logs.path());
+    let drains = || drain_at_open_beside(&socket, root, log.recorder().as_deref(), &[]);
+
+    drains();
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [6]);
+
+    std::fs::remove_file(&homes).unwrap();
+    drains();
+    assert!(spool::chats_with_keys(&dir).unwrap().is_empty());
+}
+
 /// What the looks of a host whose log is in `logs` found, as a window reads each.
 #[cfg(unix)]
 fn what_looks_found(logs: &Path) -> Vec<session::Event> {

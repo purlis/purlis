@@ -9059,8 +9059,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
   `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd`, `sandbox` (`on`, `off` or `none`),
   `process` (its program's, once started) and `home` (that of the home that started it), each
-  `{"pid": <int>, "started": <seconds since 1970>}`: a process that started later is another one,
-  given the number again. A `sandbox` that is missing, or is another word, is not known: such a chat is never
+  `{"pid": <int>, "started": "<when the kernel says it started>", "boot": "<the boot>"}`, the last
+  two where the system says them: a process that started at another time, or in another boot, is
+  another one, given the number again. A chat with no `process` whose `home` is not there, or runs no
+  more, is not known by its program. A `sandbox` that is missing, or is another word, is not known: such a chat is never
   started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
   again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat

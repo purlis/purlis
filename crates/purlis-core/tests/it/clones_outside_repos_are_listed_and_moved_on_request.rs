@@ -930,6 +930,7 @@ fn on_github_at(root: &Path, name: &str) -> PathBuf {
 /// #10618: a chat the project's home started is open in its workspace though no window recorded it.
 #[test]
 fn a_chat_the_projects_home_started_is_open_in_its_workspace() {
+    purlis_core::unsteered!();
     let (_d, root) = plane();
     let file = purlis_core::homechats::path(&root);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();

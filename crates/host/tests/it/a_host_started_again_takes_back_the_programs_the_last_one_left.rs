@@ -22,14 +22,14 @@ use std::time::{Duration, Instant};
 use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
-    Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
-    RouteOpenedAgain, RunsOn, Started, ToCompose,
+    Channel, ChatAtHome, Compose, Ended, HandOn, Hear, HeldForIt, Homes, Hosting, Left, Record,
+    RouteAgain, RouteDoor, RouteOpenedAgain, RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram, Launch,
-    ProgramKind, ProgramNote, ReachChange, Reporting, StartProgram,
+    self, AtHome, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram,
+    Launch, ProgramKind, ProgramNote, ReachChange, Reporting, StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::json;
@@ -526,6 +526,81 @@ async fn a_program_the_last_host_left_running_is_the_next_ones_as_it_was() {
         (was.number, was.process, was.run, None)
     );
     assert_eq!(next.runs.taken_over()[0].seen().drawn_again, 1);
+}
+
+/// A chat that began: its id, its run and its process.
+type OneBegun = (String, Option<String>, Option<u32>);
+
+/// What a host was told began.
+#[derive(Clone, Default)]
+struct Began(Arc<Mutex<Vec<OneBegun>>>);
+
+impl Homes for Began {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &AtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn kept(&self) -> Result<Vec<AtHome>, String> {
+        Ok(Vec::new())
+    }
+    fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
+        Err("this test opens none".into())
+    }
+    fn dealt(&self, _: &Path) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn deals(&self, _: &Path, _: u32, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn starts(&self, _: &Path, _: &ChatAtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn began(
+        &self,
+        _: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
+        let one = (id.to_owned(), run.map(str::to_owned), process);
+        self.0.lock().unwrap().push(one);
+        Ok(())
+    }
+    fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn leave(&self, _: &Path) -> Left {
+        Left {
+            root: PathBuf::new(),
+            was: Ok(false),
+        }
+    }
+}
+
+/// The last host may have ended before it wrote that.
+#[tokio::test]
+async fn its_projects_home_is_told_the_process_it_runs_on_as() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    let program = window.start_program(a_chat("run-1")).await.unwrap();
+    let process = the_only_program(&window).await.process;
+    assert!(process.is_some());
+
+    let began = Began::default();
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(began.clone());
+    next.hosting.take_over_from_the_last_host();
+
+    assert_eq!(
+        *began.0.lock().unwrap(),
+        [(program, Some("run-1".to_owned()), process)]
+    );
 }
 
 #[tokio::test]

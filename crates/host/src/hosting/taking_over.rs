@@ -773,6 +773,7 @@ impl Hosting {
         if let Some(host_record) = &self.inner.host_record {
             host_record.started(started.clone());
         }
+        self.its_chat_goes_on(&at, program, started.run.as_deref(), process);
         self.settle_its_end(
             &running,
             Ending {

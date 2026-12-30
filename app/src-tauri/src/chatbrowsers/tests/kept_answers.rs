@@ -244,13 +244,19 @@ fn an_answer_given_after_the_record_was_written_is_not_pruned_for_want_of_a_reco
 #[test]
 fn nothing_is_pruned_on_a_record_that_does_not_read() {
     let (root, _config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    records(root.path(), OTHER_WINDOWS, CLOSED_ID);
-    std::fs::write(purlis_core::chatrecords::path(root.path()), "not json").unwrap();
+    for unreadable in [purlis_core::chatrecords::path, purlis_core::homechats::path] {
+        records(root.path(), OTHER_WINDOWS, CLOSED_ID);
+        assert!(chats_that_exist(root.path(), &[], &|_| false).is_some());
+        let file = unreadable(root.path());
+        std::fs::write(&file, "not json").unwrap();
 
-    assert!(
-        chats_that_exist(root.path(), &[], &|_| false).is_none(),
-        "unreadable is never no chats"
-    );
+        assert!(
+            chats_that_exist(root.path(), &[], &|_| false).is_none(),
+            "unreadable is never no chats: {}",
+            file.display()
+        );
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 #[test]
