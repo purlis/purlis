@@ -245,6 +245,9 @@ pub enum Mode {
         keep_branches: bool,
         repo: Option<String>,
     },
+    /// **A runner's folder whose work its desktop has** (#10328): it goes only where its branch
+    /// is at `commit`, and nothing else in it would go with it (the `fetched` module).
+    Fetched { commit: String },
 }
 
 /// What the person's act judges a folder by.
@@ -360,7 +363,10 @@ pub fn its_branch(commits: finished::Commits, policy: BranchPolicy) -> ItsBranch
         (Commits::InHistory, _) => BranchKept::InHistory,
         (Commits::InClosedRequestOnOrigin(number), _) => BranchKept::ClosedUnmerged(number),
         (Commits::InRequestMergedElsewhere(number), _) => BranchKept::MergedElsewhere(number),
-        (Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_), _) => {
+        (
+            Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_) | Commits::Fetched,
+            _,
+        ) => {
             return commits
                 .why_its_branch_goes()
                 .map_or(ItsBranch::Kept(BranchKept::InHistory), ItsBranch::Deleted);
@@ -556,6 +562,10 @@ pub enum ClearedBecause {
 /// The kind of the event log's line for a clearing a runner did by itself (#10748): its folder,
 /// why, and the bytes that went.
 pub const CLEARED_KIND: &str = "build_outputs.cleared";
+
+/// The kind of the event log's line for a branch folder a runner removed once its desktop had
+/// fetched its work (#10328): its folder, its branch, and the commit that was at.
+pub const FOLDER_GONE_KIND: &str = "branch_folder.removed";
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -1511,6 +1521,8 @@ pub enum RemovedWhy {
         chat: u32,
     },
     FromTerminal,
+    /// A runner removed it once its desktop had fetched its work (#10328).
+    Fetched,
     /// Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore.
     BuildOutputsCleared {
         because: ClearedBecause,
@@ -2397,6 +2409,9 @@ pub struct Limits {
     /// The longest the sweeper waits for the session host to say who is open (H1.1, R-630):
     /// its answer is a local read it already holds. Past it, who is open is not known.
     pub host_answer_within: Duration,
+    /// The longest a desktop's request for a folder waits for a runner's look under way (#10328):
+    /// past it the folder is kept, and the desktop asks again another time.
+    pub folder_waits: Duration,
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
@@ -2559,6 +2574,7 @@ impl Default for Limits {
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
             host_answer_within: Duration::from_secs(2),
+            folder_waits: Duration::from_secs(20),
             reserve: 1 << 20,
             index_lock_left_after: MINUTE.saturating_mul(10),
             manifest_depth: 64,
@@ -2592,6 +2608,7 @@ pub mod clearing;
 mod clocks;
 #[cfg(unix)]
 pub mod deleter;
+mod fetched;
 pub mod here;
 #[cfg(unix)]
 pub mod intent;

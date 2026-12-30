@@ -1942,6 +1942,10 @@ fn fetch_back_pool(
         for (repo, ended) in owed {
             purlis_core::codelink::retire_runs(&repo, &ended);
         }
+        // All it brought is here, so the folders it came from may go (#10328).
+        for host in &asked {
+            host.let_fetched_folders_go(workspace, pool);
+        }
     }
     back
 }
@@ -2693,6 +2697,13 @@ impl SessionHost for RoutedSessions {
             return;
         }
         self.fetches().soon(&self.shared, &pool, Some(workspace));
+    }
+
+    fn chat_ended_on(&self, pool: &str) {
+        if let Some(host) = lock(&self.shared.pools).get(pool) {
+            host.chat_ended_on(pool);
+        }
+        self.fetches().soon(&self.shared, pool, None);
     }
 
     fn fetched_since(&self, id: u32, workspace: &str, since: Instant) -> bool {

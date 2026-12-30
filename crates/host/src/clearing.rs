@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use purlis_session_protocol::session::{FetchedFolder, FolderCameTo};
+
 /// The file of the chats this host knows, in its own folder.
 pub const KNOWN_CHATS: &str = "chats.jsonl";
 
@@ -30,10 +32,21 @@ pub const KNOWN_CHATS: &str = "chats.jsonl";
 pub trait Clears: Send + Sync + 'static {
     /// One look, on a thread of its own: what may go now goes. Answers how long until the next.
     fn look(&self, host: &dyn ChatsHere) -> Duration;
+
+    /// **What becomes of the branch folder `asked` names in the project at `project`**, whose work
+    /// its desktop says it has fetched (1.137, #10328): the binary judges it, on its own disk, and
+    /// removes it or says what keeps it. One that removes none keeps every folder.
+    fn fetched(&self, host: &dyn ChatsHere, project: &Path, asked: &FetchedFolder) -> FolderCameTo {
+        let _ = (host, project);
+        FolderCameTo::Kept {
+            folder: asked.folder.clone().unwrap_or_default(),
+            why: "this runner removes no folders".into(),
+        }
+    }
 }
 
 /// **What a clearing asks of the host.**
-pub trait ChatsHere {
+pub trait ChatsHere: Sync {
     /// Where the host keeps its desktop's projects, each in a folder named by its id; `None`
     /// where it keeps none, and nothing is cleared.
     fn projects(&self) -> Option<PathBuf>;
@@ -41,6 +54,13 @@ pub trait ChatsHere {
     fn known(&self) -> Vec<KnownChat>;
     /// Who is open in the project at `project` now.
     fn open(&self, project: &Path) -> Vec<OpenHere>;
+    /// **Who was closed there and may still write** (#10328): a chat leaves [`ChatsHere::open`] as
+    /// it is closed, before its program has gone. Asked after `open`, so one closed between the
+    /// two is in one of them.
+    fn leaving(&self, project: &Path) -> Vec<OpenHere> {
+        let _ = project;
+        Vec::new()
+    }
     /// **Keeps a chat from starting in `folder`** until what it answers is dropped. `None` where
     /// a chat is starting there, or may be, or the host is ending: nothing is cleared.
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>>;
@@ -307,6 +327,64 @@ impl Drop for Hold {
         now.clearing.retain(|(id, _)| *id != self.id);
         drop(now);
         self.of.let_go.notify_waiters();
+    }
+}
+
+/// **The programs closed and not gone yet** (#10328), each with the project it runs in.
+#[derive(Default)]
+pub(crate) struct Leaving {
+    now: Mutex<Vec<(Arc<()>, PathBuf, OpenHere)>>,
+    /// Told as one has gone.
+    gone: tokio::sync::Notify,
+}
+
+/// A program that is ending, listed until this is dropped.
+pub(crate) struct Leaves {
+    of: Arc<Leaving>,
+    id: Arc<()>,
+}
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        lock(&self.of.now).retain(|(id, ..)| !Arc::ptr_eq(id, &self.id));
+        self.of.gone.notify_waiters();
+    }
+}
+
+impl Leaving {
+    /// `one`, of the project at `project`, is ending. Said before it is no longer listed as open.
+    pub(crate) fn leaves(self: &Arc<Self>, project: &Path, one: OpenHere) -> Leaves {
+        let id = Arc::new(());
+        lock(&self.now).push((Arc::clone(&id), project.to_owned(), one));
+        Leaves {
+            of: Arc::clone(self),
+            id,
+        }
+    }
+
+    pub(crate) fn of(&self, project: &Path) -> Vec<OpenHere> {
+        lock(&self.now)
+            .iter()
+            .filter(|(_, at, _)| at == project)
+            .map(|(.., one)| one.clone())
+            .collect()
+    }
+
+    /// Waits until none of `project` is ending, at most `within`.
+    pub(crate) async fn all_gone(&self, project: &Path, within: Duration) {
+        let _ = tokio::time::timeout(within, async {
+            loop {
+                let gone = self.gone.notified();
+                tokio::pin!(gone);
+                // From here on a going is heard, so none between the look and the wait is lost.
+                gone.as_mut().enable();
+                if self.of(project).is_empty() {
+                    return;
+                }
+                gone.await;
+            }
+        })
+        .await;
     }
 }
 

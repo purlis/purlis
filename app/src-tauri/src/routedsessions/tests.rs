@@ -1710,6 +1710,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "conversation_there",
         "keeps_conversation",
         "uncommitted_there",
+        // What a fetch that settled asks of each host it asked (#10328).
+        "let_fetched_folders_go",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -2125,10 +2127,16 @@ fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
     machine.builds.fetch_fails_with(Some("the link went"));
     assert!(!window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+    // Nor is a folder there asked for (#10328): what it holds may not all be here.
+    assert_eq!(machine.builds.folders_asked(), []);
 
     machine.builds.fetch_fails_with(None);
     assert!(window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "");
+    assert_eq!(
+        machine.builds.folders_asked(),
+        [("app".to_owned(), "builds".to_owned())]
+    );
 }
 
 /// A chat of `app` about to start again on `builds`, having last run as chat 7 (#9798).

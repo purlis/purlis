@@ -491,3 +491,9 @@
 {"call":{"id":312,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"presses":[{"id":"01MB1GZEQ4CXGHDTYHMTBXFYGE","chats":[{"chat":7,"id":"20261229-100007-abcd","program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}],"way":"report","whose":{"whose":"person"}}]}}}
 {"reply":{"re":312,"ok":{"home_holds":{"unattended":[],"stops":{"home":"01MB1GZF2RHQZEVMK7Q23G4PTY","answers":[["01MB1GZEQ4CXGHDTYHMTBXFYGE",[[7,"here"]]]],"under_way":[{"chat":7,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}]}}}}}
 {"pushed":{"home_moved":{"project":"01J9PRJCT00000000000000000"}}}
+{"call":{"id":313,"command":"let_folder_go","project":"01J9PRJCT00000000000000000","fetched":{"workspace":"app","repo":"web","folder":"fix-login-1a2b","branch":"fix-login-1a2b","commit":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c"}}}
+{"reply":{"re":313,"ok":{"folder_let_go":{"came_to":{"gone":{"folder":"fix-login-1a2b"}}}}}}
+{"call":{"id":314,"command":"let_folder_go","project":"01J9PRJCT00000000000000000","fetched":{"workspace":"app","repo":"web","but":"fix-login-3c4d","branch":"fix-login","commit":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c"}}}
+{"reply":{"re":314,"ok":{"folder_let_go":{"came_to":{"kept":{"folder":"fix-login-1a2b","why":"it holds uncommitted changes (`src/login.ts`)"}}}}}}
+{"call":{"id":315,"command":"let_folder_go","project":"01J9PRJCT00000000000000000","fetched":{"workspace":"app","repo":"web","folder":"gone-already","branch":"gone-already","commit":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c"}}}
+{"reply":{"re":315,"ok":{"folder_let_go":{"came_to":{"not_there":{}}}}}}

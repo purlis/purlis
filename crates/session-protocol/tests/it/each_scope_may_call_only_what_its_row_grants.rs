@@ -540,6 +540,18 @@ fn every_command() -> Vec<Command> {
         },
         // Every repository a host holds (1.69, #4569): the window's, and relayed.
         Command::ReposHeld,
+        // A folder whose work the desktop fetched (1.137, #10328): the window's, and relayed.
+        Command::LetFolderGo {
+            project: "01J9PRJCT00000000000000000".into(),
+            fetched: session::FetchedFolder {
+                workspace: "app".into(),
+                repo: "web".into(),
+                folder: Some("fix-login".into()),
+                but: None,
+                branch: "fix-login".into(),
+                commit: "1".repeat(40),
+            },
+        },
         Command::UndoTurn {
             project: "01J9PRJCT00000000000000000".into(),
             workspace: "app".into(),
@@ -769,6 +781,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "let_folder_go",
             "undo_turn",
             "log_end",
             "hold_asks",
@@ -887,6 +900,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "let_folder_go",
             // A turn of a runner chat undone by the window (1.78, #5427).
             "undo_turn",
             // The runner's own event log, read by its desktop's window (1.41, #3393).

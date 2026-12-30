@@ -15672,10 +15672,14 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
     purlis_core::codelink::sent_to_run(&clone, "builds", "task").unwrap();
     let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
     let host = Pretend::default();
-    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host), root.clone());
+    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), root.clone());
     let one = a_chat_in(&tree, "/bin/sh");
     let first = chats.start(&one, SIZE).expect("starts");
     let second = chats.start(&one, SIZE).expect("starts");
+    for chat in [first, second] {
+        host.runs_on_pool(chat, "builds");
+        host.reached_over(chat, "builds/runner@key");
+    }
 
     chats.close(first).expect("closes");
     assert_eq!(
@@ -15683,8 +15687,23 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
         "refs/purlis/at-runner/builds/task",
         "one still stands there"
     );
+    assert_eq!(host.ended_on(), [] as [&str; 0]);
     chats.close(second).expect("closes");
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+    // Its commits come back now, and its folder may leave the runner with them (#10328).
+    assert_eq!(host.ended_on(), ["builds"]);
+
+    // A runner of its own gives back everything as it goes, and one nothing is linked to is not
+    // started to be asked for a folder.
+    for reached in [Some("builds/fresh-0123456789abcdef@key"), None] {
+        let chat = chats.start(&one, SIZE).expect("starts");
+        host.runs_on_pool(chat, "builds");
+        if let Some(reached) = reached {
+            host.reached_over(chat, reached);
+        }
+        chats.close(chat).expect("closes");
+        assert_eq!(host.ended_on(), ["builds"]);
+    }
 }
 
 /// #9917: **a chat whose start brought back an earlier conversation did not begin it here**, though

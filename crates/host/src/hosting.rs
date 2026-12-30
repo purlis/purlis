@@ -883,6 +883,8 @@ struct Inner {
     known_chats: Option<crate::clearing::KnownChats>,
     /// The chats starting now, and the folders whose build outputs are being moved away.
     holds: Arc<crate::clearing::Holds>,
+    /// The programs closed and not gone yet (#10328).
+    leaving: Arc<crate::clearing::Leaving>,
     /// What clears its chats' build outputs (#10748): the binary's, or nothing.
     clears: OnceLock<Arc<dyn crate::Clears>>,
     state: Mutex<State>,
@@ -1701,6 +1703,7 @@ impl Hosting {
                 host_record,
                 known_chats,
                 holds: Arc::default(),
+                leaving: Arc::default(),
                 clears: OnceLock::new(),
                 state: Mutex::default(),
                 starting_a_saver: Mutex::new(()),
@@ -4950,7 +4953,7 @@ impl Hosting {
     /// Forgets `program` at once, so its number is free when this answers, and ends it off the
     /// runtime; its views end with its output.
     fn close(&self, program: &str) -> Result<Answer, Refusal> {
-        let (hosted, confinements) = {
+        let (hosted, leaves, confinements) = {
             let mut state = self.state();
             let Some(hosted) = state.programs.remove(program) else {
                 let left = state.not_taken_back.remove(program);
@@ -4971,10 +4974,12 @@ impl Hosting {
             };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
+            // Under the lock, so it is never neither listed nor leaving (#10328).
+            let leaves = self.is_leaving(&hosted);
             let confinements = take_confinements(&mut state, |owner| {
                 *owner == Owner::Program(program.to_owned())
             });
-            (hosted, confinements)
+            (hosted, leaves, confinements)
         };
         self.note_closed(program);
         // A line for it is not read from now on.
@@ -4988,6 +4993,7 @@ impl Hosting {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
+            drop(leaves);
         });
         Ok(Answer::Done)
     }
@@ -6033,6 +6039,9 @@ impl session::Host for Hosting {
                 repo,
                 waits,
             } => self.heads_held(&project, repo, waits, peer).await,
+            Command::LetFolderGo { project, fetched } => {
+                self.let_folder_go(&project, fetched, peer).await
+            }
             Command::FetchForge {
                 project,
                 repo,

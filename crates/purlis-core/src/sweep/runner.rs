@@ -14,6 +14,9 @@
 //! project's id in the host's own projects folder ([`purlis_host::ChatsHere::projects`]). Nothing
 //! else of the machine is listed, measured or cleared, which on an SSH host is the person's.
 //!
+//! **A folder itself goes only when its desktop asks**, with the commit it has fetched of it
+//! (#10328, the `fetched` module here).
+//!
 //! **Every doubt keeps the outputs**: a folder, a claim, a link or an event log that cannot be
 //! read, a chat with no folder known, a project another version's host still runs a chat in. Free
 //! space that cannot be read is not low.
@@ -47,6 +50,8 @@ use crate::piececlaim::{self, Live};
 use crate::reposmodel::Pressure;
 use crate::worktree::{self, Located, git, standing};
 
+mod fetched;
+
 /// The real `du`, in the background class.
 struct Du;
 
@@ -63,6 +68,8 @@ pub type StateOf = dyn Fn(&Path) -> Result<PathBuf, String> + Send + Sync;
 pub struct OnARunner {
     with: With,
     limits: Limits,
+    /// Had by a look, or by a request for a folder: one of them at a time.
+    turn: fetched::Turn,
     seen: Mutex<Seen>,
     /// Where the chats' turns stand, as the event log said it last.
     turns: Mutex<Turns>,
@@ -175,6 +182,7 @@ impl OnARunner {
         Self {
             with,
             limits: Limits::default(),
+            turn: fetched::Turn::default(),
             seen: Mutex::new(Seen {
                 pressure: Pressure::Off,
                 projects: HashMap::new(),
@@ -238,6 +246,7 @@ impl OnARunner {
         if planes.is_empty() {
             return;
         }
+        let _turn = self.turn.wait();
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let Seen {
             pressure,
@@ -257,9 +266,10 @@ impl OnARunner {
         *left |= projects.len() < planes.len();
         // A deletion that failed is tried again, for its space has not come.
         for (plane, project) in projects.iter_mut() {
-            if after(project.settled, self.limits.measure_closed_every) <= now
-                && coming(&records(plane, &project.state), Timestamp::MIN) > 0
-            {
+            if after(project.settled, self.limits.measure_closed_every) <= now && {
+                let records = records(plane, &project.state);
+                coming(&records, Timestamp::MIN) > 0 || fetched::left_half_done(&records)
+            } {
                 self.settle(plane, project, now);
             }
         }
@@ -385,7 +395,8 @@ impl OnARunner {
         Some(project)
     }
 
-    /// Settles the clearings of a project that were left half done, and deletes what they cleared.
+    /// Settles the clearings and the removals of a project that were left half done, and deletes
+    /// what they took.
     fn settle(&self, plane: &Path, project: &mut Project, now: Timestamp) {
         project.settled = now;
         let state = &project.state;
@@ -393,21 +404,18 @@ impl OnARunner {
         let workspaces: Vec<String> = workspaces_of(plane);
         let queue = later(&project.deleting);
         here::with_trash_at(plane, state, queue, &*self.with.time, |trash| {
-            super::recover(
-                plane,
-                &workspaces,
-                &super::Recovering {
-                    records: &records,
-                    trash,
-                    limits: &self.limits,
-                    isolation: &git::Isolated::default(),
-                    // No Restore runs on a runner.
-                    restore: &|_, _| {},
-                    // Only clearings are this look's: a removal cut short is its own command's.
-                    rolls_forward: false,
-                },
-                now,
-            )
+            let with = super::Recovering {
+                records: &records,
+                trash,
+                limits: &self.limits,
+                isolation: &git::Isolated::default(),
+                // No Restore runs on a runner.
+                restore: &|_, _| {},
+                // A removal cut short is its own command's, but for the host's own, below.
+                rolls_forward: false,
+            };
+            super::recover(plane, &workspaces, &with, now);
+            super::removing::recovering::settle_fetched(plane, &workspaces, &with, now);
         });
     }
 
@@ -811,6 +819,15 @@ pub fn look_at_a_stopped_home(config: PathBuf, projects: PathBuf) -> Looked {
 }
 
 impl purlis_host::Clears for OnARunner {
+    fn fetched(
+        &self,
+        host: &dyn ChatsHere,
+        project: &Path,
+        asked: &purlis_session_protocol::session::FetchedFolder,
+    ) -> purlis_session_protocol::session::FolderCameTo {
+        self.let_folder_go(host, project, asked)
+    }
+
     fn look(&self, host: &dyn ChatsHere) -> Duration {
         let root = host
             .projects()

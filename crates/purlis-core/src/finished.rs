@@ -57,6 +57,10 @@ pub enum Commits {
     /// ([`merged::holding`], #4500). The folder is finished; its branch is kept, as its commits
     /// have not reached its base (D9.1).
     InClosedRequestOnOrigin(u64),
+    /// Its branch is at the very commit the runner's desktop said it fetched, whatever its base
+    /// holds (#10328): only [`crate::sweep::Mode::Fetched`] reads a folder so, and its branch
+    /// goes with it.
+    Fetched,
 }
 
 impl Commits {
@@ -78,6 +82,7 @@ impl Commits {
             Self::InMergedRequest(number) => Some(format!(
                 "its commits are in pull request {number}, which merged"
             )),
+            Self::Fetched => Some("your computer has its commits".to_owned()),
             Self::InRequestMergedElsewhere(_)
             | Self::InClosedRequestOnOrigin(_)
             | Self::InHistory

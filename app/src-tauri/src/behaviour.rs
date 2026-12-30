@@ -366,6 +366,7 @@ mod fault_suite;
 mod fresh_runner;
 #[path = "behaviour/tests/on_a_cluster_pool.rs"]
 mod on_a_cluster_pool;
+mod pool_ended_folder;
 mod pool_existing_branch;
 mod pool_journey;
 mod pool_setup;
