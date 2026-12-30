@@ -644,8 +644,9 @@ worked in it, and never an active chat's build. A folder whose commits reached i
 loses every build output; one with no commit of its own has not reached it. Clearing stops one step
 above low, counting what already waits in the trash.
 
-An ended chat's build outputs go once they are unused for an hour, whatever the free space and
-whether or not its branch merged, and at the floor at once (#10749). Its folder and its branch stay.
+An ended chat's `target/` goes once it is unused for an hour, whatever the free space and whether or
+not its branch merged; its other build outputs go only while the disk is low. At the floor neither
+waits the hour (#10749). Its folder and its branch stay.
 Clearing build outputs asks for no first yes: that yes is for removing finished folders (#8194).
 
 ## Milestones

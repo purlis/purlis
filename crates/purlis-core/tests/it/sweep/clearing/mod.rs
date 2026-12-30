@@ -433,6 +433,7 @@ impl Bench {
                 folder: &folder,
                 because: ask.because,
                 reached_base: ask.reached_base,
+                low: ask.because == ClearedBecause::Pressure,
                 branch: piece,
                 base: "main",
                 title: None,

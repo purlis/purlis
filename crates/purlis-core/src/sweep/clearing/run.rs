@@ -9,7 +9,7 @@
 //!   be read is not one ([`Clearable`]), and one a chat uses is not either ([`unused`]).
 //! - **An ended chat's outputs** (D-DISK-4, #10749) are those of a folder [`OnAComputer`] names,
 //!   judged again just before they move. They go an hour after their last use, and at the floor at
-//!   once. One that is not due yet, or that something keeps for now, is answered with when it is
+//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One that is not due yet, or that something keeps for now, is answered with when it is
 //!   worth reading again ([`Ran::again`]).
 //! - **Nothing is asked for nothing**: where no filesystem may lose anything, who is open is not
 //!   asked.
@@ -29,7 +29,7 @@ use super::{
     Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, committed_on, git,
     last_used, takes, unused,
 };
-use crate::measure::{self, Mount, Volume};
+use crate::measure::{self, Kind, Mount, Volume};
 use crate::sweep::child::Found;
 use crate::sweep::ended::OnAComputer;
 use crate::sweep::intent::StateRecords;
@@ -109,15 +109,25 @@ pub fn unread(
 
 /// **Clears what may go of each filesystem's folders** (see the module).
 pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
-    let mut ran = Ran {
-        again: unread(with.plane, with.asked, with.folders, with.limits),
-        ..Ran::default()
-    };
+    let mut ran = over(with, now);
+    // Only a `target/` goes for an ended chat alone: the other kinds wait for a low disk, whose
+    // own runs read them.
+    ran.again
+        .retain(|(folder, _)| has_outputs(with, folder, |kind| kind == Kind::Target));
+    ran.again
+        .extend(unread(with.plane, with.asked, with.folders, with.limits));
+    ran
+}
+
+/// [`run`], over the folders it read.
+fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
+    let mut ran = Ran::default();
     let in_an_hour = Again::In(with.limits.unused_after);
     let folders: Vec<&Clearable> = with
         .folders
         .iter()
-        .filter(|one| has_outputs(with, &one.folder))
+        // The harness's own is none a clearing takes.
+        .filter(|one| has_outputs(with, &one.folder, Kind::clears))
         .collect();
     if folders.is_empty() {
         return ran;
@@ -142,7 +152,6 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
             .into_iter()
             .filter(|one| named(&one.folder))
             .map(|one| (one.folder.clone(), Again::In(Duration::ZERO)))
-            .chain(ran.again)
             .collect();
         return ran;
     }
@@ -181,6 +190,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
         mount,
         was,
         folders,
+        low,
         only_ended,
     } in disks
     {
@@ -199,7 +209,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
             if only_ended && !its_chats_ended {
                 continue;
             }
-            match candidate(with, one, its_chats_ended, &open, &events, now) {
+            match candidate(with, one, (its_chats_ended, low), &open, &events, now) {
                 Ok((candidate, paths)) => {
                     outputs.insert(one.folder.clone(), (one, candidate.reached_base, paths));
                     candidates.push(candidate);
@@ -219,12 +229,13 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
             let (free, size) = with.volume.free(&mount.name)?;
             Ok(Room { free, coming, size })
         };
-        let mut one = |due: &Due, because| {
+        let mut one = |due: &Due, because, low| {
             if (with.stopped)() {
                 return None;
             }
             let (one, reached_base, paths) = outputs.get(&due.folder)?;
-            let (bytes, for_good) = clear_one(with, one, *reached_base, paths, (due, because), now);
+            let (bytes, for_good) =
+                clear_one(with, one, *reached_base, paths, (due, because, low), now);
             if for_good {
                 stay_for_good.borrow_mut().insert(due.folder.clone());
             }
@@ -256,9 +267,11 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
             .iter()
             .filter(|one| one.ended && !stay_for_good.contains(&one.folder))
         {
-            let stays = outputs
-                .get(&one.folder)
-                .is_some_and(|(_, _, paths)| paths.iter().any(|at| at.symlink_metadata().is_ok()));
+            let stays = outputs.get(&one.folder).is_some_and(|(_, _, paths)| {
+                paths
+                    .iter()
+                    .any(|(at, kind)| *kind == Kind::Target && at.symlink_metadata().is_ok())
+            });
             if stays {
                 ran.again.push((
                     one.folder.clone(),
@@ -281,13 +294,12 @@ fn waits_for(since: Timestamp, limits: &Limits, now: Timestamp) -> Duration {
     }
 }
 
-/// Whether the run read a build output in `folder` that a clearing may take: the harness's own is
-/// none.
-fn has_outputs(with: &Clears<'_>, folder: &Folder) -> bool {
+/// Whether the run read a build output in `folder` of a kind `of` answers to.
+fn has_outputs(with: &Clears<'_>, folder: &Folder, of: impl Fn(Kind) -> bool) -> bool {
     with.ignored
         .get(folder)
         .and_then(|ignored| measure::outputs(with.plane, folder, ignored))
-        .is_some_and(|(_, outputs)| outputs.iter().any(|(_, kind)| kind.clears()))
+        .is_some_and(|(_, outputs)| outputs.iter().any(|(_, kind)| of(*kind)))
 }
 
 /// A filesystem something may go on.
@@ -297,6 +309,7 @@ struct OnDisk<'a> {
     was: Pressure,
     /// Those of its folders that may lose something.
     folders: Vec<&'a Clearable>,
+    low: bool,
     /// Whether only what an ended chat left may go: it has room, or the run did not read it whole.
     only_ended: bool,
 }
@@ -335,6 +348,7 @@ fn disks<'a>(
                 mount,
                 was,
                 folders,
+                low,
                 only_ended,
             })
         })
@@ -362,12 +376,12 @@ fn path_of(plane: &Path, folder: &Folder) -> Option<PathBuf> {
 
 /// **`one` as the order reads it, and the build outputs of it that may go**: `Err` where a
 /// chat uses it, or none of them may. An output used in the last hour is not one of them, but
-/// where its chats `ended`: all of those count, by the latest use of any, and one that cannot be
-/// read keeps them all, as on a runner.
+/// where its chats `ended`: all of those that may go, on a `low` disk or not, count, by the latest
+/// use of any, and one that cannot be read keeps them all, as on a runner.
 fn candidate(
     with: &Clears<'_>,
     one: &Clearable,
-    ended: bool,
+    (ended, low): (bool, bool),
     open: &OpenNow,
     events: &dyn Fn() -> io::Result<Vec<Event>>,
     now: Timestamp,
@@ -407,7 +421,7 @@ fn candidate(
     };
     let mut paths = Vec::new();
     for (path, kind) in outputs {
-        if !takes(because, reached_base, kind) {
+        if !takes(because, reached_base, low, kind) {
             continue;
         }
         let used = last_used(with.plane, folder, &root, (&path, kind))
@@ -455,11 +469,20 @@ fn clear_one(
     with: &Clears<'_>,
     one: &Clearable,
     reached_base: bool,
-    paths: &[PathBuf],
-    (due, because): (&Due, ClearedBecause),
+    outputs: &[(PathBuf, Kind)],
+    (due, because, low): (&Due, ClearedBecause, bool),
     now: Timestamp,
 ) -> (Option<u64>, bool) {
     let folder = &one.folder;
+    // The disk may have room again since they were read.
+    let paths: Vec<PathBuf> = outputs
+        .iter()
+        .filter(|(_, kind)| takes(because, reached_base, low, *kind))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if paths.is_empty() {
+        return (None, true);
+    }
     let for_ended = because == ClearedBecause::ChatEnded;
     // At the floor an ended chat's outputs do not wait the hour.
     let limits = Limits {
@@ -502,6 +525,7 @@ fn clear_one(
             folder,
             because,
             reached_base,
+            low,
             branch: &branch,
             base: &base,
             title: None,
@@ -523,7 +547,7 @@ fn clear_one(
             isolation: with.isolation,
             heard: &|folder, bytes| (with.heard)(folder, because, bytes),
         },
-        paths,
+        &paths,
         now,
     );
     for (path, why) in &cleared.refused {

@@ -105,7 +105,7 @@ impl Kept {
                 disk.did.push("read".to_owned());
                 Ok(disk.room)
             },
-            &mut |due, because| {
+            &mut |due, because, _| {
                 let mut disk = disk.borrow_mut();
                 let gb = each
                     .iter()
@@ -283,7 +283,7 @@ fn a_disk_that_cannot_be_read_clears_nothing_more() {
                     reads += 1;
                     if reads > good { bad() } else { Ok(disk.room) }
                 },
-                &mut |_, _| {
+                &mut |_, _, _| {
                     cleared += 1;
                     Some(1)
                 },

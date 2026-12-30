@@ -49,11 +49,11 @@ fn closed(bench: &Bench, id: &str, piece: &str) {
     .unwrap();
 }
 
-/// `one`, ahead of its base with `target/` and `node_modules/`, its chat closed.
-fn ended() -> (Bench, [PathBuf; 2]) {
+/// `one`, ahead of its base with `target/`, `node_modules/` and `dist/`, its chat closed.
+fn ended() -> (Bench, [PathBuf; 3]) {
     let bench = Bench::new(&["one"]);
     ahead(&bench.at("one"));
-    let outputs = ["target", "node_modules"].map(|name| bench.build("one", name));
+    let outputs = ["target", "node_modules", "dist"].map(|name| bench.build("one", name));
     closed(&bench, CHAT, "one");
     (bench, outputs)
 }
@@ -108,7 +108,8 @@ fn an_ended_chats_outputs_go_an_hour_after_their_last_use_and_nothing_else_does(
 
     assert_eq!(did, [("one".to_owned(), ClearedBecause::ChatEnded)]);
     assert_eq!((told.len(), again.len()), (0, 0));
-    assert!(outputs.iter().all(|output| !output.exists()));
+    assert!(!outputs[0].exists());
+    assert!(outputs[1].exists() && outputs[2].exists(), "only target/");
     let text = |path: &str| std::fs::read_to_string(one.join(path)).unwrap();
     assert_eq!(text("work.txt"), "changed\n");
     assert_eq!(text("notes.md"), "untracked");
@@ -125,6 +126,31 @@ fn an_ended_chats_outputs_go_an_hour_after_their_last_use_and_nothing_else_does(
         }
     );
     assert_eq!(bench.kinds().first(), Some(&StepKind::Clearing));
+}
+
+/// What an ended chat left beside `target/` may be in use with nothing to tell of it, as by the
+/// person's own dev server: it goes only while the disk is low, and brings no reading by itself.
+#[test]
+fn an_ended_chats_other_build_outputs_go_only_while_the_disk_is_low() {
+    purlis_core::unsteered!();
+    let there = |outputs: &[PathBuf; 3]| outputs.each_ref().map(|output| output.exists());
+    for (free, stay) in [
+        (ROOM, [false, true, true]),
+        (LOW, [false; 3]),
+        (FLOOR, [false; 3]),
+    ] {
+        let (bench, outputs) = ended();
+        let now = after(&bench, &outputs, 120);
+        let (did, _, again) = Pass::of(&bench, free).told(&bench, &reads(&bench), now);
+        assert_eq!(did, [("one".to_owned(), ClearedBecause::ChatEnded)]);
+        assert_eq!(there(&outputs), stay, "{free} GB free");
+        assert_eq!(again, [], "{free} GB free");
+
+        // Read again with only those left, it clears nothing and asks for no other reading.
+        let later = Pass::of(&bench, ROOM).told(&bench, &reads(&bench), now);
+        assert_eq!((later.0, later.2), (Vec::new(), Vec::new()));
+        assert_eq!(there(&outputs), stay, "{free} GB free");
+    }
 }
 
 /// The second box: an open chat's outputs, its commits on their base or not.
@@ -168,7 +194,9 @@ fn at_the_floor_an_ended_chats_outputs_go_at_once() {
             let (did, _, again) = pass.told(&bench, &reads(&bench), now);
             let case = format!("{free} GB free, whole: {whole}");
             assert_eq!(did.len(), usize::from(goes), "{case}");
-            assert_eq!(!outputs[0].exists(), goes, "{case}");
+            for output in &outputs {
+                assert_eq!(!output.exists(), goes, "{output:?}, {case}");
+            }
             assert_eq!(again.is_empty(), goes, "{case}: {again:?}");
         }
     }

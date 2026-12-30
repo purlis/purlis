@@ -89,6 +89,8 @@ pub struct Clearing<'a> {
     pub because: ClearedBecause,
     /// Whether its commits reached its base: under pressure, what decides [`takes`].
     pub reached_base: bool,
+    /// Whether its disk is low as it goes: for an ended chat, what decides [`takes`].
+    pub low: bool,
     /// The folder's branch, `""` where it is on none.
     pub branch: &'a str,
     pub base: &'a str,
@@ -140,7 +142,7 @@ pub enum NotCleared {
     Harness,
     #[error("it is not a build output now")]
     NotAnOutput,
-    #[error("low disk space clears only target/ in a folder whose commits are not on its base")]
+    #[error("only target/ of this folder may go now")]
     NotThisKind,
     #[error("another folder links into it")]
     LinkedInto,
@@ -199,10 +201,13 @@ pub fn may_clear(pressure: &Pressure, because: ClearedBecause) -> bool {
 
 /// **Which kinds a clearing may take** (R-009, D3.3): under pressure, a folder whose commits have
 /// not reached its base loses `target/` only; every other clearing takes every kind but the
-/// harness's.
-pub fn takes(because: ClearedBecause, reached_base: bool, kind: Kind) -> bool {
+/// harness's. **What an ended chat left goes whole only while the disk is `low`** (D-DISK-4 as
+/// #10749 narrows it): with room, `target/` only. What still uses a `node_modules/`, as a dev
+/// server in the person's own terminal, writes nothing in it and holds no lock, so it is not seen.
+pub fn takes(because: ClearedBecause, reached_base: bool, low: bool, kind: Kind) -> bool {
     match because {
         ClearedBecause::Pressure if !reached_base => kind == Kind::Target,
+        ClearedBecause::ChatEnded if !low => kind == Kind::Target,
         ClearedBecause::Pressure
         | ClearedBecause::ReachedBase
         | ClearedBecause::ChatEnded
@@ -589,7 +594,7 @@ fn output(
         .find(|(listed, _)| listed == path)
         .map(|(_, kind)| *kind)
         .ok_or(NotCleared::NotAnOutput)?;
-    if !takes(asked.because, asked.reached_base, kind) {
+    if !takes(asked.because, asked.reached_base, asked.low, kind) {
         return Err(NotCleared::NotThisKind);
     }
     if reached.stat.dev != reached.root_dev {

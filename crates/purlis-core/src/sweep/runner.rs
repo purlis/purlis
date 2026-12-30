@@ -139,7 +139,7 @@ struct Measured {
 struct Read {
     folder: Folder,
     /// Those of its build outputs a clearing may take.
-    outputs: Vec<PathBuf>,
+    outputs: Vec<(PathBuf, Kind)>,
     bytes: BTreeMap<String, u64>,
     candidate: Candidate,
 }
@@ -294,7 +294,8 @@ impl OnARunner {
             .collect();
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
         for due in order(&candidates, pressure, &self.limits, now) {
-            let Some(because) = due.reason(|| self.is_short(root, projects, now)) else {
+            let low = pressure.is_on() && self.is_short(root, projects, now);
+            let Some(because) = due.reason(|| low) else {
                 *left = true;
                 continue;
             };
@@ -314,7 +315,7 @@ impl OnARunner {
                 .entry((plane.clone(), read.folder.ws.clone()))
                 .or_insert_with(|| links_of(plane, &read.folder.ws));
             let at = At { host, plane, now };
-            let cleared = self.clear(&at, project, read, &due, links);
+            let cleared = self.clear(&at, project, read, (&due, low), links);
             *gone += cleared.bytes;
             *left |= !cleared.refused.is_empty();
             // What stayed is tried again after a while, not at every look.
@@ -501,7 +502,7 @@ impl OnARunner {
         };
         let outputs: Vec<(PathBuf, Kind)> = listed
             .into_iter()
-            .filter(|(_, kind)| clearing::takes(because, reached_base, *kind))
+            .filter(|(_, kind)| clearing::takes(because, reached_base, pressure.is_on(), *kind))
             .collect();
         if outputs.is_empty() {
             project.unread.remove(folder);
@@ -572,7 +573,7 @@ impl OnARunner {
         candidate.bytes = bytes.values().sum();
         Ok(Read {
             folder: folder.clone(),
-            outputs: paths,
+            outputs,
             bytes,
             candidate,
         })
@@ -584,15 +585,26 @@ impl OnARunner {
         at: &At<'_>,
         project: &Project,
         read: &Read,
-        due: &Due,
+        (due, low): (&Due, bool),
         links: &Links,
     ) -> Cleared {
         let folder = &read.folder;
+        // The disk may have room again since they were read.
+        let outputs: Vec<PathBuf> = read
+            .outputs
+            .iter()
+            .filter(|(_, kind)| {
+                clearing::takes(due.because, read.candidate.reached_base, low, *kind)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if outputs.is_empty() {
+            return Cleared::default();
+        }
         let kept = |why: &str| {
             tracing::warn!(folder = %folder.piece, "purlis: its build outputs are kept: {why}");
             Cleared {
-                refused: read
-                    .outputs
+                refused: outputs
                     .iter()
                     .map(|path| (path.clone(), clearing::NotCleared::Unread(why.to_owned())))
                     .collect(),
@@ -652,6 +664,7 @@ impl OnARunner {
                         folder,
                         because: due.because,
                         reached_base: read.candidate.reached_base,
+                        low,
                         branch: &branch,
                         base: &base,
                         title: None,
@@ -672,7 +685,7 @@ impl OnARunner {
                         isolation: &git::Isolated::default(),
                         heard: &let_go,
                     },
-                    &read.outputs,
+                    &outputs,
                     at.now,
                 ))
             },

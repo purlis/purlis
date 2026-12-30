@@ -31,7 +31,7 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 
 | Bytes | Where | Owner | Given back when |
 | --- | --- | --- | --- |
-| Build outputs (`target/`, `node_modules/`, `dist/`) | in each branch folder, Mac and runner | the host of that disk | the chat ended and they are unused for an hour; or the disk is low and they are the longest unused |
+| Build outputs (`target/`, `node_modules/`, `dist/`) | in each branch folder, Mac and runner | the host of that disk | the chat ended and `target/` is unused for an hour; or the disk is low and they are the longest unused |
 | Branch folder, Mac | `workspaces/<ws>/.worktrees/` | the app | it is a **finished folder** (ADR 0110) |
 | Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
 | Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
@@ -82,8 +82,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   (`sweep/order.rs`), for the Mac and a runner. Both also read when an output was last used in one
   way, as deep in a `target/` as a build writes.
 - **The sweeper clears build outputs by itself**, with no first yes (#8207, #10749,
-  `sweep/clearing/run.rs`). An ended chat's go once they are unused for an hour, whatever the free
-  space, merged or not. While the disk is low those of every folder no chat worked in for an hour go
+  `sweep/clearing/run.rs`). An ended chat's `target/` goes once it is unused for an hour, whatever the
+  free space, merged or not; its other build outputs go only while the disk is low. While the disk is low those of every folder no chat worked in for an hour go
   too, and at the floor an ended chat's do not wait the hour. With room on the disk a folder no chat
   ended in keeps its outputs, merged or not. One disk and one folder at a time: commits on their
   base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
@@ -104,9 +104,9 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).
 - A runner's session host clears its chats' build outputs by itself, with no desktop linked
-  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's once they are unused
-  for an hour, and while the disk is low the longest unused first. It looks as it starts and then
-  every minute, or every two while the disk is low. Only the project copies in purlis's data home
+  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's `target/`
+  once it is unused for an hour, and while the disk is low the longest unused first. It looks as it
+  starts and then every minute, or every two while the disk is low. Only the project copies in purlis's data home
   are read. After an update, chats that ended under the older version's host count as open and idle,
   so their outputs go only while the disk is low.
 - A stopped runner of a Docker pool has its build outputs cleared for it (`pools/clearing.rs`,
@@ -148,6 +148,10 @@ nothing looked for it.
   they do not wait the hour. Opening the chat again costs one full build. This goes further than the
   Repos view's D3.3, which clears an unmerged folder only when the disk is low. *Confirmed by the
   person on 2026-12-27.*
+  *Narrowed 2026-12-30 as it was built (#10749):* with room on the disk only `target/` goes. An
+  output in use is never touched (rule 3), and for `node_modules/`, `dist/` and the other kinds
+  purlis cannot tell: a dev server in the person's own terminal writes nothing there and holds no
+  lock. Those go while the disk is low, in D-DISK-6's order.
 - **D-DISK-5. Clearing build outputs needs no first yes.** The Repos view asks for one yes before
   purlis removes folders by itself, and D17.5 put clearing behind the same yes. Clearing loses no
   work, and a runner has no list to say yes on. The yes stays for removing folders. Built by #10749.

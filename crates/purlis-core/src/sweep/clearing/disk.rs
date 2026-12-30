@@ -36,15 +36,16 @@ pub struct Passed {
 
 /// **Clears `candidates`, all of one filesystem, in order, until its stop** (see the module), as
 /// they stand at `at`. `was` is the pressure last known of it. `room` reads the disk; `clear`
-/// clears one due folder for a reason and answers the bytes that went, `None` where none did. `Err`
-/// where the disk could not be read before anything was cleared.
+/// clears one due folder for a reason, told whether the disk is still low, and answers the bytes
+/// that went, `None` where none did. `Err` where the disk could not be read before anything was
+/// cleared.
 pub fn pass(
     candidates: &[Candidate],
     was: &Pressure,
     limits: &Limits,
     at: Timestamp,
     room: &mut dyn FnMut() -> io::Result<Room>,
-    clear: &mut dyn FnMut(&Due, ClearedBecause) -> Option<u64>,
+    clear: &mut dyn FnMut(&Due, ClearedBecause, bool) -> Option<u64>,
 ) -> io::Result<Passed> {
     let mut now = read(room)?;
     let pressure = Pressure::next(now.free, now.size, was, limits);
@@ -56,13 +57,14 @@ pub fn pass(
         bytes: 0,
     };
     for due in order(candidates, &pressure, limits, at) {
-        let Some(because) = due.reason(|| now.is_short(limits)) else {
+        let low = pressure.is_on() && now.is_short(limits);
+        let Some(because) = due.reason(|| low) else {
             continue;
         };
         if !may_clear(&pressure, because) {
             continue;
         }
-        if let Some(bytes) = clear(&due, because) {
+        if let Some(bytes) = clear(&due, because, low) {
             passed.folders += 1;
             passed.bytes = passed.bytes.saturating_add(bytes);
         }
