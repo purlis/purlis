@@ -185,6 +185,8 @@ fn a_home_that_offers(
             let offer = (!to_come.is_empty() && telling.word.is_some()).then(|| Offer {
                 list: name.clone(),
                 parts: 1,
+                chats: to_come.clone(),
+                not_yet: Vec::new(),
             });
             Ok(HomeHolds {
                 lines_ended: Some(0),
@@ -819,12 +821,151 @@ fn a_list_that_could_not_be_taken_is_asked_for_ever_less_often() {
         assert!(home.tell(&held, &mut said, &mut unknown));
     }
     assert_eq!(times(), 1);
+    assert!(held.chats().may_repeat_one_not_masked(session));
     std::thread::sleep(Duration::from_millis(1100));
     for _ in 0..5 {
         assert!(home.tell(&held, &mut said, &mut unknown));
     }
 
     assert_eq!(times(), 2, "and not again within two seconds");
+    // A window that takes none, as one whose host is too old to give any, reads the chat on no phone.
+    assert!(held.chats().may_repeat_one_not_masked(session));
+    held.chats().end_all();
+}
+
+/// #10619: this window took the list, and the home may not have heard so. The home that comes next is the
+/// same one or another, and names the chat no more.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_list_was_taken_as_the_link_ended_is_not_marked_for_good() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    for since in [0, 9] {
+        let (_dir, _planes, held, session) = a_held_chat();
+        let id = held.chats().id_of(session).expect("it has an id");
+        let home = a_followed_home(&held);
+        let gives = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (offers, _) = a_home_that_offers((session, Some(id.clone())), gives);
+        let offers = offers.state().home.clone().expect("there is one");
+        let its_link_ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tell: Teller = Arc::new({
+            let ended = Arc::clone(&its_link_ended);
+            move |telling: Telling, part| {
+                if telling.took.is_some() {
+                    ended.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Err("its link ended".to_owned());
+                }
+                (*offers.tell)(telling, part)
+            }
+        });
+        home.is_awaited();
+        home.tell_through(tell, offers.asks_for);
+        let mut unknown = Unknown::default();
+        assert!(!home.tell(&held, &mut Said::default(), &mut unknown));
+        assert!(its_link_ended.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(held.chats().may_repeat_one_not_masked(session));
+
+        home.is_gone(home.number());
+        comes_a_home(&home, since, &[]);
+        assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+
+        assert!(!seen::is_marked(&id), "{since}");
+        assert!(!held.chats().may_repeat_one_not_masked(session), "{since}");
+        held.chats().end_all();
+    }
+}
+
+/// #10619: only this process masks the value, so what holds until it ends holds no longer.
+#[cfg(unix)]
+#[test]
+fn a_chat_marked_from_the_next_start_on_has_each_its_words_reach_marked_then_too() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let its = chats.id_of(session).expect("it has an id");
+    let reader = |at: u32| (session + at, format!("01J9CHAT00000000000000000{at}"));
+    let every: Vec<(u32, String)> = (1..=5).map(reader).collect();
+    let [first, second, third, fourth, fifth] = every.as_slice() else {
+        panic!("there are five");
+    };
+
+    // Two were given words while the home was waited for: of the chat, and of the first of them.
+    chats.awaits_its_home();
+    chats.hands_words_to(session, first.0, Some(&first.1));
+    chats.hands_words_to(first.0, second.0, Some(&second.1));
+    assert!(chats.marks_from_the_next_start(session, Some(&its)));
+    chats.home_is_heard(BTreeSet::new());
+    // One is given a kept report of it, one words that were readied, and one has no id yet.
+    let whose = purlis_core::handback::Whose::Chat(its.clone());
+    assert!(!chats.is_handed_a_kept_report(&whose, third.0, Some(&third.1)));
+    let words = chats.words_of(session, fourth.0, Some(&fourth.1));
+    let readied = chats.readies(&words);
+    readied.are_given();
+    drop(readied);
+    chats.hands_words_to(session, fifth.0, None);
+    chats.is_known_by(fifth.0, &fifth.1);
+
+    let ids = || std::iter::once(&its).chain(every.iter().map(|(_, id)| id));
+    for id in ids() {
+        assert!(!seen::is_marked(id), "{id}");
+    }
+    assert!(!chats.may_repeat_one_not_masked(session));
+    stops_and_starts();
+    for id in ids() {
+        assert!(seen::is_marked(id), "{id}");
+    }
+    assert!(!seen::is_marked(&reader(6).1), "it was given none");
+    chats.end_all();
+}
+
+/// #10619: until then what this window learns takes room of its own in the home.
+#[cfg(unix)]
+#[test]
+fn a_home_that_did_not_give_its_key_is_asked_for_it_again_until_it_does() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, _session) = a_held_chat();
+    let (home, _) = a_home_that_takes_masks(0, Vec::new());
+    let tell = home.state().home.clone().expect("there is one").tell;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let times = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    let asks_for: AsksFor = Arc::new({
+        let asked = Arc::clone(&asked);
+        move |name, at| {
+            assert_eq!((name, at), (alone::THE_KEY, 0));
+            if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return Err("it did not answer".to_owned());
+            }
+            let part = serde_json::json!({
+                "list": "its key", "at": 0, "of": 1,
+                "keys": ["QSBrZXkgb2YgYSBob21lJ3Mgb3duLCBpbiBhIHRlc3Q="], "records": "",
+            });
+            Ok(serde_json::from_value(part).expect("it is a part"))
+        }
+    });
+    home.tell_through(tell, asks_for);
+    let (mut said, mut unknown) = (Said::default(), Unknown::default());
+    let mut told = || {
+        for _ in 0..3 {
+            assert!(home.tell(&held, &mut said, &mut unknown));
+        }
+    };
+
+    told();
+    assert_eq!(times(), 1);
+    std::thread::sleep(Duration::from_millis(1100));
+    told();
+    assert_eq!(times(), 2);
+    std::thread::sleep(Duration::from_millis(2100));
+    told();
+    assert_eq!(times(), 2, "it has it");
     held.chats().end_all();
 }
 

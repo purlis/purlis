@@ -63,8 +63,10 @@ pub use kept::{
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
 pub use marked::{
-    any_is_marked, handed_one_not_masked, handed_one_unwritten, is_judged_unwritten, is_marked,
-    marks_are_written, some_marks_are_missing, waits_unwritten,
+    any_is_marked, are_marked_from_the_next_start, handed_one_not_masked, handed_one_unwritten,
+    is_judged_unwritten, is_marked, is_marked_from_the_next_start,
+    marked_from_the_next_start_unwritten, marks_are_written, some_marks_are_missing,
+    waits_unwritten,
 };
 
 /// The shortest value remembered, in bytes.

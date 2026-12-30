@@ -47,7 +47,8 @@ struct File {
     begun_since: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     chats: BTreeSet<String>,
-    /// The chats it is not known of yet, by their ids ([`waits_to_be_judged`]).
+    /// The chats the next start marks, by their ids: those it is not known of yet ([`waits_unwritten`]),
+    /// and those this process alone knows the values of ([`marked_from_the_next_start_unwritten`]).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     waiting: BTreeSet<String>,
 }
@@ -58,6 +59,8 @@ struct Marks {
     /// The folder of the file; none where this process keeps none.
     dir: Option<PathBuf>,
     file: File,
+    /// The chats marked from the next start on, which are written among the waiting.
+    from_the_next: BTreeSet<String>,
     /// How many times the file changed here, and how many of those the disk has.
     changed: u64,
     written: u64,
@@ -74,6 +77,7 @@ impl Marks {
         let mut marks = Self {
             dir,
             file: File::default(),
+            from_the_next: BTreeSet::new(),
             changed: 1,
             written: 0,
         };
@@ -119,6 +123,26 @@ impl Marks {
         }
         let is_new = self.file.waiting.insert(id.to_owned());
         self.changes(is_new);
+    }
+
+    /// Chat `id` is marked from the next start on. One more than [`MOST`] is marked now instead.
+    fn is_from_the_next(&mut self, id: &str) {
+        if self.from_the_next.contains(id) {
+            return;
+        }
+        if self.from_the_next.len() >= MOST {
+            self.adds(id.to_owned());
+            return;
+        }
+        self.from_the_next.insert(id.to_owned());
+        self.changes(true);
+    }
+
+    /// The file as it is to be on the disk.
+    fn to_write(&self) -> File {
+        let mut file = self.file.clone();
+        file.waiting.extend(self.from_the_next.iter().cloned());
+        file
     }
 
     /// Chat `id` waits no more.
@@ -225,7 +249,7 @@ impl Kept {
             let Some(dir) = marks.dir.clone().filter(|_| is_behind) else {
                 return;
             };
-            (dir, marks.file.clone(), marks.changed)
+            (dir, marks.to_write(), marks.changed)
         };
         if write(&dir, &file).is_ok() {
             self.held().written = changed;
@@ -271,6 +295,22 @@ pub fn handed_one_unwritten(id: &str) {
 /// phone until [`is_judged_unwritten`].
 pub fn waits_unwritten(id: &str) {
     marks().waits(id);
+}
+
+/// **This process masks the value chat `id` was handed, and the next one of this app does not know it**: once
+/// that is written ([`marks_are_written`]), the next start has it marked, and until then it is as any other.
+pub fn marked_from_the_next_start_unwritten(id: &str) {
+    marks().is_from_the_next(id);
+}
+
+/// Whether chat `id` is marked from the next start on ([`marked_from_the_next_start_unwritten`]).
+pub fn is_marked_from_the_next_start(id: &str) -> bool {
+    marks().from_the_next.contains(id)
+}
+
+/// How many chats are ([`is_marked_from_the_next_start`]).
+pub fn are_marked_from_the_next_start() -> usize {
+    marks().from_the_next.len()
 }
 
 /// Chat `id` waits no more, where that is written ([`marks_are_written`]): it was marked first where it is

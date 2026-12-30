@@ -402,8 +402,7 @@ impl Home {
             }
             if holds.gave.contains(&link) {
                 if let Some(took) = &telling.took {
-                    let there = holds.links.clone();
-                    done_with += holds.alone.took(link, took, &there);
+                    done_with += holds.alone.took(link, took);
                 }
                 done_with += holds.alone.are_marked(&telling.marked);
                 lower.offer = holds.alone.offers(link);
@@ -442,8 +441,7 @@ impl Home {
         let mut holds = lock(&self.holds);
         holds.links.remove(&link);
         holds.gave.remove(&link);
-        let there = holds.links.clone();
-        holds.alone.are_there(&there);
+        holds.alone.is_left_by(link);
         holds.left_behind();
         if let Some(relies) = &self.relies {
             relies.word.let_go_by(link);

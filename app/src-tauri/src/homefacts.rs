@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-use purlis_core::decider::alone::{self, Took};
+use purlis_core::decider::alone::{self, Offer, Took};
 use purlis_core::decider::gives::{Gives, Here, Known, SAID_AGAIN_EVERY};
 use purlis_core::decider::{
     self, ChatFacts, HomeHolds, ProjectFacts, Record, Settled, Stands, Telling, WroteRecord,
@@ -344,10 +344,9 @@ struct Tells {
     wake: Option<mpsc::SyncSender<()>>,
 }
 
-/// A list the home offered that this window has not taken, as it was not given all of it or could not keep
-/// it.
+/// What the home was asked for and this window has not taken, as it was not given all of it or could not
+/// keep it.
 struct Later {
-    list: String,
     failed: u32,
     at: Instant,
 }
@@ -366,10 +365,10 @@ struct Said {
     took: Option<Took>,
     /// The chats it marked for good as the home asked, to be told so too ([`HomeHolds::to_mark`]).
     marked: Vec<Named>,
-    /// When a list is asked for again.
-    later: Option<Later>,
-    /// The home was asked for its key ([`alone::takes_the_key`]).
-    asked_for_its_key: bool,
+    /// When a list is asked for again, or the home's key, by its name.
+    later: BTreeMap<String, Later>,
+    /// The home gave its key ([`alone::takes_the_key`]).
+    has_its_key: bool,
 }
 
 impl Said {
@@ -407,19 +406,22 @@ impl Said {
     /// Whether the list `name` is asked for at `now`: each time one could not be taken, only once it has
     /// waited as long as [`told_again_after`] says.
     fn asks_for_the_list(&self, name: &str, now: Instant) -> bool {
-        let later = self.later.as_ref().filter(|later| later.list == name);
+        let later = self.later.get(name);
         let waits = later.and_then(|later| Some((later.at, told_again_after(later.failed)?)));
         waits.is_none_or(|(at, wait)| now.saturating_duration_since(at) >= wait)
     }
 
     /// The list `name` was asked for, and could not be taken.
     fn could_not_take(&mut self, name: &str) {
-        let before = self.later.take().filter(|later| later.list == name);
-        self.later = Some(Later {
-            list: name.to_owned(),
-            failed: before.map_or(0, |later| later.failed).saturating_add(1),
+        // One list is asked for at a time.
+        self.later
+            .retain(|one, _| one == name || [one.as_str(), name].contains(&alone::THE_KEY));
+        let failed = self.later.get(name).map_or(0, |later| later.failed);
+        let later = Later {
+            failed: failed.saturating_add(1),
             at: Instant::now(),
-        });
+        };
+        self.later.insert(name.to_owned(), later);
     }
 
     fn told(&mut self, of: u64, chats: Vec<ChatFacts>, project: ProjectFacts) {
@@ -691,8 +693,14 @@ impl HomeTold {
                 said.told(of, chats, project);
                 self.state().knows.retain(|one| !knows.contains(one));
                 (said.took, said.marked) = (None, Vec::new());
-                if said.gives.has_given() && !std::mem::replace(&mut said.asked_for_its_key, true) {
-                    alone::takes_the_key(&*home.asks_for);
+                if said.gives.has_given()
+                    && !said.has_its_key
+                    && said.asks_for_the_list(alone::THE_KEY, Instant::now())
+                {
+                    said.has_its_key = alone::takes_the_key(&*home.asks_for);
+                    if !said.has_its_key {
+                        said.could_not_take(alone::THE_KEY);
+                    }
                 }
                 // Each chat the home names is marked first, and what it handed over is judged by that.
                 if let Some(holds) = &holds {
@@ -712,7 +720,8 @@ impl HomeTold {
                     if let Some(offer) = &holds.offer
                         && said.asks_for_the_list(&offer.list, Instant::now())
                     {
-                        said.took = alone::takes(offer, &*home.asks_for, &alone::here);
+                        said.took = alone::takes(offer, &*home.asks_for, &alone::here)
+                            .filter(|took| is_taken_in(held, offer, took, unknown));
                         if said.took.is_none() {
                             said.could_not_take(&offer.list);
                         }
@@ -744,6 +753,28 @@ impl HomeTold {
             }
         }
     }
+}
+
+/// **What this window made of the list `offer` names is so from now on**: where it took it, the chats it is of
+/// that read nothing else are in doubt no more, also where the link ends before the home hears of it. Where the
+/// next start does not know that list, its chats are marked from then on, on the disk as this returns. False
+/// where one cannot be yet, as it has no id: the list is taken again later.
+fn is_taken_in(held: &Held, offer: &Offer, took: &Took, unknown: &mut Unknown) -> bool {
+    if took.refused {
+        return true;
+    }
+    if took.for_now {
+        let mut every = true;
+        for (chat, id) in &offer.chats {
+            every &= held.chats().marks_from_the_next_start(*chat, id.as_deref());
+        }
+        if !every {
+            return false;
+        }
+    }
+    let settled: BTreeSet<&Named> = offer.settles().collect();
+    unknown.to_come.retain(|one| !settled.contains(one));
+    true
 }
 
 /// What this window heard of its home.

@@ -130,6 +130,37 @@ fn a_chat_still_waiting_to_be_judged_as_the_app_stops_is_marked_at_the_next_star
     }
 }
 
+/// #10619: this process masks what it was handed, and the next one does not.
+#[test]
+fn a_chat_marked_from_the_next_start_on_is_as_any_other_until_then_whatever_else_it_waits_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.with(|marks| marks.is_from_the_next(&id(1)));
+    assert!(!marks.has(&id(1)) && !marks.has_any());
+    // Words it was given were judged since.
+    marks.with(|marks| marks.waits(&id(1)));
+    marks.with(|marks| marks.is_judged(&id(1)));
+
+    for start in 0..2 {
+        let marks = started(dir.path());
+        assert!(marks.has(&id(1)), "start {start}");
+        assert!(!marks.has(&id(2)), "start {start}");
+    }
+}
+
+#[test]
+fn past_the_most_marked_from_the_next_start_on_one_more_is_marked_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.held().from_the_next = (0..MOST).map(id).collect();
+
+    marks.with(|marks| marks.is_from_the_next(&id(0)));
+    assert!(!marks.has(&id(0)), "one it has takes no room");
+    marks.with(|marks| marks.is_from_the_next(&id(MOST)));
+
+    assert!(marks.has(&id(MOST)) && !marks.has(&id(0)));
+}
+
 /// #10619: whoever draws a chat asks whether it is marked, and the disk may take its time.
 #[test]
 fn whether_a_chat_is_marked_is_answered_while_a_mark_is_on_its_way_to_the_disk() {

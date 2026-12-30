@@ -7,8 +7,9 @@
 //! A chat may read a value while no window is there. The home masks it, and keeps what it is looked
 //! for by ([`Alone`]) until a window takes that as one list, whole or not at all: the window is
 //! told that there is one ([`Offer`]), asks for its parts, and says once it keeps them ([`Took`]).
-//! Digests alone, in memory alone, as what a window gives its home is. **Each window there takes it
-//! itself**: what one of them has the other does not.
+//! Digests alone, in memory alone, as what a window gives its home is. **Each window takes it
+//! itself**, one that comes later too: what one of them has the other does not. So a list is kept for as
+//! long as its home is, and the oldest makes room for what is learned.
 //!
 //! **What no window can be given** is what its chat is marked for ([`Alone::to_mark`]): a window marks
 //! that chat for good, and says so.
@@ -34,11 +35,15 @@ pub const THE_KEY: &str = "the-key";
 /// The most digests a home keeps for a window to take.
 const DIGESTS_AT_MOST: usize = 256 * 1024;
 
+/// The most digests a list is added to at: what is learned after is the next one's, so that room is made a
+/// little at a time.
+const A_LIST_HAS: usize = DIGESTS_AT_MOST / 8;
+
 /// The most parts a list of a home's has, so the most a window asks for.
 const PARTS_AT_MOST: usize = DIGESTS_AT_MOST.div_ceil(A_PART);
 
 /// A chat, by its number and its id.
-pub(super) type Chat = (u32, Option<String>);
+pub type Chat = (u32, Option<String>);
 
 /// **A list a home has for a window to take.**
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,6 +51,19 @@ pub struct Offer {
     pub list: String,
     /// How many parts it has.
     pub parts: usize,
+    /// The chats that read what it is of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<Chat>,
+    /// Those of them that read something this window is still to take beside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_yet: Vec<Chat>,
+}
+
+impl Offer {
+    /// The chats that read nothing this window does not know, once it took this.
+    pub fn settles(&self) -> impl Iterator<Item = &Chat> {
+        self.chats.iter().filter(|one| !self.not_yet.contains(one))
+    }
 }
 
 /// **What a window made of the list a home offered.**
@@ -55,6 +73,10 @@ pub struct Took {
     /// It cannot take it, so its chats may repeat what the window does not know from then on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refused: bool,
+    /// This process alone knows it, and the next one of this app does not ([`FromAHome::KeptForNow`]): for
+    /// the window, and never sent.
+    #[serde(skip)]
+    pub for_now: bool,
 }
 
 /// Values no window took, with the chats that read them.
@@ -88,7 +110,7 @@ struct ToMark {
 pub(super) struct Alone {
     /// What the next list has.
     next: Values,
-    /// Each list some window there has still to take, the oldest first.
+    /// Each list there was to take, the oldest first: one that comes later takes it too.
     offered: Vec<Offered>,
     /// Each chat that read a value no window can be given.
     never: BTreeSet<Chat>,
@@ -98,23 +120,49 @@ pub(super) struct Alone {
 
 impl Alone {
     /// `chat` read a value that is looked for by `masks`, for which the mark was made: none, or more
-    /// than there is room for, and no window is given it.
+    /// than there is room for, and no window is given it. **The oldest list makes room**, and no window that
+    /// comes is given that one any more.
     pub(super) fn learns(&mut self, chat: Chat, masks: Option<Masks>) {
-        let offered = self.offered.iter().map(|one| one.values.masks.digests());
-        let kept = offered.sum::<usize>() + self.next.masks.digests();
-        let room = DIGESTS_AT_MOST.saturating_sub(kept);
-        match masks.filter(|masks| masks.digests() <= room) {
-            Some(masks) => {
-                self.next.masks = std::mem::take(&mut self.next.masks).with(masks);
-                self.next.chats.insert(chat);
-                self.next.marks += 1;
-            }
-            None => self.is_given_to_none(BTreeSet::from([chat]), 1),
+        let Some(masks) = masks.filter(|masks| masks.digests() <= DIGESTS_AT_MOST) else {
+            self.is_given_to_none(BTreeSet::from([chat]), 1);
+            return;
+        };
+        if self.next.masks.digests() + masks.digests() > A_LIST_HAS {
+            self.ends_the_next();
         }
+        let room = DIGESTS_AT_MOST - self.next.masks.digests() - masks.digests();
+        while !self.offered.is_empty() && self.offered_digests() > room {
+            let oldest = self.offered.remove(0).values;
+            self.is_given_to_none(oldest.chats, oldest.marks);
+        }
+        self.next.masks = std::mem::take(&mut self.next.masks).with(masks);
+        self.next.chats.insert(chat);
+        self.next.marks += 1;
+    }
+
+    /// What was learned until now is a list of its own, and what comes after is another's.
+    fn ends_the_next(&mut self) {
+        if self.next.marks == 0 {
+            return;
+        }
+        let values = std::mem::take(&mut self.next);
+        self.offered.push(Offered {
+            list: values.masks.as_a_list(None),
+            values,
+            by: BTreeSet::new(),
+        });
+    }
+
+    fn offered_digests(&self) -> usize {
+        let each = self.offered.iter().map(|one| one.values.masks.digests());
+        each.sum()
     }
 
     /// `chats` read values no window can be given, for which the mark was made `marks` times.
     fn is_given_to_none(&mut self, chats: BTreeSet<Chat>, marks: usize) {
+        if chats.is_empty() && marks == 0 {
+            return;
+        }
         self.never.extend(chats.iter().cloned());
         self.to_mark.push(ToMark {
             stays: chats.is_empty(),
@@ -126,17 +174,21 @@ impl Alone {
     /// The list the window on `link` is to take now, where there is one: the same until it takes it.
     pub(super) fn offers(&mut self, link: u64) -> Option<Offer> {
         let is_to_take = |one: &&Offered| !one.by.contains(&link);
-        if !self.offered.iter().any(|one| is_to_take(&one)) && self.next.marks > 0 {
-            let values = std::mem::take(&mut self.next);
-            self.offered.push(Offered {
-                list: values.masks.as_a_list(None),
-                values,
-                by: BTreeSet::new(),
-            });
+        if !self.offered.iter().any(|one| is_to_take(&one)) {
+            self.ends_the_next();
         }
-        self.offered.iter().find(is_to_take).map(|one| Offer {
+        let at = self.offered.iter().position(|one| is_to_take(&one))?;
+        let others = self.offered[at + 1..].iter().filter(is_to_take);
+        let others = others.map(|one| &one.values).chain([&self.next]);
+        let others: Vec<&BTreeSet<Chat>> = others.map(|values| &values.chats).collect();
+        let one = &self.offered[at];
+        let chats = one.values.chats.iter();
+        let is_not_yet = |chat: &&Chat| others.iter().any(|its| its.contains(*chat));
+        Some(Offer {
             list: one.list.name.clone(),
             parts: one.list.parts.len(),
+            not_yet: chats.clone().filter(is_not_yet).cloned().collect(),
+            chats: chats.cloned().collect(),
         })
     }
 
@@ -146,10 +198,10 @@ impl Alone {
         one.list.parts.get(at).cloned()
     }
 
-    /// The window on `link` said `took` of a list, with the windows on `there` there: how many of the
-    /// marks made for it are done with. **The first that takes it is enough for those**, as a process
-    /// other than this one has it then; the list stays for the others.
-    pub(super) fn took(&mut self, link: u64, took: &Took, there: &BTreeSet<u64>) -> usize {
+    /// The window on `link` said `took` of a list: how many of the marks made for it are done with. **The
+    /// first that takes it is enough for those**, as a process other than this one has it then; the list
+    /// stays for the others, and for those that come.
+    pub(super) fn took(&mut self, link: u64, took: &Took) -> usize {
         let is_it = |one: &Offered| one.list.name == took.list;
         let Some(at) = self.offered.iter().position(is_it) else {
             return 0;
@@ -161,15 +213,14 @@ impl Alone {
             return 0;
         }
         self.offered[at].by.insert(link);
-        let marks = std::mem::take(&mut self.offered[at].values.marks);
-        self.are_there(there);
-        marks
+        std::mem::take(&mut self.offered[at].values.marks)
     }
 
-    /// The windows there now are those on `there`: a list that one took and each of them has is let go of.
-    pub(super) fn are_there(&mut self, there: &BTreeSet<u64>) {
-        self.offered
-            .retain(|one| one.by.is_empty() || !there.is_subset(&one.by));
+    /// The window on `link` is gone, and what it took with it for all this home knows.
+    pub(super) fn is_left_by(&mut self, link: u64) {
+        for one in &mut self.offered {
+            one.by.remove(&link);
+        }
     }
 
     /// A window marked `chats` for good: how many of the marks made for them are done with.
@@ -354,12 +405,16 @@ pub type AsksFor<'a> = &'a dyn Fn(&str, usize) -> Result<Part, String>;
 pub type Keeps<'a> = &'a dyn Fn(&Masks) -> FromAHome;
 
 /// **What this window learns from now on is given its home under that home's own key**
-/// ([`learns_under`]), which a window that gave it its masks is given: false where it gives none, as one
-/// from before does, or where another home's is in use.
+/// ([`learns_under`]), which a window that gave it its masks is given; where another home's is in use, that
+/// one stays. Whether the home answered with it: where not, it is to be asked again later.
 pub fn takes_the_key(asks_for: AsksFor<'_>) -> bool {
-    let part = asks_for(THE_KEY, 0).ok();
-    let key = part.and_then(|part| Part::whole(&[part]));
-    key.is_some_and(|key| learns_under(&key))
+    let Ok(part) = asks_for(THE_KEY, 0) else {
+        return false;
+    };
+    if let Some(key) = Part::whole(&[part]) {
+        learns_under(&key);
+    }
+    true
 }
 
 /// This process, as a window does.
@@ -375,6 +430,7 @@ pub fn takes(offer: &Offer, asks_for: AsksFor<'_>, keeps: Keeps<'_>) -> Option<T
         return Some(Took {
             list: offer.list.clone(),
             refused: true,
+            for_now: false,
         });
     }
     let mut parts = Vec::new();
@@ -382,14 +438,11 @@ pub fn takes(offer: &Offer, asks_for: AsksFor<'_>, keeps: Keeps<'_>) -> Option<T
         parts.push(asks_for(&offer.list, at).ok()?);
     }
     let whole = Part::whole(&parts).filter(|_| parts.iter().all(|one| one.is_of(&offer.list)));
-    let refused = match whole.map_or(FromAHome::Refused, |masks| keeps(&masks)) {
-        FromAHome::Kept => false,
-        FromAHome::Refused => true,
-        FromAHome::NotWritten => return None,
-    };
-    Some(Took {
+    let kept = whole.map_or(FromAHome::Refused, |masks| keeps(&masks));
+    (kept != FromAHome::NotWritten).then(|| Took {
         list: offer.list.clone(),
-        refused,
+        refused: kept == FromAHome::Refused,
+        for_now: kept == FromAHome::KeptForNow,
     })
 }
 

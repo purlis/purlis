@@ -147,7 +147,8 @@ fn a_list_no_window_took_is_offered_to_the_next_and_what_is_learned_meanwhile_af
     home.no_window_took_the_value(CHAT, "alone-the-second-Bb2");
 
     let offer = comes(&home, WINDOW + 1).offer.expect("there is one");
-    assert_eq!(offer, first);
+    assert_eq!((&offer.list, offer.parts), (&first.list, first.parts));
+    assert_eq!((first.settles().count(), offer.settles().count()), (1, 0));
     let given = Given::default();
     let took = takes_into(&home, WINDOW + 1, &offer, &given).expect("it has it all");
     let holds = says(&home, WINDOW + 1, took);
@@ -220,11 +221,156 @@ fn a_window_that_takes_no_list_keeps_none_from_the_other() {
 
     let holds = asks(&home, WINDOW + 1, Telling::default());
     assert_eq!(holds.to_come, [(CHAT, None)], "it took neither");
-    // The other has both, so nothing of them is kept once this one is gone.
+    // Nor once the other took both and is gone: they are there for whichever comes.
+    home.let_go_by(WINDOW);
+    let holds = asks(&home, WINDOW + 1, Telling::default());
+    assert_eq!(holds.to_come, [(CHAT, None)]);
     home.let_go_by(WINDOW + 1);
+    comes(&home, WINDOW + 2);
     for list in &lists {
-        assert!(home.gives_masks(WINDOW, list, 0).is_err());
+        assert!(home.gives_masks(WINDOW + 2, list, 0).is_ok());
     }
+}
+
+/// The window on `link` takes each list `home` offers it, from what `holds` offered first on: what the home
+/// answered last.
+fn takes_every(home: &Home, link: u64, mut holds: HomeHolds, given: &Given) -> HomeHolds {
+    while let Some(offer) = &holds.offer {
+        let took = takes_into(home, link, offer, given).expect("it has it all");
+        holds = says(home, link, took);
+    }
+    holds
+}
+
+/// Both links ended, and the home heard of one again before the other.
+#[test]
+fn a_list_one_window_took_while_another_was_away_is_offered_to_that_one_as_it_comes_back() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let (one, other) = (WINDOW, WINDOW + 1);
+    comes(&home, one);
+    comes(&home, other);
+    home.let_go_by(one);
+    home.let_go_by(other);
+    home.no_window_took_the_value(CHAT, "alone-as-both-were-away-Oo1");
+    let (one, other) = (other + 1, other + 2);
+    let holds = takes_every(&home, one, comes(&home, one), &Given::default());
+    assert_eq!(holds.untaken, []);
+    assert!(!is_marked(dir.path()));
+
+    let holds = comes(&home, other);
+
+    assert_eq!(holds.to_come, [(CHAT, None)]);
+    assert_eq!(holds.untaken, holds.to_come);
+    let holds = takes_every(&home, other, holds, &Given::default());
+    assert_eq!(holds.untaken, []);
+}
+
+/// The next one has nothing of what the last one took.
+#[test]
+fn a_window_that_starts_after_the_one_that_took_a_list_quit_is_offered_it_too() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let value = "alone-and-taken-by-one-that-quit-Oo2";
+    home.no_window_took_the_value(CHAT, value);
+    let first = Given::default();
+    takes_every(&home, WINDOW, comes(&home, WINDOW), &first);
+    assert!(is_found(value));
+    home.let_go_by(WINDOW);
+    drop(first);
+    assert!(!is_found(value));
+
+    let holds = comes(&home, WINDOW + 1);
+
+    assert_eq!(holds.to_come, [(CHAT, None)]);
+    let next = Given::default();
+    let holds = takes_every(&home, WINDOW + 1, holds, &next);
+    assert!(is_found(value));
+    assert_eq!(holds.untaken, []);
+}
+
+/// Text no other part of which is like it, of as many digests as a value may have about.
+fn a_long_value(at: usize) -> String {
+    let parts: Vec<String> = (0..3000).map(|part| format!("{at:02}-{part:05}")).collect();
+    parts.join("/")
+}
+
+#[test]
+fn the_oldest_list_makes_room_and_its_chats_are_named_for_good_to_each_window_that_comes() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let (first, second) = (CHAT, CHAT + 1);
+    home.no_window_took_the_value(first, "alone-and-the-oldest-Oo3");
+    let holds = takes_every(&home, WINDOW, comes(&home, WINDOW), &Given::default());
+    assert_eq!(holds.untaken, []);
+    home.let_go_by(WINDOW);
+    let mut link = WINDOW;
+    let mut digests = 0;
+    while digests <= DIGESTS_AT_MOST {
+        link += 1;
+        let holds = comes(&home, link);
+        let named: Vec<u32> = holds.to_come.iter().map(|(chat, _)| *chat).collect();
+        assert!(named.contains(&first), "{digests} in all");
+        home.let_go_by(link);
+        let value = a_long_value(usize::try_from(link).unwrap());
+        digests += Masks::of_a_told(&value, None)
+            .expect("it is made")
+            .digests();
+        home.no_window_took_the_value(second, &value);
+    }
+
+    let holds = comes(&home, link + 1);
+
+    assert_eq!(holds.untaken, [(first, None), (second, None)]);
+    assert_eq!(holds.to_come, [(second, None)]);
+    assert!(holds.offer.is_some());
+    // And stays named, also where all there is was taken.
+    let holds = takes_every(&home, link + 1, holds, &Given::default());
+    assert_eq!(holds.to_come, []);
+    assert!(holds.untaken.contains(&(first, None)));
+    home.let_go_by(link + 1);
+    assert!(comes(&home, link + 2).untaken.contains(&(first, None)));
+}
+
+#[test]
+fn an_offer_says_which_chats_read_nothing_else_the_window_does_not_know() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let (one, other) = ((CHAT, None), (CHAT + 1, None));
+    home.no_window_took_the_value(CHAT, "alone-read-by-one-Oo4");
+    home.no_window_took_the_value(CHAT + 1, "alone-read-by-the-other-Oo5");
+    comes(&home, WINDOW);
+    home.no_window_took_the_value(CHAT, "alone-read-by-one-again-Oo6");
+
+    let holds = asks(&home, WINDOW, Telling::default());
+
+    let offer = holds.offer.expect("there is one");
+    assert_eq!(offer.chats, [one.clone(), other.clone()]);
+    assert_eq!(offer.settles().collect::<Vec<_>>(), [&other]);
+    let took = takes_into(&home, WINDOW, &offer, &Given::default()).expect("it has it all");
+    let offer = says(&home, WINDOW, took).offer.expect("there is another");
+    assert_eq!(offer.settles().collect::<Vec<_>>(), [&one]);
+}
+
+/// It is this window's own to act on.
+#[test]
+fn a_home_is_not_told_that_a_window_keeps_a_list_for_now_alone() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    home.no_window_took_the_value(CHAT, "alone-and-kept-for-now-Oo7");
+    let offer = comes(&home, WINDOW).offer.expect("there is one");
+    let asks_for = |list: &str, at: usize| home.gives_masks(WINDOW, list, at);
+
+    let took = takes(&offer, &asks_for, &|_| FromAHome::KeptForNow).expect("it said so");
+
+    assert!(took.for_now && !took.refused);
+    let sent = serde_json::to_value(&took).unwrap();
+    assert_eq!(sent, serde_json::json!({ "list": offer.list }));
+}
+
+#[test]
+fn a_key_that_was_not_given_is_one_to_ask_for_again() {
+    assert!(!takes_the_key(&|_, _| Err("it did not answer".to_owned())));
 }
 
 #[test]
@@ -263,6 +409,8 @@ fn a_list_said_to_have_more_parts_than_a_home_has_is_refused_with_none_asked_for
     let offer = Offer {
         list: list.name.clone(),
         parts: 1000,
+        chats: Vec::new(),
+        not_yet: Vec::new(),
     };
 
     let took = takes(&offer, &asks_for, &|_| panic!("it is no list"));
@@ -519,11 +667,11 @@ fn a_value_that_may_not_be_told_has_its_chat_marked_by_a_window_and_its_mark_goe
 fn more_than_a_home_keeps_for_a_window_is_given_to_none() {
     let mut alone = Alone::default();
     let read = window("a-home-alone", &["alone-and-past-the-most-Ii1"], &[]);
-    let room = DIGESTS_AT_MOST / read.digests();
-    alone.learns((1, None), Some(read.clone()));
-    assert!(room > 1);
-    // As if it had as many as there is room for.
-    let many: Vec<String> = (0..DIGESTS_AT_MOST).map(|at| format!("v{at:07}")).collect();
+    alone.learns((1, None), Some(read));
+    // One more than there is room for, whatever makes room.
+    let many: Vec<String> = (0..=DIGESTS_AT_MOST)
+        .map(|at| format!("v{at:07}"))
+        .collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     alone.learns((2, None), Some(window("a-home-alone", &many, &[])));
 

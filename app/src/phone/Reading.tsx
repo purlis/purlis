@@ -32,8 +32,7 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
   />
 );
 
-/** That `what` is read on the computer, and why where that is known: the home does not say yet whether it
- *  could not mask a value in it or has still to learn what to mask. */
+/** That `what` is read on the computer. It says no reason, as the phone is told none. */
 export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLarge?: boolean }) {
   if (tooLarge)
     return (

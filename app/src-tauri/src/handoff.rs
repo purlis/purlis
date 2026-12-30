@@ -1151,12 +1151,12 @@ pub(crate) fn handed_over_at_home(held: &Held) {
         .collect();
     // A chat that had one task's words may have reported in turn, whichever record comes first.
     loop {
-        let before = left.len();
+        let before = (left.len(), held.chats().marked_next());
         left.retain(|(whose, (asker, id))| {
             let chats = held.chats();
             !chats.is_handed_a_kept_report(whose, *asker, id.as_deref())
         });
-        if left.len() == before {
+        if (left.len(), held.chats().marked_next()) == before {
             return;
         }
     }

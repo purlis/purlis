@@ -776,8 +776,11 @@ static TAKEN: LazyLock<Given> = LazyLock::new(Given::default);
 /// What taking what a home alone knew came to ([`take_from_a_home`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FromAHome {
-    /// This process knows it as it does what its own chats told it, and the home may let go of it.
+    /// This process knows it as it does what its own chats told it, and so does the next one of this app.
     Kept,
+    /// This process knows it, and the next one does not: it is not on the disk, as nothing is there where
+    /// what is remembered is not kept, or it is made under another key.
+    KeptForNow,
     /// It is looked for, but not written yet: to be taken again.
     NotWritten,
     /// It cannot be taken.
@@ -800,7 +803,8 @@ pub fn take_from_a_home(masks: &Masks) -> FromAHome {
             rest.sets.push(set.clone());
         }
     }
-    if !rest.is_empty() {
+    let is_for_now = !rest.is_empty();
+    if is_for_now {
         if !TAKEN.adds(rest) {
             return FromAHome::Refused;
         }
@@ -808,10 +812,12 @@ pub fn take_from_a_home(masks: &Masks) -> FromAHome {
     }
     super::kept::settles();
     super::told_remembered();
-    if super::kept::write_what_is_owed() {
-        FromAHome::Kept
-    } else {
+    if !super::kept::write_what_is_owed() {
         FromAHome::NotWritten
+    } else if is_for_now {
+        FromAHome::KeptForNow
+    } else {
+        FromAHome::Kept
     }
 }
 

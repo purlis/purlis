@@ -2268,15 +2268,18 @@ and its tab says so (#3787).
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
   one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
-  begin since then, the newest 4,096; and `waiting`, the ids of the chats it is not known of yet, at most
-  4,096, which the next start marks. It holds no value, and nothing of one.
+  begin since then, the newest 4,096; and `waiting`, the ids of the chats the next start marks: those it is
+  not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each.
+  It holds no value, and nothing of one.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
   is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
   chat begins. A chat is written into `waiting` before the words it waits with are given to it, and
-  taken out once it is judged, or where the words were not given after all. One that cannot be written
-  is emptied.
+  taken out once it is judged, or where the words were not given after all. A chat is written there too,
+  and stays, where it may repeat a value that only the running app masks
+  ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
+  The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
   file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
   and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and

@@ -470,6 +470,9 @@ pub(crate) struct Words {
     from: Option<Of>,
     /// When they were given, where they wait for that.
     since: Option<std::time::Instant>,
+    /// The chat they are of may repeat a value that only this process masks, so the one they are given to is
+    /// marked from the next start on, and is as any other until then.
+    is_for_the_next_start: bool,
 }
 
 /// How long words that were given wait for the home to say what the chat they are of may repeat. Past it
@@ -1196,6 +1199,9 @@ pub struct Chats {
     /// The chats handed a value that is not masked, by their numbers in this run
     /// ([`Self::handed_one_not_masked`]).
     not_masked: Mutex<std::collections::BTreeSet<u32>>,
+    /// The chats to be marked from the next start on, by their numbers, until each has an id
+    /// ([`Self::marks_from_the_next_start`]).
+    marked_next: Mutex<std::collections::BTreeSet<u32>>,
     to_hear: Mutex<ToHear>,
     /// Held as [`ToHear::given`] is judged, so only one takes any off it.
     judging: Mutex<()>,
@@ -2289,6 +2295,7 @@ impl Chats {
             let_go: Mutex::new(HashMap::new()),
             origins: Mutex::default(),
             not_masked: Mutex::default(),
+            marked_next: Mutex::default(),
             to_hear: Mutex::default(),
             judging: Mutex::default(),
             what_is_read: std::sync::OnceLock::new(),
@@ -4324,6 +4331,48 @@ impl Chats {
         words.id.is_some()
     }
 
+    /// **Chat `session`, of id `id` where that is known, was handed a value that this process masks and the
+    /// next one of this app does not know**: the next start has it marked, and each chat its words reach.
+    /// Whether the disk says so by an id of its own as this returns.
+    pub(crate) fn marks_from_the_next_start(&self, session: u32, id: Option<&str>) -> bool {
+        let words = self.words_for(session, id, true);
+        self.is_marked_next_unwritten(&words);
+        purlis_core::secrets::seen::marks_are_written();
+        words.id.is_some()
+    }
+
+    /// How many chats are marked from the next start on.
+    pub(crate) fn marked_next(&self) -> usize {
+        let by_number = lock(&self.marked_next).len();
+        by_number + purlis_core::secrets::seen::are_marked_from_the_next_start()
+    }
+
+    /// The chat `words` are given to is marked from the next start on, in memory alone.
+    fn is_marked_next_unwritten(&self, words: &Words) {
+        match (&words.id, words.number) {
+            (Some(id), _) => purlis_core::secrets::seen::marked_from_the_next_start_unwritten(id),
+            (None, Some(number)) => {
+                lock(&self.marked_next).insert(number);
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Whether the chat that words are `of` is marked from the next start on, or one it goes on from is.
+    fn is_of_one_marked_next(&self, of: &Of) -> bool {
+        use purlis_core::secrets::seen;
+        let by_number = |session: &u32| lock(&self.marked_next).contains(session);
+        if self.marked_next() == 0 {
+            return false;
+        }
+        let is_one = &seen::is_marked_from_the_next_start;
+        match of {
+            Of::Number(session) => by_number(session) || self.is_one_of(*session, is_one),
+            Of::Id(id) => self.goes_on_from_one(id.clone(), is_one),
+            Of::NotKnown => true,
+        }
+    }
+
     /// **Whether chat `session` may repeat a value that is not masked**: it was handed one, or a chat it
     /// goes on from was, whether it is open or closed. Where any chat of this app was, so may one of
     /// which it cannot be told who it is or what it goes on from.
@@ -4514,6 +4563,20 @@ impl Chats {
                 self.marks_the_reader_of(&given[at]);
             }
         }
+        // So may each one marked from the next start on.
+        let mut others: Vec<usize> = (0..given.len()).collect();
+        loop {
+            let (next, rest): (Vec<usize>, Vec<usize>) = others
+                .iter()
+                .partition(|at| self.is_of_one_marked_next(from(at)));
+            others = rest;
+            if next.is_empty() {
+                break;
+            }
+            for at in next {
+                self.is_marked_next_unwritten(&given[at]);
+            }
+        }
         // As may each one kept.
         let mut kept: Vec<usize> = Vec::new();
         loop {
@@ -4585,6 +4648,9 @@ impl Chats {
                     seen::waits_unwritten(id);
                 }
             }
+        }
+        if lock(&self.marked_next).contains(&number) {
+            seen::marked_from_the_next_start_unwritten(id);
         }
         seen::marks_are_written();
         // After it: one judged in between is marked by its number by now.
@@ -4684,7 +4750,7 @@ impl Chats {
         };
         let words = self.words_said(of, to, id);
         self.is_handed_words(&words);
-        words.number.is_some() || words.id.is_some()
+        !words.is_for_the_next_start && (words.number.is_some() || words.id.is_some())
     }
 
     /// Words given to chat `to`, of id `id` where that is known, of a chat that may repeat a value that
@@ -4712,9 +4778,12 @@ impl Chats {
     fn words_said(&self, of: Of, to: u32, id: Option<&str>) -> Words {
         let is_marked = self.is_of_one_marked(&of);
         let is_to_be_heard_of = !is_marked && self.may_be_named(&of);
+        let is_known = !is_marked && !is_to_be_heard_of;
+        let is_for_the_next_start = is_known && self.is_of_one_marked_next(&of);
         Words {
             from: is_to_be_heard_of.then_some(of),
-            ..self.words_for(to, id, is_marked || is_to_be_heard_of)
+            is_for_the_next_start,
+            ..self.words_for(to, id, !is_known || is_for_the_next_start)
         }
     }
 
@@ -4754,6 +4823,10 @@ impl Chats {
                 to_hear.waits_for(words);
             }
             self.what_is_read_moved();
+            return;
+        }
+        if words.is_for_the_next_start {
+            self.is_marked_next_unwritten(words);
             return;
         }
         let mut is_new = false;
