@@ -2708,6 +2708,13 @@ pub fn leak_rules() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Whether `id` names a rule any scan asks: one of [`leak_rules`], or one only a project's save and
+/// the check of a write ask, such as a credential assignment.
+pub fn is_a_rule(id: &str) -> bool {
+    checks().into_iter().any(|(rule, ..)| rule.id() == id)
+        || leak_rules().iter().any(|(rule, _)| *rule == id)
+}
+
 /// Whether rule `id` finds personal data — a value a hash of it can be reversed from by
 /// guessing, so an allowlist never names one by its fingerprint.
 pub fn is_personal(id: &str) -> bool {

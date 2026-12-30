@@ -521,6 +521,25 @@ fn edit_of(path: &str, content: &str) -> Value {
         "tool_input": {"file_path": path, "content": content}})
 }
 
+/// A memory no save of this project reads: a second value of a kind the chat was told of is news.
+#[test]
+fn a_memory_outside_the_project_is_warned_of_once_for_each_value() {
+    let p = Plane::new();
+    // Built here, so no scan of this repo reads one in it.
+    let one = crate::secretshape::escaped::token();
+    let other: String = ["ghp", "_9876543210zyxwvuZYXWVUtsrq"].concat();
+    for (value, warned) in [(&one, true), (&one, false), (&other, true), (&other, false)] {
+        let answer = p.ask(
+            edit_of(
+                "/plane/personas/ops/memory/key.md",
+                &format!("it is {value}"),
+            ),
+            posttooluse,
+        );
+        assert_eq!(answer != Answer::Nothing, warned);
+    }
+}
+
 #[test]
 fn a_memory_that_holds_a_secret_is_flagged_by_kind() {
     let p = Plane::new();
@@ -962,8 +981,9 @@ fn on_a_gitlab_plane_a_memory_waits_on_the_planes_merge_request() {
 fn a_memory_that_spells_a_secret_through_its_escapes_is_flagged_as_the_save_would_refuse_it() {
     // The save reads a memory's escapes (#1304); this warning is the first word on it, and
     // says the same (#1315).
-    let p = Plane::new();
     for shape in crate::secretshape::escaped::shapes() {
+        // A chat of its own each: several spell one value, which a chat is told of once.
+        let p = Plane::new();
         let name = shape.path.rsplit('/').next().unwrap();
         let answer = p.ask(
             edit_of(&format!("/plane/personas/ops/memory/{name}"), &shape.text),

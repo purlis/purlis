@@ -6232,7 +6232,15 @@ mod held_back {
             write(&fixture, "held.md", "# the deploy\n");
             assert_eq!(held_paths(&fixture), Vec::<String>::new());
             std::fs::write(fixture.root.join("held.md"), &unread).unwrap();
-            assert_eq!(held_paths(&fixture), Vec::<String>::new(), "it was let go");
+            // Let go of as one that held a value: a new file this long is held for its size alone.
+            let held: Vec<HeldFor> = standing(&fixture.root)
+                .held
+                .into_iter()
+                .map(|one| one.reason)
+                .collect();
+            let size = u64::try_from(unread.len()).unwrap();
+            let for_its_size = (unread.len() > SCAN_LIMIT).then_some(HeldFor::Large(size));
+            assert_eq!(held, for_its_size.into_iter().collect::<Vec<_>>());
         }
     }
 

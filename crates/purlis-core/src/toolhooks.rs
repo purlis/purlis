@@ -1216,7 +1216,7 @@ fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
     }
     let warned = match read_back(hook, input, fp) {
         Written::NotRead => kind_written(hook, input, fp)
-            .filter(|kind| first_told(hook, &[fp, kind]))
+            .filter(|_| first_told_unread(hook, input, fp))
             .and_then(|kind| {
                 let name = Path::new(fp)
                     .file_name()
@@ -1232,6 +1232,25 @@ fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
         Some(warned) => say("PostToolUse", &[("additionalContext", warned)]),
         None => Answer::Nothing,
     }
+}
+
+/// [`first_told`] for a file no save of this project reads: whether what a tool wrote to `fp`, or
+/// the file as it stands, holds a value this chat has not been told of there. One no value can be
+/// told of is always news.
+fn first_told_unread(hook: &Hook, input: &Value, fp: &str) -> bool {
+    let form = crate::secretshape::Structured::of(fp);
+    let mut texts = edit_in(hook, input).texts;
+    texts.extend(crate::memstore::read_text(&on_disk(hook, fp)));
+    let found: Vec<_> = texts
+        .iter()
+        .flat_map(|text| crate::secretshape::sightings(form, text))
+        .collect();
+    let mut news = found.is_empty();
+    // Every one is marked told, so none is asked after the first that is news.
+    for one in &found {
+        news |= first_told(hook, &[fp, one.rule, &one.fingerprint]);
+    }
+    news
 }
 
 /// The kind of credential in what a tool wrote to `fp`, or in the file as it stands.
