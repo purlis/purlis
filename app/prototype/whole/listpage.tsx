@@ -60,7 +60,6 @@ const FILES: [string, string, string, string[]][] = [
 ];
 const MINE = "Prices are rounded half to even.", THEIRS = "Prices are rounded half up since November.";
 const KEPT: Record<string, string> = { mine: "Yours is kept", theirs: "The other is kept", both: "Both are kept" };
-export const toDecide = () => get().kept === null;
 export function Saving() {
   const { kept } = useAll();
   const keep = (how: string) => { const before = { kept: get().kept }; set({ kept: how }); say(KEPT[how], before); };
@@ -107,8 +106,6 @@ export const Studio = () => (
     }}
   />
 );
-export const savingFacts = () => [`${FILES.length} files`, toDecide() ? "1 to decide before it can be saved" : "Nothing to decide"];
-export const skillFacts = () => [`${Object.keys(SKILLS).length} skills`, "1 never started"];
 export function SaveNow() {
   const { kept } = useAll();
   return <Button size="sm" variant="primary" unavailable={kept === null} tooltip={kept === null ? "Decide prices.md first" : undefined} onPress={() => { if (kept) say(`Saved ${FILES.length} files`); }}>Save</Button>;

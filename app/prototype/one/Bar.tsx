@@ -26,6 +26,7 @@ const QUESTIONS: { key: string; asks: string }[] = [
   { key: "tabs", asks: "How does a tab join its content?" },
   { key: "shape", asks: "Which shape has the ask card?" },
   { key: "foot", asks: "Has a project a colour of its own?" },
+  { key: "persona", asks: "What does a persona's own tab begin with?" },
 ];
 const answersTo = (key: string): [string, string][] => {
   if (key === "shape") return [["a", "A four lines, always the same"], ["b", "B the place on a row of its own"], ["c", "C who asks comes first"]];
@@ -120,7 +121,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <h2>A dialog</h2>
       <div><button type="button" onClick={after(() => askFor({ is: "start" }))}>Start a chat</button><button type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) askFor({ is: "end", id }); })}>End the chat in front</button><button type="button" onClick={after(() => askFor({ is: "workspace" }))}>New workspace</button><button type="button" onClick={after(() => add(make("secret", frontOf(get()) ?? null)))}>A chat asks for a secret</button><button type="button" onClick={after(findInPane)}>Find in the pane</button></div>
       <h2>The pane in front rests</h2>
-      <div>{([["back", "Coming back"], ["ended", "Ended"], ["asleep", "Asleep"], ["gone", "Its machine is gone"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{says}</button>)}</div>
+      <div>{([["back", "Coming back"], ["ended", "Ended"], ["asleep", "Asleep"], ["gone", "Its machine is gone"], ["offline", "Its network is gone"], ["key", "Its runner's key changed"], ["turn", "Its last turn was lost"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{says}</button>)}</div>
       <h2>Memory, Repos and an open page</h2>
       <div>{([["reading", "Are read"], ["slow", "Are read for 10 s"], ["empty", "Are empty"], ["failed", "Failed"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => set({ bad: { how: how === "slow" ? "reading" : how, at: Date.now() - (how === "slow" ? 9000 : 0) } }))}>{says}</button>)}<button type="button" onClick={after(() => set({ bad: null }))}>As usual</button></div>
       <h2>Something happens</h2>

@@ -22,18 +22,29 @@ Which build it is stands at its end.
 | Doctor, Not saved, Notices as words in the status bar | the bar, and the bell and the hand | the bell and the hand |
 | Themes | the window's looks, Settings' Theme page | one: the page sets the window |
 
-## Files no longer reached
+The files that only drew a double are deleted; git has them (`git log --diff-filter=D -- app/prototype`).
 
-They go when the two chats that still work on them are finished: `whole/main.tsx`, `Sheet.tsx`,
-`SwitchBar.tsx`, `WorkingSheet.tsx`; `notices/main.tsx`, `Today.tsx`, `Benches.tsx`; `rows/`; `core.ts`,
-`more.ts`, `window.ts`, `answers.plugin.ts`; `calm/bar.ts`, `ChatMark.tsx`, `swap.plugin.ts`, `window.css`.
+## What was drawn here, for the first time
+
+| Hole | Where | Its one part |
+| --- | --- | --- |
+| A pane that is no chat | Try, `?opens=file`, `diff`, `note`, `persona`, `table`, and `&beside=1` | `whole/pages.tsx`: one head, no foot |
+| A bad day | Try, "The pane in front rests" and the views under it | `whole/rests.tsx`: at the prompt's place; one line for a view |
+| Dialogs, an ask with a field, the find bar | Try, "A dialog" | `whole/dialogs.tsx` |
+| The way in | Try, `?way=welcome` | `whole/first.tsx`: one step |
+| A list with a page | Try, `?opens=saving`, `skills`; Settings, Pools | `whole/listpage.tsx`: the pane's width decides |
+
+Every size, distance, corner and time is a variable in `one/values.css`.
 
 ## Its checks
 
-- `node one/agree.mjs`: answers every ask and compares every place that says who waits.
-- `node one/round1.mjs`: what the first attack found.
-- `sh one/scripts.sh`: the scripts that came with the parts, one after another.
-- `node one/wcag.mjs`: axe at WCAG 2.2 AA in four looks.
+`sh one/checks.sh` runs all of them on a copy of the build, one browser at a time; `sh one/checks.sh round4` one of them.
 
-No longer applying: `whole/press.mjs` (versions A, B and C of the window), and in Settings the comparison
-with today's search, which this page does not carry.
+- `round4`: a yes never answers something else. Slips, double clicks and Enters while the list moves.
+- `wcag` and `axe2`: axe at WCAG 2.2 AA in four looks, on the window and on the new surfaces.
+- `round1` to `round6`: what each attack found. `round7` to `round10`: the holes above.
+- `agree`: answers every ask and compares every place that says who waits.
+- `attack-*`, `mend`, `rules`, `try`, `tabs`, `settings-*`: the scripts that came with the parts.
+
+No longer applying: "no name twice within 60 px" (a head always says its name now), the comparison of Settings' search
+with today's, and the looks of versions A, B and C of the window.

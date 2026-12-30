@@ -1,43 +1,78 @@
 // PROTOTYPE (#10909), throwaway: never merged. A bad day, by two rules.
-// A pane whose chat does not run says so on its own foot, with the one thing to do: the terminal keeps its size and
-// its last screen. A view or a page that has nothing to show says so where its first row would stand, in one shape:
+// Where a chat cannot take words, its prompt's place says what happened, what became of the work and the one next step.
+// The terminal keeps its size; its last screen stays where one exists; the state is in the head. No band. A view or a page that has nothing to show says so where its first row would stand, in one shape:
 // a sign, a line, one button. Being read is not said before 300 ms; after 10 s the line says that it is slow.
-import { useEffect, useState } from "react";
-import { CircleAlert, CloudOff, Inbox, ServerOff } from "lucide-react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { CircleAlert, CloudOff, Inbox, TriangleAlert } from "lucide-react";
 import { Working } from "../calm/Working";
-import { Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { get, say, set, toTerminal, type Bad } from "./store";
+import { put as putAsks } from "../notices/queue";
+import { terms } from "../notices/Term";
 import { useAll } from "./ui";
 
 const change = (id: string, to: object) => set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], ...to } } }));
 const without = (id: string) => set((s) => { const rest = { ...s.rest }; delete rest[id]; return { rest }; });
+type How = "back" | "ended" | "asleep" | "gone" | "offline" | "key" | "turn";
 /** Puts the chat of a pane in one of these; `back` and `offline` end by themselves. */
-export function restAs(id: string, how: "back" | "ended" | "asleep" | "gone" | "offline") {
+export function restAs(id: string, how: How) {
   const was = get().chats[id];
   // What was said of it before is over.
   set({ result: null });
-  if (how === "ended") return change(id, { state: "ended", doing: "Done" });
+  if (how === "ended") return change(id, { state: "ended", doing: "Ended at 09:12" });
   if (how === "asleep") return change(id, { state: "hibernated", doing: "Hibernated" });
-  change(id, { doing: { back: "Coming back", gone: "Its machine is away", offline: "Waiting for the network" }[how], ...(how === "gone" ? { state: "cant-tell" } : {}) });
+  const doing = { back: "Coming back", gone: "Its runner is away", offline: "Waiting for the network", key: "Its runner's key changed", turn: "Its last turn was lost" }[how];
+  change(id, { doing, ...(how === "gone" || how === "key" ? { state: "cant-tell" } : how === "turn" ? { state: "failed" } : {}) });
   set((s) => ({ rest: { ...s.rest, [id]: how } }));
-  if (how !== "gone") setTimeout(() => { if (get().rest[id] !== how) return; without(id); change(id, { doing: was.doing, state: was.state }); }, how === "back" ? 4000 : 12_000);
+  if (how === "back" || how === "offline") setTimeout(() => { if (get().rest[id] !== how) return; without(id); change(id, { doing: was.doing, state: was.state }); }, how === "back" ? 4000 : 12_000);
 }
 const wake = (id: string, says: string) => { without(id); change(id, { state: "idle", doing: "Idle" }); say(says); toTerminal(); };
 
-/** The pane's foot, while its chat does not run. */
+/** What happened, what became of the work, the one next step. `screen`: its last screen exists, so it stays above.
+ *  `warn`: only for a lost turn, a lost conversation or a changed key. No `step`: purlis goes on by itself. */
+const SAYS: Record<How, { says: string; work: string; step?: [string, (id: string) => void]; screen?: boolean; warn?: boolean }> = {
+  back: { says: "Coming back after the launch.", work: "Its conversation is kept." },
+  offline: { says: "No network.", work: "It goes on by itself when there is one.", screen: true },
+  ended: { says: "Its task has ended.", work: "Its files and its answer are kept.", step: ["Resume", (id) => wake(id, "Resumed")], screen: true },
+  asleep: { says: "Hibernated to free memory.", work: "Its conversation is kept.", step: ["Wake", (id) => wake(id, "Awake")], screen: true },
+  gone: { says: "runner-2 has not answered since 11:20.", work: "What the chat wrote is on that runner.", step: ["Try again", (id) => wake(id, "runner-2 answers again")] },
+  key: { says: "The key of runner-2 is not the one it had.", work: "Nothing was sent to it.", step: ["Compare the keys", () => putAsks({ settings: "page" })], warn: true },
+  turn: { says: "Its last turn was lost when purlis stopped.", work: "What it wrote to files is kept.", step: ["Go on", (id) => wake(id, "Going on")], screen: true, warn: true },
+};
+/** Where the prompt stood, on the terminal's own rows; at the top left where no last screen exists. The terminal keeps its size. */
 export function Resting({ id }: { id: string }) {
   const s = useAll();
-  const how = s.rest[id];
   const state = s.chats[id].state;
-  if (how === "back") return <span className="w-rests" role="status"><Working alone />Coming back. Its last screen stands above.</span>;
-  if (how === "offline") return <span className="w-rests" role="status"><CloudOff aria-hidden="true" />No network. It goes on by itself.</span>;
-  if (how === "gone") return <span className="w-rests" role="status"><ServerOff aria-hidden="true" />runner-2 does not answer.<Button size="sm" onPress={() => wake(id, "runner-2 answers again")}>Try again</Button></span>;
-  if (state === "ended") return <span className="w-rests"><Shape state="ended" alone />Ended.<Button size="sm" onPress={() => wake(id, "Resumed")}>Resume</Button></span>;
-  if (state === "hibernated") return <span className="w-rests"><Shape state="hibernated" alone />Asleep, to save memory.<Button size="sm" onPress={() => wake(id, "Awake")}>Wake</Button></span>;
-  return null;
+  const how: How | undefined = s.rest[id] ?? (state === "ended" ? "ended" : state === "hibernated" ? "asleep" : undefined);
+  const [spot, setSpot] = useState<{ top: number; left: number } | null>(null);
+  const [late, setLate] = useState(false);
+  const it = how && SAYS[how];
+  useLayoutEffect(() => {
+    const term = terms.get(id);
+    if (!term || !it) { setSpot(null); setLate(false); return undefined; }
+    // It takes no words: they would go nowhere.
+    term.options.disableStdin = true;
+    const place = () => {
+      const grid = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect(), box = term.element?.closest(".n-term-box")?.getBoundingClientRect();
+      if (!grid || !box) return;
+      const row = it.screen ? term.buffer.active.cursorY + term.buffer.active.baseY - term.buffer.active.viewportY : 0;
+      setSpot({ top: grid.top - box.top + (row * grid.height) / term.rows, left: grid.left - box.left });
+    };
+    place();
+    const seen = [term.onResize(place), term.onScroll(place), term.onRender(place)];
+    const at = setTimeout(() => setLate(true), 300);
+    return () => { seen.forEach((one) => one.dispose()); clearTimeout(at); term.options.disableStdin = false; };
+  }, [id, it]);
+  if (!it || !spot || (!it.step && !late)) return null;
+  const { step } = it;
+  return (
+    <div className="w-rests" data-screen={it.screen || undefined} data-box={step ? "" : undefined} style={{ insetBlockStart: spot.top, insetInlineStart: spot.left }} role="status">
+      {it.warn && <TriangleAlert aria-hidden="true" />}
+      <p><b>{it.says}</b> {it.work}</p>
+      {step && <Button size="sm" onPress={() => step[1](id)}>{step[0]}</Button>}
+    </div>
+  );
 }
-export const rests = (id: string) => { const s = get(); return s.rest[id] !== undefined || ["ended", "hibernated"].includes(s.chats[id]?.state); };
 
 const WORDS: Record<string, { name: string; empty: string; add: string }> = {
   memory: { name: "memory", empty: "No memory yet. What a chat learns stands here.", add: "Add a memory" },

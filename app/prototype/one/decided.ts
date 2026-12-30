@@ -4,6 +4,8 @@ import { frontOf, get, set, showEnd } from "../whole/store";
 import { openAsks } from "../notices/Hand";
 import { add, make, put, q } from "../notices/queue";
 import { put as putSettings } from "../settings/state";
+import { openPage } from "../whole/pages";
+import { restAs } from "../whole/rests";
 import { openSettings } from "./joint";
 
 /** A frame round the first of these that is in sight, once it is there. */
@@ -77,6 +79,16 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "An ask nobody answers makes the hand hop again after 5, 10, 20 and 40 minutes, then each hour.", show: () => { work(); put({ hops: q().hops + 1 }); point(".w-hand"); } },
     { says: "After an answer the keyboard goes to the next ask, never onto one of its answers.", show: () => { work(); openAsks("project"); point('[data-view="asks"] .n-asks') } },
     { says: "A busy sign that was shown stays at least a second." },
+  ] },
+  { title: "Panes that are no chat, and bad days", lines: [
+    { says: "A chat's tab begins with a square, a thing's with a bare drawing.", show: () => { work(); openPage("file", "src/basket/keep.ts"); point(".w-tab[data-on]"); } },
+    { says: "No pane has a foot. The head's second line holds the one fact, \"No sandbox\" and Undo.", show: at(".w-pane[data-front] .w-pane-head") },
+    { says: "Where a chat cannot take words, its prompt's place says what happened, what became of the work and the one next step.", show: () => { work(); const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, "turn"); point(".w-rests"); } },
+  ] },
+  { title: "One set of values", lines: [
+    { says: "Distances 4, 8, 12, 16, 24. Text 12, 13, 15, 18. Corners 4, 6, 8, 12. Icons 16 and 12. Times 100, 150, 200 ms." },
+    { says: "One accent everywhere, and high contrast keeps each workspace's own colour." },
+    { says: "An ask that runs out stands first.", show: view("right", "asks", '[data-view="asks"] .n-asks') },
   ] },
   { title: "Settings", lines: [
     { says: "The whole look of version C.", show: inSettings("project.general", ".sf-page .sf-group") },

@@ -187,9 +187,8 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-term .xterm-viewport { background: transparent !important; }
 .w-window[data-says="doing"] .w-pane { --head-high: 45px; }
 .n-line { position: absolute; z-index: 2; inset: var(--head-high, 37px) 8px auto auto; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--d8); inline-size: max-content; max-inline-size: min(320px, calc(100% - 16px)); min-block-size: 32px; padding: var(--d4) var(--d4) var(--d4) var(--d12); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-drop var(--ms150) ease-out; }
-/* Low, over the pane's foot, where a wide pane has nothing; a narrow one says "No sandbox" there. */
+/* Low, at the pane's end. */
 .n-line[data-at="low"] { inset-block: auto 4px; animation-name: w-rise; }
-@container (width < 460px) { .n-line[data-at="low"] { inset-block-end: 26px; } }
 .n-line-what { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: flex-start; gap: var(--d8); }
 .n-line-what > :first-child { flex: none; margin-block-start: var(--d4); }
 .n-line-what > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--text-muted); }

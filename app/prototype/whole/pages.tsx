@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. What a pane holds that is no chat: a file, a diff, a text (a memory, a
 // record), a persona, and a table (Dispatches). The rule: the head and the foot are the pane's, the middle is the page's.
-// A chat's head says who and what it does; a page's says its name and one fact. A chat's foot says "No sandbox"; a
-// page's says what is true of it. What just happened, with Undo, stands on the foot of both, at the same place.
+// Every pane has one head and no foot: its lead, its name over one fact, one act at most, the pane's buttons. What was
+// just done, with Undo, and "No sandbox" stand in the head's second line.
 import { useState, type ReactNode } from "react";
 import { ChevronRight, FileText, GitCompare, GraduationCap, ListTree, NotebookPen, Save, Undo2, UserRound } from "lucide-react";
 import { Mark } from "../calm/parts";
@@ -10,7 +10,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../../src/ui/table/Table";
 import type { Chat } from "./data";
 import { frontOf, get, openChat, say, set, split, startAs, tabOf, panesOf, wsOf } from "./store";
-import { SaveNow, Saving, savingFacts, skillFacts, Studio } from "./listpage";
+import { SaveNow, Saving, Studio } from "./listpage";
 import { Nothing } from "./rests";
 import { useAll, useLook } from "./ui";
 
@@ -153,26 +153,25 @@ function DispatchesIn() {
 /** At most one act stands in the head of the page in front; the rest are in its menu. */
 export function PageAct({ id }: { id: string }) {
   const kind = kindOf(id);
-  const { chats, discarded } = useAll();
+  const { chats, discarded, unsaved } = useAll();
   if (kind === "file") return <Button size="sm" variant="ghost" onPress={() => openPage("diff", chats[id].name === "keep.ts" ? "basket-survives-a-reload" : "this file")}>See changes</Button>;
   if (kind === "diff") return <Button size="sm" variant="ghost" isDisabled={discarded.length === CHANGED.flatMap((one) => one.hunks).length} onPress={() => openPage("file", "src/basket/keep.ts")}>Open the file</Button>;
   if (kind === "persona") return <Button size="sm" variant="ghost" onPress={() => startAs(keyOf(id))}>Start a chat</Button>;
   if (kind === "saving") return <SaveNow />;
-  if (kind === "note") return <Button size="sm" variant="ghost" onPress={() => say("The words would take the caret here")}>Edit</Button>;
+  if (kind === "note") return unsaved.includes(id) ? <Button size="sm" onPress={() => { set({ unsaved: unsaved.filter((one) => one !== id) }); say("Saved"); }}>Save</Button>
+    : <Button size="sm" variant="ghost" onPress={() => set({ unsaved: [...unsaved, id] })}>Edit</Button>;
   return null;
 }
-export function PageFacts({ id }: { id: string }) {
-  const s = useAll();
+/** The one fact under a page's name. */
+export function factOf(id: string, s: ReturnType<typeof get>): string {
   const kind = kindOf(id);
-  const says = (): string[] => {
-    if (kind === "file") return ["TypeScript", `${CODE.length} lines`, "2 changed"];
-    if (kind === "diff") { const left = CHANGED.flatMap((one) => one.hunks).filter((one) => !s.discarded.includes(one.id)); return [`${CHANGED.filter((one) => one.hunks.some((hunk) => left.includes(hunk))).length} files`, `${count(left, "+")} added`, `${count(left, "-")} removed`]; }
-    if (kind === "persona") return ["Used by 6 chats here"];
-    if (kind === "saving") return savingFacts();
-    if (kind === "skills") return skillFacts();
-    if (kind === "note") return ["Read by every chat of the workspace"];
-    const tasks = Object.values(s.chats).filter((one) => one.project === s.project && one.from !== undefined);
-    return [`${tasks.length} tasks`, `${tasks.filter((one) => one.state === "working").length} at work`];
-  };
-  return <span className="pg-facts">{says().map((one) => <span key={one}>{one}</span>)}</span>;
+  if (s.unsaved.includes(id)) return "Not saved";
+  if (kind === "file") return `${s.chats[id].doing}, 2 lines changed`;
+  if (kind === "diff") { const left = CHANGED.flatMap((one) => one.hunks).filter((one) => !s.discarded.includes(one.id)); const files = CHANGED.filter((one) => one.hunks.some((hunk) => left.includes(hunk))).length; return `${files} ${files === 1 ? "file" : "files"}, ${count(left, "+")} added, ${count(left, "-")} removed`; }
+  if (kind === "persona") return "Used by 6 chats here";
+  if (kind === "saving") return s.kept === null ? "5 files, 1 to decide first" : "5 files, nothing to decide";
+  if (kind === "skills") return "3 skills, 1 never started";
+  if (kind !== "table") return s.chats[id].doing;
+  const tasks = Object.values(s.chats).filter((one) => one.project === s.project && one.from !== undefined);
+  return `${tasks.length} tasks, ${tasks.filter((one) => one.state === "working").length} at work`;
 }

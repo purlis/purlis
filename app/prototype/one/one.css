@@ -223,11 +223,28 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .pg-table :is(th, td):first-child { inline-size: 50%; }
 
 /* ---- A bad day --------------------------------------------------------------------------------------------- */
-.w-rests { display: flex; align-items: center; gap: var(--d8); min-inline-size: 0; white-space: nowrap; color: var(--text-secondary); }
-.w-rests > svg, .w-nothing > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
-.w-window .w-rests > [data-scope="button"] { block-size: 24px; min-block-size: 24px; margin-inline-start: 0; }
-/* Its last screen: read, not typed in. */
-.w-window .w-pane:has(> .w-foot > .w-rests) .xterm-cursor-layer, .w-window .w-pane:has(> .w-foot > .w-rests) .xterm-cursor { visibility: hidden; }
+.w-nothing > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
+.n-term-box { position: relative; }
+.w-rests { position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; flex-wrap: wrap; gap: var(--d8) var(--d12); inline-size: max-content; max-inline-size: min(640px, calc(100% - var(--d24))); color: var(--text-secondary); font-size: var(--t13); line-height: var(--l18); background: var(--front, var(--window-background)); }
+.w-rests > p { flex: 0 1 auto; min-inline-size: 0; margin: 0; }
+.w-rests b { font-weight: var(--w6); color: var(--text-primary); }
+.w-rests > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--warning-base); }
+/* A box only where one can press. */
+.w-rests[data-box] { margin: var(--d4) 0 0 calc(-1 * var(--d4)); padding: var(--d8) var(--d8) var(--d8) var(--d12); border: 1px solid var(--frame-line); border-radius: var(--r8); }
+/* The prompt gives its place up; with no last screen there is nothing above it either. */
+.n-term-box:has(> .w-rests) .xterm-cursor { visibility: hidden; }
+.n-term-box:has(> .w-rests:not([data-screen])) .xterm-screen { visibility: hidden; }
+/* ---- The head's second line ------------------------------------------------------------------------------------ */
+.w-second { display: flex; align-items: center; gap: var(--d8); min-inline-size: 0; block-size: var(--l16); font-size: var(--t12); line-height: var(--l16); white-space: nowrap; color: var(--text-muted); }
+.w-second > .w-doing { flex: 0 1 auto; min-inline-size: 0; }
+.w-second > :is(.w-open, .w-more-fact) { flex: none; }
+.w-second > .w-result { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--d8); color: var(--text-secondary); }
+.w-second > .w-result > span { overflow: hidden; text-overflow: ellipsis; }
+.w-window .w-second > .w-result > [data-scope="button"] { flex: none; block-size: 24px; min-block-size: 24px; margin-block: calc(-1 * var(--d4)); padding-inline: var(--d4); }
+/* What is not saved has a dot where the cross stands. */
+.w-tab[data-unsaved] > .w-tab-close { opacity: 1; }
+.w-tab[data-unsaved]:not(:hover, :focus-within) > .w-tab-close svg { visibility: hidden; }
+.w-tab[data-unsaved]:not(:hover, :focus-within) > .w-tab-close::after { content: ""; position: absolute; inset: 0; margin: auto; inline-size: var(--d8); block-size: var(--d8); border-radius: 50%; background: var(--text-secondary); }
 .w-nothing { display: flex; align-items: center; flex-wrap: wrap; gap: var(--d8); min-block-size: 36px; padding: var(--d8) var(--d16); color: var(--text-muted); font-size: var(--t13); line-height: var(--l18); }
 .w-nothing > p { flex: 1 1 calc(100% - 24px); margin: 0; }
 .w-nothing > [data-scope="button"] { margin-inline-start: 24px; }

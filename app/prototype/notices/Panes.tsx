@@ -16,8 +16,8 @@ import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
 import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
-import { kindOf, kindSays, Page, PageAct, PageFacts } from "../whole/pages";
-import { Resting, rests } from "../whole/rests";
+import { factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
+import { Resting } from "../whole/rests";
 import { FindBar } from "../../src/FindBar";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
@@ -97,7 +97,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     if (!body.current || at === "bell" || at === "head") return false;
     const high = (line.current?.offsetHeight ?? 32) + 4;
     const pane = body.current!.parentElement!.getBoundingClientRect();
-    const top = at === "high" ? body.current!.getBoundingClientRect().top + 1 : pane.bottom - (pane.width < 460 ? 26 : 2) - high;
+    const top = at === "high" ? body.current!.getBoundingClientRect().top + 1 : pane.bottom - 2 - high;
     if (wordsUnder(id, body.current, top, top + high, pane.right - 8 - (line.current?.offsetWidth ?? Math.min(320, pane.width - 16)))) return true;
     return typed !== undefined && typed !== null && typed.top < top + high && typed.bottom > top;
   }, [id]);
@@ -147,6 +147,16 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(`[data-pane="${id}"]`)) return; if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
   const doing = <Doing id={id} open={words} turn={() => setWords(!words)} front={front} />;
+  // The one place for what is true of the pane, and for what was just done, with Undo. What was done stands in for the
+  // fact while it is said; "No sandbox" never gives way.
+  const second = (
+    <span className="w-second">
+      {result ? <Result /> : page ? <span className="w-doing">{factOf(id, s)}</span> : doing}
+      {chat.open && !page && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
+      {!page && !result && chat.ws !== wsOf(s) && <span className="w-more-fact">{chat.ws}</span>}
+      {!page && !result && chat.context >= 75 && <span className="w-more-fact">Context {chat.context}% full</span>}
+    </span>
+  );
   return (
     <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${kindSays(id) ?? SAID[chat.state]}`} data-page={page} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       <h2 className="sr-only">{chat.name}</h2>
@@ -162,7 +172,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && (page ? <span className="w-doing">{chat.doing}</span> : doing)}</span>}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && second}</span>}
         {!head && front && !page && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
@@ -172,7 +182,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box">{page ? <Page id={id} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}</div>
+      <div ref={body} className="n-term-box">{page ? <Page id={id} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}{!page && <Resting id={id} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
@@ -197,14 +207,6 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       )}
       {s.finds?.id === id && finders.has(id) && <FindBar search={finders.get(id)!} label={`Find in ${chat.name}`} asked={s.finds.asked} onClose={() => { set({ finds: null }); toTerminal(); }} />}
       {s.drop?.pane === id && <div className="w-drop" data-dir={s.drop.dir}><span>{s.drop.dir === "row" ? "Opens on the right" : "Opens below"}</span></div>}
-      <footer className="w-foot">
-        {page && <PageFacts id={id} />}
-        <Resting id={id} />
-        {chat.open && !rests(id) && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
-        {choices.card === "ask" && chat.ws !== wsOf(s) && <span>{chat.ws}</span>}
-        {result && <Result />}
-        {choices.card === "ask" && <><span className="w-space" />{chat.context >= 75 && <span>Context {chat.context}% full</span>}</>}
-      </footer>
     </section>
   );
 }

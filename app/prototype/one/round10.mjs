@@ -39,7 +39,7 @@ for (const kind of ["saving", "skills"]) for (const width of [1440, 1024]) for (
     const save = page.locator(".w-pane[data-page]").getByRole("button", { name: "Save", exact: true });
     is("Save is off while a file is to be decided", (await save.getAttribute("aria-disabled")) === "true");
     await page.getByRole("button", { name: "Keep yours" }).click(); await page.waitForTimeout(200);
-    is("decided: Save is on, the foot has Undo", (await save.getAttribute("aria-disabled")) !== "true" && await page.locator(".w-foot").getByRole("button", { name: "Undo" }).count() === 1);
+    is("decided: Save is on, the head has Undo", (await save.getAttribute("aria-disabled")) !== "true" && await page.locator(".w-pane-head").getByRole("button", { name: "Undo" }).count() === 1);
   }
   is(`${name}: no error`, errors.length === 0, errors.join(" | ").slice(0, 200));
   await browser.close();

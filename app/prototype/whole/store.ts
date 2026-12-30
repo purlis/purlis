@@ -42,12 +42,14 @@ export type S = {
   bell: string | null;
   /** The changes of a diff that were thrown away, until Undo. */
   discarded: string[];
+  /** Pages with words that are not saved. */
+  unsaved: string[];
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "welcome" | "create" | "clone" | "signin" | "trust" | "empty" | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
   dialog: { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | null; finds: { id: string; asked: number } | null;
-  rest: Record<string, "back" | "gone" | "offline">; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
+  rest: Record<string, "back" | "gone" | "offline" | "key" | "turn">; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
@@ -89,7 +91,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }

@@ -13,8 +13,9 @@ import { Icon, More, useAll, useLook } from "./ui";
 
 /** What a tab or a head shows first: a persona's mark, or a page's icon. */
 export function Lead({ chat }: { chat: Chat }) {
-  const { theme } = useLook();
+  const { theme, choices } = useLook();
   const page = kindOf(chat.id);
+  if (page === "persona" && choices.persona === "square") return <Mark who={chat.name} theme={theme} />;
   return page ? <span className="w-page-icon">{ICONS[page]}</span> : <Mark who={chat.who} state={chat.state} theme={theme} />;
 }
 
@@ -172,17 +173,17 @@ export function Joined({ actions }: { actions?: ReactNode }) {
           const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${chat.doing}` : ""}, ${kindSays(chat.id) ?? SAID[chat.state]}`;
           return (
             <span
-              className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
+              className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-unsaved={panes.some((id) => s.unsaved.includes(id)) || undefined} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
               data-dragged={drag?.id === tab.id || undefined} data-before={(drag !== null && drag.before === tab.id) || undefined} data-after={(drag !== null && drag.before === null && tab === shown.filter((one) => one.id !== drag.id).at(-1)) || undefined}
               style={drag?.id === tab.id ? ({ "--by": `${drag.by}px` } as CSSProperties) : undefined} onPointerDown={(event) => take(event, tab.id)}
             >
-              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${said}${tab.pinned ? ", pinned" : ""}`}>
+              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${said}${panes.some((id) => s.unsaved.includes(id)) ? ", not saved" : ""}${tab.pinned ? ", pinned" : ""}`}>
                 {panes.length > 1
                   // The pane in front, and how many stand beside it: one of them that needs you has its hand here.
                   ? <span className="w-tab-panes"><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span></span>{" "}<small>+{panes.length - 1}{panes.some((id) => id !== tab.focus && s.chats[id].state === "needs") && <Shape state="needs" alone />}</small></span>
                   : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
               </button>
-              {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : on && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
+              {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : (on || panes.some((id) => s.unsaved.includes(id))) && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
             </span>
           );
         })}

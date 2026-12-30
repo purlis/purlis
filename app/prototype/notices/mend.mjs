@@ -217,7 +217,7 @@ const parts = {
       await page.keyboard.press("Enter");
       await wait(120);
       said(`4 after the last answer an Enter ${gap} ms later is dropped`, (await typed()) === "" && (await inTerm()), JSON.stringify(await typed()));
-      const foot = await page.locator(".w-pane[data-front] .w-foot").innerText();
+      const foot = await page.locator(".w-pane[data-front] .w-pane-head").innerText();
       if (gap === 450) said("4 and that is said", /Enter/.test(foot), foot);
     }
     await last();

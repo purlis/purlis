@@ -1,10 +1,8 @@
-// PROTOTYPE (#10888), throwaway: never merged. The app's own Vite set-up, plus the invented core.
+// PROTOTYPE (#10888), throwaway: never merged. The app's own Vite set-up for the prototype's one page.
 import { fileURLToPath } from "node:url";
 import { defineConfig, type PluginOption, type UserConfig } from "vite";
 import app from "../vite.config.ts";
 import { handedThemes } from "../.storybook/handed.plugin.ts";
-import { swaps } from "./calm/swap.plugin.ts";
-import { quietAnswersPlugin } from "./answers.plugin.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -22,13 +20,6 @@ export default defineConfig(async (env) => {
       id === "\0no-notices"
         ? "export default { generated: false, packages: [], texts: [] };"
         : undefined,
-  };
-  // A session's quick build of A, B and C alone: `WHOLE_ONLY=1`. Today's window is then empty.
-  const only: PluginOption = {
-    name: "prototype-whole-only",
-    enforce: "pre",
-    resolveId: (id) => (process.env.WHOLE_ONLY && id === "../src/main" ? "\0nothing" : undefined),
-    load: (id) => (id === "\0nothing" ? "export {};" : undefined),
   };
   // The second round's tooltips go at once (#10903). Read as each is drawn, so version D alone
   // has it, and `app/src` stays as it is.
@@ -49,9 +40,9 @@ export default defineConfig(async (env) => {
     base: "./",
     // Its own, so a linked `node_modules` is never written to.
     cacheDir: "prototype/.vite",
-    plugins: [only, tips, swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
-    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html" },
-    preview: { port: 4788, strictPort: true, open: "/window.html" },
+    plugins: [tips, ...plugins, noNotices, handedThemes()],
+    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/one.html" },
+    preview: { port: 4788, strictPort: true, open: "/one.html" },
     build: {
       outDir: "prototype/dist",
       emptyOutDir: true,
@@ -59,7 +50,7 @@ export default defineConfig(async (env) => {
       minify: false,
       reportCompressedSize: false,
       chunkSizeWarningLimit: 100_000,
-      rollupOptions: { input: { window: `${root}/window.html`, rows: `${root}/rows.html`, notices: `${root}/notices.html` } },
+      rollupOptions: { input: `${root}/one.html` },
     },
     test: undefined,
   };

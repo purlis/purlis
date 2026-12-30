@@ -11,11 +11,11 @@ for (const kind of ["file", "diff", "note", "persona", "table"]) for (const [how
   const it = await page.evaluate(() => {
     const pane = document.querySelector(".w-pane[data-page]");
     const chat = document.querySelector(".w-pane:not([data-page])");
-    const foot = pane?.querySelector(".w-foot")?.getBoundingClientRect(), head = pane?.querySelector(".w-pane-head")?.getBoundingClientRect();
-    return pane && { name: pane.querySelector(".w-pane-name")?.textContent, doing: pane.querySelector(".w-doing")?.textContent, foot: pane.querySelector(".pg-facts")?.textContent, footHigh: foot?.height, headHigh: head?.height, sandbox: pane.textContent.includes("No sandbox"), keys: document.activeElement?.className, same: chat ? [chat.querySelector(".w-pane-head").offsetHeight, chat.querySelector(".w-foot").offsetHeight].join() === [head.height, foot.height].join() : null };
+    const head = pane?.querySelector(".w-pane-head")?.getBoundingClientRect();
+    return pane && { name: pane.querySelector(".w-pane-name")?.textContent, doing: pane.querySelector(".w-doing")?.textContent, none: !document.querySelector(".w-pane .w-foot"), headHigh: head?.height, sandbox: pane.textContent.includes("No sandbox"), keys: document.activeElement?.className, same: chat ? chat.querySelector(".w-pane-head").offsetHeight === head.height : null };
   });
-  is(`${kind}, ${how}: head, foot, and no "No sandbox"`, !!it?.name && !!it.doing && !!it.foot && !it.sandbox, JSON.stringify(it));
-  if (how === "split") is(`${kind}, split: its head and foot are as high as the chat's`, it?.same === true);
+  is(`${kind}, ${how}: a name over one fact, no foot, and no "No sandbox"`, !!it?.name && !!it.doing && it.none && !it.sandbox, JSON.stringify(it));
+  if (how === "split") is(`${kind}, split: its head is as high as the chat's`, it?.same === true);
   is(`${kind}, ${how}: the keyboard is in the page`, /\bpg\b/.test(it?.keys ?? ""));
   is(`${kind}, ${how}: no error`, errors.length === 0, errors.join(" | ").slice(0, 300));
   if (kind === "diff" && how === "tab") {
@@ -25,8 +25,8 @@ for (const kind of ["file", "diff", "note", "persona", "table"]) for (const [how
     const box = await ask.first().boundingBox();
     await page.mouse.click(box.x + 20, box.y + 12); await page.waitForTimeout(120); await page.mouse.click(box.x + 20, box.y + 12); await page.waitForTimeout(300);
     is("a double press discards one change, not the one that came under the pointer", (await ask.count()) === n - 1, `${n} to ${await ask.count()}`);
-    await page.locator(".w-foot").getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(200);
-    is("Undo on the foot brings it back", (await ask.count()) === n);
+    await page.locator(".w-pane-head").getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(200);
+    is("Undo in the head brings it back", (await ask.count()) === n);
   }
   if (kind === "file" && how === "tab") {
     await page.keyboard.press("Meta+Shift+e"); await page.waitForTimeout(400);

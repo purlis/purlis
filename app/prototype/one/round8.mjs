@@ -7,18 +7,32 @@ const { browser, page, errors } = await open({ query: "?panes=1&theme=dark" });
 const wait = (ms) => page.waitForTimeout(ms);
 const press = async (name) => { await page.getByRole("button", { name: "Try", exact: true }).click(); await wait(100); await page.locator(".one-try").getByRole("button", { name, exact: true }).click(); await wait(500); };
 const term = () => page.evaluate(() => { const box = document.querySelector(".w-pane[data-front] .n-term")?.getBoundingClientRect(); return box && [box.top, box.height].join(); });
-const foot = () => page.locator(".w-pane[data-front] .w-foot").innerText();
+const place = () => page.evaluate(() => {
+  const rests = document.querySelector(".w-pane[data-front] .w-rests"), grid = document.querySelector(".w-pane[data-front] .xterm-screen");
+  return { says: rests?.innerText.replaceAll("\n", " ") ?? "", box: rests?.hasAttribute("data-box"), warn: !!rests?.querySelector(":scope > svg"), top: rests && Math.round(rests.getBoundingClientRect().top - grid.getBoundingClientRect().top), screen: getComputedStyle(grid).visibility === "visible", head: document.querySelector(".w-pane[data-front] .w-second")?.innerText ?? "", foot: !!document.querySelector(".w-pane .w-foot") };
+});
 await wait(800);
 const first = await term();
-for (const [how, says, way] of [["Coming back", /Coming back/, null], ["Ended", /Ended/, "Resume"], ["Asleep", /Asleep/, "Wake"], ["Its machine is gone", /does not answer/, "Try again"]]) {
-  await press(how);
-  const said = await foot(), size = await term();
-  is(`${how}: the foot says it`, says.test(said), said.replaceAll("\n", " "));
-  is(`${how}: and nothing else that is of a running chat`, !/No sandbox|Resumed|Awake|again$/.test(said.replace("Try again", "")), said.replaceAll("\n", " "));
-  is(`${how}: the terminal keeps its size`, size === first, `${size} was ${first}`);
-  await page.screenshot({ path: `${shots}r8-${how.split(" ")[0].toLowerCase()}.png` });
-  if (way) { await page.locator(".w-rests").getByRole("button", { name: way }).click(); await wait(500); is(`${how}: ${way} ends it, and the keyboard is in the terminal`, !(await page.locator(".w-rests").count()) && await page.evaluate(() => !!document.activeElement.closest(".n-term"))); }
-  else { await wait(4300); is(`${how}: it ends by itself`, !(await page.locator(".w-rests").count())); }
+// What it says, its one step, whether its last screen stays, whether it warns.
+const DAYS = [
+  ["Coming back", /Coming back.*kept/, null, false, false], ["Ended", /ended.*kept/, "Resume", true, false], ["Asleep", /Hibernated.*kept/, "Wake", true, false],
+  ["Its machine is gone", /has not answered.*runner/, "Try again", false, false], ["Its last turn was lost", /lost.*kept/, "Go on", true, true], ["Its runner's key changed", /key.*Nothing was sent/, "Compare the keys", false, true],
+];
+for (const [how, says, way, screen, warn] of DAYS) {
+  await press(how); await wait(200);
+  const at = await place(), size = await term();
+  is(how + ": what happened and what became of the work, at the prompt's place, and no foot", says.test(at.says) && !at.foot, JSON.stringify(at));
+  is(how + ": the terminal keeps its size, " + (screen ? "its last screen stays" : "it has no last screen, so the line stands at the top"), size === first && at.screen === screen && (screen ? at.top > 100 : at.top < 12), size + ", " + at.top + " px down");
+  is(how + ": " + (way ? "a box with one step" : "plain words, purlis goes on by itself") + (warn ? ", with the warning's sign" : ""), at.box === (way !== null) && at.warn === warn);
+  await page.screenshot({ path: shots + "r8-" + how.replaceAll(/[' ]+/g, "-").toLowerCase() + ".png" });
+  if (way === "Compare the keys") {
+    await page.locator(".w-rests").getByRole("button", { name: way }).click(); await wait(600);
+    is(how + ": its step opens the pool's page, and trusts nothing", /runner|Pool/.test(await page.locator(".sf-page").innerText()) && await page.locator(".w-rests").count() === 1);
+    await page.keyboard.press("Meta+,"); await wait(400);
+  } else if (way) {
+    await page.locator(".w-rests").getByRole("button", { name: way }).click(); await wait(500);
+    is(how + ": " + way + " ends it, and the keyboard is in the terminal", !(await page.locator(".w-rests").count()) && await page.evaluate(() => !!document.activeElement.closest(".n-term")));
+  } else { await wait(4300); is(how + ": it ends by itself", !(await page.locator(".w-rests").count())); }
 }
 // The line itself says how long after the start it was drawn: a script's own clock is too slow for 300 ms.
 await press("Are read");
