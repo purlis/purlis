@@ -82,6 +82,15 @@ impl Going {
         Ok(GoingAway { going: self, mark })
     }
 
+    /// **The folders chats are starting in now**: each is in use, though its chat is not open yet.
+    pub(crate) fn starts(&self) -> Vec<PathBuf> {
+        self.lock()
+            .starting
+            .iter()
+            .map(|(_, at)| at.clone())
+            .collect()
+    }
+
     /// Says a chat is starting at `cwd`, unless that is in or below a folder that is going. A
     /// chat with no folder of its own starts anywhere.
     pub(crate) fn starting_in(&self, cwd: Option<&Path>) -> Result<Option<StartingIn<'_>>, String> {
@@ -170,9 +179,11 @@ mod tests {
             .expect("nothing is going");
 
         assert_eq!(going.taking_away(&task).err().as_deref(), Some(STARTING));
+        assert_eq!(going.starts(), [task.join("src")]);
         // A start elsewhere is no reason to keep this one.
         let elsewhere = going.starting_in(Some(&clone)).unwrap();
         drop(starting);
+        assert_eq!(going.starts(), [clone]);
         assert!(going.taking_away(&task).is_ok());
         drop(elsewhere);
     }

@@ -3670,6 +3670,22 @@ impl Hooks {
             .map_err(|why| format!("the event log refused it ({why})"))
     }
 
+    /// **Build outputs cleared while disk was low** (R-242, D4.2), under no chat: the event names
+    /// each chat standing in the folder, and each is told at its next turn.
+    pub fn record_outputs_cleared(
+        &self,
+        root: &Path,
+        cleared: &purlis_core::outputscleared::OutputsCleared,
+    ) -> Result<(), String> {
+        self.audit(
+            root,
+            None,
+            purlis_core::outputscleared::KIND,
+            cleared.body(),
+            ("told", "clearing of a chat's build outputs"),
+        )
+    }
+
     /// **The folder this project's event log is read from**: the log this process holds, or,
     /// where the session host holds it, this machine's. `None` where there is none.
     pub fn event_log_dir(&self) -> Option<std::path::PathBuf> {
