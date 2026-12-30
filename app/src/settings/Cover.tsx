@@ -8,6 +8,7 @@ import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../bl
 import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
 import { handSaid, type Hand } from "../NeedsYou";
+import { DrawingBoundary, DrawingBroke } from "../DrawingBoundary";
 import { Button } from "../ui/button/Button";
 import { Select } from "../ui/select/Select";
 import type { Level } from "./groups";
@@ -218,14 +219,22 @@ export function SettingsCover({
               {/* A pool's sign-in outlives its page, until Settings is left (#10005). */}
               <SignInsHeld plane={plane}>
                 <ForTheTarget plane={plane}>
-                  <SettingsTab
-                    key={editing}
-                    plane={plane}
-                    workspace={workspace}
-                    level={level}
-                    onLevelChange={onLevelChange}
-                    projectName={projectName}
-                  />
+                  {/* Its head, with Done, is outside the boundary, so there is a way back (#10944). */}
+                  <DrawingBoundary
+                    of={editing}
+                    instead={(again, at) => (
+                      <DrawingBroke what="settings" onAgain={again} at={at} />
+                    )}
+                  >
+                    <SettingsTab
+                      key={editing}
+                      plane={plane}
+                      workspace={workspace}
+                      level={level}
+                      onLevelChange={onLevelChange}
+                      projectName={projectName}
+                    />
+                  </DrawingBoundary>
                 </ForTheTarget>
               </SignInsHeld>
             </StepBackHeld.Provider>

@@ -90,6 +90,7 @@ import {
   useReadOnlySaid,
 } from "../ReadOnlyLine";
 import { LivesHere } from "../LivesHere";
+import { DrawingBoundary, DrawingBroke } from "../DrawingBoundary";
 import { ColorWell } from "../ui/choice/ColorWell";
 import { Button } from "../ui/button/Button";
 import { MenuItem, MenuSection, MenuWords } from "../ui/menu/Menu";
@@ -738,111 +739,121 @@ function Shown({
         ) : undefined
       }
     >
-      {waiting ?? (
-        <>
-          {standing.length + mend.length > 0 && (
-            <div className="ui-settings-standing">
-              <p className="note">purlis does not take this from the files as they stand:</p>
-              <ul>
-                {standing.map(({ why, to }, at) => (
-                  <li key={at} className="trouble">
-                    {why}
-                    {to && (
-                      <>
-                        {" "}
-                        <Button size="sm" onPress={() => linkToGroup(place, to.group, to.setting)}>
-                          {`Go to ${to.label}`}
-                        </Button>
-                      </>
-                    )}
-                  </li>
+      {/* **A page is held at its own edge** (#10944): the list of pages beside it still works, and
+          another page picked is drawn as ever. */}
+      <DrawingBoundary
+        of={rawFile ? `raw/${rawFile.id}` : onFound ? FOUND_PAGE : (group?.id ?? "")}
+        instead={(again, at) => <DrawingBroke what="page" onAgain={again} at={at} />}
+      >
+        {waiting ?? (
+          <>
+            {standing.length + mend.length > 0 && (
+              <div className="ui-settings-standing">
+                <p className="note">purlis does not take this from the files as they stand:</p>
+                <ul>
+                  {standing.map(({ why, to }, at) => (
+                    <li key={at} className="trouble">
+                      {why}
+                      {to && (
+                        <>
+                          {" "}
+                          <Button
+                            size="sm"
+                            onPress={() => linkToGroup(place, to.group, to.setting)}
+                          >
+                            {`Go to ${to.label}`}
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {mend.map((where) => (
+                  <p key={where} className="note">
+                    {where}
+                  </p>
                 ))}
-              </ul>
-              {mend.map((where) => (
-                <p key={where} className="note">
-                  {where}
-                </p>
-              ))}
-            </div>
-          )}
-          {/* **A read-only project's committed files are read, not written** (#826, FR-24,
+              </div>
+            )}
+            {/* **A read-only project's committed files are read, not written** (#826, FR-24,
               #1759): each control that writes one is off with the project's sentence as its
               reason, decided by the file it writes ({@link stillWritten}); the nav, the filter
               and the links still work. */}
-          {rawFile ? (
-            <OffUnless on={rawOn}>
-              <KeptRawEditor
-                key={rawFile.id}
-                raw={rawFile}
-                of={draftOf(rawFile.id, plane, workspace)}
-                // The text is CodeMirror's, which the fieldset cannot turn off on its own.
-                off={!rawOn && readOnly !== undefined}
-              />
-            </OffUnless>
-          ) : onFound ? (
-            <FoundPage
-              title={
-                howMany === 0
-                  ? "No setting found"
-                  : `${howMany ?? estimate} ${(howMany ?? estimate) === 1 ? "setting" : "settings"} found`
-              }
-              blurb={
-                howMany === 0
-                  ? noneFound(filter, setHere)
-                  : setHere
-                    ? "Set at this level."
-                    : "Across every page and level."
-              }
-              onCount={setCounted}
-            >
-              {foundHere.map((one) => (
-                <FoundSection key={one.id} label={`${labelOf(level)} › ${one.label}`}>
-                  {hereRows(one)}
-                </FoundSection>
-              ))}
-              {foundElsewhere.flatMap(({ level: at, groups: found }) =>
-                found.map((one) => (
-                  <FoundSection key={one.id} label={`${labelOf(at)} › ${one.label}`}>
-                    {[...one.settings, ...(one.after ?? [])].map((setting) => (
-                      <ElsewhereRow
-                        key={setting.id}
-                        setting={setting}
-                        page={one.label}
-                        onGo={() => land(at, one.id, setting.id)}
-                      />
-                    ))}
-                  </FoundSection>
-                )),
-              )}
-            </FoundPage>
-          ) : (
-            group && (
-              <ShownGroup
-                key={group.id}
-                level={level}
-                group={group}
-                onlySet={setHere}
-                filtering={searching}
-                kept={kept}
-                raw={raw}
-                onEdit={setEditing}
-                driver={driver}
-                onNew={create}
-                adding={asking?.group === group.id ? asking.asked : undefined}
-                // SE-22's link, at this level: it lands on the group and clears the filter. A
-                // referrer at another level carries its own link, which the project's window
-                // follows (`referrerElsewhere` in links.ts, #1241), so this is never asked.
-                reachable={(to) => levelOf(to) === level && declared.some((one) => one.id === to)}
-                onGo={(to) => linkToGroup(place, to)}
-                onAction={
-                  plane === undefined ? undefined : (action) => askSettingsAction(plane, action)
+            {rawFile ? (
+              <OffUnless on={rawOn}>
+                <KeptRawEditor
+                  key={rawFile.id}
+                  raw={rawFile}
+                  of={draftOf(rawFile.id, plane, workspace)}
+                  // The text is CodeMirror's, which the fieldset cannot turn off on its own.
+                  off={!rawOn && readOnly !== undefined}
+                />
+              </OffUnless>
+            ) : onFound ? (
+              <FoundPage
+                title={
+                  howMany === 0
+                    ? "No setting found"
+                    : `${howMany ?? estimate} ${(howMany ?? estimate) === 1 ? "setting" : "settings"} found`
                 }
-              />
-            )
-          )}
-        </>
-      )}
-      {children}
+                blurb={
+                  howMany === 0
+                    ? noneFound(filter, setHere)
+                    : setHere
+                      ? "Set at this level."
+                      : "Across every page and level."
+                }
+                onCount={setCounted}
+              >
+                {foundHere.map((one) => (
+                  <FoundSection key={one.id} label={`${labelOf(level)} › ${one.label}`}>
+                    {hereRows(one)}
+                  </FoundSection>
+                ))}
+                {foundElsewhere.flatMap(({ level: at, groups: found }) =>
+                  found.map((one) => (
+                    <FoundSection key={one.id} label={`${labelOf(at)} › ${one.label}`}>
+                      {[...one.settings, ...(one.after ?? [])].map((setting) => (
+                        <ElsewhereRow
+                          key={setting.id}
+                          setting={setting}
+                          page={one.label}
+                          onGo={() => land(at, one.id, setting.id)}
+                        />
+                      ))}
+                    </FoundSection>
+                  )),
+                )}
+              </FoundPage>
+            ) : (
+              group && (
+                <ShownGroup
+                  key={group.id}
+                  level={level}
+                  group={group}
+                  onlySet={setHere}
+                  filtering={searching}
+                  kept={kept}
+                  raw={raw}
+                  onEdit={setEditing}
+                  driver={driver}
+                  onNew={create}
+                  adding={asking?.group === group.id ? asking.asked : undefined}
+                  // SE-22's link, at this level: it lands on the group and clears the filter. A
+                  // referrer at another level carries its own link, which the project's window
+                  // follows (`referrerElsewhere` in links.ts, #1241), so this is never asked.
+                  reachable={(to) => levelOf(to) === level && declared.some((one) => one.id === to)}
+                  onGo={(to) => linkToGroup(place, to)}
+                  onAction={
+                    plane === undefined ? undefined : (action) => askSettingsAction(plane, action)
+                  }
+                />
+              )
+            )}
+          </>
+        )}
+        {children}
+      </DrawingBoundary>
     </SettingsLayout>
   );
 }
