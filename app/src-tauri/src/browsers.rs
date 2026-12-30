@@ -2328,6 +2328,7 @@ pub async fn open_browser(
             let listing = held.browsers().listing();
             held.browsers().opened_by_the_person(&program);
             held.browsers_listed_since(listing);
+            held.person_browsed(&program);
             Ok(program)
         })
         .await
@@ -2394,6 +2395,9 @@ pub async fn go_browser(
                 return Err(why);
             }
             let went = browsers.go(&program, &address, &reach);
+            if matches!(went, Ok(Went::Went { .. })) {
+                held.person_browsed(&program);
+            }
             let Some(session) = handed else {
                 // What it held back waits on the person, and only what the ask names whole,
                 // with the answers the scopes policy leaves open offer (#2176).
@@ -2588,6 +2592,7 @@ pub async fn take_over_browser(
             browsers.take_over(&program)?;
             crate::browserneedsyou::taken_over(&projects, &program);
             crate::chatbrowsers::person_drove(&projects, &program, true);
+            crate::chatbrowsers::person_took_over(&projects, &program);
             Ok(())
         })
         .await

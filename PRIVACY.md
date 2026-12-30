@@ -37,8 +37,10 @@ At most once a day, purlis sends:
 - a few first times, each told once: your first project opened, first chat started, first chat
   answered, first task dispatched and phone paired
 - where you got stuck in setup or on its screens, with a reason from a fixed list
-- one summary for each day you used purlis: which agents you used, and whether you used each main
-  feature 0, 1, 2–5, or 6 or more times
+- one summary for each day you did something in purlis: which agents were used and, for each main
+  feature, whether there were 0, 1, 2–5, or 6 or more, such as chats, tasks or browsers. It counts
+  what your agents did that day too. A day when only agents worked, or purlis was just left open,
+  has none
 
 Each one also carries a random ID for this device, a random number that tells a repeated send from
 a new one, the day but never the time, your purlis version and channel, your operating system and
@@ -83,9 +85,9 @@ To be completed: how long Crash reports are kept.
 While you send Usage data, you can read what was sent on the device it left, exactly as it was sent.
 
 You can say no at any time. purlis then stops sending, and deletes from your device every ID,
-everything waiting and the list of what was sent. It keeps your no, which first times are done with
-and when it last sent, so that nothing is told twice. If `DO_NOT_TRACK` is set where purlis starts, no Usage data is sent, whatever you
-answered.
+everything waiting, what it counted and the list of what was sent. It keeps your no, which first
+times are done with, the day it last sent and the last day it counted, so that nothing is told twice.
+If `DO_NOT_TRACK` is set where purlis starts, no Usage data is sent, whatever you answered.
 
 To have what was already sent deleted, write to us with your device's ID, and the ID it had before
 if it was replaced. The IDs are the only thing that finds it. Saying no deletes them from your

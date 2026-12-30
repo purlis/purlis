@@ -8157,7 +8157,14 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
         }))
     });
     let session = a_codex_chat(&held, dir.path());
-    let facts = || told.lock().expect("told").clone();
+    // The milestones alone: what a chat's use is told as has tests of its own.
+    let facts = || -> Vec<Fact> {
+        let told = told.lock().expect("told");
+        let milestones = told
+            .iter()
+            .filter(|fact| matches!(fact, Fact::Milestone { .. }));
+        milestones.copied().collect()
+    };
     // Opening the project and starting the chat were told as they happened (#10710).
     assert_eq!(
         facts(),
@@ -13616,6 +13623,9 @@ fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
 /// The person's answer to a chat's browser Ask reaches the chat that asked (#10092).
 #[cfg(unix)]
 mod browser_answers;
+
+/// What Usage data is told was used today, and what of it the person did (#10711).
+mod what_was_used_today;
 
 // ----- a task waiting on its request ----------------------------------------------------
 

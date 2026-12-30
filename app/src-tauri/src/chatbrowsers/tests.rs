@@ -18,7 +18,7 @@ use super::{
 /// A driver that stands in for the session host: it starts numbered browsers, answers every
 /// act settled, and keeps what it was asked.
 #[derive(Default)]
-struct Hosted {
+pub(crate) struct Hosted {
     started: Mutex<Vec<BrowserReach>>,
     /// The pool each browser started on, in order, or none for this machine (#2050).
     on_pools: Mutex<Vec<Option<String>>>,
@@ -3885,4 +3885,38 @@ fn a_pools_logins_not_removed_are_said_in_the_plural() {
     );
 
     assert!(said.contains("They no longer apply."), "{said}");
+}
+
+/// #10711: the person's take over is told as their act and as the browser it is, in the one project
+/// whose chat has it. Its picture coming back to the window is not one.
+#[test]
+fn a_browser_the_person_takes_over_is_told_as_theirs_once() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let hosted = Arc::new(Hosted::default());
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let planes = crate::planes::Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .driving_browsers_with(hosted.clone())
+        .telling_usage_data({
+            let told = Arc::clone(&told);
+            Arc::new(move |fact| told.lock().unwrap().push(format!("{fact:?}")))
+        });
+    let held = ["one", "two"].map(|name| {
+        let root = dir.path().join(name);
+        std::fs::create_dir_all(&root).expect("the project");
+        std::fs::write(purlis_core::names::manifest(&root), "schema = 1\n").expect("its manifest");
+        planes.held(&planes.open(&root)).expect("held")
+    });
+    answered(held[0].browsers(), &hosted, &ask(3, click()));
+    held[0].browsers().allow(3, false);
+    answered(held[0].browsers(), &hosted, &ask(3, click()));
+    told.lock().unwrap().clear();
+
+    super::person_drove(&planes.every_held(), "program-1", true);
+    assert!(told.lock().unwrap().is_empty());
+
+    super::person_took_over(&planes.every_held(), "program-1");
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(told[0], "PersonActed");
+    assert!(told[1].contains("Browser"), "{told:?}");
 }
