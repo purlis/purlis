@@ -118,8 +118,12 @@ pub enum Finding {
         host: String,
         short: crate::dockerpool::kernel::Short,
     },
-    /// It couldn't download the runner image from its registry.
-    ImageUnreachable { host: String, registry: String },
+    /// It couldn't download the runner image from its registry: what its Docker said, to be shown.
+    ImageUnreachable {
+        host: String,
+        registry: String,
+        said: String,
+    },
     /// Its download of the runner image did not finish `within` its time (#8489), so purlis
     /// ended it: slow or stuck, not known to be out of reach.
     ImageLate {

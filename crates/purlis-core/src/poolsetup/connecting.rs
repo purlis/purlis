@@ -983,10 +983,15 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             check_again(),
         ),
         Finding::KernelShort { host, short } => (kernel_short_said(host, short), check_again()),
-        Finding::ImageUnreachable { host, registry } => (
+        Finding::ImageUnreachable {
+            host,
+            registry,
+            said,
+        } => (
             format!(
-                "{host} couldn't download the runner image. Check that {host} can reach \
-                 {registry}, then check again."
+                "{host} couldn't download the runner image{}. Check that {host} can reach \
+                 {registry} and may download the image from it, then check again.",
+                refused_download(said)
             ),
             check_again(),
         ),
@@ -1075,6 +1080,24 @@ pub(super) fn shown(said: &str) -> String {
         let said = crate::shown::short(said.trim());
         format!(" (it said: {})", said.trim_end_matches('.'))
     }
+}
+
+/// **Why a download was refused, as Docker said it**, less what every such refusal starts with. It
+/// is given twice [`shown`]'s room: Docker names the image by its digest first, and why it was
+/// refused comes last.
+fn refused_download(said: &str) -> String {
+    let said = said.trim();
+    let said = said.strip_prefix("docker pull failed:").unwrap_or(said);
+    let said = said.trim_start();
+    let said = said
+        .strip_prefix("Error response from daemon:")
+        .unwrap_or(said)
+        .trim();
+    if said.is_empty() {
+        return String::new();
+    }
+    let said = crate::shown::readable(said, 2 * crate::shown::DISPLAY_LIMIT);
+    format!(" (Docker said: {})", said.trim_end_matches('.'))
 }
 
 /// **What a first contact said, less the refused sign-in it always ends with** (it signs in with
@@ -1534,7 +1557,7 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
             ),
             format!("{docker} system df\n{docker} image prune"),
         ),
-        Finding::ImageUnreachable { host, registry } => {
+        Finding::ImageUnreachable { host, registry, .. } => {
             let asked = format!("curl -sSI https://{registry}/v2/");
             if tls {
                 see(

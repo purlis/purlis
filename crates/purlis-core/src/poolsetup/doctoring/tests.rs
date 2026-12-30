@@ -331,11 +331,12 @@ fn every() -> Vec<Row> {
             Finding::ImageUnreachable {
                 host: "build-box".into(),
                 registry: "ghcr.io".into(),
+                said: "docker pull failed: unauthorized".into(),
             },
             ssh,
             "image-unreachable",
-            "build-box couldn't download the runner image. Check that build-box can reach \
-             ghcr.io, then check again.",
+            "build-box couldn't download the runner image (Docker said: unauthorized). Check that \
+             build-box can reach ghcr.io and may download the image from it, then check again.",
             ActionId::CheckAgain,
         ),
         row(
@@ -886,7 +887,8 @@ fn a_download_that_fills_the_disk_is_a_full_disk() {
         engine(&stand.docker(), "build-box", &ours()),
         Err(Finding::ImageUnreachable {
             host: "build-box".into(),
-            registry: "ghcr.io".into()
+            registry: "ghcr.io".into(),
+            said: "docker pull failed: Get \"https://ghcr.io/v2/\": dial tcp: i/o timeout".into(),
         })
     );
 }

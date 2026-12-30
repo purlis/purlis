@@ -1047,6 +1047,7 @@ fn a_pools_state_is_named_from_what_its_check_found_as_the_window_words_it() {
             Finding::ImageUnreachable {
                 host: host(),
                 registry: "registry.invalid".into(),
+                said: String::new(),
             },
             "Unreachable",
         ),
