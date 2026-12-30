@@ -90,19 +90,15 @@ fn merges_in(mode: Mode) -> MergesOf {
 /// **How merges run in the app, in a project whose accepted policy says `guards.merge` is `mode`**:
 /// the app's own stance, whose mode is read through the chat's floors and which writes the chat's
 /// enforcement log. A test's process is not the app, so the policy in force is what the app
-/// answered, kept on each thread that makes a route and on this one, which decides.
+/// answered it: for the whole process, since a dispatch that cuts a branch folder reads what its
+/// task inherits on a thread of its own.
 fn merges_by_a_policy_of(mode: Mode) -> MergesOf {
     let text = format!("[policy]\nguards.merge = \"{}\"\n", mode.word());
-    let accepted = enforcement::Resolved::of(
+    enforcement::answered_by_the_app(Some(enforcement::Resolved::of(
         &enforcement::Settings::from_text(Some(&text)),
         &purlis_core::sandbox::policy::Locks::none(),
-    );
-    enforcement::answered_on_this_thread(Some(accepted.clone()));
-    let as_the_app = merges_as_the_app_does();
-    Arc::new(move |project: &Path, floors: ChatFloors| {
-        enforcement::answered_on_this_thread(Some(accepted.clone()));
-        as_the_app(project, floors)
-    })
+    )));
+    merges_as_the_app_does()
 }
 
 /// How merges run in the app: as the project's accepted policy and the chat's chain say.
