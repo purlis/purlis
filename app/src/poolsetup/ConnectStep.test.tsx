@@ -390,6 +390,7 @@ describe("ConnectStep", () => {
           fingerprint: FINGERPRINT,
           owned: true,
           adding: expect.objectContaining({ name: "lab", image: IMAGE }),
+          start: expect.any(String),
         },
       }),
     );
@@ -397,6 +398,89 @@ describe("ConnectStep", () => {
     expect(props.changed).toHaveBeenCalled();
     // The rest of the window lists the new pool too, with this setup closed or not (#10265).
     expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true);
+  });
+
+  /** A machine that showed its key, waiting to be trusted. */
+  const showingItsKey = () =>
+    step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        ...step({}).machine!,
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+      },
+    });
+  const aNewPool = (typed: string) => ({
+    making: false,
+    set: vi.fn(),
+    typed,
+    type: vi.fn(),
+    chosen: NOTHING_CHOSEN,
+    choose: vi.fn(),
+  });
+
+  it("says what Trust and create is doing and for how long, the image's download included", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calls = core({
+        runner_image_of_this_version: () => ({ state: "ours", image: "img@sha256:a" }),
+        pool_setup_trust_and_create: () => new Promise(() => undefined),
+        start_chat_step: () => ({ name: "image_pull", sent: null, gives_up_secs: null }),
+      });
+      render(
+        <ConnectStep
+          step={showingItsKey()}
+          shown={shown(showingItsKey())}
+          plane="p"
+          adding={aNewPool("lab")}
+          onShown={vi.fn()}
+          changed={vi.fn()}
+          onNext={vi.fn()}
+        />,
+      );
+      const create = await screen.findByRole("button", { name: "Trust and create the pool" });
+      await waitFor(() => expect(create).toBeEnabled());
+      fireEvent.click(create);
+      expect(await screen.findByText("0 s")).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(await screen.findByText(/^6\d s$/)).toBeInTheDocument();
+      expect(screen.getByText(/runner image/, { selector: "[role=status]" })).toBeInTheDocument();
+      // The steps read are this press's own.
+      const pressed = calls.find((call) => call.cmd === "pool_setup_trust_and_create")?.args;
+      const { start } = pressed as { start: string };
+      expect(start).toMatch(/^[0-9A-Z]{26}$/);
+      expect(calls.find((call) => call.cmd === "start_chat_step")?.args).toEqual({ start });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a pool's name is taken where it is typed, and contacts nothing with it", async () => {
+    const calls = core({
+      runner_image_of_this_version: () => ({ state: "ours", image: "img@sha256:a" }),
+    });
+    render(
+      <ConnectStep
+        step={showingItsKey()}
+        shown={{ ...shown(showingItsKey()), others: ["lab"] }}
+        plane="p"
+        adding={aNewPool("lab")}
+        onShown={vi.fn()}
+        changed={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("You already have a pool called lab.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/Reading the runner image this build/)).not.toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
   });
 
   it("says why a refused add was refused, and keeps going from the pool the core kept", async () => {
