@@ -39,6 +39,29 @@ fn clone_at(at: &Path) -> PathBuf {
     git
 }
 
+/// The project at `root` as a repository with its manifest, `manifest`, committed: what a project that is
+/// a repository says of its sandbox is read there, and not from its folder.
+fn committed(root: &Path, manifest: &str) {
+    let name = crate::names::PLANE_MANIFEST.write;
+    std::fs::write(root.join(name), manifest).expect("the manifest");
+    let git = |args: &[&str]| {
+        let ran = crate::testgit::run(root, args);
+        assert!(ran.ok(), "{ran:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", name]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "start",
+    ]);
+}
+
 /// Whether `rule` is on a submodule's `.git` file, which has a rule of its own: a submodule is at any
 /// depth of its clone, and a glob for `.git` there would hold the clone's git folder whole.
 fn is_a_submodules(rule: &str) -> bool {
@@ -54,8 +77,7 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
     let vaults = root.join(crate::names::STATE_DIR.write).join("vaults");
     folder(home.clone());
     folder(vaults.clone());
-    std::fs::write(root.join(crate::names::PLANE_MANIFEST.write), manifest).expect("the manifest");
-    clone_at(&root);
+    committed(&root, manifest);
     let outside = folder(base.join("outside")).join("team.json");
     std::fs::write(&outside, "{}").expect("a vault outside the project");
     let registry = serde_json::json!({
