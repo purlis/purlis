@@ -2149,7 +2149,7 @@ pub fn meet(docker: &crate::dockerpool::Docker, route: &Route) -> Result<Met, Fi
     crate::sshroute::connect::reachable(route, &resolved)?;
     let key = crate::sshroute::connect::meet(&ssh, route, &resolved, &settings_in)?;
     let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
-    let known = crate::sshroute::connect::known_to_the_person(&resolved, home.as_deref());
+    let known = crate::sshroute::connect::known_to_the_person(&resolved, home.as_deref(), &key);
     Ok(Met { key, known })
 }
 
@@ -2178,14 +2178,8 @@ pub fn trust(
         )));
     }
     let connecting = crate::sshroute::connecting_name();
-    let found = crate::sshroute::connect::probe(
-        &ssh,
-        route,
-        &connecting,
-        &key,
-        &settings_in,
-        &resolved.user,
-    )?;
+    let found =
+        crate::sshroute::connect::probe(&ssh, route, &connecting, &key, &settings_in, &resolved)?;
     let opening = crate::sshroute::forward::Opening {
         ssh: &ssh,
         route: &found,

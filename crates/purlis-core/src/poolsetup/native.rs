@@ -97,9 +97,10 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
 }
 
 /// **The host key the machine at `on` shows**, for the person to check there before they confirm
-/// it. Nothing is kept.
-pub fn key_shown(on: &str, identity: Option<&str>) -> Result<HostKey, Refused> {
-    met(on, identity).map(|met| met.key)
+/// it for a pool named `name`. Nothing is kept.
+pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused> {
+    let _ = (config, name);
+    met(on, None).map(|met| met.key)
 }
 
 /// **[`key_shown`], with the key the person's own ssh knows for the machine**: what a change of a
@@ -109,7 +110,7 @@ pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, 
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let known = connect::resolve(&met.ssh, &met.route)
         .ok()
-        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref()));
+        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key));
     Ok(super::connecting::Met {
         key: met.key,
         known,
