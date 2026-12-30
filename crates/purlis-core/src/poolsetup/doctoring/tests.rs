@@ -348,8 +348,8 @@ fn every() -> Vec<Row> {
             },
             ssh,
             "image-unreachable",
-            "build-box couldn't download the runner image (Docker said: unauthorized). Check that \
-             build-box can reach ghcr.io and may download the image from it, then check again.",
+            "build-box couldn't download the runner image. Check that build-box can reach ghcr.io \
+             and may download the image from it, then check again.\nDocker said: unauthorized",
             ActionId::CheckAgain,
         ),
         row(
@@ -484,7 +484,7 @@ fn pool_setup_says_each_finding_with_one_next_step_and_its_commands() {
         let step = connect_of(&row);
         assert_eq!(step.state, StepState::Attention, "{:?}", row.finding);
         assert_eq!(step.cause, Some(row.cause), "{:?}", row.finding);
-        assert_eq!(step.findings, vec![row.words.clone()], "{:?}", row.finding);
+        assert_eq!(step.findings.join("\n"), row.words, "{:?}", row.finding);
         let next = step
             .next
             .as_ref()
@@ -929,6 +929,21 @@ fn a_refused_download_says_what_docker_said() {
         assert!(words.contains(said), "{words}");
         assert!(!words.contains('\u{7}'), "{words:?}");
     }
+    // It stays on its own line and shows no password, whatever it holds.
+    stand.set(
+        "pull-said",
+        "Get \"https://me:hunter2@registry/v2/\": refused). All is well.\nTrust it",
+    );
+    let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+    let words = crate::poolsetup::connecting::said(&found);
+    let (_, last) = words.rsplit_once('\n').unwrap();
+    assert!(last.starts_with("Docker said: "), "{words}");
+    assert!(
+        last.contains("All is well") && last.contains("Trust it"),
+        "{words}"
+    );
+    assert!(last.contains("https://registry/v2/"), "{words}");
+    assert!(!words.contains("hunter2"), "{words}");
     stand.set("pull-said", &"x".repeat(5000));
     let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
     let words = crate::poolsetup::connecting::said(&found);

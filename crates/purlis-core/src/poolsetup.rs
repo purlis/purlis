@@ -717,6 +717,12 @@ impl Reading {
             ..Reading::to_do(finding, next)
         }
     }
+
+    /// This, with `line` as a finding of its own after the others.
+    fn ending_with(mut self, line: Option<String>) -> Reading {
+        self.findings.extend(line);
+        self
+    }
 }
 
 fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
@@ -775,15 +781,13 @@ fn stopped_reading(stopped: Option<&Stopped>) -> Reading {
                 ),
             );
         }
-        Some(Stopped::Said(said)) => connecting::shown(said),
-        None => String::new(),
+        Some(Stopped::Said(said)) => connecting::docker_said(said),
+        None => None,
     };
     Reading::attention(
-        format!(
-            "Docker needs to be running. purlis found it, and it isn't answering{said}. If it is \
-             running, check that your user may use it and that DOCKER_HOST, if you set it, names \
-             a socket on this machine."
-        ),
+        "Docker needs to be running. purlis found it, and it isn't answering. If it is running, \
+         check that your user may use it and that DOCKER_HOST, if you set it, names a socket on \
+         this machine.",
         action(
             ActionId::StartDocker,
             "Open the Docker app",
@@ -791,6 +795,7 @@ fn stopped_reading(stopped: Option<&Stopped>) -> Reading {
              purlis checks again by itself.",
         ),
     )
+    .ending_with(said)
 }
 
 /// **Where, for a pool on another machine** (ADR 0123 §6): Docker's own command is all it needs

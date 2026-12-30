@@ -941,7 +941,7 @@ const sshFinding = (
   connect({
     state: "attention",
     cause,
-    findings: [finding],
+    findings: finding.split("\n"),
     see,
     next,
     machine: machine({
@@ -1189,7 +1189,7 @@ export const FindsYourImageForAnotherPlatform: Story = {
 
 const IMAGE_UNREACHABLE = sshFinding(
   "image-unreachable",
-  "build-box couldn't download the runner image (Docker said: unauthorized). Check that build-box can reach ghcr.io and may download the image from it, then check again.",
+  "build-box couldn't download the runner image. Check that build-box can reach ghcr.io and may download the image from it, then check again.\nDocker said: unauthorized",
   {
     note: "This asks ghcr.io for an answer from build-box, as Docker there does before it downloads. It only reads.",
     text: "ssh sam@build-box 'curl -sSI https://ghcr.io/v2/'",

@@ -218,7 +218,7 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
         }
         let (words, next) = said_with_next(finding);
         return (
-            Reading::attention(words, next),
+            Reading::attention(words, next).ending_with(last_line(finding)),
             machine,
             Some(cause(finding)),
         );
@@ -376,7 +376,7 @@ fn reading_tls(connect: &Connecting) -> (Reading, Machine, Option<&'static str>)
         }
         let (words, next) = said_with_next(finding);
         return (
-            Reading::attention(words, next),
+            Reading::attention(words, next).ending_with(last_line(finding)),
             machine,
             Some(cause(finding)),
         );
@@ -697,16 +697,22 @@ pub fn cause(finding: &Finding) -> &'static str {
 /// **What a finding says** (ADR 0123 §7's words), the same in the window and in `purlis pool`.
 #[must_use]
 pub fn said(finding: &Finding) -> String {
-    said_with_next(finding).0
+    said_and_next(finding).0
 }
 
 /// **What a finding says, and its one way on**, the same in the window and in `purlis pool
 /// doctor`.
 #[must_use]
 pub fn said_and_next(finding: &Finding) -> (String, Option<Action>) {
-    said_with_next(finding)
+    let (mut words, next) = said_with_next(finding);
+    if let Some(line) = last_line(finding) {
+        words.push('\n');
+        words.push_str(&line);
+    }
+    (words, next)
 }
 
+/// [`said_and_next`], less its [`last_line`].
 fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
     let again = |label: &str, does: &str| {
         Some(Action {
@@ -1011,15 +1017,10 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             check_again(),
         ),
         Finding::KernelShort { host, short } => (kernel_short_said(host, short), check_again()),
-        Finding::ImageUnreachable {
-            host,
-            registry,
-            said,
-        } => (
+        Finding::ImageUnreachable { host, registry, .. } => (
             format!(
-                "{host} couldn't download the runner image{}. Check that {host} can reach \
-                 {registry} and may download the image from it, then check again.",
-                refused_download(said)
+                "{host} couldn't download the runner image. Check that {host} can reach \
+                 {registry} and may download the image from it, then check again."
             ),
             check_again(),
         ),
@@ -1105,27 +1106,46 @@ pub(super) fn shown(said: &str) -> String {
         String::new()
     } else {
         // Its own closing full stop goes, so the sentence doesn't end ".).".
-        let said = crate::shown::short(said.trim());
+        let said = crate::shown::short(&crate::shown::without_userinfo(said.trim()));
         format!(" (it said: {})", said.trim_end_matches('.'))
     }
 }
 
-/// **Why a download was refused, as Docker said it**, less what every such refusal starts with. It
-/// is given twice [`shown`]'s room: Docker names the image by its digest first, and why it was
-/// refused comes last.
-fn refused_download(said: &str) -> String {
+/// **Why a run of `docker` gave nothing, as a line of its own**: what Docker said, marked as
+/// Docker's and less what every such refusal starts with, else what purlis says of a run that
+/// ended otherwise. It is one line whatever it holds, and nothing of purlis's comes after it on
+/// that line, so none of it can read as purlis's. It is given twice [`shown`]'s room: Docker names
+/// an image by its digest first, and why it was refused comes last.
+pub(super) fn docker_said(said: &str) -> Option<String> {
     let said = said.trim();
-    let said = said.strip_prefix("docker pull failed:").unwrap_or(said);
-    let said = said.trim_start();
-    let said = said
-        .strip_prefix("Error response from daemon:")
-        .unwrap_or(said)
-        .trim();
-    if said.is_empty() {
-        return String::new();
+    let dockers = said
+        .strip_prefix("docker ")
+        .and_then(|ran| ran.split_once(" failed:"))
+        .filter(|(run, _)| !run.contains(' '))
+        .map(|(_, words)| words.trim());
+    let (by, words) = match dockers {
+        Some(words) => (
+            "Docker said",
+            words
+                .strip_prefix("Error response from daemon:")
+                .unwrap_or(words)
+                .trim(),
+        ),
+        None => ("Why", said),
+    };
+    let words = crate::shown::without_userinfo(words);
+    (!words.is_empty()).then(|| {
+        let words = crate::shown::readable(&words, 2 * crate::shown::DISPLAY_LIMIT);
+        format!("{by}: {words}")
+    })
+}
+
+/// The line of its own a finding ends with ([`docker_said`]), where it has one.
+fn last_line(finding: &Finding) -> Option<String> {
+    match finding {
+        Finding::ImageUnreachable { said, .. } => docker_said(said),
+        _ => None,
     }
-    let said = crate::shown::readable(said, 2 * crate::shown::DISPLAY_LIMIT);
-    format!(" (Docker said: {})", said.trim_end_matches('.'))
 }
 
 /// **What a first contact said, less the refused sign-in it always ends with** (it signs in with
