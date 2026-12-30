@@ -1,8 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::tests::FakeCluster;
-use super::super::{ClaimTo, Keeping, Paired, Refused, claim_and_pair};
+use super::super::tests::{CLAIM_UID, FakeCluster, REQUESTER};
+use super::super::{ClaimTo, Claimed, Keeping, Paired, Refused, Vouched, claim_and_pair};
+use super::{Waits, vouched_within};
 use crate::linkkey::{LinkKey, Pinned};
 use std::time::Duration;
 
@@ -138,4 +139,87 @@ fn a_statement_that_does_not_verify_or_a_claim_that_is_gone_ends_the_wait_at_onc
     let why = claimed_within(&gone, patience).unwrap_err();
     assert!(why.to_string().contains("was deleted"), "{why}");
     assert_eq!(reads(&gone), 1);
+}
+
+/// What the operator writes on a Claim whose runner's pod it refuses (`operator/src/vouch.rs`,
+/// `Vouching::condition`), its runner ready.
+fn refused_by_the_operator() -> serde_json::Value {
+    serde_json::json!({"status": {"conditions": [
+        {"type": "Ready", "status": "True", "reason": "SandboxReady", "message": "Sandbox is ready"},
+        {"type": "KeyPublished", "status": "False", "reason": "NotVouched", "message":
+            "The cluster operator vouches for no key of this claim's runner: its pod is not the \
+             one the operator's template makes (it differs in hostUsers)."},
+    ]}})
+}
+
+/// The stand-in's claim `ada/team-1` waited on as `waits` says.
+fn waited(cluster: &FakeCluster, waits: &Waits) -> Result<Vouched, Refused> {
+    let claimed = Claimed {
+        namespace: "ada".into(),
+        name: "team-1".into(),
+        uid: CLAIM_UID.into(),
+        requester: REQUESTER.into(),
+    };
+    vouched_within(&cluster.kubectl(), &cluster.pin(), &claimed, waits)
+}
+
+/// Waits of 10 minutes, a no ending them once it stood for `no`.
+fn waits(no: Duration) -> Waits {
+    Waits {
+        refused_for: no,
+        held_up_for: no,
+        ..Waits::given(Duration::from_secs(600), Duration::from_millis(5))
+    }
+}
+
+/// **A runner the operator refuses is said with the operator's reason, long before the wait is
+/// up**, and no longer wait is offered for it.
+#[test]
+fn a_refused_runner_ends_the_wait_with_the_operators_reason() {
+    let cluster = FakeCluster::new();
+    cluster.write("claim.json", &refused_by_the_operator().to_string());
+    let began = std::time::Instant::now();
+    let why = waited(&cluster, &waits(Duration::from_millis(30))).unwrap_err();
+    assert!(began.elapsed() < Duration::from_secs(300));
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains("it differs in hostUsers"), "{why}");
+}
+
+/// The operator looks again at a runner it refused, and may take it back: a refusal ends the wait
+/// only once it has stood past that look.
+#[test]
+fn a_refusal_the_operator_takes_back_ends_nothing() {
+    let cluster = FakeCluster::new();
+    cluster.vouch("ada", "team-1", "team-1", cluster.runner.key);
+    cluster.nth_read(1, &refused_by_the_operator());
+    cluster.nth_read(2, &refused_by_the_operator());
+    let vouched = waited(&cluster, &waits(Duration::from_secs(300))).unwrap();
+    assert_eq!(vouched.pod, "team-1");
+
+    // `RECHECK` in operator/src/vouch.rs is a minute.
+    let given = Waits::given(Duration::from_secs(1200), Duration::from_secs(2));
+    assert!(given.refused_for > Duration::from_secs(60));
+    assert!(given.refused_for < Duration::from_secs(120));
+}
+
+/// A claim held up for another reason ends the wait with that reason, unless it clears first.
+#[test]
+fn a_claim_held_up_ends_the_wait_with_its_reason_unless_it_clears() {
+    let cluster = FakeCluster::new();
+    cluster.write(
+        "claim.json",
+        &on_its_way("OverQuota", "5 claims").to_string(),
+    );
+    let why = waited(&cluster, &waits(Duration::from_millis(30))).unwrap_err();
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains("OverQuota: 5 claims"), "{why}");
+
+    let freed = FakeCluster::new();
+    freed.vouch("ada", "team-1", "team-1", freed.runner.key);
+    freed.nth_read(1, &on_its_way("OverQuota", "5 claims"));
+    freed.nth_read(
+        2,
+        &on_its_way("Pulling", "The runner's node is pulling its image."),
+    );
+    assert!(waited(&freed, &waits(Duration::from_secs(300))).is_ok());
 }
