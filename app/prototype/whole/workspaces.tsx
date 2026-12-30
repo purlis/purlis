@@ -1,0 +1,144 @@
+// PROTOTYPE (#10909), throwaway: never merged. The pinned workspaces in the title bar, as today's app has them
+// (`TitleBarSwitch.tsx`): the one in front, if it is not pinned, is a dashed chip whose press pins it; one control after them
+// opens every workspace.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, Pin, Plus, Search } from "lucide-react";
+import { Shape } from "../calm/Shape";
+import { tinted } from "../calm/themes";
+import { TextField } from "../../src/ui/field/Field";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
+import { COLOURS, WORKSPACES } from "../world";
+import { askFor } from "./dialogs";
+import { goWs, movePin, pinWs, pinsOf, set, waitingIn, workspacesOf, wsOf, type S } from "./store";
+import { More, useAll, useLook } from "./ui";
+
+const Colour = ({ of }: { of: string }) => {
+  const { theme } = useLook();
+  const at = WORKSPACES.indexOf(of);
+  return <i aria-hidden="true" style={tinted(theme, COLOURS[at] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[at] === null || undefined} />;
+};
+const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
+/** One quiet mark: a hand where something waits, else a ring where something works. */
+const Marks = ({ waits, works }: { waits: number; works: number }) => (waits > 0 ? <Shape state="needs" alone /> : works > 0 ? <span className="w-ws-works" aria-hidden="true" /> : null);
+const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
+const nothing = () => undefined;
+
+export function Workspaces() {
+  const s = useAll();
+  const pins = pinsOf(s), front = wsOf(s), waits = new Map(waitingIn(s));
+  const box = useRef<HTMLDivElement>(null);
+  const loose = !pins.includes(front);
+  const chips = loose ? [...pins, front] : pins;
+  const [room, setRoom] = useState(900);
+  useLayoutEffect(() => {
+    const look = () => setRoom(box.current!.clientWidth);
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
+  // As many as fit whole, in their order; the one in front always stands.
+  const wide = (one: string) => Math.min(196, 54 + one.length * 7.1 + (one === front && loose ? 20 : 0));
+  let used = wide(front) + 84;
+  const out = new Set([front]);
+  for (const one of chips) {
+    if (one === front) continue;
+    used += wide(one);
+    if (used > room) break;
+    out.add(one);
+  }
+  const more = pins.filter((one) => !out.has(one)).length;
+  return (
+    <div className="w-workspaces" ref={box} role="group" aria-label="Pinned workspaces">
+      {chips.filter((one) => out.has(one)).map((one) => {
+        const at = pins.indexOf(one), n = waits.get(one) ?? 0, works = atWork(s, one), dashed = at < 0;
+        return (
+          <span key={one} className="w-ws-slot">
+            <Tooltip tip={dashed ? `Pin ${one}` : `${saidOf(one, n, works)}${at < 9 ? `, ⌘${at + 1}` : ""}`}>
+              <button type="button" className="w-ws" data-dashed={dashed || undefined} aria-current={one === front || undefined} aria-label={dashed ? `${saidOf(one, n, works)}, not pinned. Pin it` : saidOf(one, n, works)} onClick={() => (dashed ? pinWs(one) : goWs(one))}>
+                <Colour of={one} /><span>{one}</span><Marks waits={n} works={works} />{dashed && <Plus aria-hidden="true" />}
+              </button>
+            </Tooltip>
+            <More
+              label={`More for ${one}`} className="w-ws-menu" tab={false}
+              groups={[
+                { rows: [{ id: "pin", says: dashed ? "Pin" : "Unpin", act: () => pinWs(one) }, ...(at > 0 ? [{ id: "left", says: "Move left", act: () => movePin(one, -1) }] : []), ...(at >= 0 && at < pins.length - 1 ? [{ id: "right", says: "Move right", act: () => movePin(one, 1) }] : [])] },
+                { rows: [{ id: "rename", says: "Rename… (not drawn)", act: nothing }, { id: "colour", says: "Colour… (not drawn)", act: nothing }, { id: "fork", says: "Fork… (not drawn)", act: nothing }] },
+                { rows: [{ id: "delete", says: "Delete… (not drawn)", danger: true, act: nothing }] },
+              ]}
+            />
+          </span>
+        );
+      })}
+      <All more={more} />
+    </div>
+  );
+}
+
+/** "2 more" and its chevron, or the chevron alone where every pin stands: every workspace, with a field, its pins, a new one last. */
+function All({ more }: { more: number }) {
+  const s = useAll();
+  const button = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState("");
+  const [at, setAt] = useState({ x: 0, y: 0 });
+  const open = s.allWs, front = wsOf(s), pins = pinsOf(s), waits = new Map(waitingIn(s));
+  const was = useRef<Element | null>(null);
+  const close = (back: boolean) => {
+    set({ allWs: false });
+    if (back) requestAnimationFrame(() => (was.current instanceof HTMLElement && was.current.isConnected ? was.current : button.current)?.focus());
+  };
+  const words = asked.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = workspacesOf(s);
+  const shown = [...pins, ...all.filter((one) => !pins.includes(one))].filter((one) => words.every((word) => one.toLowerCase().includes(word)));
+  useLayoutEffect(() => {
+    if (!open) return setAsked("");
+    was.current = document.activeElement;
+    const box = button.current!.getBoundingClientRect();
+    setAt({ x: Math.max(8, Math.min(box.left, innerWidth - 328)), y: box.bottom + 6 });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return undefined;
+    panel.current?.querySelector("input")?.focus();
+    const press = (event: globalThis.PointerEvent) => { const on = event.target as Node; if (!panel.current?.contains(on) && !button.current?.contains(on)) set({ allWs: false }); };
+    addEventListener("pointerdown", press, true);
+    return () => removeEventListener("pointerdown", press, true);
+  }, [open]);
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return close(true); }
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); if (shown[0]) goWs(shown[0]); return; }
+    const to = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const rows = [...panel.current!.querySelectorAll<HTMLElement>(".w-all-go, .w-project-add")];
+    const on = document.activeElement as HTMLElement;
+    const next = rows.indexOf(on.closest(".w-all-row")?.querySelector<HTMLElement>(".w-all-go") ?? on) + to;
+    if (next < 0) panel.current!.querySelector("input")?.focus(); else rows[Math.min(rows.length - 1, next)]?.focus();
+  };
+  return (
+    <>
+      <Tooltip tip="Every workspace, ⌥⌘P">
+        <button ref={button} type="button" className="w-ws w-ws-all" aria-label={more > 0 ? `${more} more, every workspace` : "Every workspace"} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(false) : set({ allWs: true }))}>
+          {more > 0 && <span>{more} more</span>}<ChevronDown aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {open && createPortal(
+        <div ref={panel} className="w-project-panel w-all-ws" role="dialog" aria-label="Workspaces" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys}>
+          <TextField aria-label="Find a workspace" placeholder="Find a workspace" size="sm" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} />
+          <div className="w-all-rows" role="group" aria-label="Every workspace">
+            {shown.map((one) => {
+              const n = waits.get(one) ?? 0, works = atWork(s, one), pinned = pins.includes(one);
+              return (
+                <div key={one} className="w-all-row" data-on={one === front || undefined}>
+                  <button type="button" className="w-all-go" aria-current={one === front || undefined} aria-label={saidOf(one, n, works)} onClick={() => goWs(one)}><Colour of={one} /><span>{one}</span>{n > 0 ? <b><Shape state="needs" alone />{n}</b> : works > 0 && <small>{works} at work</small>}</button>
+                  <button type="button" className="w-all-pin" aria-pressed={pinned} aria-label={`Pin ${one}`} onClick={() => pinWs(one)}><Pin aria-hidden="true" /></button>
+                </div>
+              );
+            })}
+          </div>
+          {shown.length === 0 && <p>No workspace is called that.</p>}
+          <button type="button" className="w-project-add" onClick={() => { set({ allWs: false }); askFor({ is: "workspace" }); }}><Plus aria-hidden="true" /><span>New workspace…</span></button>
+        </div>, document.querySelector(".w-window") ?? document.body)}
+    </>
+  );
+}
