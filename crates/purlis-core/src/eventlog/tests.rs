@@ -3566,6 +3566,45 @@ fn sent(text: &str) -> crate::hookwire::Report {
     sent
 }
 
+/// #10601: the log is handed the report as it was heard, and writes no digest of the prompt.
+#[test]
+fn a_prompts_digest_is_in_no_file_of_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = a_plane();
+    let mut host = recorder(dir.path());
+    let whole = crate::promptline::WholePrompt::of("go on", &salt_of_3()).unwrap();
+    let digest = serde_json::to_string(&whole).unwrap();
+    let mut sent = report(3, crate::state::Event::UserPromptSubmit);
+    sent.detail.whole_prompt = Some(Box::new(whole));
+    host.report(plane.path(), &sent, Followed::No).unwrap();
+
+    let events = read(dir.path()).unwrap();
+    assert!(events.iter().any(|e| e.kind == "hook.userpromptsubmit"));
+    for file in files_under(dir.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(
+            !text.contains(digest.trim_matches('"')),
+            "{}",
+            file.display()
+        );
+        assert!(!text.contains("whole_prompt"), "{}", file.display());
+    }
+}
+
+/// Every file under `dir`.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
 #[test]
 fn a_skill_use_skill_typed_opens_its_run_with_the_prompt_that_holds_it_and_a_codex_read_of_it_is_the_same_run()
  {

@@ -1916,3 +1916,44 @@ fn the_channel_follows_what_is_typed_into_a_chat_from_its_start() {
     channel.not_typed(4);
     assert_eq!(channel.prompts.left(4), InPrompt::NotKnown);
 }
+
+/// #10601: the line held until Enter is in nothing the next host is handed, and goes with the chat.
+#[test]
+fn the_line_being_typed_is_in_nothing_the_next_host_is_handed() {
+    use crate::dispatched::InPrompt;
+    use purlis_host::Channel as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .opened("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens");
+    let key = "5f".repeat(32);
+    channel.starts_with(
+        4,
+        &[
+            (crate::hookwire::HARNESS_ENV.into(), "claude-code".into()),
+            (crate::hookwire::PROMPT_KEY_ENV.into(), key.into()),
+        ],
+    );
+    channel.bind(4, std::process::id());
+    // Its session starts, by a board that has heard from it.
+    let started = crate::hookwire::relay::Heard::Report(crate::hookwire::Report {
+        conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        pid: Some(4004),
+        ..a_report(4, crate::state::Event::SessionStart)
+    });
+    let mut board = crate::state::Board::new();
+    board.opened(4, Some(crate::harness::Harness::ClaudeCode), None);
+    board.hear_at(&started, 0);
+    let now = std::time::Instant::now();
+    channel.prompts.heard(4, &started, now, &board);
+    channel.typed(4, Some(session::Whose::Person), b"made-up");
+    assert_eq!(channel.prompts.left(4), InPrompt::Words);
+    assert!(channel.prompts.holds_words(4), "held for the proof");
+
+    let handed = channel.to_keep(4).map(|kept| kept.to_string());
+    assert!(!handed.unwrap_or_default().contains("made-up"));
+    channel.forget(4);
+    assert_eq!(channel.prompts.left(4), InPrompt::NotSeen);
+}

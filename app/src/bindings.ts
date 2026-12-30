@@ -6580,9 +6580,10 @@ export const commands = {
 	 *  Land the landing the operator confirmed: `charter change land`, refused when the request, its
 	 *  head or how it lands is no longer `confirmed`.
 	 * 
-	 *  On a blocking thread: it asks the forge to merge.
+	 *  On a blocking thread: it asks the forge to merge. `waiting` is told what each step waits for
+	 *  (#11020), as [`change_push`]'s is.
 	 */
-	changeLand: (plane: PlaneId, workspace: string, change: string, confirmed: LandQuestion, squash: boolean) => typedError<string[], string>(__TAURI_INVOKE("change_land", { plane, workspace, change, confirmed, squash })),
+	changeLand: (plane: PlaneId, workspace: string, change: string, confirmed: LandQuestion, squash: boolean, waiting: Channel<PressWaits>) => typedError<string[], string>(__TAURI_INVOKE("change_land", { plane, workspace, change, confirmed, squash, waiting })),
 	/**  **Push N commits**: the folder's own branch pushed to its remote. Never a commit. */
 	repoFolderPush: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<string[], string>(__TAURI_INVOKE("repo_folder_push", { plane, workspace, repo, piece })),
 	/**  **Pull N commits**: the repo's clone brought up to the remote branch it follows. */
@@ -14530,8 +14531,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless

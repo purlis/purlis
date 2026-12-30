@@ -75,6 +75,29 @@ pub fn read_once<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+thread_local! {
+    /// Whether this thread compiles a start only to compare it ([`unpinned`]).
+    static UNPINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **`compile`, with no search for repositories** (#11020), so no git folder is pinned: for
+/// [`super::compared_start`] alone, which hands out nothing a chat could be started with.
+pub(super) fn unpinned<T>(compile: impl FnOnce() -> T) -> T {
+    struct Held(bool);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            UNPINNED.set(self.0);
+        }
+    }
+    let _held = Held(UNPINNED.replace(true));
+    compile()
+}
+
+/// Whether this thread compiles with no search for repositories ([`unpinned`]).
+pub(super) fn compiles_unpinned() -> bool {
+    UNPINNED.get()
+}
+
 /// `walk`'s answer, kept in the look this thread is in (`read`, `keep`), or `walk` itself
 /// outside one. The borrow is not held across `walk`.
 fn walked_once<V: Clone>(
@@ -491,6 +514,7 @@ fn git_folders_found(folders: &[PathBuf]) -> Found {
 
 /// [`git_folders_found`], searched.
 fn git_folders_searched(folders: &[PathBuf]) -> Found {
+    crate::forklock::counting::note_a_repository_search();
     let mut crowded: Option<PathBuf> = None;
     let mut pins: Vec<(PathBuf, PathBuf)> = Vec::new();
     for folder in folders {

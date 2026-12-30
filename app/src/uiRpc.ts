@@ -2794,7 +2794,6 @@ export const commands = {
 	 *  On a blocking thread: it asks the forge.
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
-	changeLand: __WINDOW_ONLY_RESULT,
 	repoFolderPush: __WINDOW_ONLY_RESULT,
 	repoClonePull: __WINDOW_ONLY_RESULT,
 	repoFolderWireAgain: __WINDOW_ONLY_RESULT,
@@ -10516,8 +10515,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless

@@ -825,6 +825,25 @@ fn what_a_key_at_a_question_or_at_rest_leaves_in_claude_codes_prompt_is_measured
         ],
     ));
     cases.push(case(
+        "Ctrl+S with words, then a line, and another sent during its turn",
+        &[
+            Line("plain-line"),
+            Settles,
+            Keys(b"stashed-words"),
+            Keys(CTRL_S),
+            Look,
+            Line(ONE_TOOL),
+            Runs,
+            Line("queued-one"),
+            Look,
+            Release,
+            Settles,
+            Look,
+            Line(AFTER),
+            Settles,
+        ],
+    ));
+    cases.push(case(
         "Enter on an empty prompt after two turns",
         &[
             Line("plain-line"),
