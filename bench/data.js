@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798632455108,
+  "lastUpdate": 1798634535549,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93408,6 +93408,48 @@ window.BENCHMARK_DATA = {
             "value": 100.7191425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.218, 100.448, 100.719, 101.144, 101.156 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3a8620e968398eb77c8eb95362aa5853b2eb7b60",
+          "message": "C1-07c: A carried merge always gets its ending, at launch and on the watch (#10664) (#11075)\n\n* Failing tests: a carried merge always gets its ending (#10664)\n\nLaunch completion, the watch's last ending, the bounce, a merge at another\nhead, and the core's own gaps. Only tests: CI shows them red first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB13AC1ZWYQ82G1HMJ8Q7C4B\nPurlis-Persona: steward\n\n* A merge carried without a press always gets its ending (#10664)\n\nAt launch, log lines with no ending that are under a day old are read once\nfrom the forge and completed. On the watch, a queued merge gets its last\nending and a second Update when it merges or leaves the queue.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB13AC1ZWYQ82G1HMJ8Q7C4B\nPurlis-Persona: steward\n\n* Draw the guard oracle's whole public list on this head (#10664)\n\nThe next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB13AC1ZWYQ82G1HMJ8Q7C4B\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#10664)\n\nIts run on 603345a2b5 (ci run 52676219392) was clean.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB13AC1ZWYQ82G1HMJ8Q7C4B\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T10:30:01Z",
+          "tree_id": "c5e16e00cbe7b83e1919d56a9d7e60424a6a8822",
+          "url": "https://github.com/purlis/purlis/commit/3a8620e968398eb77c8eb95362aa5853b2eb7b60"
+        },
+        "date": 1798634514287,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3571395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.341, 0.349, 0.357, 0.364, 0.392 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1789685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.168, 16.169, 16.179, 16.225, 16.548 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.960597,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.642, 100.652, 100.961, 101.077, 101.900 ms"
           }
         ]
       }
