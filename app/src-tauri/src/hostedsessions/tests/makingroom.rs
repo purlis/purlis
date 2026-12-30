@@ -22,18 +22,18 @@ const GB: u64 = 1_000_000_000;
 
 /// A runner's disk with `free` bytes free and a floor of 2 GB, whose clearing waits while `shut`
 /// and then leaves `leaves` free.
-struct Disk {
+struct RunnersDisk {
     free: AtomicU64,
     leaves: AtomicU64,
     shut: AtomicBool,
 }
 
 #[derive(Clone)]
-struct Runner(Arc<Disk>);
+struct Runner(Arc<RunnersDisk>);
 
 impl Runner {
     fn with(free: u64, leaves: u64) -> Runner {
-        Runner(Arc::new(Disk {
+        Runner(Arc::new(RunnersDisk {
             free: AtomicU64::new(free),
             leaves: AtomicU64::new(leaves),
             shut: AtomicBool::new(false),
