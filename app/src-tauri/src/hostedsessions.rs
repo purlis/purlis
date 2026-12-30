@@ -5889,6 +5889,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
+            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
+            // so there is nothing to ask it for.
+            Told::Pushed(Pushed::HomeMoved { .. }) => {}
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {

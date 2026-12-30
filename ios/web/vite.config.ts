@@ -13,6 +13,7 @@ import tailwind from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { handedThemes } from "../../app/.storybook/handed.plugin.ts";
+import { privacyNotice } from "../../app/privacyNotice.plugin.ts";
 import { keyedOnClasses } from "../../app/src/ui/partClasses.ts";
 import { withTheFamilies } from "../../app/src/ui/stylesheets.ts";
 
@@ -44,7 +45,13 @@ export default defineConfig({
   root: at("."),
   // Relative paths: the page is served from the bundle, under the app's own scheme.
   base: "./",
-  plugins: [react({ jsxImportSource: PARTS_JSX }), families(), tailwind(), handedThemes()],
+  plugins: [
+    react({ jsxImportSource: PARTS_JSX }),
+    families(),
+    tailwind(),
+    handedThemes(),
+    privacyNotice(),
+  ],
   resolve: {
     alias: [
       { find: `${PARTS_JSX}/jsx-runtime`, replacement: at("../../app/src/ui/jsx-runtime.ts") },

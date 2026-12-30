@@ -220,12 +220,13 @@ fn a_forge() -> ForgeEgress {
 }
 
 /// What the hook channel was asked, in order, the run it says its chats are in now, whether
-/// it says their sessions are over, and what it holds of them for the next host.
+/// it says their sessions are over, and what it holds of them, and of a stop of theirs, for the next host.
 #[derive(Clone, Default)]
 struct Hooks(
     Arc<Mutex<Vec<String>>>,
     Arc<Mutex<Option<String>>>,
     Arc<AtomicBool>,
+    Arc<Mutex<Option<serde_json::Value>>>,
     Arc<Mutex<Option<serde_json::Value>>>,
 );
 
@@ -313,6 +314,14 @@ impl Channel for Hooks {
     ) {
         let reaches = live.map(|live| live().allowed_live.len());
         self.say(format!("{number} is held to {kept}, live {reaches:?}"));
+    }
+
+    fn stop_to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        self.4.lock().unwrap().clone()
+    }
+
+    fn takes_a_stop_over(&self, number: u32, kept: &serde_json::Value) {
+        self.say(format!("{number} goes on stopping by {kept}"));
     }
 
     fn replied(&self, _id: u64, _reply: serde_json::Value) {}
@@ -1140,6 +1149,28 @@ async fn what_the_channel_holds_of_a_confined_chat_is_handed_to_the_next_ones() 
             said.iter().filter(|one| one.contains("held to")).count(),
             handed
         );
+    }
+}
+
+/// #2226: a stop goes on in the next host, of a chat with a confinement or none.
+#[tokio::test]
+async fn what_is_kept_of_a_chats_stop_is_handed_to_the_next_ones() {
+    for stop in [Some(json!({"deadline": 1})), None] {
+        let service = Service::new();
+        let last = service.host();
+        *last.hooks.4.lock().unwrap() = stop.clone();
+        let window = service.window(&last).await;
+        window.start_program(a_chat("run-1")).await.unwrap();
+
+        let next = service.host();
+        next.hosting.take_over_from_the_last_host();
+
+        let said = next.hooks.said();
+        let goes_on = said
+            .iter()
+            .filter(|one| *one == "1 goes on stopping by {\"deadline\":1}")
+            .count();
+        assert_eq!(goes_on, usize::from(stop.is_some()), "{said:?}");
     }
 }
 

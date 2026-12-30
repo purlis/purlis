@@ -131,6 +131,9 @@ struct Left {
     confinement: Option<LeftConfined>,
     /// What its project's channel holds of it for the next host's ([`Channel::to_keep`], #10464).
     composed: Option<serde_json::Value>,
+    /// What its project's decider keeps of a stop of it ([`Channel::stop_to_keep`], #2226).
+    #[serde(default)]
+    stop: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -304,6 +307,9 @@ impl Hosting {
             .as_ref()
             .filter(|_| !is_a_probe(left.kind))
             .and_then(|channel| channel.to_keep(left.begun.started.number));
+        left.stop = channel
+            .as_ref()
+            .and_then(|channel| channel.stop_to_keep(left.begun.started.number));
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());
@@ -399,6 +405,7 @@ impl Hosting {
             pools_held: hosted.pools_held.clone(),
             confinement,
             composed: None,
+            stop: None,
         };
         Some((
             left,
@@ -753,6 +760,9 @@ impl Hosting {
         {
             let live = self.reach_of(confinement, program);
             channel.takes_back(started.number, composed, Some(live));
+        }
+        if let (Some(channel), Some(stop)) = (&channel, &left.stop) {
+            channel.takes_a_stop_over(started.number, stop);
         }
         lock(&keeping.written).insert(program.to_owned(), written);
         if has_a_route {
