@@ -1,7 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. The parts every ask is made of, its changes in the main
 // area, and the card before the calm one (`Ask.tsx`), by the rule of #10969: the question, where and who, what a yes does, what it changes, the chat's own words, the answers. Nothing scrolls in
 // it. What gives way first is who asked and the chat's words, never what a yes changes.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -12,8 +12,8 @@ import { Icon, useAll } from "../whole/ui";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall } from "./face";
-import { byKey, goBack, hold, keyTo } from "./place";
-import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
+import { byKey, goBack, hold, keyTo, STEP } from "./place";
+import { act, askForge, q, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
 
 /** Words in backticks are code. A long name may break after a slash. */
@@ -21,7 +21,9 @@ export function Rich({ text }: { text: string }) {
   return text.split("`").map((one, at) => (at % 2 ? <code key={at}><Breaks text={one} /></code> : <Fragment key={at}>{one}</Fragment>));
 }
 /** A host or a path breaks after a dot or a slash, never in a word. */
-export const Breaks = ({ text }: { text: string }) => text.split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
+/** A command is drawn as it is: its own backticks, and a mark where a line ends. */
+export const raw = (text: string) => text.replaceAll("`", "\uE000");
+export const Breaks = ({ text }: { text: string }) => text.replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
 
@@ -221,7 +223,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
               {/* Off until it was read, and there from the start: it moves nothing as it comes. */}
               {yes && waits && !ask.signIn && <AskAct ask={ask} name="yes" says={yes.says} working={yes.working} variant={weight(yes.variant)} unavailable press={() => undefined} />}
               {yes && !waits && !ask.signIn && (again
-                ? <Button data-yes="" variant={weight(yes.variant)} unavailable={all.works[ask.id] !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question first"); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                ? <Button data-yes="" variant={weight(yes.variant)} unavailable={all.works[ask.id] !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                 : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id)} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {ask.go && <Button variant="ghost" onPress={ask.go.act}>{ask.go.says}</Button>}
@@ -271,37 +273,35 @@ export function Lines({ lines, fresh = [] }: { lines: readonly string[]; /** Tho
 }
 
 // ---- The main area ------------------------------------------------------------------------------
-/** Which CI files have been in view, every row of each: gone past by a jump to the end is not seen. */
+/** Which CI files were read: every part of each was in view for a second. Gone past in a flick is not read. */
+const PART = 60;
 function useSeen(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boolean) {
-  const had = useRef(new Map<string, [number, number]>());
-  const look = useCallback(() => {
-    const view = box.current?.getBoundingClientRect();
-    if (!view || view.height < 40) return;
-    const now: string[] = [];
-    for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ci]")) {
-      const at = el.getBoundingClientRect();
-      const from = Math.max(view.top, at.top) - at.top, to = Math.min(view.bottom, at.bottom) - at.top;
-      if (to - from < 1) continue;
-      const key = `${el.dataset.file}#${el.dataset.lines}`;
-      const was = had.current.get(key) ?? [from, to];
-      // Only what touches what was read before adds to it.
-      const next: [number, number] = to < was[0] - 1 || from > was[1] + 1 ? [from, to] : [Math.min(was[0], from), Math.max(was[1], to)];
-      had.current.set(key, next);
-      if (next[0] <= 2 && next[1] >= at.height - 2) now.push(el.dataset.file!);
-    }
-    const end = box.current!.querySelector("[data-end]")?.getBoundingClientRect();
-    if (end && end.top >= view.top - 1 && end.bottom <= view.bottom + 1) now.push("brief");
-    put((all) => { const mine = all.seen[ask.id] ?? []; return now.every((one) => mine.includes(one)) ? {} : { seen: { ...all.seen, [ask.id]: [...new Set([...mine, ...now])] } }; });
-  }, [ask.id, box]);
+  const had = useRef(new Map<string, number[]>());
   useEffect(() => {
     if (!ready) return undefined;
-    const el = box.current!;
-    look();
-    el.addEventListener("scroll", look);
-    const seen = new ResizeObserver(look);
-    seen.observe(el);
-    return () => { el.removeEventListener("scroll", look); seen.disconnect(); };
-  }, [look, ready, ask.files, box]);
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const passed = Math.min(400, performance.now() - last);
+      last = performance.now();
+      const view = box.current?.getBoundingClientRect();
+      if (!view || view.height < 40) return;
+      const now: string[] = [];
+      for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ci], .n-brief")) {
+        const at = el.getBoundingClientRect();
+        const file = el.dataset.file ?? "brief";
+        const key = `${file}#${el.dataset.lines ?? ""}`;
+        const parts = had.current.get(key) ?? Array.from({ length: Math.max(1, Math.ceil(at.height / PART)) }, () => 0);
+        had.current.set(key, parts.map((ms, n) => {
+          const middle = at.top + Math.min(at.height - 4, n * PART + PART / 2);
+          return middle >= view.top && middle <= view.bottom ? ms + passed : ms;
+        }));
+        if (had.current.get(key)!.every((ms) => ms >= 1000)) now.push(file);
+      }
+      const mine = q().seen[ask.id] ?? [];
+      if (!now.every((one) => mine.includes(one))) put((all) => ({ seen: { ...all.seen, [ask.id]: [...new Set([...(all.seen[ask.id] ?? []), ...now])] } }));
+    }, 100);
+    return () => clearInterval(timer);
+  }, [ask.id, box, ready]);
 }
 /** Lines that came after they were read have to be in view for two seconds, all of them at once. */
 function useFresh(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boolean) {
@@ -373,17 +373,17 @@ export function Changes({ ask }: { ask: Ask }) {
         <AfterStop ask={ask} />
         {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
           <>
-            {ask.brief ? <p className="n-again">{waits ? "Approve comes once the end of the brief was in view." : "Starts a task as reviewer, with reviewer's tools and access."}</p> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
+            {ask.brief ? <p className="n-again">{waits ? "Approve comes once you have read the brief to its end." : "Starts a task as reviewer, with reviewer's tools and access."}</p> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
               <p className="n-again n-unseen">{fresh.lines.length === 1 ? "1 line is" : `${fresh.lines.length} lines are`} new since you read <button type="button" className="n-link" onClick={() => show(fresh.path)}>{fresh.path.split("/").at(-1)}</button>. Push comes once {fresh.lines.length === 1 ? "it was" : "they were"} in view for 2 s.</p>
             ) : left.length > 0 ? (
-              <p className="n-again n-unseen">Push comes once every CI file has been in view. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>
-            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. There is no undo.</p>)}
+              <p className="n-again n-unseen">Push comes once every CI file was in view for a second. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>
+            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. {others.length > open.length && `${others.length - open.length} of those were not opened. `}There is no undo.</p>)}
             <Answers ask={ask}>
               {opened === undefined
                 ? <AskAct ask={ask} name="view" says="Read the new lines" working="Reading" press={() => void openView(ask, all.shows?.from ?? "asks").then(() => { show(".github/workflows/ci.yml"); scroll.current?.focus(); })} />
                 : ask.signIn ? <span className="n-by">Push waits for your sign-in that allows CI files.</span>
                 : straight || all.works[ask.id]?.act === "yes" ? <AskAct ask={ask} name="yes" data-yes="" variant={yes.variant} says={yes.says} working={yes.working} unavailable={waits || unsure(ask.id)} press={() => { if (unseen(ask).length === 0 && !unread(ask)) void answerYes(ask); }} />
-                : <Button data-yes="" variant={yes.variant} unavailable={waits || unsure(ask.id) || all.works[ask.id] !== undefined} onPress={() => { hold(undefined, "Not counted. Read the question first"); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>}
+                : <Button data-yes="" variant={yes.variant} unavailable={waits || unsure(ask.id) || all.works[ask.id] !== undefined} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>}
               {ask.no && <AskAct ask={ask} name="no" data-no="" says={ask.no.says} press={() => answerNo(ask)} />}
             </Answers>
           </>

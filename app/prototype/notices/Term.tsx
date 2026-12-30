@@ -8,7 +8,7 @@ import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme
 import { ours } from "./place";
 import { listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
-import { get } from "../whole/store";
+import { get, wrote } from "../whole/store";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
 export const terms = new Map<string, Terminal>();
@@ -114,8 +114,11 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     });
     const seen = new ResizeObserver(draw);
     seen.observe(box.current!);
+    let line = "";
     pane.onData((data) => {
       typed();
+      // What the person sends is their last word to the chat.
+      if (data === "\r") { wrote(id, line); line = ""; } else if (data === "\x7f") line = line.slice(0, -1); else if (!data.startsWith("\x1b")) line += data;
       pane.write(data === "\r" ? "\r\n" : data === "\x7f" ? "\b \b" : data.startsWith("\x1b") ? "" : data);
     });
     return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) terms.delete(id); pane.dispose(); };

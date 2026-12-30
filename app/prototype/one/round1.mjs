@@ -30,17 +30,20 @@ await step("dots", async () => {
   await take("dots");
 });
 await step("stop", async () => {
-  await page.getByRole("button", { name: "Stop…" }).click(); await wait(250);
-  const rows = await page.getByRole("menuitem").allInnerTexts();
-  const n = await run(() => { const w = globalThis.whole.get(); const on = Object.values(w.chats).filter((one) => one.state === "working"); return [on.filter((one) => one.project === w.project).length, on.length]; });
-  said(rows[0].includes(`${n[0]} `) && rows[1].includes(`${n[1]} `), "Stop says its number and its reach first", rows.join(" | "));
+  const count = () => run(() => { const w = globalThis.whole.get(); const on = Object.values(w.chats).filter((one) => one.state === "working"); const ws = w.ws[w.project]; return [on.filter((one) => one.project === w.project && one.ws === ws).length, on.filter((one) => one.project === w.project).length, on.length]; });
+  const n = await count();
+  const stop = page.locator(".w-stop-all");
+  said((await stop.innerText()).trim() === `Stop ${n[0]}` && await stop.evaluate((one) => one.scrollWidth <= one.clientWidth), "Stop says how many it stops, whole", await stop.innerText());
   await take("stop");
-  await page.getByRole("menuitem").first().click(); await wait(300);
-  const left = await run(() => { const w = globalThis.whole.get(); const on = Object.values(w.chats).filter((one) => one.state === "working"); return [on.filter((one) => one.project === w.project).length, on.length]; });
-  said(left[0] === 0 && left[1] === n[1] - n[0], "and stops this project alone", left.join(", "));
+  await stop.click(); await wait(300);
+  const left = await count();
+  said(left[0] === 0 && left[2] === n[2] - n[0], "and stops this workspace alone", left.join(", "));
   await page.getByRole("button", { name: /Start again/ }).click(); await wait(300);
-  const again = await run(() => Object.values(globalThis.whole.get().chats).filter((one) => one.state === "working").length);
-  said(again === n[1], "and starts them again", again);
+  said((await count())[2] === n[2], "and starts them again");
+  await page.getByRole("button", { name: /Stop more/ }).click(); await wait(250);
+  const rows = await page.getByRole("menuitem").allInnerTexts();
+  said(rows[0].includes(`${n[1]} `) && rows[1].includes(`${n[2]} `), "the wider ones say their number and their reach", rows.join(" | "));
+  await page.keyboard.press("Escape"); await wait(150);
 });
 await step("split", async () => {
   // One pane alone has room for a second one.

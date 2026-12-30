@@ -318,6 +318,16 @@ export function workRows(): WorkRow[] {
 }
 
 /** What a pane's terminal shows: an invented harness screen, coloured as one is. */
+/** The last line of a screen says what the chat's state says. */
+const ENDS: Record<string, (...ink: string[]) => string> = {
+  running: (d, z, y) => `${y}✻ Working… ${d}(1m 12s · 4.1k tokens)${z}`,
+  waiting: (_d, z, _y, _r, g) => `${g}●${z} I gave the reading to another chat. I go on when its answer is here.`,
+  idle: (_d, z, _y, _r, g) => `${g}●${z} I have stopped here, before the suite. Say when to go on.`,
+  failed: (_d, z, _y, r) => `${r}✗ The session ended: its sign-in was refused.${z}`,
+  stuck: (d, z, y) => `${y}✻ Working… ${d}(48m · nothing new for 31m)${z}`,
+  "cant-tell": (d, z) => `${d}No word from this session for 12 min.${z}`,
+  hibernated: (d, z) => `${d}Asleep. Write to it, and it goes on.${z}`,
+};
 export function screenOf(name: string, state: string, asks = ""): string {
   const b = "\x1b[1m", d = "\x1b[2m", z = "\x1b[0m", g = "\x1b[32m", c = "\x1b[36m", y = "\x1b[33m", r = "\x1b[31m";
   return [
@@ -335,7 +345,7 @@ export function screenOf(name: string, state: string, asks = ""): string {
     `     ${r}keeps a basket across a reload${z}: expected 3 items, got 0`, "",
     `${g}●${z} It fails for the right reason: the reload reads the old key. Next I'll`,
     `  move the read behind the version check and run the suite again.`, "",
-    state === "running" ? `${y}✻ Working… ${d}(1m 12s · 4.1k tokens)${z}` : asks ? `${c}? ${asks}${z}` : `${g}●${z} Done. ${g}39 passed${z}, nothing else changed.`,
+    asks ? `${c}? ${asks}${z}` : ENDS[state]?.(d, z, y, r, g) ?? `${g}●${z} Done. ${g}39 passed${z}, nothing else changed.`,
     "", `${d}────────────────────────────────────────────────${z}`, "> ",
   ].join("\r\n");
 }

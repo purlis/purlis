@@ -14,7 +14,8 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
+import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat } from "./store";
+import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
@@ -235,13 +236,19 @@ function Updates({ groups }: Props) {
         { id: "gone", says: "Dismiss all", act: () => setGone(true) },
       ] }, ...groups]} />
       <div className="w-scroll">
+        {log && <Away />}
         {gone || (rows.length === 0 && answers.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
           <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? ""); }}>
-            {answers.map(({ ask, says, at }) => (
+            {answers.map(({ ask, says, at, result }) => (
               <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
-                <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
-                <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />
-                <RowTrail>{new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</RowTrail>
+                <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
+                {ask.kind === "permission" && /^Allow/.test(says)
+                  ? <Two first={`You allowed ${ask.command ?? ask.short}`} second={`${result?.says ?? "It runs"}, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} />
+                  : <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />}
+                <RowTrail>
+                  {new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                  {ask.chat && s.chats[ask.chat]?.state === "working" && <span className="one-log-more"><More label={`More for this answer to ${s.chats[ask.chat].name}`} groups={[{ rows: [{ id: "stop", says: "Stop this chat", act: () => stopChat(ask.chat!) }, { id: "go", says: "Go to the chat", act: () => openChat(ask.chat!) }] }]} /></span>}
+                </RowTrail>
               </ListRow>
             ))}
             {rows.map((one) => {

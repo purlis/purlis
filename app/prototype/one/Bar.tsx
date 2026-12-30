@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
 import type { Size } from "../world";
-import { frontOf, get, panesOf, set, tabOf, wsOf } from "../whole/store";
+import { frontOf, get, panesOf, set, showEnd, tabOf, wsOf } from "../whole/store";
 import { CHOICES, type Choices } from "../whole/versions";
 import { add, make, put as putAsks } from "../notices/queue";
 import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
+import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
 
 declare const __ONE_BUILD__: { n: number; at: string };
@@ -111,6 +112,13 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <button type="button" onClick={come("slow")}>A slow push, 20 seconds</button>
       <button type="button" onClick={after(() => { const ids = [frontOf(get())!, hidden()]; for (let at = 0; at < 10; at++) add(make(["question", "reach", "permission", "login", "question"][at % 5], ids[at % 2])); })}>Ten asks at once</button>
       <button type="button" onClick={fails}>A chat fails</button>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id) return; const past = [1, 2, 3].map((at) => ({ ask: make("permission", id), says: "Allowed once", how: "answered" as const, at: Date.now() - at * 600_000, result: { says: "It finished 9 s later", wrong: false } })); putAsks((was) => ({ ended: [...was.ended, ...past] })); add(make("permission", id)); })}>The same command, a fourth time</button>
+      <button type="button" onClick={after(() => {
+        const id = hidden();
+        for (const [command, short] of [["npm run test", "Run npm run test"], ["npm run deploy", "Run npm run deploy"], ["echo `rm -rf ~/work`", "Run echo `rm -rf ~/work`"], ["npm test\nrm -rf ~/work", "Run npm test ⏎ rm -rf ~/work"]]) add({ ...make("permission", id), command, short });
+        for (const host of ["api.example.com", "api.examp1e.com"]) add({ ...make("reach", id), q: `Reach \`${host}\`?`, short: `Reach ${host}` });
+      })}>Asks that look alike</button>
+      <button type="button" onClick={after(() => { comeBack(); showEnd("right", "updates"); })}>Back after 40 minutes</button>
       <h2>How much there is</h2>
       <div>
         <button type="button" onClick={after(() => onScene({ ...SCENES.busy.size, roots: 12, projects: 15 }))}>Many chats</button>

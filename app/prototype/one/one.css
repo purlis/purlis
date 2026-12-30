@@ -70,3 +70,24 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-tab[data-split] > button > .w-tab-panes { flex: 1 1 0; min-inline-size: 0; inline-size: 100%; }
 .w-window .w-tab-panes > .w-tab-words { line-height: 24px; overflow: hidden; }
 .w-window .w-tab-panes > :not(.w-tab-words, small) { flex: none; }
+/* The leaders' six, each a line at most (`leaders.tsx`). */
+.one-away { display: grid; justify-items: start; gap: 2px; margin: 0 8px 12px; padding: 10px 12px; border-radius: var(--radius-surface, 8px); background: var(--surface-raised); }
+.one-away > div { display: flex; align-items: center; gap: 8px; inline-size: 100%; }
+.one-away h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.one-away h3, .one-away > div > span { white-space: nowrap; }
+.one-away > button { color: var(--text-primary); }
+.one-away > div > span { flex: 1; text-align: end; color: var(--text-muted); font-size: 12px; }
+.w-dot[data-calm] { background: var(--text-secondary); }
+.w-window button.one-doing { max-inline-size: 100%; padding: 0; border: 0; background: none; color: var(--text-quiet); font: inherit; font-size: 12px; line-height: 14px; text-align: start; cursor: default; }
+.w-window button.one-doing:hover, .w-window button.one-doing[aria-expanded="true"] { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.w-window button.one-doing:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-radius: 3px; }
+.one-words p { margin: 0; }
+.one-words small { color: var(--text-muted); font-size: 12px; }
+.one-often { margin: 6px 0 0; color: var(--text-muted); font-size: 12px; }
+.n-asks { overflow-anchor: none; }
+.n-one h3 code, .n-command { white-space: pre-wrap; }
+.one-new { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
+.one-log-more { margin-inline-start: 4px; opacity: 0; }
+[data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within) .one-log-more, .one-log-more:has([data-open]) { opacity: 1; }
+.w-window .w-status > .w-stop-all { flex: none; font-variant-numeric: tabular-nums; }
+.w-window .w-now > .w-doing { display: inline; color: inherit; font-size: inherit; line-height: inherit; }

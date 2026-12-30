@@ -4,6 +4,7 @@ import { SCENES } from "../scenes";
 import { PERSONAS } from "../world";
 import type { Size } from "../world";
 import { begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
+import { follow } from "./leaders";
 import { signs } from "../whole/views";
 import { CARDS, type Made } from "../notices/cards";
 import { clear, fill, finish, listen as onQueue, make, marked, put as putQ, q } from "../notices/queue";
@@ -68,7 +69,7 @@ export function start(size: Size = SCENES.busy.size) {
   clear();
   begin(size);
   ends.on = true;
-  signs(true, false);
+  signs(true, true);
   second(true);
   set((s) => ({ left: { top: "chats", low: s.lows.left[0] ?? null }, right: { top: "asks", low: s.lows.right[0] ?? null } }));
   const chats = Object.values(get().chats).filter((one) => one.project === 0);
@@ -92,6 +93,22 @@ export function start(size: Size = SCENES.busy.size) {
     }
     return { chats };
   });
+  if (size.noise) set((s) => {
+    const chats = { ...s.chats };
+    const mine = Object.values(chats).filter((one) => one.project === 0);
+    // One chat here has four tasks that are over; and all but two of the project's faults were looked at.
+    const parent = mine.find((one) => one.ws === "checkout-flow" && !seen.includes(one.id) && mine.filter((two) => two.from === one.id).length > 3) ?? mine.find((one) => one.ws === "checkout-flow" && !seen.includes(one.id) && mine.filter((two) => two.from === one.id).length > 2);
+    const leaves = parent ? mine.filter((one) => one.from === parent.id && !asked.has(one.id) && !mine.some((two) => two.from === one.id)) : [];
+    for (const one of leaves) chats[one.id] = { ...one, state: "ended", doing: "Finished 20 min ago" };
+    const wrong = Object.values(chats).filter((one) => one.project === 0 && (one.state === "failed" || one.state === "stuck")).map((one) => one.id);
+    return { chats, looked: wrong.slice(2) };
+  });
+  // An answer of this morning, and what it led to.
+  const past = Object.values(get().chats).find((one) => one.project === 0 && one.from === undefined && !asked.has(one.id));
+  if (size.noise && past) {
+    const ask = { ...make("permission", past.id), short: "Run migrate.sh", command: "migrate.sh staging" };
+    putQ((was) => ({ ended: [...was.ended, { ask, says: "Allowed once", how: "answered" as const, at: Date.now() - 95 * 60_000, result: { says: "It failed 4 min later", wrong: true } }] }));
+  }
   busy = false;
   // The project's own warnings, in a scene where a project has any.
   if (size.noise) agree(); else put({ expects: "not-now", devops: "allowed" });
@@ -121,6 +138,7 @@ export function joined() {
   });
   // A view of the rail, the hand or its key: the page goes, and the view is there.
   onWindow(() => { if (now().open && !get().covered) put({ open: false }); });
+  onQueue(follow());
   onQueue(() => {
     agree();
     if (q().settings) { putQ({ settings: false }); openSettings("you.machine.pools"); }

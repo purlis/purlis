@@ -330,19 +330,22 @@ function StatusBar() {
     const many = new Set(every.map((one) => one.project)).size;
     // What it would stop is said before the press, and the first row is what the words beside it name.
     const stop = s.stopped === null ? (
-      <More label="Stop…" className="w-rest-tabs w-stop-some" icon={<><CircleStop aria-hidden="true" /><span>Stop…</span></>} groups={[{ rows: [
-        { id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} ${all === 1 ? "chat" : "chats"}`, act: () => stopAll(true) },
-        ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => stopAll() }] : []),
-      ] }]} />
+      <button type="button" className="w-stop-all" onClick={() => stopAll(inWs > 0 ? "ws" : true)} aria-label={`Stop ${inWs || all} running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {inWs || all}</button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped · Start again</button>
     );
     return (
       <footer className="w-status" aria-label="Status">
         {/* No question (ADR 0071): nothing is lost, and one press starts them again. */}
-        {choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
-        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
-        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${inWs} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
+        {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
+        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
+        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}</span>
+        {s.stopped === null && every.length > (inWs || all) && (
+          <More label={`${inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}. Stop more`} className="w-rest-tabs w-stop-some" icon={<span>{inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}</span>} groups={[{ rows: [
+            ...(inWs > 0 && all > inWs ? [{ id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} chats`, act: () => stopAll(true) }] : []),
+            ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => stopAll() }] : []),
+          ] }]} />
+        )}
         <span className="w-space" />
       </footer>
     );

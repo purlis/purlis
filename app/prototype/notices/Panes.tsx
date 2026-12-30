@@ -14,6 +14,7 @@ import { details } from "../whole/quiet";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
+import { Doing, LastWords } from "../one/leaders";
 import { PageIn, pageOf, useTabs } from "../whole/Tabs";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
@@ -61,6 +62,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const setHolding = (to: boolean) => set({ bell: to ? id : null });
   const { head: says } = useTabs(tabOf(s));
   const page = pageOf(s.chats[id]);
+  const [words, setWords] = useState(false);
   const all = useQ();
   const chat = s.chats[id];
   const front = frontOf(s) === id;
@@ -138,6 +140,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const result = front ? s.result : null;
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(`[data-pane="${id}"]`)) return; if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
+  const doing = <Doing id={id} open={words} turn={() => setWords(!words)} front={front} />;
   return (
     <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       {(says !== "none" || head) && <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
@@ -152,7 +155,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{chat.doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && doing}</span>}
         {!head && front && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
@@ -162,6 +165,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
       <div ref={body} className="n-term-box">{page ? <PageIn page={page} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}</div>
+      {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (

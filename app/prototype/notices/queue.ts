@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, wsOf, type S, type Scope } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
-import { here, hold } from "./place";
+import { here, hold, STEP } from "./place";
 import { switches } from "./switches";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
@@ -22,7 +22,9 @@ export function make(card: string, chat: string | null, project = 0, since = Dat
 export type Work = { act: string; working: string; since: number; steps?: [number, string][]; stop?: () => void; /** It ends the ask. */ ends?: boolean };
 /** How one ended: answered, its time ran out, or it was taken back by something else. Each leaves a
  *  word where it stood. */
-export type Ended = { ask: Ask; says: string; how: "answered" | "over" | "gone"; at: number; /** A rule that lasts, until it is undone. */ lasts?: boolean };
+export type Ended = { ask: Ask; says: string; how: "answered" | "over" | "gone"; at: number; /** A rule that lasts, until it is undone. */ lasts?: boolean; /** So many others the rule answered with it. */ also?: number; /** What it led to. */ result?: { says: string; wrong: boolean } };
+/** A no to a chat, which may want to know why. */
+export const refused = (one: Ended) => one.how === "answered" && one.ask.chat !== null && !["stopped", "settings"].includes(one.ask.kind) && one.ask.no?.done === one.says;
 /** What is known after a Stop: the forge is read before the same act is offered again. */
 export type Stopped = { says: string; state: "reading" | "known" | "unknown" };
 export type Q = {
@@ -168,14 +170,14 @@ export async function act(ask: Ask, name: string, working: string, done: string 
   const from = since + Number(switches.after);
   if (performance.now() > from && performance.now() < from + 1000) put((was) => ({ signs: { ...was.signs, [ask.id]: { act: name, until: from + 1000 } } }));
   // Under a press that was refused or stopped stands the same act again: it takes no second press.
-  if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has first"); return put((was) => ({ works: without(was.works, ask.id) })); }
+  if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has, then come back to it", STEP); return put((was) => ({ works: without(was.works, ask.id) })); }
   if (why) {
     const says = why;
-    hold(at, "Not counted. Read why first");
+    hold(at, "Not counted. Read why, then come back to it", STEP);
     return put((was) => ({ works: without(was.works, ask.id), troubles: { ...was.troubles, [ask.id]: says }, said: `${ask.short}: ${says.replaceAll("`", "")}` }));
   }
   put((was) => ({ works: without(was.works, ask.id) }));
-  if (done === null) hold(at); else finish(ask.id, done, "answered", at);
+  if (done === null) hold(at, "Not counted. Read it, then come back to it", STEP); else finish(ask.id, done, "answered", at);
 }
 /** Its yes: read again, then sent. A Stop reads what the forge has now, and only then is the same
  *  act offered again. */
@@ -183,7 +185,7 @@ export function yes(ask: Ask) {
   const { ms, steps, working, done } = ask.yes!;
   let stop = () => undefined as void;
   let stopped = false;
-  const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Read what the branch has first", 6000); end(); }; });
+  const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Read what the branch has, then come back to it", STEP); end(); }; });
   return act(ask, "yes", working, done, async () => {
     await Promise.race([wait(ms), halt]);
     if (stopped) return afterStop(ask);
@@ -315,7 +317,7 @@ export const drop = (id: string) => finish(id, "Answered");
 export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => act(ask, "more", says, others.length ? `${says}, and ${others.length} waiting` : says, () => wait(90)).then(() => {
   // Its words named them: the same request, which the rule answers too.
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
-  put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true } : one)) }));
+  put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
   tellFoot(says, undo);
@@ -323,7 +325,9 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
 /** What the Undo of a pane's foot does, by what the window keeps for it. */
 export const undoes = new WeakMap<object, () => void>();
 export function takeBack(id: string) {
-  const says = "Taken back. It asks again next time";
+  // What was allowed has run, and no Undo takes that back.
+  const ran = 1 + (state.ended.find((one) => one.ask.id === id)?.also ?? 0);
+  const says = `Taken back. It asks again next time. ${ran === 1 ? "This one has" : `These ${ran} have`} run already`;
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === id ? { ...one, lasts: false, says } : one)), said: says }));
   tellFoot(says);
 }

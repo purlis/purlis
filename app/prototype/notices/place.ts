@@ -22,34 +22,57 @@ export function tell(says: string, x: number, y: number) {
 const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientRect(); tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8)); };
 
 // ---- The place that was pressed ----------------------------------------------------------------
-type At = { x: number; y: number };
+type Zone = { left: number; top: number; right: number; bottom: number };
+type At = { x: number; y: number; zone: Zone };
 type Held = At & { until: number; says: string };
-const NEAR = 14;
+/** A hand slips: so far around what was pressed is still that place. */
+const SLIP = 24;
+/** After a first step of two no time frees the place: only the pointer, by leaving it. */
+export const STEP = Infinity;
 const MOMENT = 1800;
 let held: Held[] = [];
-let pointer: At = { x: -99, y: -99 };
+let pointer = { x: -99, y: -99 };
 let pressed: At | null = null;
-const near = (a: At, b: At) => Math.hypot(a.x - b.x, a.y - b.y) <= NEAR;
+const zoneOf = (on: Element, x: number, y: number): Zone => {
+  const at = on.closest("button, [role='menuitem'], a")?.getBoundingClientRect();
+  const box = at && at.width > 0 ? at : { left: x, top: y, right: x, bottom: y };
+  return { left: Math.min(box.left, x) - SLIP, top: Math.min(box.top, y) - SLIP, right: Math.max(box.right, x) + SLIP, bottom: Math.max(box.bottom, y) + SLIP };
+};
+const inside = ({ zone }: At, at: { x: number; y: number }) => at.x >= zone.left && at.x <= zone.right && at.y >= zone.top && at.y <= zone.bottom;
+/** What came or moved a moment ago takes no answer: a press on its way was meant for what stood there. */
+const moved = new Map<string, number>();
+const SETTLE = 1000;
+export const shifted = (id: string) => void moved.set(id, performance.now());
+/** A menu that just opened under a second press. */
+let menuAt = 0;
+export const menuOpened = () => { menuAt = performance.now(); };
 /** Where this press is: a pointer's place, or nothing for a key's. */
 export const here = (): At | null => (byKey ? null : pressed);
 /** What stands here changed, so the place takes no press until the pointer leaves it, or for a
  *  moment. Every other place answers at once. */
 export function hold(at: At | null = here(), says = "Pressed twice, counted once", ms = MOMENT) {
-  if (!at || !near(at, pointer)) return;
-  held = [...held.filter((one) => !near(one, at)), { ...at, says, until: performance.now() + ms }];
+  if (!at || !inside(at, pointer)) return;
+  held = [...held.filter((one) => one.x !== at.x || one.y !== at.y), { ...at, says, until: performance.now() + ms }];
 }
 addEventListener("pointermove", (event) => {
   pointer = { x: event.clientX, y: event.clientY };
-  if (held.length) held = held.filter((one) => near(one, pointer));
+  if (held.length) held = held.filter((one) => inside(one, pointer));
 }, true);
 // A key in between, such as Escape: what is pressed after it is no second half of a double press.
-addEventListener("keydown", () => { held = []; }, true);
+// A first step is another thing: Escape out of the changes leaves the pointer where the yes is.
+addEventListener("keydown", () => { held = held.filter((one) => one.until === STEP); }, true);
 let eats = false;
 addEventListener("pointerdown", (event) => {
   byKey = false;
   delete document.documentElement.dataset.keys;
-  pointer = pressed = { x: event.clientX, y: event.clientY };
-  const one = held.find((two) => near(two, pointer) && two.until > performance.now());
+  pointer = { x: event.clientX, y: event.clientY };
+  const on = event.target as Element;
+  pressed = { ...pointer, zone: zoneOf(on, event.clientX, event.clientY) };
+  const now = performance.now();
+  const card = on.closest(".w-answers, .one-often")?.closest<HTMLElement>("[data-ask]")?.dataset.ask;
+  const why = card !== undefined && now - (moved.get(card) ?? -SETTLE) < SETTLE ? "Not counted. This ask has just come here"
+    : on.closest("[role='menu'][aria-label='Other answers']") && now - menuAt < 600 ? "Pressed twice, counted once" : undefined;
+  const one = held.find((two) => inside(two, pointer) && two.until > now) ?? (why && { says: why });
   // On anything else than a button nothing would have come of it, and that is said too.
   eats = one !== undefined && (event.target as Element).closest(".w-window button, .w-window [role='menuitem']") !== null;
   if (one && (event.target as Element).closest(".w-window")) tell(one.says, event.clientX, event.clientY);
@@ -118,7 +141,7 @@ addEventListener("keydown", (event) => {
 // ---- Where the keyboard rests ----------------------------------------------------------------
 /** An ask's first answer that is no Allow; its row, when it is closed. */
 export const firstOf = (on: Element | null | undefined) => on == null ? null : on.matches("button") ? (on as HTMLElement)
-  : on.querySelector<HTMLElement>("[data-no], [data-choices] button, .n-reply textarea") ?? on.querySelector<HTMLElement>(".w-answers button:not([data-yes]), button");
+  : on.querySelector<HTMLElement>("[data-no], [data-write], .n-reply textarea") ?? on.querySelector<HTMLElement>(".w-answers button:not([data-yes]), button");
 /** It rests on an ask itself, or on a word that says how one ended: Enter there answers nothing, and
  *  one Tab goes to the first answer. */
 addEventListener("keydown", (event) => {

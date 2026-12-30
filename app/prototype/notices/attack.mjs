@@ -32,7 +32,8 @@ const set = async (kind) => {
       ...(one.files ?? one.others ?? one.brief ? { opened: { [one.id]: { at: "14:02", lines: 1 } }, seen: { [one.id]: [...(one.files ?? []).map((file) => file.path), "brief"] } } : {}) });
     window.typed = "";
   }, [kind, place]);
-  await wait(200);
+  // What came takes no answer for a second.
+  await wait(1150);
   if (pane) { await page.locator("[data-pane] [data-opens]").first().click(); await page.mouse.move(1, 1); await wait(250); }
 };
 let bad = 0, all = 0, at = 0;
@@ -50,7 +51,7 @@ try {
       const button = page.locator(`${root} [data-ask]`).first().locator(".w-answers button[data-scope=button]").nth(n);
       const box = await button.boundingBox({ timeout: 3000 });
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
-      if (by === "click") { await page.mouse.move(x, y, { steps: 3 }); await page.mouse.click(x, y); await wait(gap); await page.mouse.click(x, y); }
+      if (by === "click") { await page.mouse.move(x, y, { steps: 3 }); await page.mouse.click(x, y); await wait(gap); const slip = [0, 15, 22][at % 3]; await page.mouse.click(x + slip, y); }
       else { await button.focus(); await page.keyboard.press(by); await wait(gap); await page.keyboard.press(by); }
       await wait(names[n] === "Push" || names[n] === "Go on" || names[n] === "Save again" ? 1500 : 300);
       const now = await run(() => ({ ended: notices.q().ended.map((one) => one.says), typed: window.typed, on: document.activeElement === document.body ? "NOTHING" : "" }));

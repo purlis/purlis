@@ -56,8 +56,8 @@ for (let n = 0; n < 60 && now.left > 0; n++) {
   const gone = await page.waitForFunction((which) => !globalThis.notices.q().asks.some((one) => one.id === which), id, { timeout: 6000 }).then(() => true, () => false);
   await page.waitForTimeout(1200);
   now = await compare();
-  const on = await page.evaluate(() => { const at = document.activeElement; return at.matches("[data-ask]") ? "the next ask" : at.closest(".n-term") ? "a terminal" : at.matches(".n-asks") ? "the list" : `${at.tagName} ${at.className} ${(at.textContent ?? "").slice(0, 30)}`; });
-  said(gone && now.wrong.length === 0 && (now.left > 0 ? on === "the next ask" : on !== "a terminal"), `${id} answered, ${now.left} left, the keyboard on ${on}`, now.wrong.join("; "));
+  const on = await page.evaluate(() => { const at = document.activeElement; return at.matches("[data-ask]") ? "the next ask" : at.matches(".n-ghost") && /Tell it why/.test(at.textContent) ? "the place of the no" : at.closest(".n-term") ? "a terminal" : at.matches(".n-asks") ? "the list" : `${at.tagName} ${at.className} ${(at.textContent ?? "").slice(0, 30)}`; });
+  said(gone && now.wrong.length === 0 && (now.left > 0 ? on === "the next ask" || on === "the place of the no" : on !== "a terminal"), `${id} answered, ${now.left} left, the keyboard on ${on}`, now.wrong.join("; "));
   if (!gone) break;
 }
 said(errors.length === 0, "no errors", errors.join(" | ").slice(0, 400));

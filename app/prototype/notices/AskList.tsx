@@ -14,8 +14,9 @@ import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
 import { Breaks, holdsSays, Left, Rich } from "./Card";
 import { isSmall } from "./face";
-import { goBack, hold, keyTo } from "./place";
-import { dismiss, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work } from "./queue";
+import { goBack, hold, keyTo, shifted } from "./place";
+import { dismiss, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
+import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
 
 /** The calm card is short for every kind, so none of the first is a row for its length. */
@@ -40,6 +41,10 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const area = useRef<HTMLDivElement>(null);
   const slots = useRef<Slot[]>([]);
   const heights = useRef(new Map<string, number>());
+  /** Where each card stood when the list was last drawn, in the list and on the screen. */
+  const stood = useRef<Map<string, [number, number]> | null>(null);
+  /** Answered ones whose room was given back, once they had gone out of sight above. */
+  const slim = useRef(new Set<string>());
   const inside = useRef(false);
   const focused = useRef<string | null>(null);
 
@@ -67,7 +72,18 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   slots.current = next;
   const isOpen = (one: Slot) => all.turned[idOf(one)] ?? one.open;
   useLayoutEffect(() => {
-    for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ask]")) heights.current.set(el.dataset.ask!, el.offsetHeight);
+    const list = box.current!;
+    const now = new Map<string, [number, number]>();
+    for (const el of list.querySelectorAll<HTMLElement>("[data-ask]")) {
+      const id = el.dataset.ask!;
+      heights.current.set(id, el.offsetHeight);
+      const at: [number, number] = [el.offsetTop, el.offsetTop - list.scrollTop];
+      const was_ = stood.current?.get(id);
+      // Not the person's own scrolling: its place in the list changed, and with it its place on the screen.
+      if (stood.current !== null && (!was_ || (Math.abs(was_[0] - at[0]) > 4 && Math.abs(was_[1] - at[1]) > 4))) shifted(id);
+      now.set(id, at);
+    }
+    stood.current = now;
   });
   // Left by both the pointer and the keyboard, it puts itself in order.
   useEffect(() => {
@@ -100,8 +116,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const gone = next[at]?.gone;
     if (at >= 0 && !gone) return;
     focused.current = null;
-    // Not by an answer: it stays on the word that says how it ended.
-    if (at >= 0 && gone!.how !== "answered") return keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ghost="${idOf(next[at])}"]`));
+    // Not by an answer, or by a no: it stays on the word that says how it ended.
+    if (at >= 0 && (gone!.how !== "answered" || (from === "asks" && refused(gone!)))) return keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ghost="${idOf(next[at])}"]`));
     // Answered, by key or pointer: on to the next ask itself, never to one of its answers.
     const to = [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone);
     if (to) keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ask="${idOf(to)}"]`));
@@ -126,6 +142,13 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const el = box.current;
     if (!el) return;
     const view = el.getBoundingClientRect();
+    // The room of an answered one goes when it is out of sight above, and what is in sight stays where it is.
+    const holes = [...el.querySelectorAll<HTMLElement>("[data-ghost]")].filter((one) => !slim.current.has(one.dataset.ghost!) && one.offsetHeight > 60 && one.getBoundingClientRect().bottom < view.top);
+    if (holes.length > 0) {
+      const high = el.scrollHeight;
+      for (const one of holes) { slim.current.add(one.dataset.ghost!); one.style.blockSize = ""; }
+      el.scrollTop -= high - el.scrollHeight;
+    }
     const mine = slots.current.filter((one) => !one.gone);
     let below = 0;
     const seen: string[] = [];
@@ -170,7 +193,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
-        {next.map((one, at) => one.gone ? <Over key={idOf(one)} slot={one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
+        {next.map((one, at) => one.gone ? <Over key={idOf(one)} slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
           : isOpen(one) ? <AskCard key={idOf(one)} ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Row key={idOf(one)} ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{rest} more in this project<span aria-hidden="true">›</span></button>}
@@ -193,6 +216,7 @@ function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: str
       {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
       <span><b><Rich text={answered ? says : ask.short} /></b>{answered ? <span>{ask.short}{who && `, ${who}`}</span> : <span>{says}</span>}</span>
       {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
+      {who !== undefined && refused(gone!) && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={() => { hold(); dismiss(ask.id); goBack(true); }} />}
     </div>
   );

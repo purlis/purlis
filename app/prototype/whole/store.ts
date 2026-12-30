@@ -2,7 +2,8 @@
 // starts again.
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
-import { asksIn, chatsIn, idOf, type Ask, type Chat } from "./data";
+import type { State } from "../calm/Shape";
+import { asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -26,7 +27,11 @@ export type S = {
   lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
   /** Which project was stopped; none said, every one. */
-  stoppedHere: number | null;
+  stoppedHere: number | null; stoppedWs: string | null;
+  /** Back after half an hour: since when, and which of its lines were opened. */
+  away: { from: number; to: number; gone: string[] } | null;
+  /** What went wrong and was looked at; what the person wrote last, by chat; what the list is asked to show. */
+  looked: string[]; wrote: Record<string, { says: string; when: string }>; find: { only: "wrong" | "news" } | null;
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
   /** A page lies over the work (#10906): no view of the rail is the one in front. */
   covered: boolean;
@@ -74,7 +79,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -101,16 +106,39 @@ export function say(says: string, undo?: Partial<S>) {
 const change = (id: string, to: Partial<Chat>) => ({ chats: { ...state.chats, [id]: { ...state.chats[id], ...to } } });
 const putTab = (id: string, to: Partial<Tab>) => state.tabs.map((one) => (one.id === id ? { ...one, ...to } : one));
 
+const WRONG: readonly State[] = ["failed", "stuck"];
+const lookedAt = (id: string) => (WRONG.includes(state.chats[id]?.state) && !state.looked.includes(id) ? { looked: [...state.looked, id] } : {});
+export const wentWrong = (s: S, chat: Chat) => WRONG.includes(chat.state) && !s.looked.includes(chat.id);
+/** Done with what a chat brought. The chat stays where it is. */
+export function handled(id: string) {
+  const chat = state.chats[id];
+  if (!chat?.news) return;
+  set(change(id, { news: false }));
+  say(`Done: ${chat.name}`, { chats: { ...state.chats, [id]: { ...state.chats[id], news: true } } });
+}
+/** What the person wrote to it last. A task was given its words by a chat, so it has none of theirs. */
+export const askedOf = (chat: Chat | undefined): { says: string; when: string } | null =>
+  chat === undefined ? null : state.wrote[chat.id] ?? wroteFirst(chat);
+/** Written to: it is read, and it works for a moment. */
+export function wrote(id: string, says: string) {
+  const chat = state.chats[id];
+  if (!chat || says.trim() === "" || state.stopped?.includes(id)) return;
+  const goes = ["idle", "ended", "hibernated"].includes(chat.state);
+  set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
+  if (goes) setTimeout(() => state.chats[id]?.state === "working" && set(change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined })), 4000);
+}
+
 export function openChat(id: string) {
   const chat = state.chats[id];
   if (chat === undefined) return;
-  const read = chat.news ? change(id, { news: false }) : {};
+  // Opening is not handling: a finished chat stays to read until Done, or until it is written to.
+  const read = lookedAt(id);
   const at = `${chat.project}/${chat.ws}`;
   const had = state.tabs.find((one) => one.project === chat.project && one.ws === chat.ws && panesOf(one.tree).includes(id));
   const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws: chat.ws, tree: { kind: "chat", id }, focus: id } as Tab];
   set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: chat.ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });
 }
-export const focusPane = (id: string) => { const tab = tabOf(state); if (tab && tab.focus !== id) set({ tabs: putTab(tab.id, { focus: id }), ...(state.chats[id]?.news ? change(id, { news: false }) : {}) }); };
+export const focusPane = (id: string) => { const tab = tabOf(state); if (tab && tab.focus !== id) set({ tabs: putTab(tab.id, { focus: id }), ...lookedAt(id) }); };
 export const showTab = (id: string) => set((s) => ({ front: { ...s.front, [`${s.project}/${wsOf(s)}`]: id } }));
 export function closeTab(id: string) {
   const all = tabsOf(state);
@@ -145,7 +173,7 @@ export const toTerminal = () => keyTo(...FRONT);
 export const back = () => { if (isTwo) toTerminal(); };
 const toAsk = () => keyTo('[data-view="asks"] .w-ask :is(.w-answers button, .w-reply input)', '[data-view="asks"] .w-rest', ...FRONT);
 /** While everything is stopped no chat starts, as in the app (ADR 0071). */
-export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || s.stoppedHere === s.project);
+export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || (s.stoppedHere === s.project && (s.stoppedWs === null || s.stoppedWs === wsOf(s))));
 /** Who a new chat starts as: the project's default persona. */
 export const starts = { who: () => "steward" };
 const halted = () => {
@@ -236,16 +264,16 @@ export function stopTree(id: string) {
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));
 /** The chats a press would stop: this project's, or every one. */
 export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
-export function stopAll(here = false) {
+export function stopAll(here: boolean | "ws" = false) {
   if (state.stopped !== null) {
     const chats = { ...state.chats };
     for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking" };
-    return set({ chats, stopped: null });
+    return set({ chats, stopped: null, stoppedWs: null });
   }
-  const ids = running(state, here).map((one) => one.id);
+  const ids = running(state, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(state)).map((one) => one.id);
   const chats = { ...state.chats };
   for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
-  set({ chats, stopped: ids, stoppedHere: here ? state.project : null });
+  set({ chats, stopped: ids, stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
 }
 /** For a moment after an answer nothing is answered: the next ask stands where the last one did,
  *  so the second press of two would answer a question nobody has read. */
@@ -305,7 +333,7 @@ export function typeInto(id: string, key: string) {
   });
   setTimeout(() => state.chats[id]?.state === "working" && set({
     said: { ...state.said, [id]: `${state.said[id] ?? ""}● Done. This is a prototype, so nothing was run.\n\n> ` },
-    ...change(id, { state: "ended", doing: "Done just now", news: frontOf(state) !== id }),
+    ...change(id, { state: "ended", doing: "Finished just now", news: frontOf(state) !== id }),
   }), 2600);
 }
 

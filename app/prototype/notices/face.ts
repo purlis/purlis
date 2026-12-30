@@ -2,6 +2,9 @@
 // the same few places: what happens, to what, the one thing that is grave, and what is folded.
 import type { Ask, FileChange } from "./cards";
 
+/** Its own backticks are not ours. */
+const raw = (text: string) => text.replaceAll("`", "\uE000");
+
 export type Face = {
   /** The act as purlis knows it, in one sentence: verb, thing, place. A command in it is in backticks. */
   line: string;
@@ -62,8 +65,8 @@ export function faceOf(ask: Ask): Face {
     case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: "main, as of 4be1c07", grave: "release.yml publishes on this tag", fold: "Its commit" };
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
     case "permission": return ask.risk
-      ? { line: `Run \`${ask.command}\``, title: "Push to main", what: ask.command, code: true, grave: "main is protected. There is no undo" }
-      : { line: long ? "Run a long command" : `Run \`${ask.command}\``, title: "Run a command", what: long ? undefined : ask.command, code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
+      ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: ask.command, code: true, grave: "main is protected. There is no undo" }
+      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : ask.command, code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
     case "reach": return { line: `Reach ${host} until this chat ends`, title: `Reach ${host}`, what: "Until this chat ends" };
     case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
     case "login": return { line: `${ask.short} as bot`, title: ask.short, what: "As bot, with its password from vault team", grave: "First time on this site", fold: "Its address" };

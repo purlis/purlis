@@ -1,7 +1,8 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
@@ -20,6 +21,8 @@ export function Palette() {
   const all: [string, string, () => void][] = [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["New chat", "", startChat],
+    ["Next chat that needs you, or is to read", "⌥⌘↓", toNext], ["Back to where you were", "⌥⌘↑", toOrigin],
+    ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ["Stop this chat", "", () => stopChat(front)],
       ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopTree(front)]] : []),

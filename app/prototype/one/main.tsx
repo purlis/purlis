@@ -39,6 +39,7 @@ import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
 import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
+import { useLeaderKeys } from "./leaders";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -59,6 +60,7 @@ Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
 Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted", round: "two", press: switches.press });
 Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
 switches.count = "nine";
+if (asked.get("motion") === "reduced") switches.motion = "reduced";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
 joined();
@@ -92,7 +94,7 @@ const GearButton = () => { const { open } = useSettings(); return <Icon aria-lab
 const opened = new Map<string, Program>();
 const PROGRAMS: Program[] = ["talk", "talk", "talk", "shell"];
 const paneIn = (id: string) => {
-  if (!opened.has(id)) opened.set(id, program ? program : id.includes("new") ? "fresh" : q().asks.some((one) => one.chat === id && one.inTerminal) ? "prompt" : PROGRAMS[Number(id.split(":")[1]) % 4]);
+  if (!opened.has(id)) opened.set(id, program ? program : id.includes("new") ? "fresh" : q().asks.some((one) => one.chat === id && one.inTerminal) ? "prompt" : (["idle", "ended"].includes(get().chats[id]?.state) ? PROGRAMS[Number(id.split(":")[1]) % 4] : "talk"));
   return <Pane key={id} id={id} program={opened.get(id)!} />;
 };
 /** The work, and over it the changes of a push. The terminals stay where they are under them. */
@@ -135,6 +137,7 @@ const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Prov
 
 function App() {
   useSettings();
+  useLeaderKeys();
   const look = lookNow();
   useLayoutEffect(() => lay(look), [look]);
   const theme = useMemo(() => themeOf(look), [look]);

@@ -38,8 +38,8 @@ export function chatsIn(project: number, size: Size): Chat[] {
     return {
       id: idOf(project, s), project, name: chat.name, who: chat.persona ?? "steward", ws: workspace,
       from: chat.from?.chat == null ? undefined : idOf(project, chat.from.chat),
-      state, news: state === "ended" && s % 2 === 1,
-      doing: state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Done ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
+      state, news: state === "ended" && chat.from?.chat == null,
+      doing: state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Finished ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
       open: s % 9 === 0, context: 20 + (s * 13) % 62, harness: chat.harness ?? undefined,
       held: [
         ...(noticed.get(s)?.mode ? ["It runs in Accept edits, though Ask first is set"] : []),
@@ -105,9 +105,16 @@ export const FILES: File[] = [
 
 /** What a new chat's terminal shows. */
 export const freshScreen = "\x1b[2mClaude Code, in checkout-flow. Say what to do.\x1b[0m\r\n\r\n> ";
+const MORE = ["Show me the failing test before you change anything.", "Keep what is there readable for a week.", "Stop and ask when a name is not clear.", "Leave the other packages as they are."];
+/** What the person began a chat with. Its name is the first line of it. */
+export const wroteFirst = (chat: Chat) => {
+  if (chat.from !== undefined || chat.id.includes("new") || chat.id.startsWith("page:")) return null;
+  const n = Number(chat.id.split(":")[1]);
+  return { says: `${chat.name}. ${MORE[n % MORE.length]}`, when: `${String(8 + (n % 9)).padStart(2, "0")}:${String((n * 7) % 60).padStart(2, "0")}` };
+};
 /** What a chat asks stands in its terminal too, in the same words, and nothing else does. */
 export const screenFor = (chat: Chat, asks = "") =>
-  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" || chat.state === "waiting" ? "running" : "waiting", asks);
+  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" ? "running" : chat.state, asks).replace(chat.name, wroteFirst(chat)?.says ?? chat.name);
 
 export type Bit = { text: string; bold?: boolean; faint?: boolean; colour?: string };
 const COLOURS: Record<string, string> = { "31": "red", "32": "green", "33": "yellow", "36": "cyan" };

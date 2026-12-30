@@ -84,7 +84,7 @@ export type CalmTreeProps = {
   className?: string;
 };
 
-const count = (node: Node): number => (node.under ?? []).reduce((sum, one) => sum + 1 + count(one), 0);
+const count = (node: Node): number => (node.under ?? []).reduce((sum, one) => sum + Number(!one.over) + count(one), 0);
 /** The loudest state under a folded row, where it needs you: it must not hide. */
 const LOUD: readonly State[] = ["needs", "stuck", "failed"];
 function loudest(node: Node): State | undefined {
@@ -128,7 +128,7 @@ export function CalmTree({
     const wrong = hand && folded && waiting === 0 ? failed(node) : 0;
     const asked = waiting > 0 ? waitsFor?.(asking(node)) : undefined;
     const below = hand ? (waiting > 0 ? "needs" as const : wrong > 0 ? loudest(node) : undefined) : folded && !files ? loudest(node) : undefined;
-    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
+    const said = [node.who, node.state && SAID[node.state], node.news && "to read", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
     return (
       <TreeRow
         key={node.id}

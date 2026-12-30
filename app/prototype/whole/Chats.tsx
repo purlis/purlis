@@ -6,7 +6,7 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
 import { Button } from "../../src/ui/button/Button";
-import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -14,8 +14,8 @@ import { q, waited } from "../notices/queue";
 import { detailsOfRow } from "./quiet";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
-type Only = "needs" | "working" | null;
-const ONLY = { needs: "Needs you", working: "Working" } as const;
+type Only = "needs" | "working" | "news" | "wrong" | null;
+const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "Went wrong" } as const;
 
 export function Chats({ groups }: { groups: Group[] }) {
   const s = useAll();
@@ -37,7 +37,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (words !== "" || only !== null) {
       // Found rows stand flat, in the tree's order.
       return mine
-        .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || one.state === only))
+        .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "news" ? one.news : only === "wrong" ? one.state === "failed" || one.state === "stuck" : one.state === only)))
         .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
     }
     const here = new Set(mine.map((one) => one.id));
@@ -46,9 +46,19 @@ export function Chats({ groups }: { groups: Group[] }) {
       const at = one.from !== undefined && here.has(one.from) ? one.from : undefined;
       under.set(at, [...(under.get(at) ?? []), one]);
     }
+    // A task's result is its parent's: what ended well folds into one row under it. One that failed stays out
+    // until it was looked at, and what stands in a tab stays out too.
+    const out = new Set(s.tabs.flatMap((one) => panesOf(one.tree)));
+    const over = (one: Chat): boolean => one.from !== undefined && !out.has(one.id) && (one.state === "ended" || (one.state === "failed" && s.looked.includes(one.id))) && (under.get(one.id) ?? []).every(over);
+    const below = (one: Chat): Node[] => {
+      const all = under.get(one.id) ?? [];
+      const done = all.filter(over);
+      if (!two || done.length < 2) return all.map(made);
+      return [...all.filter((two) => !done.includes(two)).map(made), { id: `finished:${one.id}`, name: "Finished", over: true, under: done.map(made) }];
+    };
     const made = (one: Chat): Node => ({
       id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
-      fact: one.open ? "No sandbox" : undefined, under: (under.get(one.id) ?? []).map(made),
+      fact: one.open ? "No sandbox" : undefined, under: below(one),
     });
     const roots = under.get(undefined) ?? [];
     const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
@@ -58,7 +68,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, beside, asking]);
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, beside, asking]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -79,10 +89,12 @@ export function Chats({ groups }: { groups: Group[] }) {
   const turn = (id: string) => setFolds(new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]));
 
   const act = (what: string, id: string) => {
+    if (id.startsWith("finished:")) return turn(id);
     if (two && id === "finished") return clearFinished();
     if (two && id.startsWith("finished/")) return say("A finished chat would open again");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
+    if (what === "Done") return handled(id);
     if (what === "Details") return detailsOfRow(id);
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
@@ -109,6 +121,14 @@ export function Chats({ groups }: { groups: Group[] }) {
     };
   }, [nodes, open]);
 
+  // Asked for from elsewhere: a line of "While you were away".
+  useEffect(() => {
+    if (s.find === null) return;
+    setAsked("");
+    setOnly(s.find.only);
+    setAll(true);
+    set({ find: null });
+  }, [s.find]);
   const clear = () => {
     setAsked("");
     setOnly(null);
@@ -152,6 +172,8 @@ export function Chats({ groups }: { groups: Group[] }) {
       <Pick on={all} says="All" act={() => setAll(true)} />
       <Pick on={only === "needs"} says={ONLY.needs} act={() => setOnly(only === "needs" ? null : "needs")} />
       <Pick on={only === "working"} says={ONLY.working} act={() => setOnly(only === "working" ? null : "working")} />
+      {two && <Pick on={only === "news"} says={ONLY.news} act={() => setOnly(only === "news" ? null : "news")} />}
+      {two && <Pick on={only === "wrong"} says={ONLY.wrong} act={() => setOnly(only === "wrong" ? null : "wrong")} />}
     </div>
   );
   const field = (
@@ -175,7 +197,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       groups={[
         { rows: [
           { id: "all", says: all ? "Show this workspace only" : "Show every workspace", act: () => setAll(!all) },
-          { id: "unfold", says: "Unfold everything", act: () => setFolds(new Set([...Object.keys(chats), "finished", ...workspacesOf(s).map((one) => `ws/${one}`)])) },
+          { id: "unfold", says: "Unfold everything", act: () => setFolds(new Set([...Object.keys(chats), ...Object.keys(chats).map((id) => `finished:${id}`), "finished", ...workspacesOf(s).map((one) => `ws/${one}`)])) },
           { id: "fold", says: "Fold everything", act: () => setFolds(new Set()) },
         ] },
         ...groups,
@@ -215,7 +237,7 @@ export function Chats({ groups }: { groups: Group[] }) {
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
             acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) ? [...(asking ? ["Details"] : []), "Open beside", "Stop", "Stop with everything under it", "Hibernate", "Close"] : undefined : undefined}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", "Close"] : undefined : undefined}
           />
         )}
       </div>
