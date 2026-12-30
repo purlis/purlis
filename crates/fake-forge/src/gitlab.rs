@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **GitLab mode: GitLab's REST for `group/proj` on gitlab.com** (spec-verified-forge §3.3, the
-//! machine-2 rows), with no GraphQL: a call to `gitlab.com/api/graphql` is an unknown row.
+//! machine-2 rows). Of GraphQL it answers one read, a merge request's head ([`graphql`]); any other
+//! call to `gitlab.com/api/graphql` is an unknown row.
 //!
 //! - The project by its URL-encoded path (`projects/group%2Fproj`) and by its id (`projects/42`);
 //!   any other project is GitLab's `404 Project Not Found`. `user` is tanuki.
@@ -62,6 +63,7 @@ use serde_json::{Value, json};
 use crate::{Change, FakeForge, RefEvent, Reply, git_ok};
 
 mod git;
+mod graphql;
 pub(crate) mod model;
 
 use model::{
