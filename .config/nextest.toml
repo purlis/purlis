@@ -138,7 +138,7 @@ success-output = "immediate"
 # What the check of a write costs on the largest file it reads (#10579): the times are the test's
 # output, shown as it ends so a passing run's are in the job's log.
 [[profile.ci.overrides]]
-filter = "package(purlis-core) & test(/^toolhooks::tests::a_file_of_one_mebibyte_is_read_well_inside_the_hooks_time$/)"
+filter = "package(purlis-core) & test(/^toolhooks::tests::a_file_of_one_mebibyte_is_warned_of_and_its_times_are_printed$/)"
 success-output = "immediate"
 
 # The guard oracle (O2 of the guard plan, #7056) is a judge: a retry would turn its red into a

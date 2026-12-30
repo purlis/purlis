@@ -825,11 +825,14 @@ A second guard reads text rather than commands. These places ask it the same que
 - `purlis handoff`, before it sends a brief;
 - the `PostToolUse` hook, after an edit tool wrote a file the project's save takes. It warns and
   never refuses, names the file, the line and the kind, and reads the save's own rules and the
-  allowlist in `HEAD`. It speaks once in a chat of each value, only of what that edit added, and
-  before the reminders to record a memory. A check that takes over 3 seconds says nothing. Nor is
-  anything said of a file in a workspace's clone or a branch folder, one git ignores, or one over
-  1 MiB, which is left to the save. Memory and refs are read whatever their size. Claude Code and opencode report their edits to it; Codex reports none, and nothing reads
-  after a shell command: the project's standing finds what those wrote;
+  allowlist in `HEAD`. It speaks once in a chat of each value in each file, only of what that edit
+  added, and before the reminders to record a memory. A check that takes over 3 seconds says
+  nothing. Nor is anything said of a file in a workspace's clone or a branch folder, one git
+  ignores, or one over 1 MiB, which is left to the save. Memory and refs are read whatever their
+  size. Claude Code and opencode report their edits to it. **What opencode's `write` tool replaced
+  is not known to the hook**, so that write is judged against `HEAD` alone: a value that was in the
+  file before it, unsaved, is warned of as if the write had added it. Codex reports no edits, and
+  nothing reads after a shell command: the project's standing finds what those wrote;
 - `memory_add`, `persona_remember`, `todo_add` and `todo_done`, before they write: a definite
   finding is refused, and a guess is written with a warning.
 

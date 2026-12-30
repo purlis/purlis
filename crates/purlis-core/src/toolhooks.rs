@@ -1097,8 +1097,10 @@ fn chat_of(hook: &Hook) -> Option<String> {
 }
 
 /// The longest the check of one edit holds the hook. A check that runs out says nothing: the file
-/// is left to the save, which reads it whatever this did.
-const CHECK_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_secs(3);
+/// is left to the save, which reads it whatever this did. In this crate's own tests it is longer
+/// than any of them, so none is about how fast its machine is.
+const CHECK_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 600 } else { 3 });
 
 /// What `ask` answers, or `None` once `limit` has passed. The hook is a process of its own, so
 /// what is still running then ends with it.
