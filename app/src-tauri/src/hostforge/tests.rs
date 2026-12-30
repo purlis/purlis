@@ -123,7 +123,12 @@ fn a_token_the_forge_was_not_asked_about_is_not_sent_to_the_machine() {
 fn a_machine_a_chat_ran_on_without_the_sandbox_is_given_no_token_and_no_forge_is_asked() {
     let config = tempfile::tempdir().unwrap();
     crate::nativehosts::kept_for_a_test(config.path());
-    purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();
+    purlis_core::runnertaint::mark_pool(
+        config.path(),
+        "box",
+        &purlis_core::runnertaint::Marked::now(purlis_core::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
 
     let (said, forge, machine) = given(config.path());
 
