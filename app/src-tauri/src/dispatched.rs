@@ -3832,6 +3832,14 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         deliver_queued(&held, asked.chat, None);
         deliver_queued(&held, of, None);
         let tasks = Arc::clone(held.tasks_shared());
+        // **It waits for disk** (#8208): answered at once with what it needs, never waited out.
+        if let Some((name, needs)) = crate::diskwait::standing(&held, asked.chat, of) {
+            return task(Answered::Waited {
+                of,
+                name,
+                what: Waited::ForDisk { needs },
+            });
+        }
         // Read before the task is looked for: one that starts in between is found there.
         if let Some(starting) = its_starting_task(&held, asked.chat, of) {
             was_starting = Some((Instant::now(), starting.name));
@@ -4096,6 +4104,8 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
     // **And the ones whose start is under way** (#8371): what a dispatch of the same name
     // is refused for, so listed by the number a cancel takes, never hidden.
     rows.extend(starting_rows(held, asker));
+    // And the ones waiting for disk (#8208), each under its number.
+    rows.extend(crate::diskwait::rows(held, asker));
     // **And the ones waiting on the person's answer about the sandbox** (#9842): no chat yet,
     // so no number, but never hidden from the chat that asked for them.
     rows.extend(waiting_on_the_sandbox_rows(held, asker));
@@ -4387,6 +4397,7 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
 /// - **its start is under way**: the cancel is kept, and carried out as soon as its chat has
 ///   started ([`started`]); its report reaches the asking chat as `cancelled`, as any
 ///   cancel's does;
+/// - **it waits for disk** (#8208): it leaves the queue, and never starts;
 /// - **its chat never started** (its record was written before its folder was cut, and
 ///   nothing started on it): its dispatch ends now, as one that did not start, which frees its
 ///   folder for removal.
@@ -4394,6 +4405,15 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
 /// **One the person asked for from `asker`'s tab is refused** as an open one is (#1438,
 /// #8564 round 2): it is theirs, and `asker` cancels nothing of it.
 fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, String>> {
+    if let Some(name) =
+        crate::diskwait::cancel(held, asker, of, crate::diskwait::CANCELLED_WHILE_IT_WAITED)
+    {
+        return Some(Ok(task(Answered::Closed {
+            of,
+            name,
+            left: None,
+        })));
+    }
     if let Some(starting) = held
         .chats()
         .starting_tasks_of(asker)

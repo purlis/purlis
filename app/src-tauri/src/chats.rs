@@ -1044,6 +1044,9 @@ pub struct Chats {
     /// level, each read once per burst (felt speed round 4, H10): a restart of every chat asked
     /// ten times in 48 seconds, each ask compiling every chat's sandbox beside the others.
     older_asks: purlis_core::burst::Burst<Option<OlderSandbox>>,
+    /// Each start the last look found another sandbox for, by what it settles to, and that could
+    /// be made: not checked again while a look finds the same ([`Self::on_older_sandbox_on`]).
+    older_could_start: Mutex<Vec<(StartKey, String)>>,
     level_asks: purlis_core::burst::Burst<Vec<LevelWhy>>,
     /// **What each chat the person runs without the sandbox passes on to its own persona's
     /// tasks** (#7612 part 2): in memory with each root's run, and forgotten as it ends.
@@ -1246,6 +1249,15 @@ pub struct Chats {
     /// record each will have: decided, not yet open, and counted as if they were. Each is
     /// taken out when its start ends, whichever way ([`Reserved`]). **In memory only.**
     reserved: Mutex<HashMap<u32, Chat>>,
+    /// The tasks waiting for disk (#8208, [`fordisk`]): each holds its slot in `reserved` too, and
+    /// is written in the record of what was open.
+    for_disk: Mutex<purlis_core::diskwait::Queue>,
+    /// Held from reading a disk to what it decides, a task that joins or leaves the queue
+    /// ([`fordisk`]). Never across a chat's start.
+    deciding_on_disk: Mutex<()>,
+    /// This project's place among the ones whose tasks wait for one disk (`crate::diskwait`): it
+    /// has none once this is let go of.
+    in_line: std::sync::Arc<()>,
     /// Told as a chat's start is reserved and as it ends, for the project's home (#10617).
     starts_told: Option<Box<dyn Fn() + Send + Sync>>,
     /// The persona each chat that is starting runs as, from its announcement until it is open
@@ -1637,7 +1649,7 @@ impl PoolsWatch {
 
 /// **What of a running chat its sandbox is compiled from now** ([`Chats::on_older_sandbox`]):
 /// two chats alike in all of it compile to the same sandbox in one ask (#2157).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct StartKey {
     harness: purlis_core::harness::Harness,
     /// The persona whose grants it takes.
@@ -1649,6 +1661,52 @@ struct StartKey {
     /// Whether it is held from every cluster at each start, as Pool setup's Get help chat is
     /// ([`purlis_core::reopen::Chat::held_from_clusters`]).
     held_from_clusters: bool,
+}
+
+/// How the core decides a start: [`purlis_core::sandbox::decide_granted`], or
+/// [`purlis_core::sandbox::compared_start`].
+type Decide<T> = fn(
+    purlis_core::harness::Harness,
+    &Path,
+    &purlis_core::sandbox::Machine,
+    &dyn Fn(&str) -> bool,
+    &purlis_core::sandbox::Person<'_>,
+    Option<&str>,
+    &purlis_core::sandbox::grant::Grants,
+) -> Result<Option<T>, purlis_core::sandbox::NotStarted>;
+
+impl StartKey {
+    /// This start in `project` on `machine`, as `decide` decides it: `Err` where it is refused.
+    fn decided_by<T>(
+        &self,
+        decide: Decide<T>,
+        project: &Path,
+        machine: &purlis_core::sandbox::Machine,
+        has: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<T>, ()> {
+        let person = purlis_core::sandbox::Person {
+            opt_out: None,
+            level_as: self.level_as.as_deref(),
+            made: &self.made,
+        };
+        let decided = || {
+            decide(
+                self.harness,
+                project,
+                machine,
+                has,
+                &person,
+                self.persona.as_deref(),
+                &self.grants,
+            )
+            .map_err(|_| ())
+        };
+        if self.held_from_clusters {
+            purlis_core::sandbox::policy::holding_from_clusters(decided)
+        } else {
+            decided()
+        }
+    }
 }
 
 /// What a start would compile now, for [`StartKey`]: the sandbox it settles to, none at all,
@@ -1817,23 +1875,14 @@ impl Settled {
 }
 
 /// `ready` with `told` as the chat's first message where there is one, **by the route its
-/// harness takes one** (`purlis_core::handoff::first_message_argv`): last on the line, as a
+/// harness takes one** ([`purlis_core::start::Ready::told`]): last on the line, as a
 /// handoff's brief is, since nothing may come after a positional prompt. A harness purlis has
 /// not measured the first message of is started without it.
-fn told_first(
-    mut ready: purlis_core::start::Ready,
-    told: Option<&str>,
-) -> purlis_core::start::Ready {
-    if let Some((told, first)) = told.and_then(|told| {
-        ready
-            .harness
-            .and_then(|harness| purlis_core::handoff::first_message_argv(harness.name(), told))
-            .map(|first| (told, first))
-    }) {
-        ready.args.extend(first);
-        ready.first_message = Some(told.to_owned());
+fn told_first(ready: purlis_core::start::Ready, told: Option<&str>) -> purlis_core::start::Ready {
+    match told {
+        Some(told) => ready.told(told).unwrap_or_else(|without| without),
+        None => ready,
     }
-    ready
 }
 
 /// Why chat `session`, ended, cannot be resumed: it has no conversation (#5019).
@@ -2152,6 +2201,7 @@ impl Chats {
             late_notes: Mutex::new(HashMap::new()),
             left_out_told: Mutex::new(std::collections::HashSet::new()),
             older_asks: purlis_core::burst::Burst::default(),
+            older_could_start: Mutex::new(Vec::new()),
             level_asks: purlis_core::burst::Burst::default(),
             pass_on: crate::passon::PassOn::default(),
             skills_missing: Mutex::new(HashMap::new()),
@@ -2219,6 +2269,9 @@ impl Chats {
             briefs: crate::rebrief::Sent::default(),
             dispatching: Mutex::new(()),
             reserved: Mutex::new(HashMap::new()),
+            for_disk: Mutex::default(),
+            deciding_on_disk: Mutex::new(()),
+            in_line: std::sync::Arc::default(),
             starts_told: None,
             starting_as: Mutex::new(HashMap::new()),
             named_while_starting: Mutex::new(HashMap::new()),
@@ -5738,12 +5791,18 @@ impl Chats {
     ///
     /// **A chat running without the sandbox that policy now requires it for says so**
     /// (`OnOlderSandbox::policy`), with who set the policy. The policy is only read here.
+    ///
+    /// **The project's folders are searched for repositories only for a chat found behind**
+    /// (#11020), since that search says nothing of what is compared
+    /// ([`purlis_core::sandbox::compared_start`]): it took most of every look, and most looks find
+    /// none. A chat found behind is said to be once the whole start is compiled, and that is not
+    /// asked again while the looks find it behind the same sandbox: its restart compiles the whole
+    /// again, and says why where it is refused.
     fn on_older_sandbox_on(
         &self,
         machine: &purlis_core::sandbox::Machine,
         has: &dyn Fn(&str) -> bool,
     ) -> Option<OlderSandbox> {
-        use purlis_core::sandbox::Decided;
         // Each read out from under its lock, one at a time: compiling reads the project's
         // files, and no lock here is taken while another is held.
         let owed: std::collections::HashSet<u32> = lock(&self.owed).keys().copied().collect();
@@ -5777,6 +5836,9 @@ impl Chats {
         // chat opens or closes, and chats started alike (most of them) compile alike, so a
         // compile per chat made the asks grow with the square of the chats open.
         let mut compiled: Vec<(StartKey, CompiledNow)> = Vec::new();
+        let could_start = std::mem::take(&mut *lock(&self.older_could_start));
+        // Each start found behind, and whether the whole of it could be made now.
+        let mut whole: Vec<((StartKey, String), bool)> = Vec::new();
         let mut pools_moved: Vec<Option<PoolMoved>> = Vec::new();
         for (session, chat, harness, started, with, pools_unknown) in running {
             let persona = grants_persona_of(
@@ -5804,33 +5866,20 @@ impl Chats {
                 .find(|(one, _)| *one == key)
                 .map(|(_, now)| now.clone());
             let now = known.unwrap_or_else(|| {
-                let decide = || match purlis_core::sandbox::decide_granted(
-                    key.harness,
+                let compared = key.decided_by(
+                    purlis_core::sandbox::compared_start,
                     &self.project,
                     machine,
                     has,
-                    &purlis_core::sandbox::Person {
-                        opt_out: None,
-                        level_as: key.level_as.as_deref(),
-                        made: &key.made,
-                    },
-                    key.persona.as_deref(),
-                    &key.grants,
-                ) {
-                    Ok(Some(Decided::Sandboxed(applied))) => {
-                        CompiledNow::Sandboxed(Box::new(Settled::of(applied.confines(), &pools)))
+                );
+                let now = match compared {
+                    Ok(Some(confines)) => {
+                        CompiledNow::Sandboxed(Box::new(Settled::of(&confines, &pools)))
                     }
-                    Ok(Some(Decided::Unsandboxed(_) | Decided::Floorless(_)) | None) => {
-                        CompiledNow::Unconfined
-                    }
+                    Ok(None) => CompiledNow::Unconfined,
                     Err(_) => CompiledNow::Refused,
                 };
-                let now = if key.held_from_clusters {
-                    purlis_core::sandbox::policy::holding_from_clusters(decide)
-                } else {
-                    decide()
-                };
-                compiled.push((key, now.clone()));
+                compiled.push((key.clone(), now.clone()));
                 now
             });
             let now = match now {
@@ -5846,6 +5895,29 @@ impl Chats {
                     .as_ref()
                     .is_some_and(|now| !now.cluster.is_empty() || !now.tls.is_empty());
             if now != started || pools_unknown {
+                let found = (key, Settled::key(now.as_ref()));
+                let checked = whole
+                    .iter()
+                    .find(|(one, _)| *one == found)
+                    .map(|(_, can)| *can);
+                let can = checked.unwrap_or_else(|| {
+                    let can = could_start.contains(&found)
+                        || found
+                            .0
+                            .decided_by(
+                                purlis_core::sandbox::decide_granted,
+                                &self.project,
+                                machine,
+                                has,
+                            )
+                            .is_ok();
+                    whole.push((found.clone(), can));
+                    can
+                });
+                // Its sandbox could not be compiled now after all.
+                if !can {
+                    continue;
+                }
                 // Policy is the cause where the chat runs unconfined and policy requires the
                 // sandbox: no setting of the project's could leave it without one now.
                 let policy = (required && started.is_none() && now.is_some())
@@ -5859,12 +5931,16 @@ impl Chats {
                 pools_moved.push(moved);
                 chats.push(OnOlderSandbox {
                     session,
-                    change: Settled::key(now.as_ref()),
+                    change: found.1,
                     policy,
                     pool: moved.and_then(PoolMoved::said).map(str::to_owned),
                 });
             }
         }
+        *lock(&self.older_could_start) = whole
+            .into_iter()
+            .filter_map(|(found, can)| can.then_some(found))
+            .collect();
         if chats.is_empty() {
             return None;
         }
@@ -7001,13 +7077,8 @@ impl Chats {
             });
         let handed =
             match sign_in.filter(|s| !reattaching && !on_the_runner && !s.credentials.is_empty()) {
-                Some(sign_in) => purlis_core::profilesignin::read(
-                    &purlis_core::secrets::Ctx::new(
-                        &self.project,
-                        purlis_core::secrets::Env::from_process(),
-                    )
-                    // The read is for the chat being started, though the environment is the app's.
-                    .for_a_chat(),
+                Some(sign_in) => purlis_core::profilesignin::read_for_a_start(
+                    &self.project,
                     runs_as.as_deref(),
                     &sign_in.credentials,
                     missing.as_ref(),
@@ -7762,16 +7833,12 @@ impl Chats {
                 let remembered = match named {
                     // Named for its id, which `named` was sealed with: one it had none for
                     // failed above.
-                    Ok(named) => match identity.id.as_deref() {
-                        Some(id) => purlis_core::secrets::handedto::remember_known(
-                            &self.project,
-                            session,
-                            id,
-                            named,
-                            known.clone(),
-                        ),
-                        None => Err(purlis_core::secrets::handedto::no_chat_id()),
-                    },
+                    Ok(named) => purlis_core::secrets::handedto::remember_known(
+                        &self.project,
+                        session,
+                        named,
+                        known.clone(),
+                    ),
                     Err(why) => Err(std::io::Error::new(why.kind(), why.to_string())),
                 };
                 if let Err(why) = remembered {
@@ -8391,6 +8458,7 @@ impl Chats {
                             .is_some_and(|cwd| folder(cwd) == closed)
                     })
             });
+        let its_id = gone.as_ref().and_then(|gone| gone.chat.identity.id.clone());
         self.project_settings.forget(session);
         lock(&self.sizes).remove(&session);
         lock(&self.owed).remove(&session);
@@ -8488,7 +8556,7 @@ impl Chats {
         // What it was handed is forgotten once its screen is kept (#6309). Not as the project is
         // let go of: the chat may come back to this process, and its screen be kept then.
         if !self.ending.load(Ordering::SeqCst) {
-            purlis_core::secrets::handedto::forget(&self.project, session);
+            purlis_core::secrets::handedto::forget(&self.project, session, its_id.as_deref());
         }
         let closed = self.sessions.close(session);
         // A task's branch that ran on a runner is moved at most once more now (#9608). Not as
@@ -9534,11 +9602,17 @@ impl Chats {
     /// number first, each with the name its slot was reserved under, its persona, and whether
     /// the person asked for it: what a dispatch of the same name is refused for
     /// ([`Self::deciding_over`]), so its list lists them and a cancel takes their numbers too.
+    ///
+    /// Never one that waits for disk, whose start is not under way (#8208).
     pub fn starting_tasks_of(&self, asker: u32) -> Vec<StartingTask> {
+        let waiting: Vec<u32> = lock(&self.for_disk)
+            .tasks()
+            .map(|one| one.number())
+            .collect();
         let open = lock(&self.open);
         let mut starting: Vec<StartingTask> = lock(&self.reserved)
             .iter()
-            .filter(|(number, _)| !open.contains_key(number))
+            .filter(|(number, _)| !open.contains_key(number) && !waiting.contains(number))
             .filter_map(|(number, chat)| {
                 let from = task_of(asker, *number, chat)?;
                 Some(StartingTask {
@@ -9705,6 +9779,8 @@ impl Chats {
                 from.chat = started;
             }
         }
+        // And a task of it that waits for disk names it by its new number, and is written so.
+        moved |= self.waiting_tasks_follow_their_slots();
         let mut records = lock(&self.records);
         if let Some(record) = records.remove(&session) {
             records.insert(started, record);
@@ -10115,6 +10191,12 @@ impl Chats {
         }
         for one in lock(&self.would_not_start).iter_mut() {
             changed |= moved.chat(&mut one.chat);
+        }
+        for chat in lock(&self.reserved).values_mut() {
+            moved.chat(chat);
+        }
+        for task in lock(&self.for_disk).kept_mut() {
+            changed |= moved.waiting(task);
         }
         for view in lock(&self.views).iter_mut() {
             changed |= moved.view(view);
@@ -10988,6 +11070,8 @@ impl Chats {
             relaunch_after_update: false,
             // The writer stamps the clone and device it writes from (V43, `Records::write`).
             clone_seat: None,
+            // What waits for disk waits on at the next launch (#8208).
+            waiting_for_disk: lock(&self.for_disk).kept().cloned().collect(),
         }
     }
 
@@ -11041,7 +11125,12 @@ impl Chats {
         // chat that would then read its workspace pointer and take its lock
         // (charter-app#90). Past every number the record's own chats hold too: each keeps
         // its own, and a chat opened while they are still starting must not be dealt one.
-        let kept = record.chats.iter().filter_map(|chat| chat.number).max();
+        let kept = record
+            .chats
+            .iter()
+            .chain(record.waiting_for_disk.iter().map(|task| &task.chat))
+            .filter_map(|chat| chat.number)
+            .max();
         self.sessions
             .already_dealt(record.dealt.max(kept.unwrap_or(0)));
         // **Settings never comes back** (#9996): it covers the window and is never a tab, so the
@@ -11049,6 +11138,7 @@ impl Chats {
         // the launch hands tabs to the window, and not in the record's reading, which a
         // workspace rename shares.
         let record = &record.clone().without_settings();
+        self.put_back_waiting_for_disk(record);
         // The view tabs start nothing, so they are simply held until the window asks for them
         // (`reopened_views`) — and written back out with everything else at the next change.
         *lock(&self.views) = record.views.clone();
@@ -12252,6 +12342,7 @@ impl Chats {
         // And the asks its chats' refusals raised go with them.
         purlis_core::windowonly::project_ended(&self.project);
         lock(&self.open).clear();
+        lock(&self.for_disk).clear();
         lock(&self.would_not_start).clear();
         lock(&self.coming).clear();
         lock(&self.views).clear();
@@ -13155,6 +13246,7 @@ fn built_in_skills_here() -> Option<std::path::PathBuf> {
     crate::bundled_plugin_here().and_then(|plugin| purlis_core::skills::in_bundle(&plugin))
 }
 
+mod fordisk;
 mod skillsnow;
 pub use skillsnow::SkillsNow;
 

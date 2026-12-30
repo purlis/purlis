@@ -923,9 +923,21 @@ use crate::view::{Limits, Views};
 /// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
 /// answers is the one it asked before the start. A host before 1.135 refuses both
 /// `unknown_command`.
+///
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
+/// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
+/// window carries each stop out itself, as before; a window before it presses none here.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 135,
+    minor: 136,
+};
+
+/// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
+pub const HOME_STOPS: Version = Version {
+    major: 1,
+    minor: 136,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -4563,6 +4575,14 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
+    /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
+    HomeMoved {
+        project: String,
+    },
     /// The link a relaying host reaches the other host over is down, and why (1.17, #2496):
     /// what the client has there, its chats and browsers among them, is on that other host,
     /// which this host is linking to again. Until [`Pushed::LinkBack`] every command it would
@@ -5078,6 +5098,7 @@ impl Pushed {
             Pushed::Heard { .. } => Some(Power::Heard),
             Pushed::NotHeld { .. } => Some(Power::Hold),
             Pushed::Saving { .. } | Pushed::WhoIsMidTurn { .. } => Some(Power::Save),
+            Pushed::HomeMoved { .. } => Some(Power::Board),
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
@@ -5173,6 +5194,7 @@ wire_words!(Pushed {
     Sandbox => "sandbox",
     Saving => "saving",
     WhoIsMidTurn => "who_is_mid_turn",
+    HomeMoved => "home_moved",
     LinkDown => "link_down",
     LinkBack => "link_back",
     NotHeld => "not_held",
@@ -7578,6 +7600,7 @@ impl Subscribed {
                 | Pushed::Sandbox { .. }
                 | Pushed::Saving { .. }
                 | Pushed::WhoIsMidTurn { .. }
+                | Pushed::HomeMoved { .. }
                 | Pushed::LinkDown { .. }
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }

@@ -1697,6 +1697,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 app_unchecked: false,
                 waiting: Vec::new(),
                 failed: Vec::new(),
+                unknown: Vec::new(),
                 other_red: Vec::new(),
                 changed: None,
                 question: 0,

@@ -1508,7 +1508,8 @@ impl ChatPolicy {
     /// anybody else's head is the person's. Deleting it only adds to why: a deleted branch ends
     /// its owner's record, so the merging chat could take the name over (#7848).
     ///
-    /// **Then only with a *ready* vouch at that commit** (#10660), the chat's own head included.
+    /// **Then only into a base no other chat's record holds** (#10663, [`Self::held_by_its_base`]),
+    /// and last only with a *ready* vouch at that commit (#10660), the chat's own head included.
     ///
     /// **Fail closed**: a merge whose pull request or head cannot be read, or whose read does not
     /// say the request's number and the branch it merges into (#10647), is held.
@@ -1559,6 +1560,9 @@ impl ChatPolicy {
             Ok(at) => at,
             Err(why) => return Merging::Held(why),
         };
+        if let Some(why) = self.held_by_its_base(repo, &base, &at) {
+            return Merging::Held(why);
+        }
         let pin = pin.to_ascii_lowercase();
         match merging::by_its_vouch(at, request, &repo.path, &pin) {
             Ok(voucher) => Merging::Carried {
@@ -1613,6 +1617,25 @@ impl ChatPolicy {
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
         }
+    }
+
+    /// **What holds a merge into `base`** (#10663): another chat's record of it, as `at` says. A
+    /// base purlis or the forge's own rules protect, an integration branch among them, keeps the
+    /// rule it had: no chat's to push to, so what a record says of it holds nothing. The forge is
+    /// asked only of a base a record holds, and one whose protection can't be read stays held.
+    fn held_by_its_base(
+        &self,
+        repo: &AllowedRepo,
+        base: &str,
+        at: &AtMerge,
+    ) -> Option<MergeHeldBy> {
+        let by = at.base.clone()?;
+        let protected = repo.protects(base)
+            || self.check_forge_rules(repo, base) == Err(Refusal::ForgeProtected);
+        (!protected).then(|| MergeHeldBy::BaseHeld {
+            base: base.to_owned(),
+            by,
+        })
     }
 
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,

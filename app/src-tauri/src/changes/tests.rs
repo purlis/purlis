@@ -772,3 +772,43 @@ fn measure_a_push_step_by_step() {
     pushed.expect("the push");
     assert_eq!(recorded.unspent(), Vec::new());
 }
+
+/// #11020: a landing says what it waits for, as a push does, and each step is timed by name.
+#[test]
+fn a_landing_says_whether_it_waits_for_git_or_its_forge_and_times_each_step() {
+    let world = World::new(&[("widget", &[])]);
+    let (question, _) = world.with(json!(ready()), |reach| {
+        land_question_in(&world.plane, "alpha", SLUG, "widget", reach)
+    });
+    let question = question.unwrap();
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let tell = {
+        let told = std::rc::Rc::clone(&told);
+        move |on| told.borrow_mut().push(on)
+    };
+
+    let timed = purlis_core::opening::timed(|| {
+        watched(tell, || {
+            world.with(landed_by("merge"), |reach| {
+                land_in(&world.plane, "alpha", SLUG, &question, false, reach)
+            })
+        })
+    });
+
+    timed.out.0.expect("the landing");
+    let mut told = told.take();
+    told.dedup();
+    assert_eq!(told, [On::Git, On::Forge(purlis_core::forge::Kind::GitHub)]);
+    let steps: Vec<&str> = timed.phases.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(
+        steps,
+        [
+            "reading its remote",
+            "asking for its request",
+            "reading its checks",
+            "reading how it lands",
+            "landing it",
+            "reading it back",
+        ]
+    );
+}

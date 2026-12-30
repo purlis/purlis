@@ -746,6 +746,9 @@ pub struct AtHome {
     pub undelivered: Option<Option<String>>,
     /// See [`SettledAtHome::unread`]: a task the person started is owed to no workspace.
     pub unread: bool,
+    /// Who ended it and how, where that was not the task's own report alone.
+    pub by: Option<EndedBy>,
+    pub way: Option<EndedWay>,
 }
 
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
@@ -1589,7 +1592,7 @@ pub fn settled_at_home(
             return false;
         }
         let landed = match settling.lands {
-            Lands::AsItsEnd => end(record, settling.ending, None, None, now),
+            Lands::AsItsEnd => end(record, settling.ending, settling.by, settling.way, now),
             Lands::OnceMore => once_more(record, settling.ending, now),
             Lands::WhileItWaits => while_it_waits(record, &settling.ending, now),
         };
@@ -1805,6 +1808,32 @@ pub fn did_not_start(
         record.attempts = if attempts > 1 { attempts } else { 0 };
         true
     })
+}
+
+/// **Records a task cancelled while it waited to start** (#8208): its record is opened as `opening`
+/// says, under `id`, and ended at once as cancelled, saying `why`. No chat ever was it, so it is
+/// marked as one that did not start ([`never_a_chat`]), and its outcome says it did not fail.
+pub fn cancelled_before_its_start(
+    root: &Path,
+    id: String,
+    opening: Opening,
+    why: &str,
+    now: jiff::Timestamp,
+) -> io::Result<()> {
+    let opened = open_as(root, id, opening, now)?;
+    let report = capped_report(&Report {
+        outcome: Outcome::Cancelled,
+        text: why.to_owned(),
+        changed: Changed::default(),
+        rest: Default::default(),
+    });
+    change(root, &opened.id, |record| {
+        record.ended = Some(crate::dispatch::stamp(now));
+        record.report = Some(report);
+        record.did_not_start = true;
+        true
+    })?;
+    Ok(())
 }
 
 /// How a finished task ended, as its row says it (#1485, V100-9).

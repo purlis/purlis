@@ -204,6 +204,8 @@ fn a_plane() -> Plane {
                     crate::reopen::Focus::named("other", "svc", None).unwrap(),
                 ),
             ]),
+            // A task waiting for disk (#8208), its folder to be cut in alpha.
+            waiting_for_disk: vec![crate::diskwait::tests::waiting(9)],
         },
     )
     .unwrap();
@@ -391,6 +393,9 @@ fn everything_follows(plane: &Plane) {
         record.focus.as_ref().map(|focus| focus.workspace.as_str()),
         Some("beta")
     );
+    // And so does a task waiting for disk (#8208): it is cut in the workspace's new folder.
+    assert_eq!(record.waiting_for_disk.len(), 1);
+    assert_eq!(record.waiting_for_disk[0].repo.workspace, "beta");
     // And so does each workspace's narrowing (R-377): alpha's key is beta's now, with its place.
     assert_eq!(
         record.focuses,
@@ -696,13 +701,17 @@ fn the_terminal_sees_the_apps_chats_only_while_an_app_is_listening() {
     let socket = plane.root.join(".charter/app/hooks.sock");
     let _app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
 
-    assert_eq!(open_in_app(&plane.root, &["alpha"]), vec!["steward 1"]);
+    // And the task that waits for disk to be cut there (#8208).
+    assert_eq!(
+        open_in_app(&plane.root, &["alpha"]),
+        vec!["steward 1", "task 9"]
+    );
     assert_eq!(open_in_app(&plane.root, &["other"]), vec!["steward 2"]);
     assert_eq!(open_in_app(&plane.root, &["nope"]), Vec::<String>::new());
     // The live runs that adopted a persona (V27d), which removing it is refused over.
     assert_eq!(
         adopting_in_app(&plane.root, "steward"),
-        vec!["steward 1", "steward 2"]
+        vec!["steward 1", "steward 2", "task 9"]
     );
     assert_eq!(adopting_in_app(&plane.root, "devops"), Vec::<String>::new());
 }

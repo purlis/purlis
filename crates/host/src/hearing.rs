@@ -107,6 +107,9 @@ pub trait Channel: Send + Sync + 'static {
     /// Chat `number`'s program is process `pid`: its lines are read from it, and from what runs
     /// inside it, and from nothing else.
     fn bind(&self, number: u32, pid: u32);
+    /// Chat `number` is about to be started with `env`, before [`Self::bind`]: this channel reads
+    /// there what it needs to know of its prompt (#10601).
+    fn starts_with(&self, _number: u32, _env: &[(std::ffi::OsString, std::ffi::OsString)]) {}
     /// Chat `number`'s program `pid` ended: its token and its program are forgotten.
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
@@ -134,6 +137,13 @@ pub trait Channel: Send + Sync + 'static {
     /// what [`Self::to_keep`] answered the last host, and `live` reads that confinement as it is.
     /// One whose `kept` cannot be used whole is held as if there were none.
     fn takes_back(&self, _number: u32, _kept: &serde_json::Value, _live: Option<crate::ReachOf>) {}
+    /// What the next host needs to go on with the stop of chat `number`
+    /// ([`crate::Decider::stop_to_keep`]).
+    fn stop_to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        None
+    }
+    /// Chat `number` ran on from the last host, which kept `kept` of its stop.
+    fn takes_a_stop_over(&self, _number: u32, _kept: &serde_json::Value) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.

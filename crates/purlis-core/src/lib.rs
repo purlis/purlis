@@ -66,6 +66,7 @@ pub mod detailedlog;
 pub mod diagnostics;
 pub mod didnotstart;
 pub mod diffscan;
+pub mod diskwait;
 pub mod dispatch;
 pub mod dispatcharrival;
 pub mod dispatchaway;
@@ -159,6 +160,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homenumbers;
 #[cfg(unix)]
 pub mod homeprojects;
 #[cfg(unix)]

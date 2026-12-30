@@ -1413,3 +1413,74 @@ fn the_person_s_stop_lets_go_of_a_cancel_and_begins_its_own() {
         Vec::new()
     );
 }
+
+/// A waiting Claude Code task that owes `report`, as a side knows it.
+fn known(from: &crate::reopen::HandedFrom) -> Known<'_> {
+    Known {
+        state: State::Waiting,
+        asking: false,
+        ask_open: false,
+        turns: 2,
+        shell: false,
+        harness: Some(crate::harness::Harness::ClaudeCode),
+        from: Some(from),
+        keyed: false,
+        cancelling: false,
+    }
+}
+
+fn dispatched_owing(report: crate::reopen::Owed) -> crate::reopen::HandedFrom {
+    crate::reopen::HandedFrom {
+        chat: 3,
+        id: Some("id-3".to_owned()),
+        name: "chat 3".to_owned(),
+        workspace: crate::active::Place::PlaneRoot,
+        report,
+        mode: crate::dispatchdecision::Mode::Task,
+        depth: 1,
+        root: None,
+        above: None,
+        by_person: false,
+        long: false,
+        policy: None,
+    }
+}
+
+#[test]
+fn a_task_that_owes_its_report_is_typed_into_unless_the_person_has_typed() {
+    let from = dispatched_owing(crate::reopen::Owed::Due);
+    assert_eq!(Facts::of(known(&from)), a_task(State::Waiting));
+    let keyed = Facts::of(Known {
+        keyed: true,
+        ..known(&from)
+    });
+    assert!(keyed.measured && !keyed.types);
+    assert_eq!(last_turn(&keyed), LastTurn::None);
+}
+
+#[test]
+fn a_task_that_reported_is_asked_again_only_by_a_cancel_while_it_runs() {
+    let from = dispatched_owing(crate::reopen::Owed::Again);
+    assert!(!Facts::of(known(&from)).dispatched);
+    let cancelled = Known {
+        cancelling: true,
+        ..known(&from)
+    };
+    assert!(Facts::of(cancelled).dispatched);
+    let ended = Known {
+        state: State::Done,
+        ..cancelled
+    };
+    assert!(!Facts::of(ended).dispatched);
+}
+
+#[test]
+fn a_stop_taken_over_after_its_report_takes_no_second_one() {
+    let mut stops = Stops::default();
+    stops.take_over(7, None, true, true);
+    assert_eq!(stops.how_far(7), Some(HowFar::Wrote));
+    assert!(!stops.take_last_report(7));
+    stops.take_over(7, None, true, false);
+    assert_eq!(stops.how_far(7), Some(HowFar::Asked));
+    assert!(stops.take_last_report(7));
+}

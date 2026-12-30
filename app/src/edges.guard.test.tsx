@@ -1,0 +1,205 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { useEffect } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { LayoutPanes } from "./LayoutPanes";
+import { RegionFrame } from "./RegionFrame";
+import { DEFAULT_ARRANGEMENT, VIEWS, type ViewId } from "./regions";
+import { type Content, type Layout } from "./tabs";
+
+/**
+ * **No pane and no view is drawn outside an edge** (#10944, `DrawingBoundary.tsx`).
+ *
+ * Two halves: every kind of pane and every side view there is throws here and is held, from a
+ * list the compiler keeps whole; and the source is read, so a second place that draws one, past
+ * the edges, fails.
+ */
+
+/** Whether a view's pane throws in its clean-up. */
+const going = vi.hoisted(() => ({ throws: false }));
+vi.mock("./Views", async (original) => ({
+  ...(await original<typeof import("./Views")>()),
+  ViewPane: () => {
+    useEffect(
+      () => () => {
+        if (going.throws) throw new Error("it failed as it went");
+      },
+      [],
+    );
+    return <p>a view</p>;
+  },
+}));
+
+beforeEach(() => {
+  // React says each error it caught on the console too: expected here, and only noise.
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  going.throws = false;
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const fails = (): never => {
+  throw new Error("it failed");
+};
+const FAILED = "This pane hit an error";
+
+type Props = Parameters<typeof LayoutPanes>[0];
+
+/** Each kind of pane, and the prop it alone reads, which fails. A new kind does not compile
+ *  until it is here. */
+const KINDS: Record<Content["kind"], { content: Content; broken: Partial<Props> }> = {
+  session: {
+    content: { kind: "session", session: 7, chat: "steward 7" },
+    broken: { heads: fails },
+  },
+  view: {
+    content: { kind: "view", view: { from: null, view: "vault", key: "ops" }, workspace: "ops" },
+    broken: { split: { of: fails, moved: vi.fn() } },
+  },
+  empty: { content: { kind: "empty", workspace: "broken" }, broken: {} },
+};
+
+/** The pane beside it: empty, and whole. */
+const BESIDE: Layout = { kind: "pane", pane: 2, content: { kind: "empty", workspace: "ops" } };
+
+function propsFor(layout: Layout, more: Partial<Props> = {}): Props {
+  const read = {
+    plane: "/home/op/project",
+    layout,
+    tab: 1,
+    focused: 2,
+    crumbs: {},
+    placed: {},
+    endedTasks: {},
+    endedChats: new Map(),
+    unread: new Set(),
+    finished: {},
+    others: {},
+    asked: {},
+    onFocus: vi.fn(),
+    offerFor: () => undefined,
+    closeOf: () => undefined,
+    onPaneDoes: vi.fn(),
+    runningIn: (workspace: string) => (workspace === "broken" ? fails() : 0),
+    memory: {},
+    split: { of: () => undefined, moved: vi.fn() },
+    ...more,
+  };
+  return read as unknown as Props;
+}
+
+const beside = (content: Content): Layout => ({
+  kind: "split",
+  direction: "row",
+  share: 500,
+  children: [{ kind: "pane", pane: 1, content }, BESIDE],
+});
+
+describe("every kind of pane", () => {
+  it.each(Object.entries(KINDS))(
+    "%s, failing in a split, takes its own pane and leaves the one beside it",
+    (_, { content, broken }) => {
+      render(<LayoutPanes {...propsFor(beside(content), broken)} />);
+
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      expect(screen.getByText("Nothing in this pane yet")).toBeInTheDocument();
+    },
+  );
+
+  it("that fails as it is closed leaves the pane beside it, the first time and the third", () => {
+    going.throws = true;
+    const split = <LayoutPanes {...propsFor(beside(KINDS.view.content))} />;
+    const { rerender } = render(split);
+    for (let time = 1; time <= 3; time += 1) {
+      rerender(<LayoutPanes {...propsFor(BESIDE)} />);
+      expect(screen.getByText("Nothing in this pane yet"), `time ${time}`).toBeInTheDocument();
+      expect(screen.queryByText(/hit an error/)).toBeNull();
+      rerender(split);
+      expect(screen.getByText("a view")).toBeInTheDocument();
+    }
+  });
+
+  it("is drawn as ever when another tab's pane takes a fallen one's place", () => {
+    const one = (content: Content, tab: number) => (
+      <LayoutPanes {...propsFor({ kind: "pane", pane: 1, content }, { tab })} />
+    );
+    const { rerender } = render(one(KINDS.empty.content, 1));
+    expect(screen.getByText(FAILED)).toBeInTheDocument();
+    rerender(one({ kind: "empty", workspace: "ops" }, 2));
+
+    expect(screen.getByText("Nothing in this pane yet")).toBeInTheDocument();
+  });
+});
+
+describe("every side view", () => {
+  const Broken = () => fails();
+  it.each(Object.keys(VIEWS) as ViewId[])("%s, failing, leaves the panes and the bar", (view) => {
+    render(
+      <RegionFrame
+        arrangement={DEFAULT_ARRANGEMENT}
+        content={{}}
+        views={{ [view]: <Broken /> }}
+        previews={["skills"]}
+        centre={<div>the panes</div>}
+        onResized={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("the panes")).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
+    expect(screen.getByText("This view hit an error")).toBeInTheDocument();
+  });
+});
+
+/** Every source file of the window, but its tests and stories. */
+const SOURCE = readdirSync(__dirname, { recursive: true, encoding: "utf8" })
+  .filter((file) => file.endsWith(".tsx") && !/\.(test|stories|testkit)\.tsx$/.test(file))
+  .map((file) => ({
+    file: relative(__dirname, join(__dirname, file)).split(sep).join("/"),
+    text: readFileSync(join(__dirname, file), "utf8"),
+  }));
+
+/** How often `what` is written, by file. */
+const written = (what: RegExp) =>
+  Object.fromEntries(
+    SOURCE.map(({ file, text }) => [file, text.match(what)?.length ?? 0] as const).filter(
+      ([, count]) => count > 0,
+    ),
+  );
+
+describe("the source", () => {
+  it("draws what a pane holds only from the function its edge is around", () => {
+    expect(written(/<(ViewPane|SessionPane|EmptyPane)\b/g)).toEqual({ "LayoutPanes.tsx": 3 });
+    expect(written(/<LayoutDrawn\b/g)).toEqual({ "LayoutPanes.tsx": 1 });
+  });
+
+  it("draws a side view only from the frame, inside its edge", () => {
+    expect(written(/views\?\.\[view\]/g)).toEqual({ "RegionFrame.tsx": 1 });
+    expect(written(/<ViewHost\b/g)).toEqual({ "RegionFrame.tsx": 1 });
+  });
+
+  it("asks a project's dialogs only through the part that gives each an edge", () => {
+    expect(written(/<OnlyInFront\b/g)).toEqual({ "DialogEdges.tsx": 1 });
+  });
+
+  it("draws the one dialog among the window's notices inside a boundary of its own", () => {
+    const app = SOURCE.find(({ file }) => file === "App.tsx")?.text;
+    expect(written(/<AddDockerPoolHost\b/g)).toEqual({ "App.tsx": 1 });
+    expect(app).toMatch(/<DialogEdge\b[^<]*>\s*<AddDockerPoolHost\b/);
+  });
+
+  it("starts the window under its last boundary, and nothing else starts one", () => {
+    // The theme specimen's hidden page is no window of the person's.
+    expect(written(/\bcreateRoot\(/g)).toEqual({ "main.tsx": 1, "specimen/main.tsx": 1 });
+    expect(SOURCE.find(({ file }) => file === "main.tsx")?.text).toMatch(
+      /<WindowBoundary>[\s\S]*<App \/>[\s\S]*<\/WindowBoundary>/,
+    );
+  });
+});

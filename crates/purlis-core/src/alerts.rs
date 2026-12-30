@@ -337,6 +337,10 @@ pub struct Asking<'a> {
     /// the last standing while a newer one is read (H6c), rather than from a `git status` of the
     /// alerts' own. The status line is a process of its own per render,
     /// where nothing is shared, and asks git itself.
+    ///
+    /// **Such an asker is told nothing of a save that has not landed** (`PlaneRoot::memory`): its
+    /// save indicator says that from the same standing, so the app drops it from the alert, and
+    /// reading it started git at every ask (#11020).
     pub shared: bool,
 }
 
@@ -521,7 +525,8 @@ fn plane_root(root: &Path, shared: bool) -> Option<Alert> {
         }
         _ => None,
     };
-    let memory = unlanded_memory(root);
+    // Git up to three times, for what the app's title bar already says (`Asking::shared`).
+    let memory = if shared { None } else { unlanded_memory(root) };
     if !dirty && !detached && off.is_none() && memory.is_none() {
         return None;
     }

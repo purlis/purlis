@@ -41,6 +41,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,

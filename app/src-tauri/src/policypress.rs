@@ -453,7 +453,10 @@ pub async fn seal_unvouched_project_nevers(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     crate::answer("seal_unvouched_project_nevers", READING_POLICY, move || {
-        nevers_sealed(held.root(), &shown, held.dispatch_grants())
+        let sealed = nevers_sealed(held.root(), &shown, held.dispatch_grants());
+        // Refused or not: the grants go before the seal, which may then fail.
+        crate::diskwait::chat_grants_taken_back(&held);
+        sealed
     })
     .await
 }

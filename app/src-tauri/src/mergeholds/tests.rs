@@ -14,6 +14,7 @@ use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
 
@@ -21,6 +22,15 @@ use super::{MergeHolds, Project, answer_within};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const MOVED: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+/// What a slow forge gives late (#10801).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// Where the request stands: without it nothing is read.
+    Head,
+    /// The checks at its head, which are then unknown.
+    Checks,
+}
 
 /// A project with one clone of `o/r` on github.com, which its inventory lists.
 struct Fake {
@@ -45,6 +55,9 @@ struct Fake {
     counted: Mutex<Vec<(String, String)>>,
     /// Whether the forge has the request queued or merged at the head asked about (#9038).
     landing: Mutex<Option<Landing>>,
+    /// Where set, how long the forge takes to give this: a read given less has it late, and no
+    /// test waits on the clock (#10801).
+    slow: Mutex<Option<(Late, std::time::Duration)>>,
     /// How long each read of the forge was given, in turn.
     waited: Mutex<Vec<std::time::Duration>>,
     /// Whether each read of the forge read the repo's lock, in turn (#9480).
@@ -57,6 +70,8 @@ struct Fake {
     told: Mutex<Vec<(u32, Outcome)>>,
     /// The commit the forge says the request merged as (#9920).
     merge_commit: Mutex<Option<String>>,
+    /// The merges to tell their chats of once the person is answered (#11020).
+    after_the_press: Mutex<Vec<(u32, MergeKey, OnForge)>>,
     /// Which request each telling of the window named as refused, in turn (#9592).
     refused_told: Mutex<Vec<Option<super::QueuedUnread>>>,
     /// How many reads of where a request landed a retarget started (#9592).
@@ -159,12 +174,14 @@ impl Fake {
             landed_waits: Mutex::new(None),
             counted: Mutex::new(Vec::new()),
             landing: Mutex::new(Some(Landing::Open)),
+            slow: Mutex::new(None),
             waited: Mutex::new(Vec::new()),
             locks: Mutex::new(Vec::new()),
             updates: Mutex::new(Vec::new()),
             unread: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
             merge_commit: Mutex::new(None),
+            after_the_press: Mutex::new(Vec::new()),
             refused_told: Mutex::new(Vec::new()),
             landing_reads: Mutex::new(0),
             landing_gate: Mutex::new(None),
@@ -263,12 +280,27 @@ impl Project for Fake {
             "{on:?}"
         );
         assert!(number > 0);
+        let late = (*self.slow.lock().unwrap())
+            .filter(|(_, takes)| *takes > within)
+            .map(|(what, _)| what);
+        if late == Some(Late::Head) {
+            return Err(format!("the forge did not answer within {within:?}"));
+        }
         // As the core's read does: a read that skips the lock says it was not read.
         self.read.lock().unwrap().clone().map(|mut read| {
             if lock == TheLock::Skipped {
                 read.facts.ruleset =
                     mergehold::Ruleset::Unknown(mergehold::LOCK_NOT_READ.to_owned());
                 read.facts.gaps = String::new();
+            }
+            if late == Some(Late::Checks) {
+                read.facts.checks = Checks {
+                    total: None,
+                    ci: Ci::Unknown,
+                    why: Some(mergehold::LATE.to_owned()),
+                    failed: Vec::new(),
+                    each: Vec::new(),
+                };
             }
             read
         })
@@ -341,6 +373,12 @@ impl Project for Fake {
         assert_eq!(on.path, "o/r");
         assert_eq!(key.number, 12);
         self.merge_commit.lock().unwrap().clone()
+    }
+    fn tell_merged_after(&self, session: u32, key: &MergeKey, on: &OnForge) {
+        self.after_the_press
+            .lock()
+            .unwrap()
+            .push((session, key.clone(), on.clone()));
     }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         assert_eq!(on.path, "o/r");
@@ -1947,6 +1985,15 @@ fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
     );
 }
 
+/// The person is answered: the chat of the one merge a press left to tell is told of it (#11020).
+fn after_the_press(project: &Fake) {
+    let after = std::mem::take(&mut *project.after_the_press.lock().unwrap());
+    let [(session, key, on)] = after.as_slice() else {
+        panic!("one merge to tell its chat of: {}", after.len());
+    };
+    super::tell_merged(project, *session, key, on);
+}
+
 /// The person pressed Merge a second time on chat 4's ask at [`HEAD`], as the window presses it,
 /// through the forge `exchanges` answer.
 fn pressed_through(
@@ -2065,6 +2112,7 @@ fn a_merge_whose_base_cannot_be_read_after_says_it_could_not_confirm_the_base() 
     asked_once_more(&plain);
     assert_eq!(pressed_through(&plain, a_github_merge_at_head()), Ok(None));
     assert!(plain.updates.lock().unwrap().is_empty());
+    after_the_press(&plain);
     assert_eq!(
         told_to_4(&plain),
         [Told::Merged {
@@ -2979,28 +3027,23 @@ fn asked_and_once_more() -> Fake {
     project
 }
 
-/// GitHub's record of pull request 12 of `o/r`, merged as `commit`: what the press reads the
-/// merge commit from (#9920).
-fn github_pull_merged_as(commit: &str) -> serde_json::Value {
-    let out = serde_json::json!({"number": 12, "state": "closed", "merged": true,
-        "merge_commit_sha": commit, "head": {"sha": HEAD},
-        "base": {"ref": "main", "repo": {"allow_merge_commit": true}}});
-    serde_json::json!({"call": {"endpoint": {"rest": {"method": null, "path": "repos/o/r/pulls/12"}},
-                                "fields": []},
-                       "reply": {"code": 0, "out": out.to_string(), "err": ""}})
-}
-
 /// #9920: a press that merges as asked tells the asking chat, on its next turn and once, that it
-/// merged into the ask's base, with the merge commit the forge's record of it names.
+/// merged into the ask's base, with the merge commit the forge's record of it names. #11020: the
+/// person is answered before that commit is read.
 #[test]
 fn a_press_that_merges_tells_its_chat_the_merge_commit_once() {
     purlis_core::unsteered!();
     const COMMIT: &str = "fedcba9876543210fedcba9876543210fedcba98";
     let project = asked_and_once_more();
-    let mut exchanges = a_github_merge_at_head();
-    exchanges.push(github_pull_merged_as(COMMIT));
+    *project.merge_commit.lock().unwrap() = Some(COMMIT.to_owned());
 
-    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+    assert_eq!(
+        pressed_through(&project, a_github_merge_at_head()),
+        Ok(None)
+    );
+
+    assert_eq!(told_to_4(&project), [], "answered, and the commit unread");
+    after_the_press(&project);
 
     let told = told_to_4(&project);
     assert_eq!(
@@ -3688,6 +3731,26 @@ fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
     assert_eq!(row(&project).changed, None, "it is no change of the merge");
 }
 
+/// A transport that counts the calls sent through it: a client that is made sends none.
+struct Sent {
+    over: Arc<dyn Transport>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Transport for Sent {
+    fn send(&self, forge: &purlis_core::forge::Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.over.send(forge, call)
+    }
+
+    fn check_auth(
+        &self,
+        forge: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        self.over.check_auth(forge)
+    }
+}
+
 /// The second press of the one ask, as the row shows it now, and how often it reached the forge
 /// for a merge.
 fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>, usize) {
@@ -3697,10 +3760,12 @@ fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>,
 
 /// [`pressed_as_shown`], of a row that showed `digest`.
 fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise>, String>, usize) {
-    let reached = Mutex::new(0);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend_of = |on: &OnForge| {
-        *reached.lock().unwrap() += 1;
-        on.forge.backend_over(recorded(Vec::new()))
+        on.forge.backend_over(std::sync::Arc::new(Sent {
+            over: recorded(Vec::new()),
+            calls: calls.clone(),
+        }))
     };
     let pressed = super::pressed_in(
         project,
@@ -3712,8 +3777,7 @@ fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise
         digest,
         &backend_of,
     );
-    let reached = *reached.lock().unwrap();
-    (pressed, reached)
+    (pressed, calls.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 /// #10656: a press is refused where purlis's records do not read again, as where the forge does
@@ -3772,6 +3836,60 @@ fn records_that_change_between_two_presses_perform_nothing_and_ask_again() {
     assert!(!now.asked, "asked again");
     assert_eq!(now.asking.changed.as_deref(), Some("a chat said not ready"));
     assert_ne!(now.digest(), shown);
+}
+
+/// #10801: on a busy machine a read of the forge that outlasts the press's first wait is asked for
+/// once more inside the same press, for twice as long, so the press acts. The two waits are 30
+/// seconds at most. Red where both waits were the same ten seconds, and a late head had only one.
+#[test]
+fn a_read_slower_than_the_first_wait_lets_the_same_press_act() {
+    purlis_core::unsteered!();
+    let secs = std::time::Duration::from_secs;
+    for late in [Late::Head, Late::Checks] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        *project.slow.lock().unwrap() = Some((late, secs(12)));
+        project.waited.lock().unwrap().clear();
+
+        let first = super::reread(&project, 4, "o/r", 12, HEAD, Reread::AsksOnceMore);
+        assert!(first.is_ok(), "{late:?}: {first:?}");
+        let (pressed, reached) = pressed_as_shown(&project);
+
+        assert!(reached > 0, "{late:?}: the press acts: {pressed:?}");
+        assert_eq!(
+            *project.waited.lock().unwrap(),
+            [secs(10), secs(20), secs(10), secs(20)],
+            "{late:?}"
+        );
+    }
+}
+
+/// #10801: what the forge does not give within the upper limit is not read, and never taken as
+/// read: the press asks twice and no more, performs nothing, and the person's yes stands.
+#[test]
+fn a_read_slower_than_the_upper_limit_performs_nothing_and_keeps_the_yes() {
+    purlis_core::unsteered!();
+    for late in [Late::Head, Late::Checks] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        asked_once_more(&project);
+        *project.slow.lock().unwrap() = Some((late, std::time::Duration::from_secs(31)));
+        project.waited.lock().unwrap().clear();
+
+        let (pressed, reached) = pressed_as_shown(&project);
+
+        let said = pressed.expect_err("a fact not read is never taken as read");
+        assert!(said.contains("could not read"), "{late:?}: {said}");
+        assert_eq!(reached, 0, "{late:?}: the forge was asked for no merge");
+        assert_eq!(project.waited.lock().unwrap().len(), 2, "{late:?}");
+        assert!(project.holds.every()[0].asked, "{late:?}: the yes stands");
+    }
 }
 
 /// R-125: the asks that wait as purlis stops are told their chats at the next start, each once.
@@ -3846,7 +3964,7 @@ fn a_press_times_each_step_it_waits_for_the_forge_in() {
             "reading the request again",
             "reading where it stands",
             "landing it",
-            "reading its merge commit",
-        ]
+        ],
+        "the merge commit, which only the chat needs, is read after (#11020)"
     );
 }

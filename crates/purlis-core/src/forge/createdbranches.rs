@@ -702,6 +702,29 @@ impl Pushes {
         owner_that_stands(text, host, repo_id, branch).map_err(|_| NewestUnread)
     }
 
+    /// **What holds the base of the merge of `head` from `chat` of `project_id`** (#10663): the
+    /// line that stands for it is any other chat's, a task of this one's included, or it can't be
+    /// told whose it is. `None` where it is this chat's own, or no chat's. `name_of` says what a
+    /// chat of this project is called.
+    pub fn base_held_from(
+        &self,
+        project_id: Option<&str>,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        name_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<BaseHeld> {
+        match self.newest_owner(head.host, head.repo_id, head.base_ref?) {
+            Err(NewestUnread) => Some(BaseHeld::RecordUnread),
+            Ok(None) => None,
+            Ok(Some(owner)) => {
+                let this_projects = project_id == Some(owner.project.as_str());
+                (!this_projects || owner.chat != chat).then(|| BaseHeld::Anothers {
+                    owner: this_projects.then(|| name_of(&owner.chat)).flatten(),
+                })
+            }
+        }
+    }
+
     /// **Who pushed `branch` of the repo `repo_id` on `host`, ever**: for a vouch, which no chat
     /// that pushed the branch may give (#10645). A line that ended a record, or one another chat's
     /// push came after, takes no chat off it.
@@ -930,7 +953,8 @@ pub struct HeadToMerge<'a> {
     /// The forge's tip of `branch`, which the merge is pinned to.
     pub sha: &'a str,
     /// The request's number, and the branch it merges into. `None` where the read of the head did
-    /// not say. **Nothing here rests on either yet**: a vouch is for one request into one base.
+    /// not say. A vouch is for one request into one base, and a merge goes into no base another
+    /// chat's record holds ([`Pushes::base_held_from`]).
     pub request: Option<u64>,
     pub base_ref: Option<&'a str>,
 }
@@ -960,6 +984,18 @@ pub struct AtMerge {
     pub who_can: super::requestvouch::WhoCan,
     /// What the chat whose *not ready* stands is called, where one does and purlis knows it.
     pub not_ready_by: Option<String>,
+    /// What holds the branch the request merges into from this chat, whatever protects it.
+    pub base: Option<BaseHeld>,
+}
+
+/// **Why the record holds a merge's base from the merging chat** (#10663).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaseHeld {
+    /// Another chat's push line, or its Allow, stands for it. `owner` is what that chat is called,
+    /// and `None` one purlis has no name for.
+    Anothers { owner: Option<String> },
+    /// The record does not read, or a line that may be the branch's newest push does not.
+    RecordUnread,
 }
 
 impl AtMerge {
@@ -970,6 +1006,7 @@ impl AtMerge {
             vouched: super::requestvouch::Vouched::Nobody,
             who_can: super::requestvouch::WhoCan::Others,
             not_ready_by: None,
+            base: None,
         }
     }
 
@@ -2311,6 +2348,48 @@ mod tests {
         is_the_chats(dir.path(), "cut", "receiver");
         let pushers = Pushes::read(dir.path()).pushers("github.com", REPO_ID, "second");
         assert!(!pushers.unwrap().has("receiver"));
+    }
+
+    /// R-019: whoever pushed a base last, or was given it, holds it from every other chat.
+    #[test]
+    fn a_base_is_held_from_every_chat_but_the_one_whose_line_stands_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |chat: &str, base: Option<&str>| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "head",
+                sha: &"a".repeat(40),
+                request: Some(7),
+                base_ref: base,
+            };
+            let name_of = |id: &str| Some(format!("the {id}"));
+            Pushes::read(dir.path()).base_held_from(Some(PROJECT), chat, &head, &name_of)
+        };
+        let anothers = |name: Option<&str>| {
+            Some(BaseHeld::Anothers {
+                owner: name.map(str::to_owned),
+            })
+        };
+        assert_eq!(held("reader", Some("cut")), None, "no record at all");
+        a_given_branch(dir.path());
+        assert_eq!(held("receiver", Some("cut")), None, "its own, by a give");
+        assert_eq!(
+            held("old-owner", Some("cut")),
+            anothers(Some("the receiver"))
+        );
+        assert_eq!(held("reader", Some("main")), None, "nobody's");
+        assert_eq!(held("reader", None), None, "no base said");
+        forget(dir.path(), PROJECT, "receiver", &[made("cut")]).unwrap();
+        assert_eq!(held("reader", Some("cut")), None, "gone from the forge");
+        record_via(dir.path(), OTHER_PROJECT, "reader", &[made("cut")], ROUTE).unwrap();
+        assert_eq!(
+            held("reader", Some("cut")),
+            anothers(None),
+            "another project's"
+        );
+        append_text(dir.path(), "not json\n");
+        assert_eq!(held("reader", Some("cut")), Some(BaseHeld::RecordUnread));
     }
 
     #[test]

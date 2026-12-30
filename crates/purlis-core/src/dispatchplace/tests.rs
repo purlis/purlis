@@ -277,6 +277,7 @@ fn by_default(ws: &str, repo: &str) -> Ground {
         piece: None,
         from_default: true,
         on: None,
+        branch: None,
     })
 }
 
@@ -583,6 +584,7 @@ fn a_chat_in_one_clone_may_name_another_clone_of_its_workspace() {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     });
     assert_eq!(
         ground(&root, Some(Where::Worktree(None)), None, Some(&api)),
@@ -681,6 +683,7 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     });
     assert_eq!(
         said_to_the_asker(&ground, Some(&cut), false),
@@ -2336,6 +2339,7 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
             piece: None,
             from_default: false,
             on: None,
+            branch: None,
         })
     );
 }
