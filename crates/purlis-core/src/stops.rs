@@ -11,6 +11,10 @@ use std::time::Duration;
 use crate::dispatched;
 use crate::state::State;
 
+pub mod carries;
+pub mod keyed;
+pub mod presses;
+
 /// How long a stopped chat has, from the moment its stop begins, to end its last turn. A turn
 /// that writes a few lines takes seconds; this is room for a slow machine and a turn that was
 /// already under way, and short enough that Stop still means stop.
@@ -115,7 +119,77 @@ pub struct Facts {
     pub cancelled: bool,
 }
 
+/// **What a side knows of an open chat, as a stop reads it** ([`Facts::of`]): the home and a window
+/// each fill it from their own record.
+#[derive(Debug, Clone, Copy)]
+pub struct Known<'a> {
+    pub state: State,
+    /// [`Facts::asking`].
+    pub asking: bool,
+    /// [`Facts::ask_open`].
+    pub ask_open: bool,
+    pub turns: u32,
+    /// [`Facts::shell`].
+    pub shell: bool,
+    pub harness: Option<crate::harness::Harness>,
+    /// The chat that asked for it; none for one the person opened.
+    pub from: Option<&'a crate::reopen::HandedFrom>,
+    /// A key of the person's may be in its pane.
+    pub keyed: bool,
+    /// The chat that asked is cancelling it.
+    pub cancelling: bool,
+}
+
 impl Facts {
+    /// The facts of the open chat `known`.
+    pub fn of(known: Known<'_>) -> Self {
+        let task = known
+            .from
+            .is_some_and(|from| from.mode == crate::dispatchdecision::Mode::Task);
+        // A task whose report is settled has nothing left to write: it sent it, or purlis
+        // said in its place that it went without one. **But a cancel of one that reported
+        // while its program still runs** (#3899) asks it for its one more report, which it
+        // may send (`Owed::Again`), so it is given the cancel's turn.
+        let ended = matches!(known.state, State::Done | State::Failed);
+        let settled = task
+            && known.from.is_some_and(|from| {
+                from.report != crate::reopen::Owed::Due
+                    && !(known.cancelling
+                        && dispatched::still_running_after_report(from.report, ended))
+            });
+        let measured = dispatched::told_by_a_line(known.harness);
+        Self {
+            state: known.state,
+            asking: known.asking,
+            ask_open: known.ask_open,
+            turns: known.turns,
+            shell: known.shell,
+            dispatched: known.from.is_some() && !settled,
+            task,
+            types: measured && !known.keyed,
+            measured,
+            interrupts: dispatched::interrupted_by_escape(known.harness),
+            cancelled: known.cancelling,
+        }
+    }
+
+    /// The facts of a chat that is not open: it reads as ended, which ends its stop.
+    pub fn gone(turns: u32) -> Self {
+        Self {
+            state: State::Done,
+            asking: false,
+            ask_open: false,
+            turns,
+            shell: false,
+            dispatched: false,
+            task: false,
+            types: false,
+            measured: false,
+            interrupts: false,
+            cancelled: false,
+        }
+    }
+
     /// **A prompt is in front of the person**, by the one rule the window's question and the
     /// asking chat's cancel read (`dispatched::Seen::prompt_showing`, #1525): an ask open in
     /// the window is one, and a prompt answered there is not. Nothing is typed into a chat
@@ -138,7 +212,7 @@ impl Facts {
 }
 
 /// Which of the two ways the person ends a chat (#1488).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Way {
@@ -273,6 +347,27 @@ enum Step {
     Sent { turns: u32 },
     /// A task that sent its report before it was asked: it ends when the turn it is in does.
     Wrote,
+    /// Its stop was the last host's, which may have typed its line: it is typed nothing more, and
+    /// ends when it next waits.
+    TakenOver,
+}
+
+/// **How far a chat's stop is**, as the next host's home is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HowFar {
+    /// Not begun: it waits for the chats below it.
+    Held,
+    /// It waits for its turn to end, before its line is typed.
+    Queued,
+    /// Its turn was ended for it, and its line is not typed yet.
+    Interrupted,
+    /// Its line was typed, or was about to be.
+    Asked,
+    /// It sent the one report its stop takes.
+    Wrote,
+    /// Its end is decided.
+    Ending,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -500,6 +595,10 @@ impl Stops {
             Step::Queued => Vec::new(),
             Step::Sent { turns } if ready && now.turns > turns => self.end(session, &facts),
             Step::Sent { .. } => Vec::new(),
+            Step::TakenOver if ready || matches!(now.state, State::Done | State::Failed) => {
+                self.end(session, &facts)
+            }
+            Step::TakenOver => Vec::new(),
             // It reported before it was asked: the turn it reported in has ended, or its
             // program has.
             Step::Wrote if ready => self.end(session, &facts),
@@ -554,6 +653,42 @@ impl Stops {
         } else {
             Vec::new()
         }
+    }
+
+    /// How far the stop of chat `session` is; none for one not being stopped.
+    pub fn how_far(&self, session: u32) -> Option<HowFar> {
+        if self.ending.contains_key(&session) {
+            return Some(HowFar::Ending);
+        }
+        let entry = self.chats.get(&session)?;
+        Some(match entry.step {
+            _ if entry.wrote => HowFar::Wrote,
+            Step::Held => HowFar::Held,
+            Step::Queued => HowFar::Queued,
+            Step::Interrupted => HowFar::Interrupted,
+            Step::Sent { .. } | Step::TakenOver => HowFar::Asked,
+            Step::Wrote => HowFar::Wrote,
+        })
+    }
+
+    /// **The last host was stopping chat `session`**, which chat `asker` started, as a `task` or
+    /// not, and it ran on: this one goes on with its stop, which took its one report already where
+    /// it `wrote`. Answers the number its clock names.
+    pub fn take_over(&mut self, session: u32, asker: Option<u32>, task: bool, wrote: bool) -> u64 {
+        self.dealt += 1;
+        self.chats.insert(
+            session,
+            Entry {
+                step: Step::TakenOver,
+                number: self.dealt,
+                asker,
+                below: Vec::new(),
+                wrote,
+                task,
+                prompted: false,
+            },
+        );
+        self.dealt
     }
 
     /// The number of chat `session`'s stop, while it has one: what its clocks name it by.
@@ -625,7 +760,9 @@ impl Stops {
     /// stop's all the same, and it is then asked for nothing more.
     pub fn take_last_report(&mut self, session: u32) -> bool {
         match self.chats.get_mut(&session) {
-            Some(entry) if matches!(entry.step, Step::Sent { .. }) && !entry.wrote => {
+            Some(entry)
+                if matches!(entry.step, Step::Sent { .. } | Step::TakenOver) && !entry.wrote =>
+            {
                 entry.wrote = true;
                 true
             }

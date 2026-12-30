@@ -5889,6 +5889,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
+            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
+            // so there is nothing to ask it for.
+            Told::Pushed(Pushed::HomeMoved { .. }) => {}
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -8242,6 +8245,34 @@ impl SessionHost for HostedSessions {
     /// Its chats run in the host: who is open is the host's to say (H1.1).
     fn answers_who_is_open(&self) -> bool {
         true
+    }
+
+    /// Asked over the link the project is held on now, and never waiting on a hold, as
+    /// [`Self::build_slot_place`] is. A host too old to say keeps no slots.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        if self.kept_on_the_runner {
+            return Ok(Vec::new());
+        }
+        let (on, project) = {
+            let held = match self.held.try_lock() {
+                Ok(held) => held,
+                Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err("the project is being held on its session host".to_owned());
+                }
+            };
+            held.as_ref()
+                .map(|on| (on.on, on.project.clone()))
+                .ok_or("the project is not held on a session host yet")?
+        };
+        let link = self
+            .link_open_now()
+            .filter(|link| link.id == on)
+            .ok_or("the link to the session host is lost")?;
+        Ok(link
+            .build_slots()?
+            .map(|slots| purlis_core::buildslots::building(&slots, &project))
+            .unwrap_or_default())
     }
 
     /// Asked over the link the project is held on now, and never waiting on a hold, as

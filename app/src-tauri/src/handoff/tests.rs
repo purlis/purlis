@@ -3642,6 +3642,8 @@ fn its_home_settles(
             owes,
             undelivered: unread.then_some(None),
             unread,
+            by: None,
+            way: None,
         },
         jiff::Timestamp::now(),
     );
