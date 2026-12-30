@@ -96,6 +96,8 @@ pub fn with_handed(mut spec: Spec, handed: &crate::profilesignin::Handed) -> Spe
         return spec;
     }
     let env = std::mem::take(&mut spec.env);
+    // The values are the program's alone: whoever starts it keeps its environment without them.
+    spec.env_kept = Some(env.clone());
     // Decided as [`spec`] decided it, by the chat's line. A wrap whose environment could not be
     // read back is handed its variables beside it, and refuses to start (fail closed).
     let words: Option<Vec<String>> = spec

@@ -109,7 +109,7 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
-pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, OpenHere};
+pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, NobodyHere, OpenHere};
 #[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
@@ -131,8 +131,9 @@ pub use home::{Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
-    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, RouteOpenedAgain,
-    Run, Running, Save, SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
+    HeldToForget, Hosting, Looked, NamedChat, Older, Poke, ReachOf, RouteAgain, RouteDoor,
+    RouteOpenedAgain, Run, Running, Save, SavesNothing, Saving, THE_HOME, Terminals, ToCompose,
+    ToSave, Working,
 };
 #[cfg(target_os = "linux")]
 pub use hosting::{Restarting, ToTakeOver};

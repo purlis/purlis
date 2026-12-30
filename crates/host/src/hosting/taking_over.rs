@@ -490,6 +490,7 @@ impl Hosting {
                 NotTakenBack {
                     at,
                     number: started.number,
+                    run: left.run.clone().or_else(|| started.run.clone()),
                     folder,
                 },
             );

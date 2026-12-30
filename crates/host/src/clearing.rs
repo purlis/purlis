@@ -46,8 +46,10 @@ pub trait ChatsHere {
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>>;
 }
 
-/// A chat this host started, as it is kept.
+/// A chat this host started, as it is kept. A line with a key this build does not know cannot be
+/// read: the key may say that the chat goes on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KnownChat {
     /// Its program's id here.
     pub chat: String,
@@ -72,6 +74,90 @@ pub struct OpenHere {
     pub builds: bool,
     /// How long it has been open in this host.
     pub open_for: Duration,
+}
+
+/// **A runner's home while no host runs in it** (#10754): what a clearing asks in place of the
+/// host that stopped. Nobody is open there, and nobody can start, for whoever clears it keeps the
+/// runner stopped. The chats are the ones its hosts kept ([`KNOWN_CHATS`]), each ended only where
+/// every host that knew it says so. **Where one of those files cannot be read, a chat may stand
+/// anywhere**, so nothing is cleared, however low the disk.
+pub struct NobodyHere {
+    projects: Option<PathBuf>,
+    known: Option<Vec<KnownChat>>,
+}
+
+impl NobodyHere {
+    /// The home that keeps its projects in `projects`, and each version's host its own folder in
+    /// `hosts`: `None` where which those are could not be read.
+    pub fn in_a_home(projects: Option<PathBuf>, hosts: Option<&[PathBuf]>) -> NobodyHere {
+        let known = hosts.and_then(|hosts| {
+            let mut all: Vec<KnownChat> = Vec::new();
+            for host in hosts {
+                let path = host.join(KNOWN_CHATS);
+                let read = read_known(&path)
+                    .inspect_err(|why| {
+                        crate::say(&format!(
+                            "the chats this home knows could not be read from {} ({why}), so no \
+                             build output is cleared",
+                            path.display()
+                        ));
+                    })
+                    .ok()?;
+                for chat in read {
+                    match all.iter_mut().find(|one| one.chat == chat.chat) {
+                        Some(one) if one.ended => *one = chat,
+                        Some(_) => {}
+                        None => all.push(chat),
+                    }
+                }
+            }
+            Some(all)
+        });
+        NobodyHere { projects, known }
+    }
+}
+
+impl ChatsHere for NobodyHere {
+    fn projects(&self) -> Option<PathBuf> {
+        self.projects.clone()
+    }
+
+    fn known(&self) -> Vec<KnownChat> {
+        self.known.clone().unwrap_or_default()
+    }
+
+    fn open(&self, _: &Path) -> Vec<OpenHere> {
+        if self.known.is_some() {
+            return Vec::new();
+        }
+        // One that may stand in any folder.
+        vec![OpenHere {
+            id: None,
+            number: 0,
+            cwd: None,
+            builds: false,
+            open_for: Duration::ZERO,
+        }]
+    }
+
+    fn hold(&self, _: &Path) -> Option<Box<dyn Send>> {
+        Some(Box::new(()))
+    }
+}
+
+/// The chats kept in the file at `path`: none where there is no such file, and an error where a
+/// line of it is not one.
+fn read_known(path: &Path) -> std::io::Result<Vec<KnownChat>> {
+    let bytes = match crate::hostrecord::read_private_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).map_err(std::io::Error::other))
+        .collect()
 }
 
 /// How many ended chats are kept of one folder: enough to know the one whose claim is on it.
@@ -138,16 +224,8 @@ impl KnownChats {
     }
 
     fn read(&self) -> Vec<KnownChat> {
-        let read = crate::hostrecord::read_private(&self.path).and_then(|lines| {
-            lines
-                .iter()
-                .filter(|line| !line.is_empty())
-                .map(|line| serde_json::from_str(line).map_err(std::io::Error::other))
-                .collect()
-        });
-        match read {
+        match read_known(&self.path) {
             Ok(chats) => chats,
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(why) => {
                 crate::say(&format!(
                     "the chats this host knows could not be read from {} ({why}); each counts as \
