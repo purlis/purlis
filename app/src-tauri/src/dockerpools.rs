@@ -414,20 +414,23 @@ pub struct PoolNoRoom {
 #[tauri::command]
 #[specta::specta]
 pub async fn pools_no_room() -> Result<Vec<PoolNoRoom>, String> {
-    Ok(purlis_core::poolroom::found_now()
-        .into_iter()
-        .map(
-            |purlis_core::poolroom::NoRoom {
-                 pool,
-                 said,
-                 refusal,
-             }| PoolNoRoom {
-                pool,
-                said,
-                refusal,
-            },
-        )
-        .collect())
+    crate::answer("pools_no_room", "reading the pools with no room", || {
+        Ok(purlis_core::poolroom::found_now()
+            .into_iter()
+            .map(
+                |purlis_core::poolroom::NoRoom {
+                     pool,
+                     said,
+                     refusal,
+                 }| PoolNoRoom {
+                    pool,
+                    said,
+                    refusal,
+                },
+            )
+            .collect())
+    })
+    .await
 }
 
 /// The event [`pools_sign_in_again`] may answer otherwise on (#10174).

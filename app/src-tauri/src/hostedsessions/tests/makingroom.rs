@@ -73,6 +73,15 @@ impl Clears for Runner {
     }
 }
 
+/// It composes a program for every start, whatever it names.
+struct StartsAnything;
+
+impl Compose for StartsAnything {
+    fn compose(&self, starting: &ToCompose<'_>) -> Result<purlis_core::session::Spec, String> {
+        Ok(purlis_core::session::Spec::new("/bin/true", starting.size))
+    }
+}
+
 /// It takes whatever it is sent.
 struct Takes;
 
@@ -117,13 +126,10 @@ fn linked(disk: &Runner) -> Linked {
     let top = std::fs::canonicalize(home.path()).unwrap();
     let projects = top.join("projects");
     std::fs::create_dir_all(&projects).unwrap();
-    let hosting = Hosting::running_with(
-        crate::sessionhost::Composes::as_the_tests_ship(),
-        StandIns::default(),
-    )
-    .keeping_projects_in(projects)
-    .moving_code_with(Takes)
-    .clearing_with(disk.clone());
+    let hosting = Hosting::running_with(StartsAnything, StandIns::default())
+        .keeping_projects_in(projects)
+        .moving_code_with(Takes)
+        .clearing_with(disk.clone());
     let link = runtime
         .block_on(a_link_to(hosting, || {}))
         .expect("the window speaks to the host")
