@@ -29,6 +29,7 @@ import { atCreation } from "../windowprefs";
 import {
   Choice,
   Field,
+  focusSetting,
   FOUND_PAGE,
   noneFound,
   SettingGroup,
@@ -1604,13 +1605,21 @@ function Status({
     <div
       id={ids.id}
       role="group"
+      // Focusable by script alone: the button goes once pressed, and the keyboard stays here.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
       <p>{setting.status?.(value) ?? value}</p>
       {turnOn !== undefined && value === "" && (
-        <Button pending={writing} onPress={() => onWrite(turnOn.value)}>
+        <Button
+          pending={writing}
+          onPress={() => {
+            onWrite(turnOn.value);
+            focusSetting(ids.id);
+          }}
+        >
           {turnOn.label}
         </Button>
       )}
