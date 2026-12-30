@@ -19,10 +19,6 @@ const READ_WITHIN: Duration = Duration::from_secs(30);
 /// it takes back at that look ends nothing.
 const REFUSED_FOR: Duration = Duration::from_secs(75);
 
-/// How long a claim is held up for a reason that is no stage of a start (over its quota, its pool
-/// gone, an error upstream) before that ends the wait: someone may still put it right.
-const HELD_UP_FOR: Duration = Duration::from_secs(300);
-
 /// The most characters of the cluster's or kubectl's words a refusal repeats.
 const MOST_REPEATED: usize = 400;
 
@@ -33,7 +29,6 @@ pub(super) struct Waits {
     /// The most a wait takes, that time counted.
     most: Duration,
     refused_for: Duration,
-    held_up_for: Duration,
     every: Duration,
 }
 
@@ -46,7 +41,6 @@ impl Waits {
             patience,
             most: most.max(patience),
             refused_for: REFUSED_FOR,
-            held_up_for: HELD_UP_FOR,
             every,
         }
     }
@@ -59,10 +53,9 @@ enum Standing {
     OnItsWay,
     /// The operator refuses it.
     Refused,
-    /// It is held up for a reason that is no stage of a start.
-    HeldUp,
-    /// Anything else: starting, or nothing said yet.
-    Starting,
+    /// Anything else counts against the pool's wait: starting, nothing said yet, or held up for a
+    /// reason someone may still put right (over its quota, its pool gone, a policy not in force).
+    Counted,
 }
 
 /// The statement on `claimed`, once the operator has written one, waited for as `waits` says.
@@ -82,8 +75,8 @@ pub(super) fn vouched_within(
     let mut counted = Duration::ZERO;
     // What the claim last said.
     let mut said = None;
-    // Since when each read has said the same no.
-    let mut no: Option<(Standing, Instant)> = None;
+    // Since when each read has said it is refused.
+    let mut refused: Option<Instant> = None;
     loop {
         // How the runner stands, or why the claim couldn't be read.
         let (standing, unread) = match kubectl.claim_json(&claimed.namespace, &claimed.name) {
@@ -112,15 +105,11 @@ pub(super) fn vouched_within(
             counted += now.duration_since(read);
         }
         read = now;
-        // A read that failed says nothing of a no, so it neither starts one nor ends it.
-        if let Some(standing) = standing {
-            no = match (standing, no) {
-                (Standing::Refused | Standing::HeldUp, Some((same, since))) if same == standing => {
-                    Some((same, since))
-                }
-                (Standing::Refused | Standing::HeldUp, _) => Some((standing, now)),
-                _ => None,
-            };
+        // A read that failed says nothing of a refusal, so it neither starts one nor ends it.
+        match standing {
+            Some(Standing::Refused) => refused = refused.or(Some(now)),
+            Some(_) => refused = None,
+            None => {}
         }
         let whole = now.duration_since(start);
         let ended = |how: String| {
@@ -143,17 +132,13 @@ pub(super) fn vouched_within(
             ))
         };
         // Each is asked only of the last read, so what ended a wait is what it says.
-        if let (Some(standing), Some((_, since))) = (standing, no) {
-            let stands_for = match standing {
-                Standing::Refused => waits.refused_for,
-                _ => waits.held_up_for,
-            };
-            if now.duration_since(since) >= stands_for {
-                return Err(Refused::Other(ended(format!(
-                    "the cluster can't give this machine the runner of claim {}/{}",
-                    claimed.namespace, claimed.name
-                ))));
-            }
+        if standing == Some(Standing::Refused)
+            && refused.is_some_and(|since| now.duration_since(since) >= waits.refused_for)
+        {
+            return Err(Refused::Other(ended(format!(
+                "the cluster can't give this machine the runner of claim {}/{}",
+                claimed.namespace, claimed.name
+            ))));
         }
         if standing != Some(Standing::OnItsWay) && counted >= waits.patience {
             return Err(Refused::WaitRanOut(ran_out()));
@@ -176,10 +161,8 @@ fn standing_of(held: &serde_json::Value) -> Standing {
         // An image that can't be pulled is on no way: no wait mends it.
         Some(("False", "Pulling", message)) if !message.contains(NOT_PULLED) => Standing::OnItsWay,
         // Never acted on, as the operator says: only another claim is.
-        Some(("False", "MadeBeforePolicy" | "PolicyNotInForce", _)) => Standing::Refused,
-        Some(("False", "Pulling" | "Starting" | "Idle" | "", _)) => Standing::Starting,
-        Some(("False", _, _)) => Standing::HeldUp,
-        _ => Standing::Starting,
+        Some(("False", "MadeBeforePolicy", _)) => Standing::Refused,
+        _ => Standing::Counted,
     }
 }
 

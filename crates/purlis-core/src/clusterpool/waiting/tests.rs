@@ -163,11 +163,10 @@ fn waited(cluster: &FakeCluster, waits: &Waits) -> Result<Vouched, Refused> {
     vouched_within(&cluster.kubectl(), &cluster.pin(), &claimed, waits)
 }
 
-/// Waits of 10 minutes, a no ending them once it stood for `no`.
+/// Waits of 10 minutes, a refusal ending them once it stood for `no`.
 fn waits(no: Duration) -> Waits {
     Waits {
         refused_for: no,
-        held_up_for: no,
         ..Waits::given(Duration::from_secs(600), Duration::from_millis(5))
     }
 }
@@ -202,17 +201,28 @@ fn a_refusal_the_operator_takes_back_ends_nothing() {
     assert!(given.refused_for < Duration::from_secs(120));
 }
 
-/// A claim held up for another reason ends the wait with that reason, unless it clears first.
+/// **A claim held up for a reason someone may put right is given the pool's own wait**, not a
+/// shorter one, and its end says the reason and offers a longer wait.
 #[test]
-fn a_claim_held_up_ends_the_wait_with_its_reason_unless_it_clears() {
-    let cluster = FakeCluster::new();
-    cluster.write(
-        "claim.json",
-        &on_its_way("OverQuota", "5 claims").to_string(),
-    );
-    let why = waited(&cluster, &waits(Duration::from_millis(30))).unwrap_err();
-    assert!(matches!(why, Refused::Other(_)), "{why:?}");
-    assert!(why.to_string().contains("OverQuota: 5 claims"), "{why}");
+fn a_claim_held_up_is_given_the_pools_own_wait_and_ends_with_its_reason() {
+    for (reason, message) in [
+        ("OverQuota", "5 claims"),
+        ("PolicyNotInForce", "A cluster admin can install it again"),
+    ] {
+        let cluster = FakeCluster::new();
+        cluster.write("claim.json", &on_its_way(reason, message).to_string());
+        let patience = Duration::from_millis(60);
+        let began = std::time::Instant::now();
+        let given = Waits {
+            patience,
+            ..waits(Duration::ZERO)
+        };
+        let why = waited(&cluster, &given).unwrap_err();
+        assert!(began.elapsed() >= patience);
+        assert!(matches!(why, Refused::WaitRanOut(_)), "{why:?}");
+        let said = format!("{reason}: {message}");
+        assert!(why.to_string().contains(&said), "{why}");
+    }
 
     let freed = FakeCluster::new();
     freed.vouch("ada", "team-1", "team-1", freed.runner.key);

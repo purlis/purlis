@@ -656,12 +656,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/purlis-core/src/clusterpool/waiting.rs",
-        "HELD_UP_FOR",
-        Internal,
-        "how purlis waits or looks",
-    ),
-    (
-        "crates/purlis-core/src/clusterpool/waiting.rs",
         "MOST_REPEATED",
         Internal,
         "how much of the cluster's words a refusal repeats",
