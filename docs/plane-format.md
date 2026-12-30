@@ -9171,10 +9171,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   every chat. As its window closes the chat for good its own lines go, and the file with the last
   one; another chat's lines stay, and so does a line that cannot be told. As a run of it is over at
   the project's home, the lines of that run go, with those of the runs that home knows came before
-  it and those that name no run: a line of a later run stays, as a window may have started the chat
-  again under its number already (#10618). A start that failed takes off its own. A value whose
-  entry cannot be named here is not handed: the chat is told so, and a chat whose profile's sign-in
-  cannot be is ended as it starts. Denied a sandboxed chat's reading and writing under every
+  it and those that name no run: a line of a later run stays (#10618). A start
+  that failed takes off its own. A value whose entry cannot be named here is not handed: the chat is
+  told so, and a chat whose profile's sign-in cannot be is ended as it starts. Denied a sandboxed chat's reading and writing under every
   harness: a chat that rewrote its own would choose what its kept screen is masked with. **Collected
   at the project's open** (`secrets::handedto::on_open`, from `retention::on_open`) once last
   written 30 days or more before, but a chat's the reopen record will bring back. A file that does

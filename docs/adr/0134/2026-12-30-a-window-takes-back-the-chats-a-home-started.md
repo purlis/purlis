@@ -16,8 +16,7 @@
   meanwhile lets go of it once that start has failed.
 - **Each line of `app/chat-handed/<number>.names` names the run it was handed in**, under its seal,
   where the process that wrote it knew which. The end of a run takes off that run's lines, those of
-  the runs the home knows came before it, and those that name no run. A line of a later run stays: a
-  window may have started the chat again under its number before the home hears of it.
+  the runs the home knows came before it, and those that name no run. A line of a later run stays.
 - **A start that failed forgets what it was handed itself**, whether or not it took up its own
   conversation, and nothing of an earlier run. An earlier run that ended meanwhile is over then.
 - **A number is its start's until the start is over**, also where whoever asked for it is no longer

@@ -740,10 +740,9 @@ pub fn did_not_begin(root: &Path, chat: u32, id: &str, run: Option<&str>, its_ow
 
 /// **[`forget`], for run `run` of the chat whose id is `id`**, which is over at its home (#10618):
 /// what that run was handed goes, with what the runs of that chat this process knows came before it
-/// were, and each line of the chat that names no run. A line of any other run stays: another
-/// process may have started the chat again under this number and named what it handed before the
-/// home hears of it. Nothing goes where this process began another run of the chat under the number
-/// since ([`begins`]), which may draw it again: it goes with that one.
+/// were, and each line of the chat that names no run. A line of any other run stays.
+/// Nothing goes where this process began another run of the chat under the number since
+/// ([`begins`]), which may draw it again: it goes with that one.
 pub fn forget_run(root: &Path, chat: u32, id: &str, run: Option<&str>) {
     // Had before the look, so a run that begins after it names its own once this is done.
     let one_writer = crate::rewrite::Lock::bounded(&dir(root));

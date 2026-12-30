@@ -587,8 +587,7 @@ fn the_end_of_an_earlier_run_forgets_nothing_of_the_run_that_has_its_number() {
 
 #[test]
 fn the_end_of_a_run_takes_off_no_line_a_window_named_for_the_next_one() {
-    // #10618: run 1 is still ending at the home as the window starts the chat again under its
-    // number, with a launch of its own the home has not heard of yet.
+    // #10618: two runs of one chat, under one number.
     let (_dir, root) = a_project();
     let chat = id(67);
     let shown = "FAKE-HANDED-VALUE-0051 FAKE-HANDED-VALUE-0052 FAKE-HANDED-VALUE-0053";
@@ -604,8 +603,7 @@ fn the_end_of_a_run_takes_off_no_line_a_window_named_for_the_next_one() {
     begins(&root, 67, &chat, Some("run 1"));
     forget_run(&root, 67, &chat, Some("run 1"));
 
-    // A later window finds the running chat's by its line alone; what run 1 was handed is gone,
-    // and so is the line that names no run.
+    // What run 1 was handed is gone, and so is the line that names no run.
     assert_eq!(keys_named(&root, 67), ["next-key"]);
     assert_eq!(
         masked_for(&root, 67, shown).as_deref(),
