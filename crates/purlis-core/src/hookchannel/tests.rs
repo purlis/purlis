@@ -1674,7 +1674,7 @@ fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders
 #[cfg(unix)]
 #[test]
 fn a_chat_that_ran_on_has_its_prompt_as_the_last_host_left_it() {
-    use purlis_host::{Channel as _, HandedPrompt, Hear as _};
+    use purlis_host::{HandedPrompt, Hear as _};
     use session::{PromptHolds, PromptKey};
     type Kept = fn(&Path);
     let rows: [(&str, Kept, PromptHolds); 5] = [

@@ -217,7 +217,7 @@ impl Running for StandIn {
         Ok(())
     }
 
-    fn has_typed_it_all(&self, _within: Duration) -> bool {
+    fn has_typed_it_all(&self, _within: std::time::Duration) -> bool {
         !self.seen().keys_are_queued
     }
 
