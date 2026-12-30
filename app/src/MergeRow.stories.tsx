@@ -245,20 +245,28 @@ export const ARequiredCheckFailed: Story = {
   play: async ({ canvasElement }) => {
     const row = rowOf(canvasElement);
     await expect(row).toHaveTextContent(
-      "Failed: gate. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.",
+      "Failed: gate. Re-run it on the forge, or have the chat push a fix. You can merge once it passes.",
     );
     await answersOf(row);
     await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   },
 };
 
-/** The state of a required check isn't known (#10798). */
+/** **The state of a required check isn't known** (#10798): the row names it and says the way out
+ *  (#11058), and its answers are Don't merge alone. */
 export const ARequiredCheckNotKnown: Story = {
   args: {
     ruleset: "protects",
     shown: { checks: "UNKNOWN", by_required: true, unknown: ["gate"] },
   },
-  play: says("purlis can't tell whether these required checks passed: gate."),
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "purlis can't tell whether this required check passed: gate. It asks the forge again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
 };
 
 /** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
