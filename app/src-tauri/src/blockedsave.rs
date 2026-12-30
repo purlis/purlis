@@ -15,7 +15,7 @@
 //!
 //! **Not a secret and Remove the entry are the person's alone** (ADR 0141, #10580), and so the
 //! window's: no chat's tool, command or link has a way to either, which
-//! `no_chat_has_a_way_to_not_a_secret` holds. The press names the value the window drew by its
+//! `no_chat_has_a_way_to_an_answer_on_a_held_file` holds. The press names the value the window drew by its
 //! mark, never by its place, so a value that changed since is not the one let through.
 
 use std::path::Path;
