@@ -48,6 +48,8 @@ const MAY_NAME_IT: &[&str] = &[
     "app/src-tauri/src/planes.rs",
     "app/src-tauri/src/planes/tests.rs",
     "app/src-tauri/src/planes/tests/what_was_used_today.rs",
+    // It lists each command that names a project by the file it is in, and tells nothing.
+    "app/src-tauri/src/settings/tests/window_checks.rs",
     "app/src-tauri/src/usagedata.rs",
 ];
 
