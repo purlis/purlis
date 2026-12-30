@@ -1348,7 +1348,14 @@ export function Ask({
       {(shape.decision ? ask.source === "dispatch" : open) && body !== null && (
         <MessageForm id={`${id}-form`}>{body}</MessageForm>
       )}
-      {busy && starting === undefined && <WorkingFor line />}
+      {busy && starting === undefined && (
+        <WorkingFor
+          line
+          reads={
+            ask.answer.via === "merge-hold" && pressed?.id === "merge" && running === undefined
+          }
+        />
+      )}
       {said !== undefined && (
         <p className="inbox-refused" role="status">
           {said}
