@@ -82,12 +82,6 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
         );
         return Vec::new();
     }
-    // MUTATION: a waiting task's sweep runs no clearing pass, in that test's process.
-    if with.trigger == Trigger::DiskWait
-        && in_the_test("a_waiting_task_s_sweep_runs_the_clearing_pass")
-    {
-        return Vec::new();
-    }
     let disks = disks(with);
     if disks.is_empty() {
         return Vec::new();
@@ -128,7 +122,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
         };
         match disk::pass(
             &candidates,
-            yes(with),
+            with.consent,
             &was,
             with.limits,
             now,
@@ -159,21 +153,6 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
     passed
 }
 
-/// MUTATION: whether this process runs the test `name`.
-fn in_the_test(name: &str) -> bool {
-    std::env::args().any(|arg| arg.ends_with(name))
-}
-
-/// MUTATION: a yes nobody gave, in that test's process.
-fn yes<'a>(with: &Clears<'a>) -> Option<&'a Consent> {
-    const NAME: &str =
-        "a_waiting_task_s_sweep_clears_nothing_above_the_floor_without_the_person_s_yes";
-    if in_the_test(NAME) {
-        return Some(&Consent {});
-    }
-    with.consent
-}
-
 /// A filesystem something may go on, the pressure it was last known under, and its folders.
 type OnDisk<'a> = (Mount, Pressure, Vec<&'a Clearable>);
 
@@ -201,8 +180,8 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
             let (free, size) = with.volume.free(&mount.name).ok()?;
             let under = Pressure::next(free, size, &was, with.limits);
             let may = match under {
-                Pressure::Off => yes(with).is_some(),
-                Pressure::On { .. } => yes(with).is_some() && (with.whole)(mount.device),
+                Pressure::Off => with.consent.is_some(),
+                Pressure::On { .. } => with.consent.is_some() && (with.whole)(mount.device),
                 Pressure::Floor => (with.whole)(mount.device),
             };
             (size > 0 && may).then_some((mount, was, folders))
