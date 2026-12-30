@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798637681735,
+  "lastUpdate": 1798639600667,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93576,6 +93576,48 @@ window.BENCHMARK_DATA = {
             "value": 101.573558,
             "unit": "ms",
             "extra": "median of 5 runs: 99.755, 100.848, 101.574, 102.436, 102.722 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1be7dd605648e40ab2cfa0cf7a535580f7f4c1e0",
+          "message": "A window takes back the chats a home started, and ends none of them (part of #10618) (#11061)\n\n* WIP: the home is told which link holds the project and tells it (#10773)\n\n* The home stops answering from what a window that went told it (#10773)\n\n* WIP: one gate decides whether a project may open, and a list of the projects a home holds (#10618)\n\nThe trust gate moves from the desktop to the core and the desktop calls it. The kept list is a\nstub here, with its tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a session host may be the home of a project, stubbed, with its tests (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: purlis serve is given its homes, with the test of the real binary and the docs (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take out #10618's first part: it comes in a pull request of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home takes facts only from the window they are from, while its link lasts (#10773)\n\nA late message from a link that has gone is refused, and so is a change from a window that did not\ntell the facts in use: it tells every chat again. A hold whose link ended before it was carried out\nholds nothing. A chat's early report answers for it where its mode says enough by itself. Formatted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: #10618's first part\n\nUnfinished: stubs with their tests, and the real code beside them in wip-10618/, which comes out before the pull request.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a session host opens the projects it is the home of (#10618)\n\nThe real code in place of the stubs. The host's tests pass; the core's are still running.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project left while it is being opened at its home is not held (#10618)\n\nA test of taking the two one at a time, and a recorded example of the protocol that keeps to its own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The tests of a project's approval say what clippy asks (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests for what the review of #10842 found, seen failing before their fixes (#10618)\n\nThey fail here on purpose: leaving a project by a folder in it, by a path\nthat is a link now and with a list that cannot be read, one home across host\nversions, the saver of a project left, and a list longer than it is read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The approval a window writes stays covered under the name it is called by now (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Say what a home really changes: no end past ten minutes was ever a server's (#10618)\n\nAlso one home across host versions, and what the list and its approvals hold.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Leaving a project ends the home's hold whatever its list says, and one host is the home (#10618)\n\n- Leaving clears every hold the home has at the project's root or at the path\n  as said, also where the list cannot be read, and drops its saver.\n- One session host at a time is the home on a machine, across versions, by a\n  file lock. A home's hold alone keeps no superseded host running.\n- A home opens a project only at the folder it was approved at.\n- The list is never written longer than it is read.\n- The guards against an end that no host given homes has are gone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home waits for another version's chats, asks again, and holds a folder once (#10618)\n\n- It is the home only once no chat another version's host started runs in a\n  project of its list, and it asks again after an error too.\n- A machine paired while it runs is the home of no project from then on.\n- A home opens a project only at the folder it was approved at, looked at again\n  as its hooks are about to be heard; a yes is to one project in one folder.\n- Another project held in the folder is let go of first, and one whose hooks\n  cannot be heard stands closed and says why.\n- The scope table has the three commands, and the texts say when an old\n  version's host makes way.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home starts a chat: its number, its profile's key and its first message (#10618)\n\nThe rules of a start the window decided move to the core, and both call them there: the first message, the read of a profile's key, the highest number dealt and what a start waits for.\n\nA home keeps the highest number it dealt in a file of its own, reads a profile's key last and hands it to the program alone, and can start a chat of its own accord. Where a number cannot be told or kept, or a key cannot be read, nothing starts and it says why.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a home's start takes, keeps and says, after its review (#10618)\n\nA home's own start is given names alone. A chat's number is taken from a window or its relay, near the last one dealt, and one a closed chat had is that chat's alone. What a chat was handed is forgotten where it did not start and once it is closed. Whether this host is the home is asked again just before a key is read. A window reads the home's number before each deal.\n\nThe key tests start their chat in a confinement, and each refusal is asserted by its own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A number is one start's until it is listed, and a run forgets only its own (#10618)\n\nA start holds its number until its chat is listed or has failed; another\nthat names it meanwhile is refused. What a run was handed is forgotten by\nits chat's id and its run. A chat's names file keeps every chat's lines,\nand a close takes off its own. A relay sends on no number but the\nwindow's. The ADR says what the closed-chat rule reads.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A window takes back the chats a project's home started, and ends none of them (part of #10618)\n\nThe home keeps the chats it starts in a file of its own before each one's program runs.\nA window that opens the project takes each back as it runs, and ends a program it does not\nknow only when neither its own record nor that file names it. Where the file cannot be read\nit ends none and says so. A project is held while a chat is being started in it.\n\nEach line of what a chat was handed names the run it was handed in, and the end of a run\ntakes off that run's lines. A number is its start's until the start is over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* State the rule of a run's lines in the format, the ADR and the comments (part of #10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home's chats count as open as a project opens, and each run is kept and let go of by its own (part of #10618)\n\nWhat a window looks at as it opens a project counts the chats the home's file names as open:\nwhat is swept by age, the dispatches of chats that are gone, and the worktrees of ended\ndispatches. Where that file cannot be read, none of these takes anything away.\n\nThe home keeps and lets go of a chat by its id and its run. A chat whose number is another\nchat's in the file is not kept, and is not started. The number is the start's until the chat\nis written down. That a chat began is written once its end is listened for.\n\nA chat the closed chats' record holds is not taken back, and ends. A start that was to go on\nwith an earlier run's conversation and failed leaves what that run was handed to a later run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test that a window finds the one channel of a project left while a chat starts in it (part of #10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home's chats stay where which were closed cannot be read, and a dropped one ends all the same (part of #10618)\n\nA run that ends after its resume failed leaves its lines to the next run. A program is kept for the next host before its chat is kept as begun. A launch settles no dispatch of a chat the project's home started.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a dropped chat of a home gives it a run the record can hold (part of #10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T12:34:30Z",
+          "tree_id": "06781ed5192f2dd59b878d43637f78ce71198a73",
+          "url": "https://github.com/purlis/purlis/commit/1be7dd605648e40ab2cfa0cf7a535580f7f4c1e0"
+        },
+        "date": 1798639578322,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3984295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.385, 0.389, 0.398, 0.401, 0.417 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.516404,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.390, 16.492, 16.516, 16.541, 16.593 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7675615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.422, 101.640, 101.768, 101.857, 102.238 ms"
           }
         ]
       }
