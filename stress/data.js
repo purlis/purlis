@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798631032632,
+  "lastUpdate": 1798631420601,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "stress (macos-latest)": [
@@ -19302,6 +19302,40 @@ window.BENCHMARK_DATA = {
             "value": 934.5,
             "unit": "MB",
             "extra": "median of 6 samples: 693.7, 858, 912.4, 956.7, 958.7, 1006.1 MB; window 533.1 MB, session host 386.3 MB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7bda790cc728343bbb5c3a6d17cf98e8f22da97e",
+          "message": "The dev build's signer job gets 60 minutes, not 30 (#11029)\n\n* The dev build's signer job gets 60 minutes, not 30\n\n* ci.yml says which Codex test fails on what Codex did (#10601)",
+          "timestamp": "2026-12-30T06:59:03Z",
+          "url": "https://github.com/purlis/purlis/commit/7bda790cc728343bbb5c3a6d17cf98e8f22da97e"
+        },
+        "date": 1798631402313,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "M2 web content at fifty hot chats, fresh app (resident)",
+            "value": 1714.4,
+            "unit": "MB",
+            "extra": "median of 3 samples: 1271, 1714.4, 2559.9 MB"
+          },
+          {
+            "name": "M3 native side with no chats, fresh app (window + session host, resident)",
+            "value": 913.3,
+            "unit": "MB",
+            "extra": "median of 6 samples: 709.6, 830.2, 878, 948.6, 949.5, 983.5 MB; window 545.8 MB, session host 346 MB"
           }
         ]
       }
