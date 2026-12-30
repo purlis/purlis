@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798588844504,
+  "lastUpdate": 1798597677549,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92904,6 +92904,48 @@ window.BENCHMARK_DATA = {
             "value": 102.35983999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.820, 102.123, 102.360, 102.822, 102.873 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c7f514417d6d6f115169f09540ef1426c8dc6de1",
+          "message": "Update zbus to 5.19.2 and zvariant to 5.15.2 (RUSTSEC-2026-0740, -0741) (#11036)\n\nBoth advisories were published on 2026-12-29 and fail cargo deny on every\nbuild. The patched 5.x releases are semver-compatible, so only Cargo.lock\nmoves: zbus, zbus_macros, zvariant and zvariant_utils.",
+          "timestamp": "2026-12-30T01:26:47Z",
+          "tree_id": "e2f15beb1bbdd699be568a19c1cc2a541729cedc",
+          "url": "https://github.com/purlis/purlis/commit/c7f514417d6d6f115169f09540ef1426c8dc6de1"
+        },
+        "date": 1798597653701,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6939885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.689, 0.694, 0.708, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.606437,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.456, 16.592, 16.606, 16.660, 16.826 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5765285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.770, 100.824, 101.577, 101.658, 103.068 ms"
           }
         ]
       }
