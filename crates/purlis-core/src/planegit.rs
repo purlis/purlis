@@ -3310,7 +3310,7 @@ fn in_an_artifact(path: &str) -> bool {
         && parts.next().is_some()
 }
 
-/// What the file at `path` holds that looks like a credential, or why it is not read: `over 10 MiB`,
+/// What the file at `path` holds that looks like a credential, or why it is not read: `over 10 MB`,
 /// or `binary` as git judges it. Memory, refs and artifacts are read whatever they are.
 ///
 /// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
@@ -3320,7 +3320,7 @@ fn in_an_artifact(path: &str) -> bool {
 fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
-        return Err("over 10 MiB");
+        return Err("over 10 MB");
     }
     let wide = utf16(bytes);
     if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
@@ -4878,7 +4878,7 @@ fn commit_push(
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
-            "Not scanned for secrets — git calls it binary, or it is over 10 MiB:".into(),
+            "Not scanned for secrets — git calls it binary, or it is over 10 MB:".into(),
         ));
         for (path, why) in &skipped {
             say(Say::Info(

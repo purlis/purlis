@@ -925,7 +925,7 @@ fn a_binary_or_oversized_file_outside_memory_is_not_scanned_and_is_said_to_be_so
     big.extend_from_slice(token.as_bytes());
     let (code, said) = fixture.save_with("docs/export.txt", &big);
     assert_eq!(code, 0, "{said}");
-    assert!(said.contains("docs/export.txt (over 10 MiB)"), "{said}");
+    assert!(said.contains("docs/export.txt (over 10 MB)"), "{said}");
 }
 
 #[test]
@@ -8839,7 +8839,7 @@ mod large {
         let (code, said) = fixture.just_save();
 
         assert_eq!(code, 0, "{said}");
-        assert!(said.contains("log.txt (over 10 MiB)"), "{said}");
+        assert!(said.contains("log.txt (over 10 MB)"), "{said}");
         assert_eq!(
             ask(&fixture.root, &["cat-file", "-s", "HEAD:log.txt"]).trim(),
             ELEVEN_MIB.to_string()
