@@ -68,8 +68,8 @@ impl Lineage {
         assert_eq!(kept[0].session, Some(self.steward));
     }
 
-    /// The merge watch reads that `request` merged, and the dispatch `record`, which waited on it,
-    /// ends with `report`.
+    /// The merge watch reads the forge, and the dispatch `record`, whose request merged, ends with
+    /// `report`.
     fn the_watch_ends(&self, record: &str, report: &str) {
         self.the_watch_reads();
         let ended = eventually(|| {
@@ -77,6 +77,18 @@ impl Lineage {
         })
         .expect("its dispatch ended with its request");
         assert_eq!(ended.report.expect("its last report").text, report);
+    }
+
+    /// Why each merge that waits for the person is held, as its row says it.
+    fn reasons(&self) -> Vec<String> {
+        crate::asking::counted(&self.held)
+            .asks
+            .into_iter()
+            .filter_map(|ask| match ask.answer {
+                crate::asking::AnswerPath::MergeHold { facts, .. } => facts.reason,
+                _ => None,
+            })
+            .collect()
     }
 
     /// What chat `chat`'s run is told of `method` on `target` of GitLab with `body`, by the run's own
@@ -111,7 +123,7 @@ impl Lineage {
 /// the merge is carried, with its Update and both log lines, and the merge watch ends the task.
 #[test]
 fn l1_a_waiting_tasks_vouched_request_is_merged_by_the_chat_above_and_the_watch_ends_the_task() {
-    let world = Lineage::new(merges_by_a_policy_of(Mode::Log));
+    let world = Lineage::under_a_policy_of(OnTheFake::GITHUB, Mode::Log);
     let task = world.dispatches("add the parser");
     let request = world.opens_a_request(task, "parser.rs");
     world.reports(task, "The parser is built.");
@@ -136,7 +148,7 @@ fn l1_a_waiting_tasks_vouched_request_is_merged_by_the_chat_above_and_the_watch_
 /// the old head carries no merge of the new one; a vouch of the new one does.
 #[test]
 fn l2_a_told_tasks_new_head_is_merged_only_once_it_is_vouched_for_itself() {
-    let world = Lineage::new(merges_by_a_policy_of(Mode::Log));
+    let world = Lineage::under_a_policy_of(OnTheFake::GITHUB, Mode::Log);
     let task = world.dispatches("add the parser");
     let first = world.opens_a_request(task, "parser.rs");
     world.reports(task, "The parser is built.");
@@ -197,7 +209,7 @@ fn l2_a_told_tasks_new_head_is_merged_only_once_it_is_vouched_for_itself() {
 /// that ask stands.
 #[test]
 fn l3_a_merge_of_the_persons_own_chats_head_is_asked_and_asked_again_after_a_restart() {
-    let world = Lineage::new(merges_by_a_policy_of(Mode::Log));
+    let world = Lineage::under_a_policy_of(OnTheFake::GITHUB, Mode::Log);
     let request = world.requests_its_own(world.steward, "steward/own");
     let is_asked = |world: &Lineage| {
         let (status, said) = told(world.merges(world.steward, &request));
@@ -209,6 +221,12 @@ fn l3_a_merge_of_the_persons_own_chats_head_is_asked_and_asked_again_after_a_res
         );
         assert!(said.contains(&why), "{said}");
         assert_eq!(world.asked(), [world.steward]);
+        let chat = world.held.chats().shown_name(world.steward);
+        let row = format!(
+            "No chat above `{}` can vouch for it, so the merge is yours to press.",
+            chat.expect("its name")
+        );
+        assert_eq!(world.reasons(), [row]);
     };
     is_asked(&world);
 
@@ -232,10 +250,10 @@ fn l3_a_merge_of_the_persons_own_chats_head_is_asked_and_asked_again_after_a_res
 fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat() {
     const API: &str = "/api/v4/projects/group%2Fproj/merge_requests";
     const BASE: &str = "feature/stack";
-    let world = Lineage::on(OnTheFake::GITLAB, merges_by_a_policy_of(Mode::Log));
+    let world = Lineage::under_a_policy_of(OnTheFake::GITLAB, Mode::Log);
     let task = world.dispatches("add the parser");
     let clone = world.held.root().join("workspaces/alpha").join(CLONE);
-    let another = a_chat_as(&world.held, &world.plane.root, Some("steward"), &clone);
+    let another = a_chat_as(&world.held, &world.plane.root, Some("devops"), &clone);
     world
         .fake
         .push_from_elsewhere(BASE, "stack.rs", "a stack\n");
@@ -263,7 +281,7 @@ fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat
     let said = merges();
     assert!(
         said.contains(
-            "Held whatever `guards.merge` says: `steward` owns the base branch `feature/stack`."
+            "Held whatever `guards.merge` says: `devops` owns the base branch `feature/stack`."
         ),
         "{said}"
     );
@@ -274,5 +292,5 @@ fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat
     assert_eq!(now["state"], "opened");
     assert_eq!(world.log_of(task), []);
     world.keeps_no_update();
-    assert_eq!(world.fake.saw_what_it_must_not(), Vec::<String>::new());
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }

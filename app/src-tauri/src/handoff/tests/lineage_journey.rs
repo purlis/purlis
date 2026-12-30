@@ -19,12 +19,12 @@
 //! | The programs: [`Pretend`] starts none, and the test acts for each chat | a harness, its hooks and its sandbox | `behaviour` |
 //! | A chat's `gh`: [`Lineage::sends`] hands its request to the listener's own `serve_plain`, on the test's thread, so a decision's per-thread test settings hold there | the run's unix socket, and the listener's framing | `crates/purlis-core/tests/it/a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential.rs` |
 //! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
-//! | The policy the person accepted ([`merges_by_a_policy_of`]), under the app's own stance: what the app answers a process that is not it | the committed file and the sealed acceptance | `crates/purlis-core/src/forge/mergestance.rs`'s tests |
+//! | The policy the person accepted ([`Lineage::under_a_policy_of`]), under the app's own stance: what the app answers a process that is not it | the committed file and the sealed acceptance | `crates/purlis-core/src/forge/mergestance.rs`'s tests |
 //! | A GitLab chat's `glab`: its request is handed to its run's own proxy, which decides it | the listener's TLS door, the only one that serves GitLab | `crates/purlis-core/tests/it/a_chats_forge_listener_serves_the_real_gh_glab_and_git.rs` |
 //! | `Recorded::repos` and the sign-in (`forgeroute::stand_in`), and the forge as the person (`forgewiring::over_a_fake`) | the keyring, the confirmed clones, the sweep that frees ended chats' branch names, and the person's reads of the forge | the rows of `forgewiring/journey_j4.rs` |
 //! | The window's `Planes`, held by the test (`forgewiring::over_a_fake`) | `AppHeldSinks`' lookup of them in the `tauri::AppHandle` | none apart |
 //! | The forge's own branch rules: none (`Seams::protection`'s stub) | `RunProtection`'s read | `crates/purlis-core/src/forge/runprotection.rs`'s tests |
-//! | An ask's reads of the request's reviews and the repository's rulesets, and on GitLab of its lock: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
+//! | An ask's reads of the request's reviews and the repository's rulesets, and on GitLab of its protected tags: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
 //! | The Updates' keeper: a list ([`Updates`]), where the app's is `dispatched::keep_update` | this machine's Inbox store | `crates/purlis-core/src/inboxupdates.rs`'s tests |
 //! | A restart ([`Lineage::restarts`]): the window's half, on the one set of routes this process has | the new process's own routes | `forgeroute::tests` |
 //!
@@ -68,10 +68,13 @@ type Updates = Arc<Mutex<Vec<Update>>>;
 const CLONE: &str = "app";
 
 /// Whether `asked` is what raising a merge's ask reads of the forge that the fake does not serve:
-/// the request's reviews and the repository's rulesets, facts the ask then shows as not read.
+/// the request's reviews and the repository's rulesets, and on GitLab the project's protected tags,
+/// facts the ask then shows as not read.
 fn an_ask_reads(asked: &str) -> bool {
     asked.strip_prefix("GET ").is_some_and(|read| {
-        read.ends_with("/reviews") || read.ends_with("/repos/acme/app/rulesets")
+        read.ends_with("/reviews")
+            || read.ends_with("/repos/acme/app/rulesets")
+            || read.ends_with("/projects/group%2Fproj/protected_tags")
     })
 }
 
@@ -87,18 +90,27 @@ fn merges_in(mode: Mode) -> MergesOf {
     })
 }
 
-/// **How merges run in the app, in a project whose accepted policy says `guards.merge` is `mode`**:
-/// the app's own stance, whose mode is read through the chat's floors and which writes the chat's
-/// enforcement log. A test's process is not the app, so the policy in force is what the app
-/// answered it: for the whole process, since a dispatch that cuts a branch folder reads what its
-/// task inherits on a thread of its own.
-fn merges_by_a_policy_of(mode: Mode) -> MergesOf {
-    let text = format!("[policy]\nguards.merge = \"{}\"\n", mode.word());
-    enforcement::answered_by_the_app(Some(enforcement::Resolved::of(
-        &enforcement::Settings::from_text(Some(&text)),
-        &purlis_core::sandbox::policy::Locks::none(),
-    )));
-    merges_as_the_app_does()
+/// **The policy the app answered this process, while it is held**: a test's process is not the app,
+/// and answers nothing itself. For the whole process, since a dispatch that cuts a branch folder
+/// reads what its task inherits on a thread of its own.
+struct Answered;
+
+impl Answered {
+    /// The policy of a project whose accepted `[policy]` says `guards.merge` is `mode`.
+    fn merges(mode: Mode) -> Self {
+        let text = format!("[policy]\nguards.merge = \"{}\"\n", mode.word());
+        enforcement::answered_by_the_app(Some(enforcement::Resolved::of(
+            &enforcement::Settings::from_text(Some(&text)),
+            &purlis_core::sandbox::policy::Locks::none(),
+        )));
+        Self
+    }
+}
+
+impl Drop for Answered {
+    fn drop(&mut self) {
+        enforcement::answered_by_the_app(None);
+    }
 }
 
 /// How merges run in the app: as the project's accepted policy and the chat's chain say.
@@ -190,6 +202,7 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
 struct Lineage {
     /// The project's repository on the fake: `acme/app`, but where a journey is GitLab's.
     at: OnTheFake,
+    _policy: Option<Answered>,
     host: Pretend,
     held: Arc<Held>,
     planes: Arc<Planes>,
@@ -212,11 +225,18 @@ struct Lineage {
 impl Lineage {
     /// A steward chat in the project, whose chats' merges run as `merges` says.
     fn new(merges: MergesOf) -> Self {
-        Self::on(OnTheFake::GITHUB, merges)
+        Self::on(OnTheFake::GITHUB, merges, None)
     }
 
-    /// [`Self::new`], of a project whose repository is `at` on the fake.
-    fn on(at: OnTheFake, merges: MergesOf) -> Self {
+    /// [`Self::new`] under the app's own stance, in a project whose repository is `at` on the fake
+    /// and whose accepted policy says `guards.merge` is `mode`.
+    fn under_a_policy_of(at: OnTheFake, mode: Mode) -> Self {
+        Self::on(at, merges_as_the_app_does(), Some(mode))
+    }
+
+    /// [`Self::new`], of a project whose repository is `at` on the fake, its policy's
+    /// `guards.merge` as `accepted` says, where it says.
+    fn on(at: OnTheFake, merges: MergesOf, accepted: Option<Mode>) -> Self {
         // A short path: the runs' unix sockets are made in it.
         let dir = tempfile::Builder::new()
             .prefix("ml")
@@ -280,12 +300,15 @@ impl Lineage {
                 Arc::clone(&comments_fail),
             ),
         );
+        // Only once this process has its routes, which a second `Lineage` in it is refused.
+        let policy = accepted.map(Answered::merges);
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
         held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
             at,
+            _policy: policy,
             host,
             held,
             planes,
