@@ -140,36 +140,6 @@ impl Set {
         })
     }
 
-    /// It, as what one chat told: none where it has more than that.
-    fn told(&self) -> Option<OfAChat> {
-        let keyed = Hmac::new_from_slice(&self.key).ok()?;
-        let mut every = Vec::with_capacity(self.records.len() * 32);
-        self.records
-            .iter()
-            .for_each(|(_, _, one)| every.extend(one));
-        // Stands for its values: which of them were told whole is not said.
-        let whole = super::digest(&keyed, &every);
-        let mut told = OfAChat {
-            whole: BTreeSet::from([whole]),
-            ..OfAChat::default()
-        };
-        for (kind, length, digest) in &self.records {
-            let length = usize::try_from(*length).ok()?;
-            let is_new = match kind {
-                Kind::ToldShort => told.short.entry(length).or_default().insert(*digest),
-                Kind::ToldRun => told.runs.insert(*digest),
-                Kind::Whole | Kind::Piece => return None,
-            };
-            // As much as the shortest value with these runs has.
-            told.bytes += match kind {
-                Kind::ToldRun => 1,
-                _ if is_new => length,
-                _ => 0,
-            };
-        }
-        Some(told)
-    }
-
     /// It, as [`super`] searches a text by it.
     fn searched(&self) -> Option<(Arc<Seen>, Hmac<Sha256>)> {
         let keyed = Hmac::new_from_slice(&self.key).ok()?;
@@ -769,56 +739,19 @@ pub(super) fn told_too(value: &str, remember: impl FnOnce()) {
     }
 }
 
-/// What homes gave this process that the file of what it remembers does not hold, looked for until it
-/// ends.
+/// What homes gave this process, looked for until it ends. In no file, and none of it makes room for more.
 static TAKEN: LazyLock<Given> = LazyLock::new(Given::default);
 
-/// What taking what a home alone knew came to ([`take_from_a_home`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FromAHome {
-    /// This process knows it as it does what its own chats told it, and so does the next one of this app.
-    Kept,
-    /// This process knows it, and the next one does not: it is not on the disk, as nothing is there where
-    /// what is remembered is not kept, or it is made under another key.
-    KeptForNow,
-    /// It is looked for, but not written yet: to be taken again.
-    NotWritten,
-    /// It cannot be taken.
-    Refused,
-}
-
-/// **This process, a window, knows `masks` from now on**, which a home alone knew: what values a chat
-/// told it with no window there are looked for by. Kept across a restart where what is remembered is
-/// ([`super::kept`]) and it is made under that key.
-pub fn take_from_a_home(masks: &Masks) -> FromAHome {
-    if !masks.is_of_told_alone() {
-        return FromAHome::Refused;
+/// **This process, a window, knows `masks` until it ends**, which a home alone knew: what values a chat
+/// told it with no window there are looked for by. False where it cannot take it, and then it knows none
+/// of it. The next process of this app does not know it, so **its chats are marked for that one**
+/// ([`super::marked_from_the_next_start_unwritten`]), which is the caller's.
+pub fn take_from_a_home(masks: &Masks) -> bool {
+    let is_taken = masks.is_of_told_alone() && TAKEN.adds(masks.clone());
+    if is_taken {
+        super::told_remembered();
     }
-    let mut rest = Masks::default();
-    for set in &masks.sets {
-        let told = set
-            .told()
-            .is_some_and(|told| super::kept::takes_told(&set.key, told));
-        if !told {
-            rest.sets.push(set.clone());
-        }
-    }
-    let is_for_now = !rest.is_empty();
-    if is_for_now {
-        if !TAKEN.adds(rest) {
-            return FromAHome::Refused;
-        }
-        super::kept::missed();
-    }
-    super::kept::settles();
-    super::told_remembered();
-    if !super::kept::write_what_is_owed() {
-        FromAHome::NotWritten
-    } else if is_for_now {
-        FromAHome::KeptForNow
-    } else {
-        FromAHome::Kept
-    }
+    is_taken
 }
 
 /// What one [`Given`] looks for, by each key.

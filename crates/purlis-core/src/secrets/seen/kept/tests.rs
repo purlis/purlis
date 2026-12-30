@@ -565,39 +565,68 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
     assert_eq!(next.unknown_before, None);
 }
 
-/// #10619: a home that was given this app's masks makes what it learns alone under the file's key.
+/// #10619: what chats tell has only so much room, and what was told first makes it.
 #[test]
-fn what_a_window_takes_from_a_home_is_kept_across_a_restart_once_it_says_so() {
-    use seen::given::{FromAHome, Masks, take_from_a_home};
+fn what_a_window_takes_from_a_home_is_known_however_much_its_chats_tell_after() {
+    use seen::given::{Masks, take_from_a_home};
     if !crate::testrun::has_the_process_to_itself() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    a_file_with(dir.path(), "a-value-from-before-9p");
+    a_file_with(dir.path(), "a-value-from-before-7p");
     starts(dir.path());
-    let told = "told-to-a-home-alone-9q and in words";
+    let value = "told-to-a-home-alone-7q in words";
     let (_, key) = searched_with_its_raw_key().expect("it is open");
-    let masks = Masks::of_a_told(told, Some(key)).expect("it is made");
-    assert!(seen::found_for_a_phone(told).is_empty());
-    {
-        let _full = crate::rewrite::hook::set(|_, _| Err(io::Error::other("the disk is full")));
-        assert_eq!(take_from_a_home(&masks), FromAHome::NotWritten);
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+    assert!(take_from_a_home(&masks));
+    assert!(!seen::found_for_a_phone(value).is_empty());
+
+    let mut open = Vec::new();
+    for chat in 0..=seen::TOLD_AT_MOST / seen::A_CHATS_OWN {
+        let teller = seen::Teller::default();
+        let much = format!("{chat:03} ").repeat(seen::A_CHATS_OWN / 4);
+        for (at, part) in much.as_bytes().chunks(30_000).enumerate() {
+            let part = format!("{at:02}{}", std::str::from_utf8(part).unwrap());
+            if teller.tell(&part).is_err() {
+                break;
+            }
+        }
+        open.push(teller);
     }
 
-    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+    assert!(!seen::found_for_a_phone(value).is_empty());
+}
 
-    // It is stopped with no more written.
-    is_stopped();
-    assert!(seen::found_for_a_phone(told).is_empty());
+/// #10619: so its chats are marked for the next start, whatever the file has room for.
+#[test]
+fn what_a_window_takes_from_a_home_is_in_no_file() {
+    use seen::given::{Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-6p");
     starts(dir.path());
-    assert!(!seen::found_for_a_phone(told).is_empty());
+    let value = "told-to-a-home-alone-6q in words";
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+    assert!(take_from_a_home(&masks));
+    assert!(!seen::found_for_a_phone(value).is_empty());
+
+    // It is let go of as the process ends.
+    quits();
+
+    assert!(!std::fs::exists(dir.path().join(UNWRITTEN)).unwrap());
+    starts(dir.path());
+    let (now, keyed) = searched().expect("it is open");
+    assert!(now.told.found_in(&keyed, value).is_empty());
     assert_eq!(unknown_before(), None);
 }
 
 /// #10619: the chat that told the same here may close, and what it told goes with it.
 #[test]
 fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same_is_closed() {
-    use seen::given::{FromAHome, Masks, take_from_a_home};
+    use seen::given::{Masks, take_from_a_home};
     if !crate::testrun::has_the_process_to_itself() {
         return;
     }
@@ -610,7 +639,7 @@ fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same
     let (_, key) = searched_with_its_raw_key().expect("it is open");
     let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
 
-    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+    assert!(take_from_a_home(&masks));
 
     drop(here);
     // No two have a part in common, as a part of one is looked for too: "070 071 072 …" is the seventh's.

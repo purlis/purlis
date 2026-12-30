@@ -22,9 +22,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::secrets::seen::given::{
-    A_PART, FromAHome, List, Masks, Part, learns_under, take_from_a_home,
-};
+use crate::secrets::seen::given::{A_PART, List, Masks, Part, learns_under, take_from_a_home};
 
 /// The mark's name in the folder of what the app remembers.
 const FILE: &str = "not-handed-over";
@@ -54,16 +52,6 @@ pub struct Offer {
     /// The chats that read what it is of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chats: Vec<Chat>,
-    /// Those of them that read something this window is still to take beside it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub not_yet: Vec<Chat>,
-}
-
-impl Offer {
-    /// The chats that read nothing this window does not know, once it took this.
-    pub fn settles(&self) -> impl Iterator<Item = &Chat> {
-        self.chats.iter().filter(|one| !self.not_yet.contains(one))
-    }
 }
 
 /// **What a window made of the list a home offered.**
@@ -73,10 +61,6 @@ pub struct Took {
     /// It cannot take it, so its chats may repeat what the window does not know from then on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refused: bool,
-    /// This process alone knows it, and the next one of this app does not ([`FromAHome::KeptForNow`]): for
-    /// the window, and never sent.
-    #[serde(skip)]
-    pub for_now: bool,
 }
 
 /// Values no window took, with the chats that read them.
@@ -177,18 +161,10 @@ impl Alone {
         if !self.offered.iter().any(|one| is_to_take(&one)) {
             self.ends_the_next();
         }
-        let at = self.offered.iter().position(|one| is_to_take(&one))?;
-        let others = self.offered[at + 1..].iter().filter(is_to_take);
-        let others = others.map(|one| &one.values).chain([&self.next]);
-        let others: Vec<&BTreeSet<Chat>> = others.map(|values| &values.chats).collect();
-        let one = &self.offered[at];
-        let chats = one.values.chats.iter();
-        let is_not_yet = |chat: &&Chat| others.iter().any(|its| its.contains(*chat));
-        Some(Offer {
+        self.offered.iter().find(is_to_take).map(|one| Offer {
             list: one.list.name.clone(),
             parts: one.list.parts.len(),
-            not_yet: chats.clone().filter(is_not_yet).cloned().collect(),
-            chats: chats.cloned().collect(),
+            chats: one.values.chats.iter().cloned().collect(),
         })
     }
 
@@ -243,11 +219,16 @@ impl Alone {
         every.cloned().collect()
     }
 
-    /// Each chat that read one the window on `link` is still to take.
+    /// Each chat that read one the window on `link` is still to take, and will know all of once it has: none
+    /// of [`Self::never`].
     pub(super) fn to_come(&self, link: u64) -> BTreeSet<Chat> {
         let its = self.offered.iter().filter(|one| !one.by.contains(&link));
         let offered = its.flat_map(|one| &one.values.chats);
-        offered.chain(&self.next.chats).cloned().collect()
+        let every = offered.chain(&self.next.chats);
+        every
+            .filter(|one| !self.never.contains(one))
+            .cloned()
+            .collect()
     }
 
     /// Each chat that read one no window is given: named to each that comes, as each has marks of its own.
@@ -401,8 +382,8 @@ impl Mark {
 /// Asks the home for one part of a list, by the list's name and the part's place.
 pub type AsksFor<'a> = &'a dyn Fn(&str, usize) -> Result<Part, String>;
 
-/// Keeps what a home knew alone, in this process.
-pub type Keeps<'a> = &'a dyn Fn(&Masks) -> FromAHome;
+/// Keeps what a home knew alone, in this process: whether it does.
+pub type Keeps<'a> = &'a dyn Fn(&Masks) -> bool;
 
 /// **What this window learns from now on is given its home under that home's own key**
 /// ([`learns_under`]), which a window that gave it its masks is given; where another home's is in use, that
@@ -418,19 +399,19 @@ pub fn takes_the_key(asks_for: AsksFor<'_>) -> bool {
 }
 
 /// This process, as a window does.
-pub fn here(masks: &Masks) -> FromAHome {
+pub fn here(masks: &Masks) -> bool {
     take_from_a_home(masks)
 }
 
 /// **Takes the list `offer` names**, and answers what the home is told of it: none where it is to be
-/// taken again later, as the home did not give all of it or it is not kept yet. One said to have more
-/// parts than a home's has is refused with none asked for.
+/// taken again later, as the home did not give all of it. One said to have more parts than a home's has is
+/// refused with none asked for. **Whoever took it marks its chats for the next start first**
+/// ([`Offer::chats`]), as nothing but this process keeps it.
 pub fn takes(offer: &Offer, asks_for: AsksFor<'_>, keeps: Keeps<'_>) -> Option<Took> {
     if offer.parts > PARTS_AT_MOST {
         return Some(Took {
             list: offer.list.clone(),
             refused: true,
-            for_now: false,
         });
     }
     let mut parts = Vec::new();
@@ -438,11 +419,9 @@ pub fn takes(offer: &Offer, asks_for: AsksFor<'_>, keeps: Keeps<'_>) -> Option<T
         parts.push(asks_for(&offer.list, at).ok()?);
     }
     let whole = Part::whole(&parts).filter(|_| parts.iter().all(|one| one.is_of(&offer.list)));
-    let kept = whole.map_or(FromAHome::Refused, |masks| keeps(&masks));
-    (kept != FromAHome::NotWritten).then(|| Took {
+    Some(Took {
         list: offer.list.clone(),
-        refused: kept == FromAHome::Refused,
-        for_now: kept == FromAHome::KeptForNow,
+        refused: !whole.is_some_and(|masks| keeps(&masks)),
     })
 }
 

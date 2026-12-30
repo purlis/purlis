@@ -210,8 +210,7 @@ fn what_a_window_takes_from_a_home_is_looked_for_here_and_given_to_the_home_that
     assert!(found_for_a_phone(told).is_empty());
     let before = generation();
 
-    // No file is open here, so the next start does not know it.
-    assert_eq!(take_from_a_home(&masks), FromAHome::KeptForNow);
+    assert!(take_from_a_home(&masks));
 
     assert!(!found_for_a_phone(told).is_empty());
     assert!(!holds(told), "what a chat told is a phone's alone");
@@ -222,7 +221,7 @@ fn what_a_window_takes_from_a_home_is_looked_for_here_and_given_to_the_home_that
     assert_eq!(give(&Given::default(), 1, &given), [Taken::Whole]);
     // Taken again, as where the home was not told that it was.
     let after = generation();
-    assert_eq!(take_from_a_home(&masks), FromAHome::KeptForNow);
+    assert!(take_from_a_home(&masks));
     assert_eq!(generation(), after);
 }
 
@@ -232,19 +231,15 @@ fn a_window_takes_from_a_home_only_what_a_chat_told_and_only_of_so_many_homes() 
         return;
     }
     let read = window("a-home-lx", &["read-by-a-home-Lx1-value"], &[]);
-    assert_eq!(take_from_a_home(&read), FromAHome::Refused);
+    assert!(!take_from_a_home(&read));
     assert!(!holds("read-by-a-home-Lx1-value"));
 
     let told = |at: usize| format!("told-to-home-{at}-Lx2-value");
     let of = |at: usize| window(&format!("a-home-lx-{at}"), &[], &[&told(at)]);
     for at in 0..KEYS_TAKEN_AT_MOST {
-        let kept = take_from_a_home(&of(at));
-        assert_eq!(kept, FromAHome::KeptForNow, "home {at}");
+        assert!(take_from_a_home(&of(at)), "home {at}");
     }
-    assert_eq!(
-        take_from_a_home(&of(KEYS_TAKEN_AT_MOST)),
-        FromAHome::Refused
-    );
+    assert!(!take_from_a_home(&of(KEYS_TAKEN_AT_MOST)));
     assert!((0..KEYS_TAKEN_AT_MOST).all(|at| !found_for_a_phone(&told(at)).is_empty()));
     assert!(found_for_a_phone(&told(KEYS_TAKEN_AT_MOST)).is_empty());
 }

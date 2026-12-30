@@ -516,6 +516,44 @@ impl Drop for Readied<'_> {
     }
 }
 
+/// **The chats that may repeat a value only this process and the home it has now are known to mask.** Each
+/// is as any other until one of the two is another: the next start of this app has it marked, and so has
+/// this one as another home comes ([`Chats::marks_those_of_the_next_start`]).
+#[derive(Debug, Default)]
+struct MarkedNext {
+    /// Each by its number and its id, where that is known.
+    chats: std::collections::BTreeSet<(Option<u32>, Option<String>)>,
+    /// The id each chat of this run began with, by its number: one is told of before the other is looked up.
+    ids: std::collections::BTreeMap<u32, String>,
+}
+
+impl MarkedNext {
+    /// The chat with this number or id is one. The disk has it once that is written, and where it has no id
+    /// yet, once it gets one.
+    fn adds(&mut self, number: Option<u32>, id: Option<&str>) {
+        let its_own = || self.ids.get(&number?).cloned();
+        let id = id.map(str::to_owned).or_else(its_own);
+        if let Some(id) = &id {
+            purlis_core::secrets::seen::marked_from_the_next_start_unwritten(id);
+        }
+        if number.is_some() || id.is_some() {
+            self.chats.insert((number, id));
+        }
+    }
+
+    /// Chat `number` has the id `id` from now on.
+    fn is_known_by(&mut self, number: u32, id: &str) {
+        self.ids.insert(number, id.to_owned());
+        if self.has(number) {
+            self.adds(Some(number), Some(id));
+        }
+    }
+
+    fn has(&self, number: u32) -> bool {
+        self.chats.iter().any(|(one, _)| *one == Some(number))
+    }
+}
+
 /// The chat that words are of.
 #[derive(Debug, Clone)]
 enum Of {
@@ -1199,9 +1237,8 @@ pub struct Chats {
     /// The chats handed a value that is not masked, by their numbers in this run
     /// ([`Self::handed_one_not_masked`]).
     not_masked: Mutex<std::collections::BTreeSet<u32>>,
-    /// The chats to be marked from the next start on, by their numbers, until each has an id
-    /// ([`Self::marks_from_the_next_start`]).
-    marked_next: Mutex<std::collections::BTreeSet<u32>>,
+    /// The chats to be marked from the next start on ([`Self::mark_from_the_next_start`]).
+    marked_next: Mutex<MarkedNext>,
     to_hear: Mutex<ToHear>,
     /// Held as [`ToHear::given`] is judged, so only one takes any off it.
     judging: Mutex<()>,
@@ -4331,44 +4368,65 @@ impl Chats {
         words.id.is_some()
     }
 
-    /// **Chat `session`, of id `id` where that is known, was handed a value that this process masks and the
-    /// next one of this app does not know**: the next start has it marked, and each chat its words reach.
-    /// Whether the disk says so by an id of its own as this returns.
-    pub(crate) fn marks_from_the_next_start(&self, session: u32, id: Option<&str>) -> bool {
-        let words = self.words_for(session, id, true);
-        self.is_marked_next_unwritten(&words);
+    /// **Each chat of `every`, by its number and its id where that is known, was handed a value that this
+    /// process masks and the next one of this app does not know**: the next start has it marked, and each chat
+    /// its words reach. One whose id nobody knows is marked for good at once, as nothing names it to the next
+    /// start. The disk says so as this returns, written once for them all.
+    pub(crate) fn mark_from_the_next_start(&self, every: &[(u32, Option<String>)]) {
+        for (session, id) in every {
+            let words = self.words_for(*session, id.as_deref(), true);
+            if words.id.is_some() || lock(&self.marked_next).ids.contains_key(session) {
+                self.is_marked_next_unwritten(&words);
+            } else {
+                self.is_handed_unwritten(&words);
+            }
+        }
         purlis_core::secrets::seen::marks_are_written();
-        words.id.is_some()
+    }
+
+    /// **The home is another one from now on, or there is none**: what the last one would have named of a chat
+    /// is not known any more, so each marked from the next start on is marked for good. Whether any was.
+    pub(crate) fn marks_those_of_the_next_start(&self) -> bool {
+        let every = std::mem::take(&mut lock(&self.marked_next).chats);
+        for (number, id) in &every {
+            self.is_handed_unwritten(&Words {
+                number: *number,
+                id: id.clone(),
+                ..Words::default()
+            });
+        }
+        if !every.is_empty() {
+            purlis_core::secrets::seen::marks_are_written();
+        }
+        !every.is_empty()
     }
 
     /// How many chats are marked from the next start on.
     pub(crate) fn marked_next(&self) -> usize {
-        let by_number = lock(&self.marked_next).len();
-        by_number + purlis_core::secrets::seen::are_marked_from_the_next_start()
+        lock(&self.marked_next).chats.len()
     }
 
     /// The chat `words` are given to is marked from the next start on, in memory alone.
     fn is_marked_next_unwritten(&self, words: &Words) {
-        match (&words.id, words.number) {
-            (Some(id), _) => purlis_core::secrets::seen::marked_from_the_next_start_unwritten(id),
-            (None, Some(number)) => {
-                lock(&self.marked_next).insert(number);
-            }
-            (None, None) => {}
-        }
+        lock(&self.marked_next).adds(words.number, words.id.as_deref());
     }
 
     /// Whether the chat that words are `of` is marked from the next start on, or one it goes on from is.
     fn is_of_one_marked_next(&self, of: &Of) -> bool {
-        use purlis_core::secrets::seen;
-        let by_number = |session: &u32| lock(&self.marked_next).contains(session);
-        if self.marked_next() == 0 {
-            return false;
-        }
-        let is_one = &seen::is_marked_from_the_next_start;
+        let ids: std::collections::BTreeSet<String> = {
+            let next = lock(&self.marked_next);
+            if next.chats.is_empty() {
+                return false;
+            }
+            if matches!(of, Of::Number(session) if next.has(*session)) {
+                return true;
+            }
+            next.chats.iter().filter_map(|(_, id)| id.clone()).collect()
+        };
+        let is_one = |id: &str| ids.contains(id);
         match of {
-            Of::Number(session) => by_number(session) || self.is_one_of(*session, is_one),
-            Of::Id(id) => self.goes_on_from_one(id.clone(), is_one),
+            Of::Number(session) => self.is_one_of(*session, &is_one),
+            Of::Id(id) => self.goes_on_from_one(id.clone(), &is_one),
             Of::NotKnown => true,
         }
     }
@@ -4629,6 +4687,12 @@ impl Chats {
                 if number.is_some_and(|number| lock(&self.not_masked).contains(&number)) {
                     purlis_core::secrets::seen::handed_one_unwritten(id);
                 }
+                if let Some(number) = number {
+                    let mut next = lock(&self.marked_next);
+                    if next.has(number) {
+                        next.adds(Some(number), Some(id));
+                    }
+                }
                 to_hear.is_judged_unless_it_waits(id);
             }
         }
@@ -4649,9 +4713,7 @@ impl Chats {
                 }
             }
         }
-        if lock(&self.marked_next).contains(&number) {
-            seen::marked_from_the_next_start_unwritten(id);
-        }
+        lock(&self.marked_next).is_known_by(number, id);
         seen::marks_are_written();
         // After it: one judged in between is marked by its number by now.
         if lock(&self.not_masked).contains(&number) {

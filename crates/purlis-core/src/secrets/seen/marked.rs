@@ -303,16 +303,6 @@ pub fn marked_from_the_next_start_unwritten(id: &str) {
     marks().is_from_the_next(id);
 }
 
-/// Whether chat `id` is marked from the next start on ([`marked_from_the_next_start_unwritten`]).
-pub fn is_marked_from_the_next_start(id: &str) -> bool {
-    marks().from_the_next.contains(id)
-}
-
-/// How many chats are ([`is_marked_from_the_next_start`]).
-pub fn are_marked_from_the_next_start() -> usize {
-    marks().from_the_next.len()
-}
-
 /// Chat `id` waits no more, where that is written ([`marks_are_written`]): it was marked first where it is
 /// to be.
 pub fn is_judged_unwritten(id: &str) {

@@ -186,7 +186,6 @@ fn a_home_that_offers(
                 list: name.clone(),
                 parts: 1,
                 chats: to_come.clone(),
-                not_yet: Vec::new(),
             });
             Ok(HomeHolds {
                 lines_ended: Some(0),
@@ -833,17 +832,18 @@ fn a_list_that_could_not_be_taken_is_asked_for_ever_less_often() {
     held.chats().end_all();
 }
 
-/// #10619: this window took the list, and the home may not have heard so. The home that comes next is the
-/// same one or another, and names the chat no more.
+/// #10619: this window took the list, and the home may not have heard so. The same home offers it again;
+/// what another would have named of the chat is not known.
 #[cfg(unix)]
 #[test]
-fn a_chat_whose_list_was_taken_as_the_link_ended_is_not_marked_for_good() {
+fn a_chat_whose_list_was_taken_as_the_link_ended_is_marked_for_good_only_by_another_home() {
     if !purlis_core::testrun::has_the_process_to_itself() {
         return;
     }
-    for since in [0, 9] {
+    for (since, is_another) in [(0, false), (9, true)] {
         let (_dir, _planes, held, session) = a_held_chat();
         let id = held.chats().id_of(session).expect("it has an id");
+        let its = (session, Some(id.clone()));
         let home = a_followed_home(&held);
         let gives = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let (offers, _) = a_home_that_offers((session, Some(id.clone())), gives);
@@ -867,13 +867,257 @@ fn a_chat_whose_list_was_taken_as_the_link_ended_is_not_marked_for_good() {
         assert!(held.chats().may_repeat_one_not_masked(session));
 
         home.is_gone(home.number());
-        comes_a_home(&home, since, &[]);
+        let still_named = (!is_another).then_some(its);
+        comes_a_home(&home, since, still_named.as_slice());
         assert!(home.tell(&held, &mut Said::default(), &mut unknown));
 
-        assert!(!seen::is_marked(&id), "{since}");
-        assert!(!held.chats().may_repeat_one_not_masked(session), "{since}");
+        assert_eq!(seen::is_marked(&id), is_another);
+        assert!(held.chats().may_repeat_one_not_masked(session));
         held.chats().end_all();
     }
+}
+
+/// A home of this machine as the session host holds it, and the project it is of.
+#[cfg(unix)]
+fn a_real_home() -> (tempfile::TempDir, Arc<dyn purlis_host::Decider>) {
+    use purlis_host::Decide as _;
+    let project = tempfile::tempdir().expect("a folder");
+    let home = purlis_core::decider::Decides::as_the_app(|| {}).open("project", project.path());
+    (project, home.expect("a home"))
+}
+
+/// `told` tells `home`, and asks it, over link `link` from now on, as [`HomeTold::tell_through`] has it do
+/// over a link to its host.
+#[cfg(unix)]
+fn is_linked(told: &HomeTold, home: &Arc<dyn purlis_host::Decider>, link: u64) {
+    home.held_by(link);
+    let tell: Teller = Arc::new({
+        let home = Arc::clone(home);
+        move |telling, part| {
+            if let Some(part) = part {
+                home.takes_masks(link, &serde_json::to_string(part).expect("it is sent"))?;
+            }
+            let telling = serde_json::to_value(telling).expect("it is sent");
+            let holds = home.told(link, telling)?;
+            Ok(serde_json::from_value(holds).expect("it is read"))
+        }
+    });
+    let asks_for: AsksFor = Arc::new({
+        let home = Arc::clone(home);
+        move |list, at| {
+            let part = home.gives_masks(link, list, at)?;
+            Ok(serde_json::from_str(&part).expect("it is read"))
+        }
+    });
+    told.is_awaited();
+    told.tell_through(tell, asks_for);
+}
+
+/// The link `link` of `told` to `home` ends.
+#[cfg(unix)]
+fn its_link_ends(told: &HomeTold, home: &Arc<dyn purlis_host::Decider>, link: u64) {
+    told.is_gone(told.number());
+    home.let_go_by(link);
+}
+
+/// Tells its home until it has nothing more to say.
+#[cfg(unix)]
+fn tells_all(told: &HomeTold, held: &Held, unknown: &mut Unknown) {
+    let mut said = Said::default();
+    for _ in 0..4 {
+        assert!(told.tell(held, &mut said, unknown));
+    }
+}
+
+/// #10619: the file of what this app remembers has room for fewer digests than a list may have.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_list_was_taken_is_marked_at_the_next_start_however_long_the_list_is() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    let long = |at: usize| {
+        let parts: Vec<String> = (0..3000).map(|part| format!("{at:02}-{part:05}")).collect();
+        parts.join("/")
+    };
+    for at in 0..6 {
+        home.no_window_took_the_value(session, &long(at));
+    }
+
+    is_linked(&told, &home, 2);
+    tells_all(&told, &held, &mut unknown);
+    tells_all(&told, &held, &mut unknown);
+
+    assert!((0..6).all(|at| !seen::found_for_a_phone(&long(at)).is_empty()));
+    assert!(!held.chats().may_repeat_one_not_masked(session));
+    stops_and_starts();
+    assert!(seen::is_marked(&id));
+    held.chats().end_all();
+}
+
+/// #10619: two windows of one home. One made all there is of what the chat read, and the home ends before the
+/// other tells it anything again.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_also_read_a_value_no_window_is_given_is_marked_by_each_window_as_it_is_named() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let (_project, home) = a_real_home();
+    let (one, other) = (7, 2);
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    home.no_window_took_the_value(session, "read-and-in-a-list-Rr1");
+    home.no_window_took_the_value(session, "");
+    home.held_by(one);
+    let its = serde_json::to_string(&Masks::default().as_a_list(None).parts[0]).unwrap();
+    home.takes_masks(one, &its).expect("it takes it");
+    let marked = Telling {
+        marked: vec![(session, Some(id.clone()))],
+        ..Telling::default()
+    };
+    home.told(one, serde_json::to_value(marked).unwrap())
+        .expect("it is there");
+
+    is_linked(&told, &home, other);
+    assert!(told.tell(&held, &mut Said::default(), &mut unknown));
+    drop(home);
+
+    assert!(seen::is_marked(&id));
+    assert!(held.chats().may_repeat_one_not_masked(session));
+    held.chats().end_all();
+}
+
+/// #10619: a list is of every chat that read some of it, and nobody may know the id of one.
+#[cfg(unix)]
+#[test]
+fn a_list_one_of_whose_chats_has_no_id_is_taken_for_the_others() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    let nobody_knows = session + 90;
+    home.no_window_took_the_value(nobody_knows, "read-by-one-with-no-id-Rr2");
+    home.no_window_took_the_value(session, "read-by-one-with-an-id-Rr3");
+
+    is_linked(&told, &home, 2);
+    tells_all(&told, &held, &mut unknown);
+
+    assert!(!held.chats().may_repeat_one_not_masked(session));
+    assert!(!seen::is_marked(&id));
+    assert!(held.chats().may_repeat_one_not_masked(nobody_knows));
+    // And the next list is not kept waiting.
+    home.no_window_took_the_value(session, "read-after-the-first-list-Rr4");
+    tells_all(&told, &held, &mut unknown);
+    assert!(!seen::found_for_a_phone("read-after-the-first-list-Rr4").is_empty());
+    assert!(!held.chats().may_repeat_one_not_masked(session));
+    held.chats().end_all();
+}
+
+/// #10619: only the home that went could have named what the chat read since.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_list_was_taken_is_marked_for_good_as_another_home_comes_and_so_is_its_reader() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let reader = (session + 1, "01J9CHAT000000000000000001");
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    its_link_ends(&told, &home, 1);
+    home.no_window_took_the_value(session, "read-in-the-last-homes-time-Rr5");
+    for link in [2, 3] {
+        is_linked(&told, &home, link);
+        tells_all(&told, &held, &mut unknown);
+        let is_kept = held.chats().may_repeat_one_not_masked(session);
+        assert!(!is_kept, "over link {link}");
+        held.chats()
+            .hands_words_to(session, reader.0, Some(reader.1));
+        its_link_ends(&told, &home, link);
+    }
+    assert!(!seen::is_marked(&id) && !seen::is_marked(reader.1));
+    drop(home);
+    // The next begins at another time.
+    std::thread::sleep(Duration::from_millis(5));
+
+    let (_project, next) = a_real_home();
+    is_linked(&told, &next, 4);
+    tells_all(&told, &held, &mut unknown);
+
+    assert!(seen::is_marked(&id) && seen::is_marked(reader.1));
+    assert!(held.chats().may_repeat_one_not_masked(session));
+    held.chats().end_all();
+}
+
+/// #10619: a chat is given its id at any moment, also as the words it was given are judged.
+#[cfg(unix)]
+#[test]
+fn a_reader_that_gets_its_id_as_its_words_are_judged_is_marked_at_the_next_start() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let its = chats.id_of(session).expect("it has an id");
+    let reader = |round: u32| {
+        (
+            session + 10 + round,
+            format!("01J9CHAT0000000000000{round:05}"),
+        )
+    };
+    for round in 0..100 {
+        let (number, id) = reader(round);
+        chats.awaits_its_home();
+        chats.hands_words_to(session, number, None);
+        chats.mark_from_the_next_start(&[(session, Some(its.clone()))]);
+        let begins = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                begins.wait();
+                chats.is_known_by(number, &id);
+            });
+            begins.wait();
+            chats.home_is_heard(BTreeSet::new());
+        });
+    }
+
+    assert!((0..100).all(|round| !seen::is_marked(&reader(round).1)));
+    stops_and_starts();
+    for round in 0..100 {
+        assert!(seen::is_marked(&reader(round).1), "round {round}");
+    }
+    chats.end_all();
 }
 
 /// #10619: only this process masks the value, so what holds until it ends holds no longer.
@@ -899,7 +1143,7 @@ fn a_chat_marked_from_the_next_start_on_has_each_its_words_reach_marked_then_too
     chats.awaits_its_home();
     chats.hands_words_to(session, first.0, Some(&first.1));
     chats.hands_words_to(first.0, second.0, Some(&second.1));
-    assert!(chats.marks_from_the_next_start(session, Some(&its)));
+    chats.mark_from_the_next_start(&[(session, Some(its.clone()))]);
     chats.home_is_heard(BTreeSet::new());
     // One is given a kept report of it, one words that were readied, and one has no id yet.
     let whose = purlis_core::handback::Whose::Chat(its.clone());

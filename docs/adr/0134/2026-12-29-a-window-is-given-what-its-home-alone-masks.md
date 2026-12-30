@@ -5,17 +5,17 @@ known to the home alone (#10619, under #10606).*
 
 - **The next window takes it.** The home keeps what the values its chats told it alone are looked for
   by: digests, and the key they are made under, never a value. It offers them as one list. The window
-  takes the list whole or not at all, and masks by it as by what its own chats told it. Where this
-  app keeps what it remembers across a restart, that is kept too.
+  takes the list whole or not at all, and masks by it as by what its own chats told it, for as long as
+  the window runs. It is in memory alone, and makes room for nothing.
 - **It goes to one kind of link**: a window that holds the project and gave the home its own masks.
   Never to a runner, a phone, an approval client or another machine. The home's answer to a telling
   names the list and no more, and the window asks for its parts. Nothing of it is written or logged by
-  either, but for what the window keeps of it.
-- **Until the window says that it keeps the list**, the home offers it again, to whichever window is
+  either.
+- **Until the window says that it took the list**, the home offers it again, to whichever window is
   there, and each chat it is of is one that may repeat what the window does not know: the home shows
   its asks as a mask, and a phone reads nothing of it. After, it is a chat as any other in that window,
-  for as long as the window has what the list held. Where the window cannot take the list, or the home
-  goes first, the chat stays such a one.
+  until the window or the home starts again. Where the window cannot take the list, or the home goes
+  first, the chat stays such a one.
 - **Each window takes it for itself.** What the home answers one says nothing of another. It keeps each
   list for as long as it holds the project, whoever took it, and offers it to each link that comes later:
   a window that was away, and one that starts after the first has quit. Until that one took it too, the
@@ -23,14 +23,17 @@ known to the home alone (#10619, under #10606).*
   window took it.
 - **The home keeps 262,144 digests of such lists at most.** Past that the oldest list goes, and its
   chats are named to every window from then on as ones that no phone reads, for good.
-- **What the next start knows.** Where the file of what this app remembers holds the list, the next
-  window masks by it from its start, whether the home is there still or not. Where it does not, as on a
-  platform that keeps no such file, the window writes the list's chats into `remembered/marked-chats`
-  before it says that it took the list. They are as any other until it ends, and the next start has them
-  marked for good. So it has each chat that was given words of one of them.
-- **A window that took a list has it, whatever becomes of the link.** Where the link ends before the home
-  heard so, the list's chats are not marked for that. A chat that the home had named for anything else,
-  and names no more over the next link, is.
+- **What the next start knows: that those chats are marked.** Before a window says that it took a list, it
+  writes the list's chats into `remembered/marked-chats` for the next start, on every platform and
+  whatever else is kept of what this app remembers. So it does with each chat that is given words of one of
+  them. The next start has them marked for good. They are marked for good in this window too as soon as
+  another home answers it, or none is there: what the last one had still to name is not known. One that
+  has no id is marked for good at once.
+- **A chat that also read what no window is given** is named as such to every window, whatever list it is
+  in, and each marks it for good as it hears so.
+- **The same home over another link** offers each list again, so a link that ends before the home heard that
+  a list was taken marks no chat for that. A chat that the home had named, and names no more over the next
+  link, is marked.
 - **What cannot be handed over marks its chat for good.** A value too large to be told, or a list the
   window refuses, never comes to be masked there. The home names those chats, the window writes each
   into `remembered/marked-chats` and says so, and then the home keeps its own mark for them no more.
@@ -62,11 +65,11 @@ known to the home alone (#10619, under #10606).*
   after the wait ended changes nothing for that reader, even where the words were an ordinary chat's:
   it stays one that no phone reads. Nor does a link that ends again begin the wait anew.
 - **The window goes on asking** while its link is there: after one second, then ever later, and after a
-  minute at most. It asks as rarely again for a list it could not take or write, and for the home's key
+  minute at most. It asks as rarely again for a list it could not take, and for the home's key
   until it was given.
 - **A mark on the disk says that the home knows something alone**: an empty file,
   `remembered/not-handed-over`, there before the line that told the home is answered, and gone once a
-  window keeps it all, or has marked the chats it cannot mask. Where the mark cannot be made, the home
+  window took it all, or has marked the chats it cannot mask. Where the mark cannot be made, the home
   relies on no masks until the host starts again, and the window marks the chats it was for.
 - **Where a host starts and finds the mark**, or lets go of a project that way, no process knows what
   it was of. The home then relies on no masks, of any project, and each chat there was by then is one no

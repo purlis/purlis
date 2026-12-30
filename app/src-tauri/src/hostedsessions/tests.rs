@@ -6330,7 +6330,7 @@ fn a_window_is_told_of_a_value_it_did_not_take_and_then_masks_it_as_its_home_doe
     });
     let id = held.chats().id_of(session).expect("it has an id");
     assert!(!seen::is_marked(&id), "and is not kept from it for good");
-    // No file keeps what this window took, so the next one starts with the chat marked.
+    // Nothing but this window keeps what it took, so the next one starts with the chat marked.
     stops_and_starts();
     assert!(seen::is_marked(&id));
     held.chats().end_all();

@@ -1219,27 +1219,6 @@ pub(super) fn now_told(next: Told, learned: bool) {
     changed(|kept| kept.now_told(next, learned, now_ms()));
 }
 
-/// `told`, made under `key` in another process, is kept too, as what a chat of before this start told:
-/// false where that is not the file's key, no file is open, or there is no room. The caller
-/// [`settles`] it.
-pub(super) fn takes_told(key: &super::given::RawKey, told: OfAChat) -> bool {
-    let _one_at_a_time = super::changing();
-    let Some((seen, its)) = searched_with_its_raw_key() else {
-        return false;
-    };
-    if its != *key {
-        return false;
-    }
-    if seen.told.has_from_before(&told) {
-        return true;
-    }
-    let Some(next) = seen.told.taking_from_another(told) else {
-        return false;
-    };
-    now_told(next, true);
-    true
-}
-
 /// Writes what is owed and lets go of the file, as the app's end does.
 #[cfg(test)]
 fn quits() {

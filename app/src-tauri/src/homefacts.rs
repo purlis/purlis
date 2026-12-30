@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-use purlis_core::decider::alone::{self, Offer, Took};
+use purlis_core::decider::alone::{self, Took};
 use purlis_core::decider::gives::{Gives, Here, Known, SAID_AGAIN_EVERY};
 use purlis_core::decider::{
     self, ChatFacts, HomeHolds, ProjectFacts, Record, Settled, Stands, Telling, WroteRecord,
@@ -720,10 +720,14 @@ impl HomeTold {
                     if let Some(offer) = &holds.offer
                         && said.asks_for_the_list(&offer.list, Instant::now())
                     {
-                        said.took = alone::takes(offer, &*home.asks_for, &alone::here)
-                            .filter(|took| is_taken_in(held, offer, took, unknown));
-                        if said.took.is_none() {
-                            said.could_not_take(&offer.list);
+                        said.took = alone::takes(offer, &*home.asks_for, &alone::here);
+                        match &said.took {
+                            // On the disk before the home is told: nothing but this process has the list.
+                            Some(took) if !took.refused => {
+                                held.chats().mark_from_the_next_start(&offer.chats);
+                            }
+                            Some(_) => {}
+                            None => said.could_not_take(&offer.list),
                         }
                         again |= said.took.is_some();
                     }
@@ -755,28 +759,6 @@ impl HomeTold {
     }
 }
 
-/// **What this window made of the list `offer` names is so from now on**: where it took it, the chats it is of
-/// that read nothing else are in doubt no more, also where the link ends before the home hears of it. Where the
-/// next start does not know that list, its chats are marked from then on, on the disk as this returns. False
-/// where one cannot be yet, as it has no id: the list is taken again later.
-fn is_taken_in(held: &Held, offer: &Offer, took: &Took, unknown: &mut Unknown) -> bool {
-    if took.refused {
-        return true;
-    }
-    if took.for_now {
-        let mut every = true;
-        for (chat, id) in &offer.chats {
-            every &= held.chats().marks_from_the_next_start(*chat, id.as_deref());
-        }
-        if !every {
-            return false;
-        }
-    }
-    let settled: BTreeSet<&Named> = offer.settles().collect();
-    unknown.to_come.retain(|one| !settled.contains(one));
-    true
-}
-
 /// What this window heard of its home.
 struct Heard {
     /// Whether it tells it something else at once.
@@ -796,6 +778,7 @@ fn nobody_is_heard_of_them(held: &Held, unknown: &mut Unknown) {
         held.chats().handed_one_not_masked(one.0, one.1.as_deref());
         unknown.for_good.insert(one);
     }
+    held.chats().marks_those_of_the_next_start();
 }
 
 /// **What the home `of` answered, kept.**
@@ -809,6 +792,7 @@ fn hears(held: &Held, of: u64, holds: &HomeHolds, unknown: &mut Unknown) -> Hear
     for_good.retain(|one| !to_come.contains(one));
     let was_to_come = std::mem::replace(&mut unknown.to_come, to_come.clone());
     let is_the_same = unknown.of == holds.since;
+    let mut again = !is_the_same && chats.marks_those_of_the_next_start();
     if !is_the_same || unknown.link != of {
         (unknown.of, unknown.link) = (holds.since, of);
         // Another home: what the last one had still to give is known to nobody now, and nor is what a chat
@@ -819,7 +803,7 @@ fn hears(held: &Held, of: u64, holds: &HomeHolds, unknown: &mut Unknown) -> Hear
         in_doubt.retain(|one| !(is_the_same && Unknown::has(&to_come, one)));
         for_good.append(&mut in_doubt);
     }
-    let mut again = was_to_come != to_come;
+    again |= was_to_come != to_come;
     for one in for_good {
         chats.handed_one_not_masked(one.0, one.1.as_deref());
         // Told of these chats what this changes, at once.
