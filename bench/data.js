@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798734156125,
+  "lastUpdate": 1798738618278,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94668,6 +94668,48 @@ window.BENCHMARK_DATA = {
             "value": 101.053414,
             "unit": "ms",
             "extra": "median of 5 runs: 100.291, 100.923, 101.053, 101.426, 101.587 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d2902438da0b23f671900744038870ae3c1f728f",
+          "message": "A diff stays as it is read while its branch moves (#11107) (#11149)\n\n* A test counts how often a diff is made as its branch moves (#11107)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB45ZS66YRDS2M93RW1AMFVD\nPurlis-Persona: steward\n\n* A diff takes its branch's new answer in place, and an equal one changes nothing (#11107)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB45ZS66YRDS2M93RW1AMFVD\nPurlis-Persona: steward\n\n* Find looks again at a side that held no match, and a diff at its top stays there (#11107)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB45ZS66YRDS2M93RW1AMFVD\nPurlis-Persona: steward",
+          "timestamp": "2026-12-31T13:24:47Z",
+          "tree_id": "13439407fc7b087be79c488fff9a0de8e857af1d",
+          "url": "https://github.com/purlis/purlis/commit/d2902438da0b23f671900744038870ae3c1f728f"
+        },
+        "date": 1798738594731,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.551185,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.549, 0.550, 0.551, 0.565, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.287104499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.255, 16.278, 16.287, 16.309, 16.311 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.513277,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.778, 100.914, 101.513, 101.776, 102.899 ms"
           }
         ]
       }
