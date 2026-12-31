@@ -22,7 +22,8 @@ pub struct Declined {
     /// **Where it was asked for**: the machine's route, a cluster's `cluster:<context>`, or empty
     /// for this machine. A pool is a name *there*: a pool of the same name made elsewhere is
     /// another pool, and forgets nothing of this refusal. Empty where a file older than this
-    /// field kept it, which only [`forget_kept`] clears.
+    /// field kept it, which only [`forget_kept`] clears. [`NO_ADDRESS`] where what was typed is no
+    /// address purlis can use, which is never kept.
     #[serde(default)]
     pub on: String,
     pub reason: String,
@@ -73,8 +74,9 @@ pub struct PoolStatus {
 
 /// **Where an add was asked for, as one spelling** (#7191): a route spelled with its socket
 /// (`ssh://me@lab/var/run/docker.sock`) and without (`ssh://me@lab`) is one machine, so a pool
-/// made by `purlis pool add` on one forgets the refusal kept on the other. Anything that is no
-/// route (empty for this machine, `cluster:<context>`) is kept as typed.
+/// made by `purlis pool add` on one forgets the refusal kept on the other. Empty for this machine
+/// and `cluster:<context>` are as they were given; anything else is [`NO_ADDRESS`], never what was
+/// typed.
 #[must_use]
 pub fn place(on: &str) -> String {
     let on = on.trim();
@@ -95,7 +97,30 @@ pub fn place(on: &str) -> String {
     if let Ok(route) = crate::tlsroute::Route::parse(on) {
         return format!("tcp://{}:{}", route.host(), route.port());
     }
-    on.to_owned()
+    if on.is_empty() || on == NO_ADDRESS || on.starts_with("cluster:") {
+        return on.to_owned();
+    }
+    NO_ADDRESS.to_owned()
+}
+
+/// The place of an add asked for at what is no address.
+pub const NO_ADDRESS: &str = "?";
+
+/// Why such an add was refused, in words that say nothing of what was typed.
+const NOT_AN_ADDRESS: &str = "the address it was asked for isn't one purlis can use. Give the \
+     machine as ssh://you@build-box or tcp://build-box:2376.";
+
+impl Declined {
+    /// Leaves out what may be a credential: an address that isn't one, with every word about it,
+    /// and a token in the words Docker or kubectl said.
+    pub(super) fn hold_no_credential(&mut self) {
+        let on = place(&self.on);
+        if on == NO_ADDRESS && self.on != NO_ADDRESS {
+            NOT_AN_ADDRESS.clone_into(&mut self.reason);
+        }
+        self.on = on;
+        self.reason = super::admin::held_free_of_secrets(&self.reason);
+    }
 }
 
 /// The longest a reason is kept: what the person reads, never a log.
@@ -104,7 +129,6 @@ const REASON_MOST: usize = 600;
 /// **Keeps that the add of pool `pool`, asked for `on`, was refused**, for `why`, in place of any
 /// earlier refusal, in the draft it was asked in.
 pub fn keep<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
-    let on = place(on);
     let to = to.into();
     let mut choices = to.choices()?;
     let mut reason = crate::shown::short(&why.to_string());
@@ -114,11 +138,13 @@ pub fn keep<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) -> R
             .nth(REASON_MOST)
             .map_or(reason.len(), |(at, _)| at),
     );
-    choices.declined = Some(Declined {
+    let mut declined = Declined {
         pool: pool.to_owned(),
-        on,
+        on: on.to_owned(),
         reason,
-    });
+    };
+    declined.hold_no_credential();
+    choices.declined = Some(declined);
     write_choices(to.config, choices)
 }
 

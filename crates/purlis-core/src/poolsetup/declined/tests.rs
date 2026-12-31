@@ -179,3 +179,36 @@ fn a_refusal_shows_only_where_it_was_refused() {
     assert!(status_of(kept.as_ref(), "ssh://new").is_none());
     assert!(status_of(kept.as_ref(), "cluster:prod").is_none());
 }
+
+#[test]
+fn what_was_typed_for_a_machine_is_kept_only_where_it_is_an_address() {
+    for typed in [
+        "ssh://sam:hunter2@box",
+        "ssh://sam:hun/hunter2@box",
+        "ssh://sam:hun@hunter2@box",
+        "ssh://sam:hunter2",
+        "tcp://sam:hunter2@box:2376",
+        "sam:hunter2@box",
+        "https://sam:hunter2@box/x",
+        "ssh://hunter2 @box",
+    ] {
+        let config = config();
+        let why = crate::sshroute::Route::parse(typed)
+            .err()
+            .unwrap_or_else(|| format!("{typed} is refused"));
+        keep(config.path(), "lab", typed, &Refused::Other(why)).unwrap();
+        let kept = read_choices(config.path()).unwrap().declined.expect("kept");
+        assert_eq!((kept.pool.as_str(), kept.on.as_str()), ("lab", "?"));
+        assert!(!format!("{kept:?}").contains("hun"), "{typed}: {kept:?}");
+        let drafts = crate::machine::dir(config.path()).join("pool-drafts");
+        for file in std::fs::read_dir(drafts).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("hun"), "{typed}: {text}");
+        }
+        forget(config.path(), "lab", "").unwrap();
+        assert!(
+            read_choices(config.path()).unwrap().declined.is_some(),
+            "a pool made here is another"
+        );
+    }
+}
