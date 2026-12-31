@@ -427,9 +427,9 @@ impl OnARunner {
         };
         // A look that comes while another deletes caches leaves them to it.
         let _alone = match self.clears_caches.try_lock() {
-            Ok(alone) => Some(alone),
-            Err(TryLockError::Poisoned(alone)) => Some(alone.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
+            Ok(alone) => alone,
+            Err(TryLockError::Poisoned(alone)) => alone.into_inner(),
+            Err(TryLockError::WouldBlock) => return 0,
         };
         let nobody = |project: &Path| -> Result<caches::Closed, String> {
             if !planes.contains(project) {
