@@ -604,14 +604,14 @@ pub const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
 /// sets none, and no other is allowed.
 pub const UPSTREAM_ANNOTATIONS: &str = "agents.x-k8s.io/";
 
-/// **The labels a platform may set on a runner's pod** (#11092), each with the check its value
-/// must pass: where the pod's node is, its region and its zone. Exactly these keys, never their
-/// prefix. The value is not compared with the node, which the operator may not read, so it proves
-/// nothing: **nothing of purlis's may select or trust a pod by one of them**, no network policy,
-/// no lookup and no decision. A key joins this list only by a review.
-pub const PLATFORM_LABELS: [(&str, fn(&str) -> bool); 2] = [
-    ("topology.kubernetes.io/region", is_set_label_value),
-    ("topology.kubernetes.io/zone", is_set_label_value),
+/// **The labels a platform may set on a runner's pod** (#11092): where the pod's node is, its
+/// region and its zone. Exactly these keys, never their prefix, each with a valid value that is
+/// not empty. The value is not compared with the node, which the operator may not read, so it
+/// proves nothing: **nothing of purlis's may select or trust a pod by one of them**, no network
+/// policy, no lookup and no decision. A key joins this list only by a review.
+pub const PLATFORM_LABELS: [&str; 2] = [
+    "topology.kubernetes.io/region",
+    "topology.kubernetes.io/zone",
 ];
 
 /// Whether `value` is a label value as Kubernetes defines one, and not empty: at most 63 letters,
@@ -648,10 +648,9 @@ pub fn labelled_as_ours(pod: &ObjectMeta, upstream_claim: &ObjectMeta) -> Result
     let mut unknown: Vec<&str> = Vec::new();
     let mut invalid: Vec<String> = Vec::new();
     for (label, value) in pod.labels.iter().flatten() {
-        let platforms = PLATFORM_LABELS.iter().find(|(key, _)| key == label);
-        if let Some((key, accepts)) = platforms {
-            if !accepts(value) {
-                invalid.push(format!("its label {key} has an empty or invalid value"));
+        if PLATFORM_LABELS.contains(&label.as_str()) {
+            if !is_set_label_value(value) {
+                invalid.push(format!("its label {label} has an empty or invalid value"));
             }
         } else if !UPSTREAM_LABELS.contains(&label.as_str()) {
             unknown.push(label);
