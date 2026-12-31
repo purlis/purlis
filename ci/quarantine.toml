@@ -18,3 +18,8 @@
 #   id = "e2e/specs/thing.e2e.ts"               # wdio: the spec file, from app/
 #   ticket = 7001                               # the flake's ticket
 #   added = "2026-11-21"                        # the day it went in
+
+[[test]]
+id = "purlis-linux-sandbox::a_wrapped_chat_is_held_on_linux every_test_here_holds_at_each_older_landlock"
+ticket = 10770
+added = "2026-12-31"
