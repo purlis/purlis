@@ -7,8 +7,10 @@
 //! Read out of Claude Code 2.1.285's settings schema, and measured live against it on macOS:
 //!
 //! - `sandbox` confines the commands its Bash tool runs. Its Read and Edit tools run in its
-//!   own process, and a `permissions.deny` rule is what holds them, so every denied path is
-//!   written twice: once for the sandbox and once for the tools.
+//!   own process, and a `permissions.deny` rule is what holds them. So the sandbox's lists name
+//!   every denied path, and the tools have rules that hold the same ones: a rule for each path
+//!   but one another rule holds already, and one glob for what each workspace has (#11065,
+//!   [`each_held_once`], [`for_every_workspace`]).
 //! - Its web tools run in its own process too, and are not held to the sandbox's allowed hosts
 //!   (measured: a fetch of an unlisted host succeeded under `strictAllowlist`). No setting
 //!   limits them to a list of hosts, and an allow cannot outrank a deny, so both are denied.
@@ -128,6 +130,12 @@ pub const WEB_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
 /// drives is purlis's, the one the person watches and whose reach purlis holds.
 pub const BROWSER_TOOLS: [&str; 1] = ["mcp__claude-in-chrome"];
 
+/// The most bytes the deny rules purlis compiles for a chat may come to in a large project
+/// (#11065). Claude Code's auto mode checks no action where the permission rules of every settings
+/// source pass about 1 MB together: purlis's take an eighth, which leaves the rest for the person's
+/// own, the project's, a read-here folder's and the names macOS reaches a path by besides.
+pub const MOST_DENY_TEXT: usize = 128 * 1024;
+
 /// What a Claude Code chat's `--settings` carries for the sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -188,17 +196,20 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     let mut deny_write = Vec::new();
     let mut read_rules = Vec::new();
     let mut edit_rules = Vec::new();
+    // The project's own folder of workspaces, under every name a rule on a path in it is written by.
+    let workspaces = names_for(&compiled.project.join(super::WORKSPACES));
     for (denial, path) in names_of(&compiled.denied.paths) {
+        // For the tools once, as written: a rule holds what is below it, in any case.
+        let rule = for_every_workspace(&path, &workspaces);
+        if denial.access == Access::ReadWrite {
+            read_rules.push(format!("Read(/{rule})"));
+        }
+        edit_rules.push(format!("Edit(/{rule})"));
         for path in spelled(denial, &path) {
-            let rooted = format!("/{path}");
             if denial.access == Access::ReadWrite {
                 deny_read.push(path.clone());
-                read_rules.push(format!("Read({rooted})"));
-                read_rules.push(format!("Read({rooted}/**)"));
             }
             deny_write.push(path);
-            edit_rules.push(format!("Edit({rooted})"));
-            edit_rules.push(format!("Edit({rooted}/**)"));
         }
     }
     // Inside the SSH folder, denied whole, what holds no secret is read again by commands
@@ -225,6 +236,8 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             crate::secrets::links::FILE,
         ] {
             let name = format!("{state}/{kept}");
+            read_rules.push(format!("Read(//**/{name})"));
+            edit_rules.push(format!("Edit(//**/{name})"));
             for (plain, cased) in [
                 (format!("/**/{name}"), format!("/**/{}", either_case(&name))),
                 (
@@ -233,8 +246,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
                 ),
             ] {
                 for rule in [plain, cased] {
-                    read_rules.push(format!("Read(/{rule})"));
-                    edit_rules.push(format!("Edit(/{rule})"));
                     deny_read.push(rule.clone());
                     deny_write.push(rule);
                 }
@@ -275,7 +286,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         let glob = format!("**/{}", planted.path);
         deny_write.extend(plain_and_cased("**/", planted.path));
         edit_rules.push(format!("Edit({glob})"));
-        edit_rules.push(format!("Edit({glob}/**)"));
     }
     // Under each granted folder (#1342), every later-code name again, by absolute path: a
     // relative `**/<name>` is read against the chat's folder, so it is not known to hold in a
@@ -284,7 +294,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         for planted in super::PLANTED.iter().filter(held) {
             let glob = format!("{}/**/{}", folder.display(), planted.path);
             edit_rules.push(format!("Edit(/{glob})"));
-            edit_rules.push(format!("Edit(/{glob}/**)"));
             deny_write.extend(plain_and_cased(
                 &format!("{}/**/", folder.display()),
                 planted.path,
@@ -304,31 +313,17 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     // while git writes the rest of it, and a `.git` file is held itself. Each as a plain path, by
     // every name a rule on it is written by: a glob gets no folder above it pinned.
     //
-    // The Edit tool's rules need no pin, so a branch folder's `.git` is held for it by one glob
-    // per `.worktrees` folder, `<…>/.worktrees/*/*/.git`, in place of a pair per folder: a plane
-    // with hundreds of branch folders wrote thousands of rules, and Claude Code's auto mode
-    // cannot check a chat whose rules pass about 1 MB, so it asked before every command (#8532).
-    // The glob holds every branch folder's `.git` the pairs held, and those cut since, which the
-    // Edit tool has no reason to write either.
-    let mut held_worktrees: Vec<String> = Vec::new();
+    // The Edit tool's rules need no pin, so the git folders below a project's workspaces are held
+    // for it by a glob for all of them ([`for_every_workspace`]), in place of rules for each: a
+    // project with hundreds of branch folders wrote thousands, and Claude Code's auto mode cannot
+    // check a chat whose rules pass about 1 MB, so it asked before every command (#8532, #11065).
     for pin in &compiled.denied.git_folder_pins {
         for name in names_for(pin) {
-            let path = name.display().to_string();
-            match worktrees_folder_of(&name) {
-                Some((folder, git)) => {
-                    let glob = format!("{}/*/*/{git}", folder.display());
-                    if !held_worktrees.contains(&glob) {
-                        edit_rules.push(format!("Edit(/{glob})"));
-                        edit_rules.push(format!("Edit(/{glob}/**)"));
-                        held_worktrees.push(glob);
-                    }
-                }
-                None => {
-                    edit_rules.push(format!("Edit(/{path})"));
-                    edit_rules.push(format!("Edit(/{path}/**)"));
-                }
-            }
-            deny_write.push(path);
+            edit_rules.push(format!(
+                "Edit(/{})",
+                for_every_workspace(&name, &workspaces)
+            ));
+            deny_write.push(name.display().to_string());
         }
     }
     // The project's package caches (D-1337-6), each path as written and as the kernel names it.
@@ -359,7 +354,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         let mut deny = |path: String| {
             deny_write.push(path.clone());
             edit_rules.push(format!("Edit(/{path})"));
-            edit_rules.push(format!("Edit(/{path}/**)"));
         };
         for tree in &caches.trees {
             for name in both_names(tree) {
@@ -392,10 +386,8 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     {
         for file in [".claude/settings.json", ".claude/settings.local.json"] {
             for name in names_for(home) {
-                for rule in plain_and_cased(&format!("{}/", name.display()), file) {
-                    edit_rules.push(format!("Edit(/{rule})"));
-                    deny_write.push(rule);
-                }
+                edit_rules.push(format!("Edit(/{}/{file})", name.display()));
+                deny_write.extend(plain_and_cased(&format!("{}/", name.display()), file));
             }
         }
     }
@@ -425,11 +417,8 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
                 }
             }
             for (plain, cased) in globs {
-                for rule in [plain, cased] {
-                    edit_rules.push(format!("Edit(/{rule})"));
-                    edit_rules.push(format!("Edit(/{rule}/**)"));
-                    deny_write.push(rule);
-                }
+                edit_rules.push(format!("Edit(/{plain})"));
+                deny_write.extend([plain, cased]);
             }
         }
         // A name lifted for this chat leaves no entry under its folder above, which a held path's
@@ -491,10 +480,8 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             )])
             .collect();
         for (plain, cased) in every {
-            for rule in [plain, cased] {
-                edit_rules.push(format!("Edit(/{rule})"));
-                deny_write.push(rule);
-            }
+            edit_rules.push(format!("Edit(/{plain})"));
+            deny_write.extend([plain, cased]);
         }
         // The names of purlis's sockets and the folders holding them, at any depth, whatever
         // `ports` says (round 6 of #7105): no wrap covers a Claude Code chat on macOS, so a
@@ -505,27 +492,22 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         // socket (#3316), so there is nothing to give back.
         let (socket_names, socket_folders) = super::seatbelt::held_socket_globs();
         for name in socket_names {
-            for rule in [format!("/**/{name}"), format!("/**/{}", either_case(&name))] {
-                edit_rules.push(format!("Edit(/{rule})"));
-                deny_write.push(rule);
-            }
+            edit_rules.push(format!("Edit(//**/{name})"));
+            deny_write.extend(plain_and_cased("/**/", &name));
         }
         for name in socket_folders {
-            for rule in [
+            edit_rules.push(format!("Edit(//**/{name})"));
+            deny_write.extend([
                 format!("/**/{name}"),
                 format!("/**/{}", either_case(&name)),
                 format!("/**/{name}/**"),
                 format!("/**/{}/**", either_case(&name)),
-            ] {
-                edit_rules.push(format!("Edit(/{rule})"));
-                deny_write.push(rule);
-            }
+            ]);
         }
         for path in &compiled.held {
             for name in names_for(path) {
                 let name = name.display().to_string();
                 edit_rules.push(format!("Edit(/{name})"));
-                edit_rules.push(format!("Edit(/{name}/**)"));
                 deny_write.push(name);
             }
         }
@@ -535,7 +517,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     if compiled.own_temp_only {
         for path in SHARED_TEMP {
             edit_rules.push(format!("Edit(/{path})"));
-            edit_rules.push(format!("Edit(/{path}/**)"));
             deny_write.push(path.to_owned());
         }
     }
@@ -557,6 +538,8 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             }
         }
     }
+    let read_rules = each_held_once(read_rules);
+    let edit_rules = each_held_once(edit_rules);
     let mut filesystem = json!({
         "denyRead": deny_read,
         "denyWrite": deny_write,
@@ -683,6 +666,55 @@ fn compile_cache(compiled: &Compiled) -> bool {
             .is_some_and(|caches| caches.sccache.is_some())
 }
 
+#[cfg(test)]
+impl Settings {
+    /// Whether the deny rules keep `tool` (`Read` or `Edit`) from `path`, as Claude Code reads
+    /// them: by gitignore's rules, in any case, a folder's rule holding what is below it.
+    pub(crate) fn keeps(&self, tool: &str, path: impl AsRef<Path>) -> bool {
+        self.not_kept(tool, [path]).is_empty()
+    }
+
+    /// The deny rules that keep `tool` from `path`, each by itself: what a test says where a path is
+    /// held that should be open.
+    pub(crate) fn keeping(&self, tool: &str, path: &Path) -> Vec<String> {
+        let alone = |rule: &&String| {
+            let deny = vec![(*rule).clone()];
+            Settings {
+                deny,
+                ..self.clone()
+            }
+            .keeps(tool, path)
+        };
+        self.deny.iter().filter(alone).cloned().collect()
+    }
+
+    /// Those of `paths` the deny rules do not keep `tool` from ([`Self::keeps`]).
+    pub(crate) fn not_kept<P: AsRef<Path>>(
+        &self,
+        tool: &str,
+        paths: impl IntoIterator<Item = P>,
+    ) -> Vec<PathBuf> {
+        let mut rules = ignore::gitignore::GitignoreBuilder::new("/");
+        rules.case_insensitive(true).expect("it folds case");
+        let opens = format!("{tool}(/");
+        for rule in &self.deny {
+            if let Some(path) = rule
+                .strip_prefix(&opens)
+                .and_then(|rule| rule.strip_suffix(')'))
+                .filter(|path| path.starts_with('/'))
+            {
+                rules.add_line(None, path).expect("a pattern");
+            }
+        }
+        let rules = rules.build().expect("a matcher");
+        paths
+            .into_iter()
+            .map(|path| path.as_ref().to_path_buf())
+            .filter(|path| !rules.matched_path_or_any_parents(path, false).is_ignore())
+            .collect()
+    }
+}
+
 impl Settings {
     /// Whether these switch Claude Code's own sandbox off: a chat purlis wraps whole
     /// ([`super::claude_wrap`]).
@@ -730,7 +762,6 @@ impl Settings {
                     list.push(json!(name));
                 }
                 out.deny.push(format!("Edit(/{name})"));
-                out.deny.push(format!("Edit(/{name}/**)"));
             }
         }
         out
@@ -828,7 +859,6 @@ impl Settings {
                     denied.push(json!(folder));
                 }
                 out.deny.push(format!("Edit(/{folder})"));
-                out.deny.push(format!("Edit(/{folder}/**)"));
             }
         }
         out
@@ -903,11 +933,8 @@ impl Settings {
             // Any project's folder: every other one is held whole by the globs before these.
             others.extend(every_name_but(&format!("{spool}/*"), own_name));
         }
-        out.deny.retain(|rule| {
-            !whole
-                .iter()
-                .any(|it| *rule == format!("Edit(/{it})") || *rule == format!("Edit(/{it}/**)"))
-        });
+        out.deny
+            .retain(|rule| !whole.iter().any(|it| *rule == format!("Edit(/{it})")));
         out.deny
             .extend(others.iter().map(|other| format!("Edit(/{other})")));
         let own = texts(folder);
@@ -979,23 +1006,23 @@ impl Settings {
     pub fn denying(&self, denied: &[super::Denial]) -> Settings {
         let mut out = self.clone();
         for (denial, path) in names_of(denied) {
-            for path in spelled(denial, &path)
-                .into_iter()
-                .chain(past_ascii_of(denial, &path))
-            {
-                let filesystem = &mut out.sandbox["filesystem"];
+            let past_ascii = past_ascii_of(denial, &path);
+            for path in std::iter::once(path.display().to_string()).chain(past_ascii.clone()) {
                 if denial.access == Access::ReadWrite {
-                    if let Some(list) = filesystem["denyRead"].as_array_mut() {
-                        list.push(json!(path));
-                    }
                     out.deny.push(format!("Read(/{path})"));
-                    out.deny.push(format!("Read(/{path}/**)"));
+                }
+                out.deny.push(format!("Edit(/{path})"));
+            }
+            for path in spelled(denial, &path).into_iter().chain(past_ascii) {
+                let filesystem = &mut out.sandbox["filesystem"];
+                if denial.access == Access::ReadWrite
+                    && let Some(list) = filesystem["denyRead"].as_array_mut()
+                {
+                    list.push(json!(path));
                 }
                 if let Some(list) = filesystem["denyWrite"].as_array_mut() {
                     list.push(json!(path));
                 }
-                out.deny.push(format!("Edit(/{path})"));
-                out.deny.push(format!("Edit(/{path}/**)"));
             }
         }
         out
@@ -1200,8 +1227,8 @@ fn every_name_but(dir: &str, name: &str) -> Vec<String> {
 ///
 /// **No range ends on a capital.** macOS's profile compiler lowercases a regex, the ends of a range too,
 /// and turns one that comes out backwards round: `C-a` is `a-c`, which holds the `b` it was to leave out,
-/// and shut a chat's own folder. So a capital is left out of no class, and a matcher that minds case, as
-/// the Edit tool's does, refuses the chat's folder where it is spelled in capitals. Claude Code
+/// and shut a chat's own folder. So a capital is left out of no class, and a matcher that folds a class
+/// some other way may refuse the chat's folder too: the Edit tool's matches in any case (#11065). Claude Code
 /// writes a backslash before each of `.^$+{}()|\` in a glob, in a class too, so none of those, and
 /// no bracket, wildcard or hyphen, ever ends a range: a range that would end on one stops short of
 /// it. `.` and `-` stand on their own.
@@ -1263,6 +1290,100 @@ pub(crate) fn uncased(glob: &str) -> String {
         }
     }
     out
+}
+
+/// **The rule that holds `path` from the Read and Edit tools**, without the `/` a rule on a whole path
+/// starts with: `path` itself, but for what each of a project's workspaces has, which one glob holds in
+/// all of them, so the rules do not grow with the project (#11065): a workspace's manifest, a branch
+/// folder's `.git`, and a clone's git `config`, its submodules' too. The sandbox's own lists name each
+/// path still, as Claude Code pins only the folders above a plain one.
+///
+/// `workspaces` is the project's own folder of workspaces, under each of its names. No other folder
+/// called that is taken for it: a project may be kept in one, with projects beside it that are none of
+/// this chat's.
+fn for_every_workspace(path: &Path, workspaces: &[PathBuf]) -> String {
+    let whole = || path.display().to_string();
+    if let Some((folder, git)) = worktrees_folder_of(path) {
+        return match folder.parent().and_then(Path::parent) {
+            Some(all) if workspaces.iter().any(|own| own == all) => {
+                format!(
+                    "{}/*/{}/*/*/{git}",
+                    all.display(),
+                    crate::worktree::DIR_NAME
+                )
+            }
+            _ => format!("{}/*/*/{git}", folder.display()),
+        };
+    }
+    let Some((all, below)) = workspaces
+        .iter()
+        .find_map(|own| Some((own, path.strip_prefix(own).ok()?)))
+    else {
+        return whole();
+    };
+    let all = all.display();
+    if below.components().count() == 2 && below.ends_with(super::WORKSPACE_MANIFEST) {
+        return format!("{all}/*/{}", super::WORKSPACE_MANIFEST);
+    }
+    if below.ends_with(".git/config") {
+        return format!("{all}/**/.git/config");
+    }
+    let in_modules = below
+        .ancestors()
+        .any(|at| at.ends_with(".git/modules") && at != below);
+    if in_modules && below.ends_with("config") {
+        return format!("{all}/**/.git/modules/**/config");
+    }
+    whole()
+}
+
+/// **`rules`, of one tool, without each that another of them holds already** (#11065): one written
+/// twice, one on a path below another's, and one on a path that a glob among them matches or
+/// matches a folder above. Read as Claude Code reads them, by gitignore's rules and in any case
+/// (measured on 2.1.358: `its_tools_read_a_rule_as_purlis_counts_on` has it answer for the version
+/// purlis supports). Only a rule on a whole path is ever left out for another, and only a glob of
+/// `*` alone is counted on, so a path with a pattern character of its own stands by itself.
+pub(super) fn each_held_once(rules: Vec<String>) -> Vec<String> {
+    use std::collections::HashSet;
+    // The path from the root a rule names, where it names one.
+    let path_of = |rule: &str| -> Option<String> {
+        let path = rule.split_once("(/")?.1.strip_suffix(')')?;
+        path.starts_with('/').then(|| path.to_lowercase())
+    };
+    let special = |c: char| "?[]{}\\!".contains(c);
+    let mut globs = ignore::gitignore::GitignoreBuilder::new("/");
+    // It answers for every rule there is, or for none: the default has it mind case.
+    let folds = globs.case_insensitive(true).is_ok();
+    let mut paths: HashSet<String> = HashSet::new();
+    for path in rules.iter().filter_map(|rule| path_of(rule)) {
+        if path.contains(special) {
+            continue;
+        }
+        if !path.contains('*') {
+            paths.insert(path);
+        } else if folds {
+            // One it cannot read holds nothing here, so nothing is left out for it.
+            let _ = globs.add_line(None, &path);
+        }
+    }
+    let globs = globs.build().ok();
+    let held_by_another = |path: &str| {
+        let path = Path::new(path);
+        path.ancestors()
+            .skip(1)
+            .any(|above| above.to_str().is_some_and(|above| paths.contains(above)))
+            || globs
+                .as_ref()
+                .is_some_and(|it| it.matched_path_or_any_parents(path, false).is_ignore())
+    };
+    let mut written: HashSet<String> = HashSet::new();
+    rules
+        .into_iter()
+        .filter(|rule| {
+            let whole = path_of(rule).filter(|path| !path.contains('*') && !path.contains(special));
+            written.insert(rule.clone()) && !whole.is_some_and(|path| held_by_another(&path))
+        })
+        .collect()
 }
 
 /// For a branch folder's git folder, `<…>/.worktrees/<repo>/<piece>/.git` as one of

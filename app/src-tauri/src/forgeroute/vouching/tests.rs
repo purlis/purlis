@@ -27,6 +27,7 @@ use super::super::{
     Bound, Credentials, Listener, PushGate, Recorded, Repos, SignInFailure, objects,
 };
 use super::*;
+use crate::anystep::AnyStep;
 use crate::forgeroute::tests::logged;
 
 mod at_the_merge;
@@ -882,6 +883,33 @@ fn a_ready_counts_only_while_its_chat_may_still_vouch() {
     world.said(STEWARD, Verdict::Ready);
     world.pushed("another-project", TASK, Via::Route);
     assert_eq!(world.at_the_merge(), Vouched::Nobody, "another project's");
+}
+
+/// R-248: a vouch from two steps above stays as the project takes `[merge_lineage]` out, and counts
+/// at the same head once it is back.
+#[test]
+fn a_vouch_stays_after_merge_lineage_is_taken_out_and_counts_once_it_is_back() {
+    let world = World::new(vec![
+        mine(STEWARD),
+        dispatched(TASK, STEWARD),
+        dispatched(BELOW, STEWARD),
+    ]);
+    world.dispatches(STEWARD, TASK);
+    world.dispatches(TASK, BELOW);
+    world.pushes(BELOW);
+    let any_step = AnyStep::accepted(&world.project);
+    world.said(STEWARD, Verdict::Ready);
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "with the key");
+    let vouched = world.vouches();
+    assert_eq!(vouched.len(), 1);
+
+    drop(any_step);
+    assert_eq!(world.vouches(), vouched, "it stays");
+    // The merge's reach is the key's; whose vouch counts never was.
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "without it");
+
+    let _again = AnyStep::accepted(&world.project);
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "it counts again");
 }
 
 #[test]

@@ -6,6 +6,7 @@
 
 use super::wake_rights::{a_chat, a_working_task, dispatched_by, tells, was_sent, words_for};
 use super::*;
+use crate::anystep::AnyStep;
 
 use purlis_core::dispatched::{Answered, What};
 use purlis_core::dispatchrecord::{self, Mode, Opening, Outcome, Worktree, waiting_fixture};
@@ -649,32 +650,6 @@ fn a_request_that_ends_as_the_person_closes_its_task_is_not_said_to_be_still_ope
     }
 }
 
-/// `[merge_lineage]` in force on this test's thread alone, until it is dropped.
-struct AnyStep(#[allow(dead_code)] purlis_core::enforcement::MergeLineageLifted);
-
-impl AnyStep {
-    fn accepted(held: &Held) -> Self {
-        use purlis_core::enforcement::{self, Resolved, Settings};
-        let file = held.root().join(purlis_core::plane::MANIFEST);
-        std::fs::write(file, "[merge_lineage]\nreach = \"any\"\n").expect("the settings");
-        let lifted = enforcement::lift_merge_lineage_gate();
-        let none = purlis_core::sandbox::policy::Locks::none();
-        // As the app answers once the person accepted it.
-        let said = Resolved::of(&Settings::read(held.root()), &none).with_pressed(true);
-        enforcement::in_the_app_on_this_thread(Some(false));
-        enforcement::answered_on_this_thread(Some(said));
-        assert!(enforcement::in_force(held.root()).merge_lineage());
-        Self(lifted)
-    }
-}
-
-impl Drop for AnyStep {
-    fn drop(&mut self) {
-        purlis_core::enforcement::answered_on_this_thread(None);
-        purlis_core::enforcement::in_the_app_on_this_thread(None);
-    }
-}
-
 /// The merge rule is one step (`dispatchrecord::link_on`), whatever `[merge_lineage]` says.
 #[test]
 fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_request() {
@@ -685,7 +660,7 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
     let asker = a_working_task(&held, dir.path(), top);
     let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
     closes(&held, asker);
-    let _any_step = AnyStep::accepted(&held);
+    let _any_step = AnyStep::accepted(held.root());
 
     let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
     assert_eq!(
@@ -702,6 +677,30 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
         told.contains("Request 12 of `app` is still open; only the person can merge it now."),
         "{told}"
     );
+}
+
+/// R-247: with its asking chat ended, a task waits for a chat two steps above it, and goes on
+/// waiting once the project takes `[merge_lineage]` out again.
+#[test]
+fn a_waiting_task_waits_on_after_the_project_takes_merge_lineage_out() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let top = a_chat(&held, dir.path());
+    let asker = a_working_task(&held, dir.path(), top);
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let any_step = AnyStep::accepted(held.root());
+    closes(&held, asker);
+    // Looked at on this thread, where the setting is in force.
+    crate::waitends::look(&held, true);
+    assert!(sleeps(&host, &held, task), "it waits with the key");
+
+    drop(any_step);
+    assert!(!purlis_core::enforcement::Settings::read(held.root()).merge_lineage);
+    crate::waitends::look(&held, true);
+
+    assert!(sleeps(&host, &held, task), "it waits on without it");
+    assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
 }
 
 /// C1-02 holds a merge of a branch purlis did not cut for the task.
