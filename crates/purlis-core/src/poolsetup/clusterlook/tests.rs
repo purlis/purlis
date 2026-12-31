@@ -1146,3 +1146,158 @@ fn a_right_that_may_not_be_asked_is_told_from_a_no() {
         Answer::NoAnswer("the connection was reset".into())
     );
 }
+
+/// Whose each namespace is, agent-sandbox's then purlis's.
+fn whose(look: &Look) -> [Answer<Option<Whose>>; 2] {
+    let [upstream, system] = look.namespaces.as_slice() else {
+        panic!("{:?}", look.namespaces)
+    };
+    assert_eq!(upstream.name, "agent-sandbox-system");
+    assert_eq!(system.name, "purlis-system");
+    [upstream.whose.clone(), system.whose.clone()]
+}
+
+fn told(whose: Whose) -> Answer<Option<Whose>> {
+    Answer::Told(Some(whose))
+}
+
+/// A namespace with `labels`, and nothing on it but what `managers` hold: each a manager, its
+/// operation and the label it holds.
+fn namespace(name: &str, labels: Value, managers: &[(&str, &str, &str)]) -> Value {
+    let held: Vec<Value> = managers
+        .iter()
+        .map(|(manager, operation, label)| {
+            let label = format!("f:{label}");
+            json!({
+                "manager": manager, "operation": operation,
+                "fieldsV1": {"f:metadata": {"f:labels": {label: {}}}},
+            })
+        })
+        .collect();
+    json!({"kind": "Namespace", "metadata": {
+        "name": name, "labels": labels, "managedFields": held,
+    }})
+}
+
+const NAME_LABEL: &str = "kubernetes.io/metadata.name";
+const ENFORCE_LABEL: &str = "pod-security.kubernetes.io/enforce";
+
+/// `purlis-system` as the guide's `kubectl create namespace` and `kubectl label` make it.
+fn by_the_guide() -> Value {
+    namespace(
+        "purlis-system",
+        json!({NAME_LABEL: "purlis-system", ENFORCE_LABEL: "restricted"}),
+        &[
+            ("kubectl-create", "Update", NAME_LABEL),
+            ("kubectl-label", "Update", ENFORCE_LABEL),
+        ],
+    )
+}
+
+#[test]
+fn a_namespace_the_install_made_or_the_guide_did_by_hand_is_ours() {
+    // Applied by the install, which stopped before the key and the operator.
+    let applied = namespace(
+        "purlis-system",
+        json!({ENFORCE_LABEL: "restricted"}),
+        &[("kubectl", "Apply", ENFORCE_LABEL)],
+    );
+    let cluster = Cluster::with(vec![applied]);
+    cluster.says("secret", "");
+    assert_eq!(whose(&cluster.look())[1], told(Whose::Ours));
+
+    // By the guide's commands, once the key is made.
+    let cluster = Cluster::with(vec![by_the_guide()]);
+    let look = cluster.look();
+    assert_eq!(whose(&look), [Answer::Told(None), told(Whose::Ours)]);
+    assert_eq!(look.in_the_way(), []);
+
+    // By another tool, holding the chart's operator and agent-sandbox's release.
+    let helm = |part, name| {
+        let mut made = object((part, "Namespace", "", name));
+        made["metadata"]["managedFields"] = json!([{
+            "manager": "helm", "operation": "Update",
+            "fieldsV1": {"f:metadata": {"f:labels": {}}},
+        }]);
+        made
+    };
+    let mut operator = object(OPERATOR);
+    operator["metadata"]["labels"] = json!({
+        "app.kubernetes.io/name": "purlis-cluster-operator",
+        "app.kubernetes.io/part-of": "purlis",
+        "app.kubernetes.io/managed-by": "Helm",
+    });
+    let controller = object((
+        PartId::Upstream,
+        "Deployment",
+        "agent-sandbox-system",
+        "agent-sandbox-controller",
+    ));
+    let cluster = Cluster::with(vec![
+        helm(PartId::Operator, "purlis-system"),
+        helm(PartId::Upstream, "agent-sandbox-system"),
+        operator,
+        controller,
+    ]);
+    cluster.says("secret", "");
+    let look = cluster.look();
+    assert_eq!(whose(&look), [told(Whose::Ours), told(Whose::Ours)]);
+    assert_eq!(look.in_the_way(), []);
+}
+
+#[test]
+fn a_namespace_somebody_else_made_is_in_the_way_with_who_holds_it() {
+    let made = |name| {
+        namespace(
+            name,
+            json!({NAME_LABEL: name}),
+            &[("kubectl-create", "Update", NAME_LABEL)],
+        )
+    };
+    let cluster = Cluster::with(vec![made("agent-sandbox-system"), made("purlis-system")]);
+    cluster.says("secret", "");
+    let look = cluster.look();
+    let held_by = || vec!["kubectl-create".to_owned()];
+    let theirs = || told(Whose::NotOurs { held_by: held_by() });
+    assert_eq!(whose(&look), [theirs(), theirs()]);
+    let in_the_way = |namespace: &str| InTheWay::NotOurs {
+        namespace: namespace.into(),
+        held_by: held_by(),
+    };
+    assert_eq!(
+        look.in_the_way(),
+        [
+            in_the_way("agent-sandbox-system"),
+            in_the_way("purlis-system")
+        ]
+    );
+}
+
+#[test]
+fn a_namespace_that_does_not_tell_whose_it_is_is_unknown_and_not_in_the_way() {
+    // The guide stopped before the key; and agent-sandbox's, whose manifest holds no field of it.
+    let nobodys = namespace("agent-sandbox-system", json!({}), &[]);
+    let cluster = Cluster::with(vec![nobodys, by_the_guide()]);
+    cluster.says("secret", "");
+    let look = cluster.look();
+    assert_eq!(whose(&look), [told(Whose::Unknown), told(Whose::Unknown)]);
+    assert_eq!(look.in_the_way(), []);
+
+    // Whether the key is there got no answer, so it may be ours.
+    let team = namespace(
+        "purlis-system",
+        json!({NAME_LABEL: "purlis-system"}),
+        &[("kubectl-create", "Update", NAME_LABEL)],
+    );
+    let cluster = Cluster::with(vec![team]);
+    cluster.says("secret", "");
+    cluster.fails("secret", "the connection was reset");
+    let look = cluster.look();
+    assert_eq!(whose(&look)[1], told(Whose::Unknown));
+    assert_eq!(look.in_the_way(), []);
+
+    // One that may not be seen is that, and not unknown.
+    cluster.may(|_, _, _, _| false);
+    let not_allowed = || Answer::NotAllowed;
+    assert_eq!(whose(&cluster.look()), [not_allowed(), not_allowed()]);
+}

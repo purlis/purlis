@@ -30,9 +30,11 @@ use crate::clusterpool::Kubectl;
 
 mod compare;
 mod leftovers;
+mod namespaces;
 
 pub use compare::Change;
 pub use leftovers::{ClaimAt, Leftovers, Recorded};
+pub use namespaces::{Used, Whose};
 
 /// How long a run that asks about each object in turn may take: some 30 to 80 requests, over a
 /// link that may be slow.
@@ -100,6 +102,8 @@ pub struct Look {
     pub rights: Rights,
     /// agent-sandbox, purlis's definitions with their policies, and the operator.
     pub parts: Vec<Part>,
+    /// The namespaces an install uses, agent-sandbox's and purlis's, and whose each is.
+    pub namespaces: Vec<Used>,
     /// Whether the operator's signing key is there. What it holds is never asked.
     pub signing_key: Answer<bool>,
     /// How agent-sandbox's controller names its image, where it is there.
@@ -256,6 +260,12 @@ pub enum InTheWay {
     NoStorage,
     /// agent-sandbox is there, and isn't the release purlis is tested on: others may depend on it.
     AnotherUpstream,
+    /// A namespace an install uses is there, and is somebody else's: whoever runs it can read what
+    /// is put there, the signing key included.
+    NotOurs {
+        namespace: String,
+        held_by: Vec<String>,
+    },
     /// Something that is missing, and that the person's sign-in may not make.
     MissingRights(Vec<Right>),
     /// The cluster refused what this part applies.
@@ -508,6 +518,9 @@ impl Shipped {
     }
 }
 
+/// The namespaces an install uses, agent-sandbox's then purlis's.
+const USED: [&str; 2] = [doctor::AGENT_SANDBOX_CONTROLLER.0, SYSTEM_NAMESPACE];
+
 /// The parts that are manifests.
 const PARTS: [PartId; 3] = [PartId::Upstream, PartId::Definitions, PartId::Operator];
 
@@ -602,6 +615,29 @@ fn read_within(on: &Kubectl, with: &With<'_>, all: Duration) -> Look {
         ),
         other => other.map(|_| None),
     };
+    // What an install puts in each namespace: agent-sandbox as this release has it, and the
+    // signing key or the operator.
+    let its_release = upstream
+        .clone()
+        .map(|named| named.is_some_and(|named| named != ImageNamed::Another));
+    let its_operator = deployment(OPERATOR_DEPLOYMENT)
+        .map(|there| there.is_some_and(|there| namespaces::is_the_operator(&there)));
+    let holds = [
+        its_release,
+        namespaces::either(signing_key.clone(), its_operator),
+    ];
+    let namespaces = USED
+        .into_iter()
+        .zip(holds)
+        .filter_map(|(name, holds)| {
+            let is = |one: &Shipped| one.kind == "Namespace" && one.name == name;
+            let there = live[shipped.iter().position(is)?].clone();
+            Some(Used {
+                name: name.to_owned(),
+                whose: there.map(|there| there.map(|there| namespaces::whose(&there, &holds))),
+            })
+        })
+        .collect();
     let there = live.into_iter().map(|live| {
         live.map(|live| {
             live.map(|live| There {
@@ -620,6 +656,7 @@ fn read_within(on: &Kubectl, with: &With<'_>, all: Duration) -> Look {
         storage,
         rights,
         parts,
+        namespaces,
         signing_key,
         upstream,
         operator,
@@ -669,6 +706,12 @@ fn unanswered(
         storage: Answer::NoAnswer(why()),
         rights: Rights::default(),
         parts: parts(shipped, found),
+        namespaces: USED
+            .map(|name| Used {
+                name: name.to_owned(),
+                whose: Answer::NoAnswer(why()),
+            })
+            .into(),
         signing_key: Answer::NoAnswer(why()),
         upstream: Answer::NoAnswer(why()),
         operator: Answer::NoAnswer(why()),
@@ -1155,6 +1198,17 @@ impl Look {
         if self.another_upstream() {
             found.push(InTheWay::AnotherUpstream);
         }
+        found.extend(
+            self.namespaces
+                .iter()
+                .filter_map(|used| match used.whose.told() {
+                    Some(Some(Whose::NotOurs { held_by })) => Some(InTheWay::NotOurs {
+                        namespace: used.name.clone(),
+                        held_by: held_by.clone(),
+                    }),
+                    _ => None,
+                }),
+        );
         let missing = self.rights_missing();
         if !missing.is_empty() {
             found.push(InTheWay::MissingRights(missing));

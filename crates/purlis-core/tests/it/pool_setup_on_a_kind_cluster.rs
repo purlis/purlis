@@ -10,8 +10,9 @@
 //! operator runs. Then the Pool step makes a Pool, of this build's runner image, and a Claim on
 //! it becomes ready (#4494): what the window's Add the pool here claims, and pairs, after. Then
 //! a teammate holding the guide's rights alone joins (#4495), and reads the key the admin sees.
-//! The look (`clusterlook`) reads the same cluster at each stage: bare, installed, with one
-//! policy edited by another manager, with a pool nothing here records, and as the teammate.
+//! The look (`clusterlook`) reads the same cluster at each stage: bare, with a
+//! namespace somebody else made, installed, with one policy edited by another manager, with a
+//! pool nothing here records, and as the teammate.
 //!
 //! It needs a bare cluster's context in `POOL_SETUP_TEST_CONTEXT`, the operator's image by its
 //! digest in `POOL_SETUP_TEST_OPERATOR_IMAGE`, the runner image by its digest in
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::clusterpool::{Keeping, Kubectl};
 use purlis_core::poolsetup::clusterlook::{
-    self, Age, Answer, Change, Holds, ImageNamed, Look, Trial, Untried,
+    self, Age, Answer, Change, Holds, ImageNamed, InTheWay, Look, Trial, Untried, Whose,
 };
 use purlis_core::poolsetup::install::PartId;
 use purlis_core::poolsetup::{self, CheckOf, Here, Kind, Setup, StepId, StepState, Verdict};
@@ -94,6 +95,7 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
     );
 
     a_look_at_a_bare_cluster_finds_nothing_and_nothing_in_the_way(&kubectl, &context);
+    a_look_tells_whose_a_namespace_is_that_somebody_made(&kubectl, &context);
 
     // Install, a part at a time, each read back done before the next is offered.
     poolsetup::choose_operator_image(
@@ -329,6 +331,7 @@ fn a_look_at_a_bare_cluster_finds_nothing_and_nothing_in_the_way(kubectl: &Kubec
         }
         assert_eq!(look.signing_key, Answer::Told(false));
         assert_eq!(look.operator, Answer::Told(None));
+        assert_eq!(whose(look), [&Answer::Told(None), &Answer::Told(None)]);
         assert_eq!(look.in_the_way(), [], "{look:#?}");
     }
     assert!(matches!(seen.cluster, Answer::Told(_)), "{seen:#?}");
@@ -355,6 +358,49 @@ fn a_look_at_a_bare_cluster_finds_nothing_and_nothing_in_the_way(kubectl: &Kubec
     assert!(storage.iter().any(|class| class.default), "{storage:?}");
 }
 
+/// Whose agent-sandbox's namespace is, then purlis's.
+fn whose(look: &Look) -> [&Answer<Option<Whose>>; 2] {
+    let [upstream, system] = look.namespaces.as_slice() else {
+        panic!("{look:#?}")
+    };
+    [&upstream.whose, &system.whose]
+}
+
+/// **A namespace of the name an install uses, made by somebody else**, is said to be, with who
+/// made it. Labelled as the guide does, it may be the guide's. It is gone again after.
+fn a_look_tells_whose_a_namespace_is_that_somebody_made(kubectl: &Kubectl, context: &str) {
+    let on = kubectl.clone().with_context(context);
+    let on = on.within(Duration::from_secs(120));
+    let run = |args: &[&str]| {
+        let answer = on.asked(args, None).unwrap();
+        assert!(answer.ok, "{answer:?}");
+    };
+    run(&["create", "namespace", "purlis-system"]);
+    let seen = look(kubectl, context);
+    let held_by = vec!["kubectl-create".to_owned()];
+    let theirs = Answer::Told(Some(Whose::NotOurs {
+        held_by: held_by.clone(),
+    }));
+    assert_eq!(whose(&seen), [&Answer::Told(None), &theirs], "{seen:#?}");
+    assert_eq!(
+        seen.in_the_way(),
+        [InTheWay::NotOurs {
+            namespace: "purlis-system".into(),
+            held_by,
+        }]
+    );
+    run(&[
+        "label",
+        "namespace",
+        "purlis-system",
+        "pod-security.kubernetes.io/enforce=restricted",
+    ]);
+    let seen = look(kubectl, context);
+    assert_eq!(whose(&seen)[1], &Answer::Told(Some(Whose::Unknown)));
+    assert_eq!(seen.in_the_way(), [], "{seen:#?}");
+    run(&["delete", "namespace", "purlis-system", "--wait"]);
+}
+
 /// **A look at what Install made** finds every object the same, by the API server's own dry run,
 /// and one edited since with who holds the field.
 fn a_look_at_the_install_finds_it_the_same_and_sees_an_edited_policy(
@@ -378,6 +424,8 @@ fn a_look_at_the_install_finds_it_the_same_and_sees_an_edited_policy(
     let operator = seen.operator.told().cloned().flatten().expect("operator");
     assert!(operator.ready, "{operator:?}");
     assert_eq!(operator.age, Age::Same);
+    let ours = Answer::Told(Some(Whose::Ours));
+    assert_eq!(whose(&seen), [&ours, &ours], "{seen:#?}");
     assert_eq!(seen.in_the_way(), [], "{seen:#?}");
 
     let edited = "purlis-forge";
@@ -599,6 +647,7 @@ subjects:
         assert_eq!(object.trial, Trial::NotAllowed, "{object:?}");
     }
     assert_eq!(seen.signing_key, Answer::NotAllowed);
+    assert_eq!(whose(&seen), [&Answer::NotAllowed, &Answer::NotAllowed]);
     assert_eq!(seen.nodes, Answer::NotAllowed);
     assert_eq!(seen.in_the_way(), [], "{seen:#?}");
     let setup = poolsetup::read(&here, None).unwrap();

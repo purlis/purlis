@@ -159,6 +159,24 @@ fn named<'a>(managers: impl Iterator<Item = &'a str>) -> Vec<String> {
     names.into_iter().map(crate::shown::short).collect()
 }
 
+/// Whether the install's own apply holds the field at `path` of `live`, in `fieldsV1`'s names.
+pub(super) fn install_holds(live: &Value, path: &[&str]) -> bool {
+    live.pointer("/metadata/managedFields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            let said = |name: &str| entry.get(name).and_then(Value::as_str).unwrap_or_default();
+            (said("manager"), said("operation")) == THE_INSTALL
+        })
+        .any(|entry| {
+            entry
+                .get("fieldsV1")
+                .and_then(|fields| path.iter().try_fold(fields, |at, step| at.get(step)))
+                .is_some()
+        })
+}
+
 /// **Who else holds a field of `live`**, by the name each gave the cluster.
 pub(super) fn other_managers(live: &Value) -> Vec<String> {
     named(others(live).map(|(name, _)| name))
