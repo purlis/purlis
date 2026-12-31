@@ -27,7 +27,9 @@ read the state. So the proof is the other way round.
 
 - **A file says that nothing went unrecorded** (the watch), with the milestones the build that records
   knows. Where it is missing or does not read, there was a gap. Any build from this one on that runs
-  and does not record deletes it. That needs neither a state it can read nor room on the disk.
+  and does not record deletes it. That needs neither a state it can
+  read nor room on the disk. Where the folder refuses the delete, the file is emptied, which reads
+  as none.
 - **A build that records writes the milestones it knows, and no others.** A newer build then finds its
   own milestone missing, and judges that one alone.
 - **An older build leaves a mark without knowing it.** Every build writes when it opened a project
