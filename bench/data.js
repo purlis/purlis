@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798704641593,
+  "lastUpdate": 1798721661082,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94374,6 +94374,48 @@ window.BENCHMARK_DATA = {
             "value": 101.360783,
             "unit": "ms",
             "extra": "median of 5 runs: 100.571, 100.634, 101.361, 102.212, 102.702 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cf1023f646ce8f67640023baf4d49269553647f7",
+          "message": "The cluster operator vouches for a pod with its node's region and zone labels (#11092) (#11150)\n\n* Tests: the operator vouches for a pod labelled with its node's region and zone (#11092)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB446K0H2AZ9C4K3K2CSK6GY\nPurlis-Persona: steward\n\n* The cluster operator accepts its node's region and zone labels, names every label it refuses, and an add says its whole reason (#11092)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB446K0H2AZ9C4K3K2CSK6GY\nPurlis-Persona: steward\n\n* An add shows the operator's whole refusal, and the kind run labels its node (#11092)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB446K0H2AZ9C4K3K2CSK6GY\nPurlis-Persona: steward\n\n* The accepted labels are recorded in ADR 0078 and the changelog (#11092)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB446K0H2AZ9C4K3K2CSK6GY\nPurlis-Persona: steward\n\n* The platform's labels are a plain list of keys (#11092)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB446K0H2AZ9C4K3K2CSK6GY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T09:58:44Z",
+          "tree_id": "9c1d604d5d00947711becc2c9923d51093f9efe7",
+          "url": "https://github.com/purlis/purlis/commit/cf1023f646ce8f67640023baf4d49269553647f7"
+        },
+        "date": 1798721638277,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6833480000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.664, 0.669, 0.683, 0.693, 0.699 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.609228,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.213, 16.328, 16.609, 16.610, 16.919 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8587455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.589, 100.735, 100.859, 101.550, 101.868 ms"
           }
         ]
       }
