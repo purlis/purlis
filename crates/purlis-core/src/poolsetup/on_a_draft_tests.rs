@@ -358,3 +358,26 @@ fn a_refusal_of_a_draft_discarded_during_the_add_brings_none_back() {
     declined::keep_unless_kept((config.path(), Some(draft)), "builds", "", &why);
     assert!(drafts_of(config.path()).is_empty());
 }
+
+/// What stops the drafts from being written stops no proof from going with its pool.
+#[test]
+fn a_pool_removed_leaves_no_proof_to_the_next_of_its_name() {
+    let config = config();
+    a_pool_kept(config.path(), "dev-box");
+    skip(config.path(), "dev-box", StepId::Identity).unwrap();
+    tried(config.path(), "dev-box", 9).unwrap();
+    choose_name(config.path(), Some("dev-box")).unwrap();
+    // Every name a write of the draft would go through is taken.
+    let id = drafts_of(config.path())[0].id().to_string();
+    let drafts = crate::machine::dir(config.path()).join("pool-drafts");
+    for n in 0..=64 {
+        let part = format!(".{id}.json.{}.{n}.part", std::process::id());
+        std::fs::write(drafts.join(part), "").unwrap();
+    }
+
+    let forgotten = forget_pool_locked(config.path(), "dev-box");
+
+    assert!(forgotten.is_err(), "the draft could not be written");
+    let proved = proved::read(config.path()).unwrap();
+    assert!(proved.tried.is_empty() && proved.skipped.is_empty());
+}

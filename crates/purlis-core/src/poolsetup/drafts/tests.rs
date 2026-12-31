@@ -575,3 +575,52 @@ fn an_id_is_one_plain_name() {
     }
     assert_eq!(DraftId::parse("moved-0a1b").unwrap().as_str(), "moved-0a1b");
 }
+
+/// The clock was set back since the last draft was started.
+#[test]
+fn a_draft_started_later_is_the_last_one_whatever_the_clock_says() {
+    let config = config();
+    let first = start(config.path(), a_cluster).unwrap();
+    let mut ahead = on_disk(config.path(), first.id());
+    ahead["started"] = json!(now() + 100_000);
+    overwrite(config.path(), first.id(), &ahead.to_string());
+
+    let second = start(config.path(), a_cluster).unwrap();
+
+    assert_eq!(all(config.path()).drafts.last(), Some(&second));
+    assert_eq!(only_started(config.path(), &second), second.started());
+}
+
+fn only_started(config: &Path, draft: &Draft) -> u64 {
+    on_disk(config, draft.id())["started"].as_u64().unwrap()
+}
+
+/// An answer given while a new pool's setup starts is refused or kept, and never dropped unsaid.
+#[test]
+fn an_answer_given_as_a_draft_is_replaced_is_never_lost_unsaid() {
+    for _ in 0..40 {
+        let config = config();
+        let shown = start(config.path(), a_cluster).unwrap();
+        let together = Barrier::new(2);
+        let (kept, replaced) = std::thread::scope(|scope| {
+            let answer = scope.spawn(|| {
+                together.wait();
+                change(config.path(), &shown, |one| {
+                    one.name = Some("builds".into());
+                    Ok(())
+                })
+                .is_ok()
+            });
+            together.wait();
+            let mut next = Draft::new();
+            next.cluster.image = Some("an image".into());
+            let replaced = replace(config.path(), &shown, next).is_ok();
+            (answer.join().unwrap(), replaced)
+        });
+        assert_ne!(
+            kept, replaced,
+            "one of the two goes through, and the other is told"
+        );
+        assert_eq!(all(config.path()).drafts.len(), 1);
+    }
+}

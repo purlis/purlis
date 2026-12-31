@@ -278,8 +278,16 @@ pub fn start(
     with(&mut draft)?;
     hold_no_credential(&mut draft)?;
     let _locked = lock(config);
+    draft.started = after_every_other(config, draft.started);
     write(config, &draft.id, &to_json(&draft))?;
     Ok(draft)
+}
+
+/// `started`, or later where a draft here says it started then or after, as it does once the
+/// clock was set back: the one started last is the one Pool setup is on.
+fn after_every_other(config: &Path, started: u64) -> u64 {
+    let last = listed(config).drafts.iter().map(Draft::started).max();
+    started.max(last.map_or(0, |last| last.saturating_add(1)))
 }
 
 /// **Changes the draft `shown` is of**, and answers it as it is now. `edit` is given the draft as
@@ -343,27 +351,35 @@ pub(super) fn save(config: &Path, shown: Option<&Draft>, mut draft: Draft) -> Re
 }
 
 /// **Starts `next` in the place of the draft `shown`**, which is then discarded: `next` is written
-/// first, so what it carries over is never no draft's.
+/// first, so what it carries over is never no draft's, and both under one lock, so no change to
+/// `shown` is lost between them.
 pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(), Refused> {
     hold_no_credential(&mut next)?;
-    let started = next.started.max(shown.started + 1);
-    next.started = started;
-    {
-        let _locked = lock(config);
-        if load(config, &shown.id)?.draft != *shown {
-            return Err(moved_since_shown());
-        }
-        if !next.is_blank() {
-            write(config, &next.id, &to_json(&next))?;
-        }
+    let _locked = lock(config);
+    if load(config, &shown.id)?.draft != *shown {
+        return Err(moved_since_shown());
     }
-    discard(config, shown)
+    next.started = after_every_other(config, next.started);
+    let starts = !next.is_blank();
+    if starts {
+        write(config, &next.id, &to_json(&next))?;
+    }
+    remove(config, shown).inspect_err(|_| {
+        if starts {
+            let _ = std::fs::remove_file(folder(config).join(next.id.file()));
+        }
+    })
 }
 
 /// **Discards the draft `shown`**, and with it everything it owns. Refused where any answer is
 /// not the one shown; one already gone is discarded.
 pub fn discard(config: &Path, shown: &Draft) -> Result<(), Refused> {
     let _locked = lock(config);
+    remove(config, shown)
+}
+
+/// [`discard`], under the drafts' lock.
+fn remove(config: &Path, shown: &Draft) -> Result<(), Refused> {
     let path = folder(config).join(shown.id.file());
     match read_file(&path, shown.id.clone()) {
         Ok(on_file) if on_file.draft == *shown => {}

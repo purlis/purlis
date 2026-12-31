@@ -3298,6 +3298,12 @@ pub fn unskip(config: &Path, pool: &str, step: StepId) -> Result<(), Refused> {
 /// **Forgets what was chosen for a pool that is gone**, under the runners' lock: a new pool of the
 /// same name starts clean. Nothing is written where nothing was chosen for it.
 pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refused> {
+    // Its proof first: whatever stops the rest, the next pool of that name starts with none.
+    proved::change(config, |proved| {
+        proved.tried.remove(pool);
+        proved.skipped.remove(pool);
+        Ok(())
+    })?;
     for draft in drafts::all(config).drafts {
         let made = draft.pool.as_deref() == Some(pool);
         // A name that picked this pool by hand must not pick the next one of that name.
@@ -3315,11 +3321,6 @@ pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refuse
             })?;
         }
     }
-    proved::change(config, |proved| {
-        proved.tried.remove(pool);
-        proved.skipped.remove(pool);
-        Ok(())
-    })?;
     Ok(())
 }
 

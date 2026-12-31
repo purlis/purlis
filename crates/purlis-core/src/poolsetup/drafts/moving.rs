@@ -65,8 +65,7 @@ pub(super) fn moved(config: &Path) -> Result<(), Refused> {
     {
         let mut draft = draft_of(id.clone(), choices);
         // The one started last is the one Pool setup is on, which this is.
-        let last = listed(config).drafts.iter().map(Draft::started).max();
-        draft.started = draft.started.max(last.map_or(0, |last| last + 1));
+        draft.started = after_every_other(config, draft.started);
         write(config, &id, &to_json(&draft))?;
     }
     write_raw(config, &raw)?;
