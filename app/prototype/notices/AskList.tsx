@@ -36,6 +36,8 @@ const twice = (ask: Ask) => riskOf(ask) !== undefined || ["push", "merge", "tag"
 /** From this many on the order is said. */
 const MANY = 8;
 const idOf = (one: Slot) => one.ask.id;
+/** A fault that a check plants to see that it finds it. */
+const PLANT = new URLSearchParams(location.search).get("plant");
 
 export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, restSays, onRest, onEmpty, shut }: {
   asks: readonly Ask[]; /** Those whose time ran out here. */ overs: readonly Ended[]; label?: string;
@@ -65,6 +67,11 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   /** The pointer left the list: the room of what was answered closes, also while the keyboard rests in it. */
   const close = useRef(false);
 
+  /** Headings or none: decided as the list opens, kept until it is empty. A number never changes the shape of an open list (attack 29). */
+  const parted = useRef<boolean | null>(null);
+  if (asks.length === 0) parted.current = null; else if (parted.current === null || PLANT === "heads") parted.current = asks.length > MANY;
+  const headed = parted.current === true;
+
   // ---- The places
   const held = slots.current.length > 0 && (inside.current || performance.now() < still.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
   const was = slots.current;
@@ -82,13 +89,13 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     }
     // What ran out in another project is said at the end, where it moves nothing.
     for (const gone of overs) if (gone.ask.project !== s.project && !next.some((one) => idOf(one) === gone.ask.id)) next.push({ ask: gone.ask, open: false, gone });
-    let first = asks.length > MANY;
+    let first = headed;
     for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false, head: first && !was.some((two) => two.head === "Came just now") ? "Came just now" : undefined }); first = false; came.current.push(one.id); }
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
     asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
-    if (asks.length > MANY) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
+    if (headed) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
     if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);
     if (from === "asks") for (const [at, one] of was.entries()) {

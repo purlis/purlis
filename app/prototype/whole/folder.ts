@@ -7,7 +7,7 @@ import { get, say, set, type S } from "./store";
 /** What a chat changed in the folder: the file as it was before its turn, and after it. */
 export type Edit = { chat: string; file: string; before: string; after: string; at: number; /** Versions were off: the text before is not known. */ blind?: boolean };
 /** The whole folder at one moment, and why it was kept. */
-export type Version = { id: string; at: number; says: string; chat?: string; files: string[]; texts: Record<string, string> };
+export type Version = { id: string; at: number; says: string; chat?: string; files: string[]; texts: Record<string, string>; /** So many were too large to keep. */ left?: number };
 
 const ESSAY = ["# Moving house", "", "We moved in March, with nine boxes and a plant.", "The plant was the last thing out of the old flat and the first thing into the new one.", "", "Every box had a word on it. After a week I had stopped reading them.", "What I looked for was never in the box that said so.", "", "In the end I kept three boxes shut. I still do not know what I own."].join("\n");
 const TEXTS: Record<string, string> = {

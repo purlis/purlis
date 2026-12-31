@@ -101,7 +101,8 @@ function typed(way: Element, now: number): boolean {
   return false;
 }
 const writes = (way: Element) => way.hasAttribute("data-typed") && way.closest("form")?.contains(document.activeElement) === true;
-type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean };
+type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean; /** Where it stands in what holds it, and since when. */ spot: string; stood: number };
+const spotOf = (way: Element) => { const box = way.closest(".n-asks, .w-view, .w-pane, [role='dialog'], .wi-main") ?? document.body, a = way.getBoundingClientRect(), b = box.getBoundingClientRect(); return `${Math.round(a.left - b.left)},${Math.round(a.top - b.top + box.scrollTop)}`; };
 const AGAIN = "Press again";
 export function Settled() {
   const body = useRef<HTMLElement>(document.body);
@@ -126,7 +127,8 @@ export function Settled() {
     const see = (way: Element, now: number): Seen => {
       const words = wordsOf(way), was = seen.get(way);
       const since = !inSight(way, now) ? Infinity : was === undefined || was.words !== words || was.since === Infinity ? now : was.since;
-      const is = { words, since, born: was?.born ?? now, changed: was !== undefined && (was.words !== words || (was.changed === true && was.since === since)) };
+      const spot = spotOf(way);
+      const is = { words, since, spot, stood: was === undefined ? -Infinity : was.spot === spot ? was.stood : now, born: was?.born ?? now, changed: was !== undefined && (was.words !== words || (was.changed === true && was.since === since)) };
       seen.set(way, is);
       return is;
     };
@@ -135,8 +137,8 @@ export function Settled() {
     const counts = (way: Element, now: number, drawn = false) => {
       const own = typed(way, now);
       if (writes(way)) return own;
-      const { since } = see(way, now);
-      return now - Math.max(since, moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && (drawn || !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way)));
+      const { since, stood } = see(way, now);
+      return now - Math.max(since, drawn ? stood : moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && (drawn || !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way)));
     };
     const look = () => {
       const now = performance.now();

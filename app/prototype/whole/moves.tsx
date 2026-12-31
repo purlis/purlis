@@ -84,7 +84,7 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
           const after = at === 0 ? s.texts : all[at - 1].texts, some = differs(one.texts, after), open = look === one.id, chat = one.chat && s.chats[one.chat]?.name;
           return (
             <li key={one.id}>
-              <div><time>{clockOf(one.at)}</time><span><b>{one.says}</b><small>{some.length === 0 ? "Nothing changed after it" : chat ? `${files(some.length)} changed while “${chat}” worked` : `${files(some.length)} changed after it`}</small></span>
+              <div><time>{clockOf(one.at)}</time><span><b>{one.says}</b><small>{some.length === 0 ? "Nothing changed after it" : chat ? `${files(some.length)} changed while “${chat}” worked` : `${files(some.length)} changed after it`}</small>{one.left && <small>{one.left} files not kept: too large</small>}</span>
                 <Button size="sm" variant="ghost" isDisabled={some.length === 0} aria-expanded={open} aria-label={`Look at ${clockOf(one.at)}, ${one.says}`} onPress={() => setLook(open ? null : one.id)}>Look</Button>
                 <Button size="sm" isDisabled={differs(one.texts, s.texts).length === 0} aria-label={`Go back to ${clockOf(one.at)}, ${one.says}`} onPress={() => setTo(one)}>Go back</Button></div>
               {open && some.map((file) => <section key={file} aria-label={file}><h3>{file}</h3>{linesOf(one.texts[file] ?? "", after[file] ?? "").map((hunk) => <ol key={hunk.id} className="pg-code">{hunk.lines.map((line, n) => <li key={n} data-is={line[0] === "+" ? "new" : line[0] === "-" ? "gone" : undefined}><i /><b>{line[0]}</b><code>{line.slice(2) || " "}</code></li>)}</ol>)}</section>)}

@@ -26,7 +26,7 @@ import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
-import { changedIn, openPage } from "./pages";
+import { manyOn, openPage } from "./pages";
 import { Nothing } from "./rests";
 import { EVENTS, leftBy, way } from "../one/ways";
 
@@ -506,7 +506,7 @@ function Repos({ groups, low }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
   const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
-    under: [...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
+    under: [...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined })),
   })));
   const pinned = low, tree = useMemo(() => (
         <CalmTree

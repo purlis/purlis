@@ -186,6 +186,8 @@ function Trust({ enter }: { enter: In }) {
     look();
     const size = new ResizeObserver(look);
     size.observe(box);
+    // Its words too: a font that comes later makes them shorter, and nothing scrolls then.
+    for (const one of box.children) size.observe(one);
     box.addEventListener("scroll", look);
     return () => { size.disconnect(); box.removeEventListener("scroll", look); };
   }, []);

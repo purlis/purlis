@@ -95,6 +95,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <div>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); })}>The first of the five</button>
         <button type="button" onClick={after(() => set((s) => ({ ticks: !s.ticks })))}>Files with a tick "Viewed", on and off</button>
+        <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); add(make("slow", "0:9101")); })}>It asks to push</button>
         <button type="button" onClick={after(() => { openFinished("0:9102"); putFin("0:9102", { gone: "pushed", seen: "14:22" }); pickChat("0:9102"); })}>Its runner is gone, it had pushed</button>
         <button type="button" onClick={after(() => { openFinished("0:9102"); putFin("0:9102", { gone: "only" }); pickChat("0:9102"); })}>Its runner is gone, it had not</button>
       </div>

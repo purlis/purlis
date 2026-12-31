@@ -2,8 +2,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Check, ChevronRight, MessageSquare, Minus, TriangleAlert } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
-import { askFor } from "./dialogs";
-import { at, backTo, branchName, changesOf, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, pieceOf, putFin, send, sentenceOf, showsChanges, type Changed, type Comment, type Hunk } from "./finished";
+import { askFor, startWith } from "./dialogs";
+import { openAsks } from "../notices/Hand";
+import { put as putQ, useQ } from "../notices/queue";
+import { sized } from "../one/still";
+import { at, backTo, branchName, changesOf, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, manyIn, nextAfter, pieceOf, putFin, send, sentenceOf, showsChanges, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -14,11 +17,20 @@ const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const kept = new Map<string, { top: number; seen: Set<string>; shut: string[]; viewed: string[] }>();
 const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, seen: new Set<string>(), shut: [], viewed: [] }; kept.set(id, had); return had; };
 export const pieceFor = (id: string) => { const s = get(), chat = s.chats[id]; return pieceOf(chat, changesOf(s, chat, (name) => changedIn(name, s.discarded))); };
-/** When a main button was last pressed: the next piece is another page, and its button stands at the same place. */
-const pressed = { current: 0 };
+/** The next piece is another page, and its button stands at the same place. So a press counts by when the hand made it, not by when a busy
+ *  page came to it: none that was made before the next piece had stood there for half a second. A key that is held down is one press. */
+const press = { made: 0, shown: 0 };
+const makes = (event: Event) => { if (!(event as unknown as KeyboardEvent).repeat) press.made = event.timeStamp; };
+for (const one of ["pointerdown", "keydown", "click"]) addEventListener(one, makes, true);
+function onePress(act: () => void) {
+  if (press.made < press.shown + 500) return;
+  press.shown = Infinity;
+  act();
+  requestAnimationFrame(() => requestAnimationFrame(() => { press.shown = performance.now(); }));
+}
 /** ⌘⇧D, wherever the keyboard is: a failed test stops it, and what is not sent does. */
 let said: ((says: string) => void) | null = null;
-export function doneByKey(id: string) { const no = doneWith(id, pieceFor(id), true); if (no) setTimeout(() => said?.(no), 60); }
+export function doneByKey(id: string) { onePress(() => { const no = doneWith(id, pieceFor(id), true); if (no) setTimeout(() => said?.(no), 60); }); }
 
 /** Changes | Terminal, in the pane's head. */
 export function Both({ id }: { id: string }) {
@@ -55,26 +67,34 @@ export function FinishedWork({ id }: { id: string }) {
   const fold = (file: string) => setShut((was) => (was.includes(file) ? was.filter((one) => one !== file) : [...was, file]));
   const open = (file: string, hunk: Hunk, from: number, to = from, had?: Comment) => setField({ file, hunk: hunk.id.replace(/s$/, ""), line: hunk.lines[Math.min(from, to)], from: Math.min(from, to), to: Math.max(from, to), had });
 
+  // Under 560 px what is not the next press goes into the menu.
+  const [tight, setTight] = useState(false), whole_ = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const el = whole_.current!, look = () => setTight(el.clientWidth < 560); look(); const seen_ = sized(look); seen_.observe(el); return () => seen_.disconnect(); }, []);
+  // It already asks to push or to merge: the one next press is that ask.
+  const wants = useQ().asks.find((one) => one.chat === id && ["push", "merge", "tag", "release"].includes(one.kind));
+  const openAsk = () => { putQ((now_) => ({ turned: { ...now_.turned, [wants!.id]: true } })); openAsks("project"); setTimeout(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${wants!.id}"]`); card?.scrollIntoView({ block: "nearest" }); card?.focus({ preventScroll: true }); }, 200); };
+  const loose = chat.committed ? undefined : piece.loose;
+
   // ---- The sentence, and the one next press
-  const proof = sentenceOf(piece), failed = piece.proof.is === "failed" && !back, lost = fin.clash && piece.loose ? `Not merged: ${some(piece.loose, "file")} ${piece.loose === 1 ? "is" : "are"} not committed` : "Not merged: main changed the same lines";
+  const proof = sentenceOf(piece), failed = piece.proof.is === "failed" && !back, lost = fin.clash && loose ? `Not merged: ${some(loose, "file")} ${loose === 1 ? "is" : "are"} not committed` : "Not merged: main changed the same lines";
   const words = fin.words?.trim() ?? "", n = fin.comments.length;
   const unsent = n > 0 || words !== "";
-  const state = fin.held ? "held" : unsent ? "send" : works ? "works" : fin.clash ? "clash" : fin.gone ? "gone" : !fresh ? "read" : failed && !fin.shown ? "failed" : "new";
+  const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : fin.clash ? "clash" : fin.gone ? "gone" : !fresh ? "read" : failed && !fin.shown ? "failed" : "new";
   const top = works ? { says: `It works again. You see ${fin.seen ?? "what was there"}.`, warn: false, quiet: true }
     : fin.clash ? { says: lost, warn: true } : fin.gone === "pushed" ? { says: `Its runner is gone. You see what was pushed at ${fin.seen ?? "14:22"}.`, warn: true } : fin.gone === "only" ? { says: "Its runner is gone. What it changed was only there.", warn: true }
       : !fresh && fin.read ? { says: `You read this at ${fin.read}`, warn: false, quiet: true } : back ? { says: "npm test passed after the last edit", warn: false } : proof;
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
   const main: [string, () => void] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
     : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => send(id, piece)]
-      : state === "clash" ? ["Ask it to fix", () => { putFin(id, { words: piece.loose ? `Commit the ${piece.loose} files that are not committed yet.` : `Merge main into ${branch} and keep both sides where they meet.` }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); }]
+      : state === "asks" ? ["Open the ask", openAsk] : state === "clash" ? ["Ask it to fix", () => { putFin(id, { words: loose ? `Commit the ${loose} files that are not committed yet.` : `Merge main into ${branch} and keep both sides where they meet.` }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); }]
         : state === "failed" ? ["Show what failed", () => putFin(id, { shown: true })]
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
             : [next ? "Done, next" : "Done", () => setNote(doneWith(id, piece) ?? "")];
   // A second press within a double press goes nowhere: the button says something else by then.
-  const go = (act: () => void) => { if (performance.now() - pressed.current < 500) return; pressed.current = performance.now(); setNote(""); act(); };
-  const hands = files.length, unseen = files.filter((one) => !mine.seen.has(one.file) && !shut.includes(one.file)).length;
-  const last = !next && state !== "new" && state !== "failed";
-  const under = note || (state === "held" ? "Goes when its turn ends." : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(hands, "file")} not in sight yet.`].filter(Boolean).join(" "));
+  const go = (act: () => void) => onePress(() => { setNote(""); act(); });
+  const hands = since ? files.length : manyIn(piece), unseen = files.filter((one) => !mine.seen.has(one.file) && !shut.includes(one.file)).length;
+  const last = !next && state !== "new" && state !== "failed" && state !== "asks";
+  const under = note || (state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(hands, "file")} not in sight yet.`].filter(Boolean).join(" "));
   void seen;
   // A line about the last press goes with what it spoke of.
   const had = useRef(state);
@@ -104,9 +124,16 @@ export function FinishedWork({ id }: { id: string }) {
   const up = (file: string, hunk: Hunk, line: number) => (event: PointerEvent) => { const start = drag.current; drag.current = null; if (!start || start.hunk !== hunk.id || (event.target as Element).closest("button, textarea")) return; open(file, hunk, start.from, line); };
   const isMarked = (hunk: Hunk, line: number) => (marked?.hunk === hunk.id && line >= Math.min(marked.from, marked.to) && line <= Math.max(marked.from, marked.to)) || (field?.hunk === hunk.id && line >= field.from && line <= field.to);
   const same = fin.sent.filter((one) => one.is === "same").length;
+  const canMerge = files.length > 0 && !fin.merged && !piece.bare && branch !== undefined && !wants && !fin.gone, merge = () => askFor({ is: "modal", row: 70, name: branch, chat: id });
+  const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`)].join("\n"), chat.name);
+  const more = [
+    ...(canMerge && tight && state !== "failed" ? [{ id: "merge", says: "Merge…", act: merge }] : []),
+    ...(fin.gone ? [{ id: "again", says: "Start from this record", act: again }] : []),
+    ...(files.length > 0 && !fin.merged && !piece.bare && branch && !fin.gone ? [{ id: "discard", says: "Discard…", act: () => askFor({ is: "modal", row: 71, name: branch, chat: id }) }] : []),
+  ];
 
   return (
-    <div className="fw" role="region" tabIndex={-1} aria-label={`What ${chat.name} brought`} onKeyDown={key}>
+    <div className="fw" ref={whole_} role="region" tabIndex={-1} aria-label={`What ${chat.name} brought`} onKeyDown={key}>
       <div className="fw-body w-scroll" ref={box} onScroll={(event) => { mine.top = event.currentTarget.scrollTop; }}>
         <header className="fw-top">
           <h2 className="fw-proof" data-warn={top.warn || undefined} data-quiet={"quiet" in top || undefined}>
@@ -119,14 +146,15 @@ export function FinishedWork({ id }: { id: string }) {
             <dt>It says</dt><dd><Says text={fin.says ?? piece.says} whole={whole} turn={() => setWhole(!whole)} /></dd>
           </dl>
           <p className="fw-where">
-            {[piece.bare ? "In the project's folder" : branch, !piece.bare && (fin.merged ? "merged into main" : files.length > 0 && "not merged"), piece.loose && !fin.merged && `${piece.loose} files not committed`, back && same > 0 && `${same} of ${some(fin.sent.length, "commented line")} not changed`].filter(Boolean).join(" · ")}
+            {[piece.bare ? "In the project's folder" : branch, !piece.bare && (fin.merged ? "merged into main" : files.length > 0 && "not merged"), loose && !fin.merged && `${loose} files not committed`, back && same > 0 && `${same} of ${some(fin.sent.length, "commented line")} not changed`].filter(Boolean).join(" · ")}
             {piece.by && <> · <More label={`Made by ${piece.by.length + 1} chats`} className="fw-by" icon={<span>made by {piece.by.length + 1} chats</span>} groups={[{ rows: piece.by.map((says) => ({ id: says, says, act: () => { const it = Object.values(get().chats).find((one) => one.name === says); if (it) openChat(it.id); else setNote(`${says} ended. What it made is in this branch.`); } })) }]} /></>}
           </p>
         </header>
         {files.length > 0 || back ? (
           <div className="fw-bar">
+            {works && fin.newer && <span className="fw-newer" role="status">{some(fin.newer.length, "file")} changed since. <Button size="sm" variant="ghost" onPress={() => putFin(id, { since: fin.newer, newer: undefined, all: false })}>Show</Button></span>}
             {back && <Parts label="Which changes" parts={[["since", "Since you looked"], ["all", "Everything"]] as const} now={since ? "since" : "all"} choose={(to) => putFin(id, { all: to === "all" })} />}
-            {files.length > 0 ? <More label={`${some(files.length, "file")}, go to one`} className="fw-files" icon={<><span>{some(files.length + (since ? 0 : piece.rest?.length ?? 0), "file")}{piece.bare ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
+            {files.length > 0 ? <More label={`${some(hands, "file")}, go to one`} className="fw-files" icon={<><span>{some(hands, "file")}{piece.bare && !/while this chat worked/.test(top.says) ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
           </div>
         ) : <p className="fw-none">What it found is in the terminal. <Button size="sm" variant="ghost" onPress={() => { putFin(id, { on: "terminal" }); toTerminal(); }}>Show the terminal</Button></p>}
         {files.map((one) => {
@@ -139,7 +167,7 @@ export function FinishedWork({ id }: { id: string }) {
                 let line = hunk.from;
                 return (
                   <div key={hunk.id} className="pg-hunk fw-hunk">
-                    {hunk.at && <div><span>{hunk.at}</span></div>}
+                    {hunk.at && <div><span>{hunk.at}</span>{since && fin.sent.filter((two) => two.is === "gone" && two.file === one.file && two.hunk === hunk.id.replace(/s$/, "")).map((two) => <span key={two.id} className="fw-chip" data-is="gone"><MessageSquare aria-hidden="true" /><b>The line is gone</b> {two.says}</span>)}</div>}
                     <ol className="pg-code">{hunk.lines.map((text, at_) => {
                       const sign = text[0] === "+" ? "new" : text[0] === "-" ? "gone" : undefined, no = sign === "gone" ? "" : line++;
                       const here = [...at(fin.comments, one.file, hunk, text), ...(back ? at(fin.sent, one.file, hunk, text) : [])];
@@ -148,7 +176,7 @@ export function FinishedWork({ id }: { id: string }) {
                         <li key={at_} data-is={sign} data-line={at_} data-file={one.file} data-hunk={hunk.id} data-marked={isMarked(hunk, at_) || undefined} tabIndex={one === files[0] && hunk === one.hunks[0] && at_ === 0 ? 0 : -1} aria-label={`${no ? `Line ${no}` : "Removed line"}${sign === "new" ? ", added" : ""}: ${text.slice(2) || "empty"}${here.length ? `. ${some(here.length, "comment")}` : ""}. Return writes a comment`} role="button"
                           onPointerDown={down(hunk, at_)} onPointerEnter={over(hunk, at_)} onPointerUp={up(one.file, hunk, at_)}>
                           <i>{no}</i><b aria-hidden="true">{sign === "new" ? "+" : sign === "gone" ? "-" : " "}</b><code>{text.slice(2) || " "}</code>
-                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "changed" ? "changed since" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "changed" ? "Changed since" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
+                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
                           {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; setField(null); setMarked(null); setTimeout(() => [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }), 20); }} />}
                         </li>
                       );
@@ -173,7 +201,8 @@ export function FinishedWork({ id }: { id: string }) {
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
           {state === "failed" ? <Button variant="ghost" onPress={() => go(() => setNote(doneWith(id, piece) ?? ""))}>{next ? "Done, next" : "Done"}</Button>
             : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
-              : files.length > 0 && !fin.merged && branch && <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 70, name: branch, chat: id })}>Merge…</Button>}
+              : canMerge && !tight && <Button variant="ghost" onPress={merge}>Merge…</Button>}
+          {more.length > 0 && <More label="More for this work" groups={[{ rows: more }]} />}
           <Button variant="primary" data-main="" onPress={() => go(main[1])}>{main[0]}</Button>
         </span>
         <p role="status">{under}</p>

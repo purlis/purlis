@@ -63,6 +63,8 @@ function wordsUnder(id: string, body: HTMLElement, top: number, bottom: number, 
   return false;
 }
 
+/** A fault that a check plants to see that it finds it: `?plant=scroll`. */
+const PLANT = new URLSearchParams(location.search).get("plant");
 export function Pane({ id, program }: { id: string; program: Program }) {
   const s = useAll();
   const { theme, choices } = useLook();
@@ -85,9 +87,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const [open, setOpen] = useState<DOMRect | null>(null);
   const moves = useRef<number[]>([]);
   const mode = switches.line;
-  // By time left. What stands in sight in Asks is not said here again.
+  // By time left. It goes when its ask is answered, folded or gone, never because its card came into sight (attack 29).
   const mine = inOrder(all.asks.filter((one) => one.chat === id));
-  const told = mine.filter((one) => !all.inSight.includes(one.id));
+  const told = PLANT === "scroll" ? mine.filter((one) => !all.inSight.includes(one.id)) : mine;
   // Under the pointer the line keeps its ask: another one may be longer, and would move Answer.
   const [kept, setKept] = useState<{ id: string; more: number } | null>(null);
   const first = told.find((one) => one.id === kept?.id) ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];

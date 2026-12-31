@@ -19,7 +19,7 @@ import { useDraft } from "./drafts";
 import { TextField } from "../../src/ui/field/Field";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
-import { filesOn, isFinished, putFin, clock, type Changed, type Hunk } from "./finished";
+import { filesOn, isFinished, manyIn, pieceOn, putFin, clock, type Changed, type Hunk } from "./finished";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped } from "../one/shapes";
 import { real } from "../one/real";
@@ -82,12 +82,14 @@ export function changedIn(key: string, discarded: string[]): Changed[] {
   if (five) return five;
   return (branchNamed(key) || ["keep.ts", "this file"].includes(key) ? [...CHANGED, ...MORE] : THEME).slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
 }
+/** How many of them, the generated ones of a finished piece with it. */
+export const manyOn = (key: string, discarded: string[]) => manyIn({ files: changedIn(key, discarded), rest: pieceOn(key)?.rest });
 /** "3 files" while the person has not looked at what changed while the chat worked; nothing when there is nothing new. */
 export function NewFiles({ id, front }: { id: string; front: boolean }) {
   const s = useAll(), { chats, discarded, sawFiles, fin } = s;
   if (fin[id]?.on === "changes") return null;
   const branch = branchOf(chats[id]);
-  const n = sawFiles.includes(id) || kindOf(id) ? 0 : branch ? changedIn(branch.name, discarded).length : chats[id].here ? changedHere(s, chats[id]).length : 0;
+  const n = sawFiles.includes(id) || kindOf(id) ? 0 : branch ? manyOn(branch.name, discarded) : chats[id].here ? changedHere(s, chats[id]).length : 0;
   if (n === 0) return null;
   return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed while this chat worked`} onPress={() => (isFinished(chats[id]) || !branch ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
 }
@@ -153,7 +155,8 @@ function DiffIn({ of }: { of: string }) {
   const [shut, setShut] = useState<string[]>([]);
   const left = changedIn(of, discarded);
   if (left.length === 0) return <div className="w-empty"><p>Nothing differs from main.</p></div>;
-  return left.map(({ file, hunks }) => {
+  const rest = pieceOn(of)?.rest;
+  return <>{left.map(({ file, hunks }) => {
     const open = !shut.includes(file);
     return (
       <section key={file} className="pg-file" aria-label={file}>
@@ -169,7 +172,7 @@ function DiffIn({ of }: { of: string }) {
         })}
       </section>
     );
-  });
+  })}{rest && <section className="pg-file" aria-label="Generated and lock files"><h3><span className="fw-gen">{rest.length} generated and lock files</span></h3></section>}</>;
 }
 const NoteIn = () => (
   <div className="pg-text">
@@ -223,7 +226,7 @@ export function factOf(id: string, s: ReturnType<typeof get>): string {
   const kind = kindOf(id);
   if (kind === "file" || kind === "vault" || kind === "browser" || kind === "shell") return factIn(kind, s, id);
   if (s.unsaved.includes(id)) return "Not saved";
-  if (kind === "diff") { const all = changedIn(keyOf(id), s.discarded), left = all.flatMap((one) => one.hunks), files = all.length; return `${files} ${files === 1 ? "file" : "files"}, ${count(left, "+")} added, ${count(left, "-")} removed`; }
+  if (kind === "diff") { const all = changedIn(keyOf(id), s.discarded), left = all.flatMap((one) => one.hunks), files = manyOn(keyOf(id), s.discarded); return `${files} ${files === 1 ? "file" : "files"}, ${count(left, "+")} added, ${count(left, "-")} removed`; }
   if (kind === "persona") { const n = Object.values(s.chats).filter((one) => one.project === s.project && one.who === keyOf(id) && !one.id.startsWith("page:") && one.state !== "ended").length; return `Persona, ${n} ${n === 1 ? "chat runs" : "chats run"} as it`; }
   if (kind === "saving") return s.kept === null ? "5 files, 1 to decide first" : "5 files, nothing to decide";
   if (kind === "skills") return "3 skills, 1 never started";

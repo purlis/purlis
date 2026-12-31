@@ -34,7 +34,8 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
 };
 /** The second round's: narrower as the window is, down to today's own widths at 1024, and wider
  *  from 1600, where the names of chats take what the panes do not need. */
-const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? (wide < 1400 ? 200 : wide < 1600 ? 240 : 280) : wide < 1400 ? 260 : 280;
+// By a slope, never by a step: two pixels less of the window are never 40 less of a column (attack 29).
+const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? Math.min(280, Math.max(200, Math.round(wide / 6))) : Math.min(280, Math.max(260, Math.round(wide / 5)));
 /** The work keeps this much; the bars and the gaps beside it take the rest of what no side has. */
 /** Below 1400 a right side without asks gives way further, so that both sides stand at 1024. */
 const leastSide = (s: S, side: Side, wide: number) => side === "right" && wide < 1400 && s.right.top !== "asks" ? 200 : firstOf(side, wide);

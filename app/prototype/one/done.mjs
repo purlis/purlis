@@ -58,7 +58,7 @@ await step("41 files", async () => {
   const now = await state(); await shot("9-41-files");
   check("41 files, 31 of them folded in one line", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("31 generated and lock files").count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
-  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); await box.getByRole("button", { name: /^Merge/ }).last().click(); await wait(900); const no = await state(); await shot("11-not-merged");
+  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); check("Merge counts as the page does, repeats its warning, and says what main has", /with 41 changed files/.test(await box.innerText()) && /npm test passed, 1 test skipped/.test(await box.innerText()) && /main has 4 newer commits/.test(await box.innerText()), await box.innerText()); await box.getByRole("button", { name: /^Merge/ }).last().click(); await wait(900); const no = await state(); await shot("11-not-merged");
   check("main changed the same lines: said, and Ask it to fix", no.proof === "Not merged: main changed the same lines" && no.main === "Ask it to fix", no);
   await main.click(); await wait(400); check("it fills the field and sends nothing", /Merge main into/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
@@ -66,7 +66,7 @@ await step("41 files", async () => {
 });
 await step("no repo", async () => {
   const now = await state(); await shot("12-no-repo");
-  check("no repo: No tests ran, without a triangle, Versions", now.front === "0:9105" && now.proof === "No tests ran" && !now.warn && await fw.getByRole("button", { name: "Versions", exact: true }).count() === 1 && /1 file/.test(await fw.locator(".fw-files").innerText()), now);
+  check("no repo, only a text: it says what changed and speaks of no tests", now.front === "0:9105" && now.proof === "1 file changed while this chat worked" && !now.warn && await fw.getByRole("button", { name: "Versions", exact: true }).count() === 1 && /1 file/.test(await fw.locator(".fw-files").innerText()), now);
   await page.keyboard.press("Meta+Shift+D"); await wait(800); const on = await state();
   await page.keyboard.press("Meta+z"); await wait(700); const undone = await state(); check("⌘Z brings it back to read, in its place", undone.front === "0:9105" && /^Done/.test(undone.main), { on, undone });
   const text = await fw.innerText(); check("never Accept, Approve, Done at or a score", !/Accept|Approve|Done at|score/i.test(text), text.slice(0, 200));
