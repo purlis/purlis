@@ -174,6 +174,9 @@ pub(super) struct Holds {
     /// Each chat whose program started since a window last told of it: what is held of that number,
     /// if anything, may be of the run before.
     not_told_since: BTreeSet<u32>,
+    /// Each chat a window that told every chat it had did not name, by number and id: it may be one that
+    /// window had still to put back, and is open until it is told of again or closed.
+    left_out: Vec<(u32, Option<String>)>,
 }
 
 /// **What a home that is purlis's app masks beside what its own process read** (#10619): what its
@@ -439,6 +442,7 @@ impl Home {
             }
             holds.aside.remove(&one.chat);
             holds.not_told_since.remove(&one.chat);
+            holds.is_named(one.chat, one.id.as_deref());
             holds.chats.insert(one.chat, one);
         }
         if let Some(project) = telling.project {
@@ -453,7 +457,7 @@ impl Home {
                 if stays.contains(&chat) {
                     holds.aside.insert(chat);
                 } else {
-                    holds.forget(chat);
+                    holds.leaves_out(chat);
                 }
             }
         }
@@ -665,10 +669,34 @@ impl Holds {
     }
 
     /// Whether every chat a dispatch counts is known here: none is still starting, none started since
-    /// its window last told of it, and none is known only by what a window that holds the project no
-    /// more told.
+    /// its window last told of it, none was left out by a window that told every chat it had, and none is
+    /// known only by what a window that holds the project no more told.
     pub(super) fn tells_every_chat(&self) -> bool {
-        self.aside.is_empty() && self.project.starting.is_empty() && self.not_told_since.is_empty()
+        self.aside.is_empty()
+            && self.project.starting.is_empty()
+            && self.not_told_since.is_empty()
+            && self.left_out.is_empty()
+    }
+
+    /// A window that told every chat it had did not name `chat`: nothing is answered from its facts, and
+    /// it is not taken to be closed.
+    fn leaves_out(&mut self, chat: u32) {
+        let id = self.chats.get(&chat).and_then(|one| one.id.clone());
+        self.forget(chat);
+        // Told of under the number it has now.
+        let is_told = id.is_some() && self.chats.values().any(|one| one.id == id);
+        if !is_told {
+            self.left_out.push((chat, id));
+        }
+    }
+
+    /// Chat `chat`, of id `id`, is told of: by its id, whatever its number is now, or by its number where
+    /// it had no id ([`Self::back`]).
+    fn is_named(&mut self, chat: u32, id: Option<&str>) {
+        self.left_out.retain(|(number, kept)| match kept {
+            Some(kept) => id != Some(kept.as_str()),
+            None => *number != chat,
+        });
     }
 
     /// Chat `chat`'s facts, where they are answered from.
@@ -699,6 +727,10 @@ impl Holds {
                 .as_ref()
                 .is_some_and(|id| one.id.is_some() && one.id != *id);
             one.chat != chat || another
+        });
+        self.left_out.retain(|(number, kept)| {
+            let another = open.as_ref().is_some_and(|id| kept.is_some() && kept != id);
+            *number != chat || another
         });
         self.early.remove(&chat);
         if let Some(id) = open {

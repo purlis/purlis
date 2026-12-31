@@ -205,7 +205,7 @@ pub trait Channel: Send + Sync + 'static {
     /// This host started `_program`, chat `_number`, for chat `_asker`: why it ends at once, where it does
     /// ([`crate::Decider::started_for`]).
     fn started_for(&self, _asker: u32, _number: u32, _program: &str) -> Option<String> {
-        None
+        Some(crate::NOT_KNOWN_TO_START.to_owned())
     }
     /// The window on `link` is about to tell `_facts` ([`crate::Decider::notes_presses`]).
     fn home_notes(&self, _link: u64, _facts: &serde_json::Value) {}

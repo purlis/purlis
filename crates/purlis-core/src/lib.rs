@@ -87,6 +87,7 @@ pub mod dispatchqueue;
 pub mod dispatchrecord;
 pub mod dispatchrestart;
 pub mod dispatchroad;
+pub mod dispatchstanding;
 pub mod dispatchstart;
 pub mod dispatchtalk;
 pub mod dispatchunattended;

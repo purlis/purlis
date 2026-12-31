@@ -75,6 +75,9 @@ pub struct AskingChat<'a> {
     pub attended: &'a dyn Fn() -> Attendance,
     /// Whether it was started inside a sandbox.
     pub sandboxed: bool,
+    /// The persona whose grants it runs with ([`start::runs_with`]), as its holder read it once: what the
+    /// crossing rule goes by is what its grants are then judged by.
+    pub runs_with: Option<&'a str>,
 }
 
 /// What a handoff's request says, read and held to its rules before anything is decided.
@@ -381,11 +384,8 @@ pub fn ready(
     // `answer_of`): the target against the persona the asking chat runs with. Never a second read
     // of the project's default persona, which could differ from the one the refusal goes by and
     // let a dispatch the refusal reads as to its own persona past the crossing rule.
-    let unsandboxed_to_another = crossing_stands_aside(
-        pair.to.as_deref(),
-        start::runs_with(asking, root).as_deref(),
-        who.sandboxed,
-    );
+    let unsandboxed_to_another =
+        crossing_stands_aside(pair.to.as_deref(), who.runs_with, who.sandboxed);
     let ready = Ready {
         attended,
         pair,
@@ -542,6 +542,10 @@ fn crosses_with_nobody_there(root: &Path, asks: &Asks<'_>, ready: &Ready) -> Opt
     })
 }
 
+/// What a decision over the chats is asked with: every chat open or about to start, by its number for
+/// each, and whether a number's program is running or about to.
+pub type Decide<'a> = dyn FnMut(&[(u32, &Chat)], &dyn Fn(u32) -> bool) + 'a;
+
 /// **What whoever holds the asking chat answers as a dispatch is decided**, with nothing else able to
 /// start one meanwhile.
 pub trait Holder {
@@ -552,9 +556,8 @@ pub trait Holder {
     /// The dispatch grants in force for the asking chat. One nobody is at has no grant of one chat
     /// read for it.
     fn grants(&self) -> InForce;
-    /// Hands every chat open or about to start, by its number for each, to `decide`, with whether a
-    /// number's program is running or about to.
-    fn over(&self, decide: &mut dyn FnMut(&[(u32, &Chat)], &dyn Fn(u32) -> bool));
+    /// Hands `decide` the chats as they stand ([`Decide`]).
+    fn over(&self, decide: &mut Decide<'_>);
     /// The tokens the asking chat's session has used ([`Moment::session_tokens`]).
     fn session_tokens(&self, open: &[(u32, &Chat)]) -> u64;
     /// The answer an unattended chat's ask gets of the grants alone, where that is that it runs with

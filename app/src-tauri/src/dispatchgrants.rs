@@ -2146,7 +2146,7 @@ pub fn requested_as(
     // name: not a named pair, not "any persona", not the project's. A chat that runs on
     // another chat's grants is refused with its own sentence below.
     let its_own = asking.persona.as_deref().filter(|_| !asking.held);
-    if let Some(gone) = purlis_core::dispatchunattended::no_persona_now(root, its_own, target) {
+    if let Some(gone) = purlis_core::dispatchstanding::no_persona_now(root, its_own, target) {
         return Requested::Refused(gone);
     }
     let locks = sandbox::policy::Locks::of(root);

@@ -1488,7 +1488,11 @@ async fn started_for(
     number: u32,
     program: String,
 ) -> Result<(), Refusal> {
-    unless_refused(move || channel?.started_for(asker, number, &program)).await
+    unless_refused(move || match channel {
+        Some(channel) => channel.started_for(asker, number, &program),
+        None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
+    })
+    .await
 }
 
 /// Nothing, or the refusal of a start in the words `refuses` answers, asked off the runtime. One that
@@ -3426,16 +3430,19 @@ impl Hosting {
         may_start(channel.clone(), asker).await?;
         let started = self.start(chat.start(), None).await?;
         let Answer::ProgramStarted {
-            program,
-            number: Some(number),
-            ..
+            program, number, ..
         } = &started
         else {
             return Ok(started);
         };
         // A stop of the chat that asks which began while this one started ends this one: nothing it
-        // started outlives it. From here on, what stops that chat knows of this one.
-        if let Err(why) = started_for(channel, asker, *number, program.clone()).await {
+        // started outlives it. From here on, what stops that chat knows of this one. One with no number
+        // could not be known to it, and ends.
+        let goes_on = match number {
+            Some(number) => started_for(channel, asker, *number, program.clone()).await,
+            None => Err(not_started(crate::NOT_KNOWN_TO_START.to_owned())),
+        };
+        if let Err(why) = goes_on {
             self.close(program)?;
             return Err(why);
         }

@@ -15,7 +15,8 @@ use crate::diskwait;
 use crate::dispatchdecision::{self, Asked, By, Decision};
 use crate::dispatchgrant::{self, Covers, InForce};
 use crate::dispatchroad::{self, AskingChat, Asks, NamedFor, NotLet, NotReady, Ready};
-use crate::dispatchunattended::{self, Refusal, Runs};
+use crate::dispatchstanding::{self, Runs};
+use crate::dispatchunattended::{self, Refusal};
 use crate::homechats;
 use crate::hookwire::DispatchAsk;
 use crate::reopen::{Chat, HeldGrants, Identity};
@@ -114,11 +115,14 @@ impl Home {
             moved: None,
             long: ask.long,
         };
+        // Read once: what the crossing rule goes by is what its grants are judged by.
+        let persona = crate::start::runs_with(&asking, &self.root);
         let who = AskingChat {
             chat: &asking,
             name: &me.name,
             attended: &|| crate::attendance::of_held(me.attendance),
             sandboxed: as_asker.sandboxed,
+            runs_with: persona.as_deref(),
         };
         let open = |id: Option<&str>| {
             let holds = lock(&self.holds);
@@ -146,16 +150,17 @@ impl Home {
         if !now.is_some_and(|now| is_as_it_was(me, &now)) {
             return Err(MOVED_MEANWHILE.to_owned());
         }
+        let board = board();
         let here = AtHome {
             home: self,
             me,
             attended: ready.attended,
-            persona: crate::start::runs_with(&asking, &self.root),
+            persona,
             holds_anothers: asking.held.is_some(),
             sandboxed: as_asker.sandboxed,
             works_in: ready.works_in.as_deref(),
-            open: self.every_open()?,
-            board: board(),
+            open: self.every_open(&board)?,
+            board,
             tokens_asked: std::cell::Cell::new(false),
         };
         let asked = dispatchroad::decided(&self.root, &asks, &ready, &here);
@@ -176,9 +181,9 @@ impl Home {
     }
 
     /// Every open chat, as a dispatch counts them. Refused where one was not told whole, is still
-    /// starting, or was started by this home and no window told of it since: whose it is and what it
-    /// does are not known here.
-    fn every_open(&self) -> Result<Vec<(u32, Chat)>, String> {
+    /// starting, or was started by this home and no window told of it since, or where one runs by `board`
+    /// that nobody told of: whose it is and what it does are not known here.
+    fn every_open(&self, board: &Board) -> Result<Vec<(u32, Chat)>, String> {
         // Read first, with nothing held: one started meanwhile is not told of either.
         let at_home = homechats::open_at_home(&self.root).map_err(|_| NOT_ALL_TOLD.to_owned())?;
         let holds = lock(&self.holds);
@@ -186,7 +191,11 @@ impl Home {
             let mut told = holds.chats.values();
             told.any(|one| one.id.as_deref() == Some(id))
         };
-        if !holds.tells_every_chat() || !at_home.iter().all(|one| is_told(&one.id)) {
+        let runs_untold = board.kept().chats().any(|chat| {
+            !holds.chats.contains_key(&chat)
+                && !matches!(board.state(chat), State::Done | State::Failed)
+        });
+        if runs_untold || !holds.tells_every_chat() || !at_home.iter().all(|one| is_told(&one.id)) {
             return Err(NOT_ALL_TOLD.to_owned());
         }
         holds
@@ -326,7 +335,7 @@ impl AtHome<'_> {
             holds_anothers: self.holds_anothers,
             sandboxed: self.sandboxed,
         };
-        dispatchunattended::standing(root, &Locks::of(root), runs, to, self.works_in)
+        dispatchstanding::standing(root, &Locks::of(root), runs, to, self.works_in)
     }
 
     /// **Whether the grants that stand let `asked` through**, with no grant of one chat among them:
@@ -340,17 +349,18 @@ impl AtHome<'_> {
             };
         };
         let persona = self.persona.as_deref();
+        // First, as its window does before it reads a grant: a persona that is gone is marked, so that
+        // another one under its name does not get what it was allowed.
+        let returned = crate::dispatchdormant::judged_with_no_window(root)
+            .map_err(|_| NOT_CHECKED.to_owned())?;
         let its_own = persona.filter(|_| !self.holds_anothers);
-        if let Some(gone) = dispatchunattended::no_persona_now(root, its_own, to) {
+        if let Some(gone) = dispatchstanding::no_persona_now(root, its_own, to) {
             return Err(gone);
         }
         // A name that is another persona's now: its grants are set aside by the window, which says so
         // in the event log.
-        let returned = crate::dispatchdormant::state(root, &[]).is_none_or(|state| {
-            let names = |name: &String| name == to || Some(name.as_str()) == persona;
-            state.returned.iter().any(names)
-        });
-        if returned && persona != Some(to) {
+        let is_of_the_pair = |name: &String| name == to || Some(name.as_str()) == persona;
+        if returned.iter().any(is_of_the_pair) && persona != Some(to) {
             return Err(NEEDS_THE_PERSON.to_owned());
         }
         match self.attended {
@@ -431,7 +441,7 @@ impl dispatchroad::Holder for AtHome<'_> {
         InForce::read(&self.home.root, Vec::new()).for_task_in(self.works_in)
     }
 
-    fn over(&self, decide: &mut dyn FnMut(&[(u32, &Chat)], &dyn Fn(u32) -> bool)) {
+    fn over(&self, decide: &mut dispatchroad::Decide<'_>) {
         let open: Vec<(u32, &Chat)> = self
             .open
             .iter()

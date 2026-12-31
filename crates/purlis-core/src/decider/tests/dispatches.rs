@@ -22,6 +22,7 @@ struct Project {
 }
 
 impl Project {
+    /// What this machine accepted is kept where the last one made looks: make each as it is used.
     fn new(settings: &str, chats: impl FnOnce(&Path) -> Vec<ChatFacts>) -> Self {
         let _config = OwnConfigHome::new();
         crate::secrets::seal::set_for_this_test(Some(vec![7; 32]));
@@ -64,7 +65,25 @@ impl Project {
         }
     }
 
-    /// `ask` passed every check, and is left for a window to start.
+    /// What chat 3 is told of `ask`, with the board `asks` has.
+    fn answers_with(&self, asks: &Asks, ask: DispatchAsk) -> String {
+        let answers = |ask: &Ask| {
+            let ask = serde_json::to_value(ask).expect("an ask");
+            match self.home.decide(&ask, asks) {
+                Decided::Answered(answer) => serde_json::from_value(answer).expect("an answer"),
+                other => panic!("{other:?}"),
+            }
+        };
+        let Answer::Ticket { ticket } = answers(&Ask::Ticket { chat: ASKING }) else {
+            panic!("no ticket");
+        };
+        match answers(&Ask::Dispatch(Box::new(DispatchAsk { ticket, ..ask }))) {
+            Answer::No { why } => why,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `ask` passed every check, and is told that a window starts it.
     #[track_caller]
     fn lets_through(&self, ask: DispatchAsk) {
         let why = self.refuses(ask);
@@ -379,24 +398,8 @@ fn a_limit_the_home_can_count_holds_and_a_task_whose_chat_ended_is_not_counted()
         .board
         .opened(7, Some(crate::harness::Harness::ClaudeCode), None);
     ended.board.exited(7, Some(0));
-    let ask = |ask: &Ask| match project
-        .home
-        .decide(&serde_json::to_value(ask).expect("an ask"), &ended)
-    {
-        Decided::Answered(answer) => serde_json::from_value(answer).expect("an answer"),
-        other => panic!("{other:?}"),
-    };
-    let Answer::Ticket { ticket } = ask(&Ask::Ticket { chat: ASKING }) else {
-        panic!("no ticket");
-    };
-    let answer = ask(&Ask::Dispatch(Box::new(DispatchAsk {
-        ticket,
-        ..a_dispatch()
-    })));
-    assert!(
-        matches!(&answer, Answer::No { why } if why.contains("a task is started from there")),
-        "{answer:?}"
-    );
+    let why = project.answers_with(&ended, a_dispatch());
+    assert!(why.contains("a task is started from there"), "{why}");
 }
 
 #[test]
@@ -431,4 +434,273 @@ fn a_disk_is_short_until_the_first_task_that_waits_for_it_would_start() {
     assert!(!is_short(on_disk.resume(), size));
     // One whose size does not read holds no task.
     assert!(!is_short(0, 0));
+}
+
+/// Window [`WINDOW`] told of chat 7 and went; `another` took the project, told all it had without it, and
+/// went too.
+fn left_out_by_another_window(attended: bool) -> Project {
+    let project = Project::new(ENFORCED, |root| {
+        let mut seventh = its_task(root, 7, "another");
+        if !attended {
+            seventh.attendance = None;
+        }
+        vec![an_asker(root), seventh]
+    });
+    let another = WINDOW + 1;
+    project.home.let_go_by(WINDOW);
+    project.home.held_by(another);
+    let telling = Telling {
+        whole: true,
+        chats: vec![an_asker(project.dir.path())],
+        ..Telling::default()
+    };
+    tell_from(another, &*project.home, telling);
+    project.home.let_go_by(another);
+    project
+}
+
+#[test]
+fn a_chat_a_window_did_not_put_back_before_it_went_is_not_left_out_of_the_count() {
+    for attended in [true, false] {
+        let project = left_out_by_another_window(attended);
+        project.refuses_for(a_dispatch(), "cannot be counted");
+        project.home.closed(7);
+        project.lets_through(a_dispatch());
+    }
+
+    // Told of again, under the number it has now.
+    let project = left_out_by_another_window(true);
+    let its = its_task(project.dir.path(), 7, "another");
+    let tells = |one: ChatFacts| {
+        let telling = Telling {
+            chats: vec![one],
+            ..Telling::default()
+        };
+        tell(&*project.home, telling);
+    };
+    // Another chat has its number.
+    let id = Some("01K6W0RKER000000000000000B".to_owned());
+    tells(ChatFacts { id, ..its.clone() });
+    project.refuses_for(a_dispatch(), "cannot be counted");
+    tells(ChatFacts {
+        chat: 12,
+        ..its.clone()
+    });
+    project.lets_through(a_dispatch());
+
+    // Or as the one that leaves its old number out tells of it.
+    let project = Project::new(ENFORCED, |root| vec![an_asker(root), its.clone()]);
+    let telling = Telling {
+        whole: true,
+        chats: vec![
+            an_asker(project.dir.path()),
+            ChatFacts {
+                chat: 12,
+                ..its.clone()
+            },
+        ],
+        ..Telling::default()
+    };
+    tell(&*project.home, telling);
+    project.lets_through(a_dispatch());
+}
+
+#[test]
+fn a_chat_that_runs_and_no_window_told_of_is_not_left_out_of_the_count() {
+    let project = Project::of_one(ENFORCED);
+    let mut asks = Asks {
+        connection: 1,
+        ..Asks::default()
+    };
+    let harness = Some(crate::harness::Harness::ClaudeCode);
+    asks.board.opened(ASKING, harness, None);
+    asks.board.opened(9, harness, None);
+    let why = project.answers_with(&asks, a_dispatch());
+    assert!(why.contains("cannot be counted"), "{why}");
+    asks.board.exited(9, Some(0));
+    let why = project.answers_with(&asks, a_dispatch());
+    assert!(why.contains("a task is started from there"), "{why}");
+}
+
+fn grants_devops(root: &Path, within: &crate::dispatchwithin::Within) {
+    let pair = crate::dispatchgrant::Pair::new("steward", "devops").expect("a pair");
+    crate::dispatchwithin::grant_yours(root, &pair, within).expect("granted");
+}
+
+/// Chat 3, with nobody at it.
+fn with_nobody_there(root: &Path) -> Vec<ChatFacts> {
+    vec![ChatFacts {
+        attendance: None,
+        ..an_asker(root)
+    }]
+}
+
+/// The chat that asks, with a person at it and with nobody.
+const ATTENDED_OR_NOT: [fn(&Path) -> Vec<ChatFacts>; 2] =
+    [|root| vec![an_asker(root)], with_nobody_there];
+
+#[test]
+fn a_grant_that_stands_lets_another_persona_through() {
+    use crate::dispatchwithin::Within;
+
+    for chats in ATTENDED_OR_NOT {
+        let project = Project::new(ENFORCED, chats);
+        grants_devops(project.dir.path(), &Within::Any);
+        project.lets_through(to_devops());
+    }
+}
+
+#[test]
+fn a_grant_limited_to_a_workspace_counts_for_a_task_there_alone() {
+    use crate::dispatchwithin::Within;
+
+    let project = Project::of_one(ENFORCED);
+    let root = project.dir.path();
+    std::fs::create_dir_all(root.join("workspaces/other")).expect("a workspace");
+    grants_devops(root, &Within::Workspace("other".to_owned()));
+    project.refuses_for(to_devops(), "needs a person's yes");
+    grants_devops(root, &Within::Workspace("site".to_owned()));
+    project.lets_through(to_devops());
+}
+
+#[test]
+fn a_pair_the_person_never_allows_is_refused_whatever_is_granted_and_enforced() {
+    for mode in ["enforce", "log", "off"] {
+        let settings =
+            format!("[policy]\ntemplate = \"open\"\ndispatch = \"{mode}\"\nlimits = \"enforce\"\n");
+        for chats in ATTENDED_OR_NOT {
+            let project = Project::new(&settings, chats);
+            let root = project.dir.path();
+            grants_devops(root, &crate::dispatchwithin::Within::Any);
+            let pair = crate::dispatchgrant::Pair::new("steward", "devops").expect("a pair");
+            crate::dispatchgrant::never(root, &pair).expect("kept");
+            assert_eq!(
+                project.refuses(to_devops()),
+                crate::dispatchgrant::never_said("steward", "devops"),
+                "{mode}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_persona_that_went_and_came_back_as_another_has_no_grant_of_the_one_before() {
+    let project = Project::of_one(ENFORCED);
+    let root = project.dir.path();
+    let its = root.join("personas/devops");
+    let was = std::fs::read_to_string(its.join("persona.md")).expect("a persona");
+    let writes = |said: &str| {
+        std::fs::create_dir_all(&its).expect("a folder");
+        std::fs::write(its.join("persona.md"), said).expect("a persona");
+    };
+    grants_devops(root, &crate::dispatchwithin::Within::Any);
+    project.lets_through(to_devops());
+
+    // A dispatch is decided here while it is gone, and none by a window.
+    std::fs::remove_dir_all(&its).expect("removed");
+    project.lets_through(a_dispatch());
+    writes(&format!("{was}\nAnother one.\n"));
+    project.refuses_for(to_devops(), "needs a person's yes");
+    // And again: what was seen of it is still so.
+    project.refuses_for(to_devops(), "needs a person's yes");
+
+    // The same one is no other.
+    writes(&was);
+    project.lets_through(to_devops());
+}
+
+#[test]
+fn a_chat_that_runs_on_another_chat_s_grants_starts_nothing() {
+    for attendance in [a_chat(ASKING).attendance, None] {
+        let project = Project::new(ENFORCED, |root| {
+            let mut chat = an_asker(root);
+            chat.attendance = attendance;
+            let said = chat.as_asker.as_mut().expect("said");
+            said.held = Some(crate::reopen::HeldGrants {
+                persona: Some("steward".to_owned()),
+            });
+            vec![chat]
+        });
+        grants_devops(project.dir.path(), &crate::dispatchwithin::Within::Any);
+        for ask in [a_dispatch(), to_devops()] {
+            assert_eq!(
+                project.refuses(ask),
+                crate::dispatchdecision::Refused::Held.say()
+            );
+        }
+    }
+}
+
+/// [`to_devops`], to work in workspace `other`.
+fn into_other() -> DispatchAsk {
+    DispatchAsk {
+        place: Some("workspace:other".to_owned()),
+        ..to_devops()
+    }
+}
+
+#[test]
+fn a_chat_nobody_is_at_crosses_into_another_workspace_by_a_grant_alone() {
+    let project = Project::new(ENFORCED, with_nobody_there);
+    let root = project.dir.path();
+    std::fs::create_dir_all(root.join("workspaces/other")).expect("a workspace");
+    let crosses = crate::dispatchplace::Refused::NobodyToAsk {
+        workspace: "other".to_owned(),
+        asking: Some("steward".to_owned()),
+        target: Some("devops".to_owned()),
+    };
+    assert_eq!(project.refuses(into_other()), crosses.say());
+    grants_devops(root, &crate::dispatchwithin::Within::Any);
+    project.lets_through(into_other());
+}
+
+/// The project's default persona is another one by the time the crossing rule is asked.
+#[test]
+fn the_crossing_rule_goes_by_the_persona_the_chat_s_grants_are_judged_by() {
+    use crate::dispatchroad::{self, AskingChat, Asks as Asked, NotReady};
+
+    let settings = format!("{ENFORCED}[persona]\ndefault = \"steward\"\n");
+    let project = Project::of_one(&settings);
+    let root = project.dir.path();
+    std::fs::create_dir_all(root.join("workspaces/other")).expect("a workspace");
+    let chat = crate::reopen::Chat {
+        cwd: Some(root.join("workspaces/site")),
+        profile: Some("claude".to_owned()),
+        ..crate::reopen::Chat::default()
+    };
+    let ask = into_other();
+    let asks = Asked {
+        chat: ASKING,
+        to: ask.to.as_deref(),
+        name: &ask.name,
+        brief: &ask.brief,
+        profile: None,
+        place: ask.place.as_deref(),
+        by: crate::dispatchdecision::By::Chat,
+        moved: None,
+        long: false,
+    };
+    let who = AskingChat {
+        chat: &chat,
+        name: "chat 3",
+        attended: &|| Attendance::Unattended,
+        sandboxed: false,
+        // As it was read, and as its grants are judged: to its own persona, which needs none.
+        runs_with: Some("devops"),
+    };
+    let ready = dispatchroad::ready(root, &asks, &who, &|_| Ok(()));
+    assert!(
+        matches!(&ready, Err(NotReady::Crosses { workspace, .. }) if workspace == "other"),
+        "it may not stand aside: {:?}",
+        ready.err()
+    );
+}
+
+#[test]
+fn a_chat_nobody_is_at_needs_no_grant_where_the_policy_enforces_none() {
+    for mode in ["log", "off"] {
+        let settings =
+            format!("[policy]\ntemplate = \"open\"\ndispatch = \"{mode}\"\nlimits = \"enforce\"\n");
+        Project::new(&settings, with_nobody_there).lets_through(to_devops());
+    }
 }

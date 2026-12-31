@@ -1711,7 +1711,7 @@ impl dispatchroad::Holder for AtTheWindow<'_> {
         }
     }
 
-    fn over(&self, decide: &mut dyn FnMut(&[(u32, &Chat)], &dyn Fn(u32) -> bool)) {
+    fn over(&self, decide: &mut dispatchroad::Decide<'_>) {
         let at_work = crate::dispatched::at_work(self.held);
         self.held.chats().deciding_over(|open, starting| {
             decide(open, &|chat| starting(chat) || at_work(chat));
@@ -2993,6 +2993,7 @@ fn dispatch_telling(
             name: &asker,
             attended: &|| attendance(held, from),
             sandboxed: held.chats().runs_sandboxed(from),
+            runs_with: asking_as.persona.as_deref(),
         },
         &|to| crate::restored::refuse_twice(held, from, &asking, to, &wanted.brief),
     )

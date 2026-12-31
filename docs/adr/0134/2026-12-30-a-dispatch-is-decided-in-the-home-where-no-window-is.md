@@ -22,13 +22,16 @@ side gives its own records to. While a window is there it decides, as before.
   to a window. So does a home whose window is from before this.
 - **What it was not told or cannot check refuses the dispatch where it could have changed the answer**, and
   the refusal names it. That is a policy or grants that this host cannot check, a chat that was not told
-  whole or is still starting, one that started since a window last told of it, one this home started that no
-  window took back, a limit on the tokens of a session, and a task that would run on a pool.
+  whole or is still starting, one that started since a window last told of it, one that a window which told all
+  it had left out and that is not known to be closed, one that runs and that no window told of, one this home
+  started that no window took back, a limit on the tokens of a session, and a task that would run on a pool.
 - **No grant made for one chat counts.** The window holds those. Only a grant that stands, the person's on
   this machine or the project's accepted one, lets a chat dispatch to another persona.
 - **A policy that is off or only logs lets no more through here than with a window.** The window asks the
   person of a pair with no grant whatever the policy enforces, where a person is at the chat. So the home
   judges that chat by the grants alone, and refuses what the person would be asked.
+- **A persona that is gone is marked as its window marks it**, so that another one under its name gets nothing
+  that it was allowed. Setting such grants aside stays the window's: until it did, the home refuses that pair.
 - **What the person has to answer is refused, and nothing is kept**: a pair with no grant, and a start
   without the sandbox that could be passed on. Nobody is asked, and the refusal says to open purlis. That a
   home keeps such a question for the person is #10621's.
@@ -38,4 +41,5 @@ side gives its own records to. While a window is there it decides, as before.
   decided ends that try, and the chat asks again.
 
 **Not here:** a handoff, whose chat is the person's to read, and the start itself. A task the home lets
-through is still left for a window to start, and the chat is told so.
+through is not started and nothing of it is kept: the chat is told that a window starts tasks, and has to ask
+again once one is open.

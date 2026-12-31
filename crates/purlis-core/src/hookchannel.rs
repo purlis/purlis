@@ -1757,7 +1757,10 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn started_for(&self, asker: u32, number: u32, program: &str) -> Option<String> {
-        self.decider.get()?.started_for(asker, number, program)
+        match self.decider.get() {
+            Some(decider) => decider.started_for(asker, number, program),
+            None => Some(purlis_host::NOT_KNOWN_TO_START.to_owned()),
+        }
     }
 
     fn home_notes(&self, link: u64, facts: &serde_json::Value) {

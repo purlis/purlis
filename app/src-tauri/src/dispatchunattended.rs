@@ -185,10 +185,10 @@ fn answered(
     target: &str,
     works_in: Option<&str>,
 ) -> Result<(Answer, purlis_core::enforcement::Mode), String> {
-    dispatchunattended::standing(
+    purlis_core::dispatchstanding::standing(
         root,
         locks,
-        dispatchunattended::Runs {
+        purlis_core::dispatchstanding::Runs {
             persona: asking.persona.as_deref(),
             policy: asking.policy.as_deref(),
             holds_anothers: runs.holds_anothers,
