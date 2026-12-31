@@ -8333,9 +8333,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     decided from this and never from the report's words**, so a task cannot make its row say
     purlis's sentence by reporting it. Absent for a dispatch that ended by its own report.
   - `kept_open` — `true` once the person took the task's chat over after it reported: a key
-    of theirs in its pane, or a Smart close of it beginning. purlis does not end such a chat,
-    then, at a later report it sends (#1768), or at the next launch. A blocked task the person
-    types into says it too.
+    of theirs in its pane, a Smart close of it beginning, or a Resume of it after it had ended
+    (#11132). purlis does not end such a chat, then, at a later report it sends (#1768), or at the
+    next launch. A blocked task the person types into says it too, and its later `done` report starts no wait on its request (#11132).
   - `settled_at_home` — `{"id", "owes", "unread"?}`, set where the project's session host settled the task's
     report while no window held the project (#2226): `id` is that settlement's, a ULID, and `owes`
     is what the task's chat owes since, in `app/reopen.json`'s words for it. `unread` is `true`
@@ -8404,8 +8404,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     `true` where its request merged or closed, so a chat that resumes the one that asked is not
     told of it. `ended_as` is `{"repo": "<path on the forge>", "how": "merged"|"closed"}`, how
     its request ended (#11059): written before the record ends for it, so a launch that finds the
-    end was told to nobody says how. A purlis from before it keeps the key and says only that the
-    task ended. Absent for a task that never waited, which is every record written before the key.
+    end was told to nobody says how. Keys in it that a purlis does not know are kept (#11132). A
+    purlis from before it keeps the key and says only that the task ended. Absent for a task that
+    never waited, which is every record written before the key.
     A running task's record with a report among `earlier` and no `waits` is read as waiting too.
     **Version floor:** a purlis from before this key ends such a record without `end_told`, so the
     next launch of this one may tell a chat of an end it was told of already. No purlis before it
