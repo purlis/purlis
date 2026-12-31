@@ -156,6 +156,27 @@ export const BranchMoves: Story = {
   },
 };
 
+/**
+ * **Its branch moves while the box stands at its very top** (#11107): it stays at the top, so the
+ * lines that come above the first one are seen. No picture, as for {@link BranchMoves}.
+ */
+export const BranchMovesAtTheTop: Story = {
+  ...BranchMoves,
+  play: async ({ canvas, canvasElement }) => {
+    const box = canvas.getByTestId("merge-viewer");
+    const first = () => canvasElement.querySelector(".cm-merge-b .cm-line")?.textContent;
+    await waitFor(() => expect(box.scrollHeight).toBeGreaterThan(box.clientHeight));
+    expect(box.scrollTop).toBe(0);
+
+    await userEvent.click(canvas.getByRole("button", { name: "Move the branch" }));
+
+    await waitFor(() => expect(first()).toBe("added 1"));
+    // Two frames on, once the merge view has levelled its sides and the place was put back.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(box.scrollTop).toBe(0);
+  },
+};
+
 /** **A new file** (#3796): every line inserted, on the after side alone, held to axe like a change. */
 export const NewFile: Story = {
   args: {

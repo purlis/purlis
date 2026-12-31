@@ -29,8 +29,8 @@ import type { Finder, FoundAt } from "../FindBar";
  *  it the count is still true; only the marks stop. */
 const MARKED_AT_MOST = 1000;
 
-/** One match: which view, and where in the document it had when it was searched. */
-type Match = { view: EditorView; doc: Text; from: number; to: number };
+/** One match: which view, and where in its document. */
+type Match = { view: EditorView; from: number; to: number };
 
 /** The marks a view draws: every match in it, and which of them is the one the bar is on. */
 const marked = StateEffect.define<{ all: readonly { from: number; to: number }[]; on?: number }>();
@@ -136,6 +136,8 @@ export function placesOf(text: string, term: string): { from: number; to: number
 export function finderOver(views: () => readonly EditorView[]): Finder {
   let term = "";
   let found: Match[] = [];
+  /** Every view searched, those with no match too, and the document it had then. */
+  let searched: readonly { view: EditorView; doc: Text }[] = [];
   let on = -1;
   const listeners = new Set<(at: FoundAt) => void>();
 
@@ -158,10 +160,10 @@ export function finderOver(views: () => readonly EditorView[]): Finder {
 
   const search = (wanted: string) => {
     term = wanted;
-    found = views().flatMap((view) => {
-      const doc = view.state.doc;
-      return placesOf(doc.toString(), wanted).map((at) => ({ view, doc, ...at }));
-    });
+    searched = views().map((view) => ({ view, doc: view.state.doc }));
+    found = searched.flatMap(({ view, doc }) =>
+      placesOf(doc.toString(), wanted).map((at) => ({ view, ...at })),
+    );
   };
 
   /** Where `one` stands among every view's text, for "at or after" across both sides. */
@@ -169,11 +171,11 @@ export function finderOver(views: () => readonly EditorView[]): Finder {
 
   /** Whether `wanted` must be searched for afresh: a new word, nothing found yet, or a view
    *  drawn again or given another text since (the file moved under the bar), whose old matches
-   *  point at nothing. */
+   *  point at nothing and which may hold a match where it held none. */
   const afresh = (wanted: string) =>
     wanted !== term ||
     found.length === 0 ||
-    found.some((one) => !views().includes(one.view) || one.view.state.doc !== one.doc);
+    searched.some(({ view, doc }) => !views().includes(view) || view.state.doc !== doc);
 
   return {
     next(wanted, incremental) {

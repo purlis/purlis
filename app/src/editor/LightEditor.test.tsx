@@ -170,12 +170,87 @@ describe("the merge view given another answer (#11107)", () => {
     expect(said(container)).toEqual([]);
   });
 
-  it("finds in the text as it is now, once it changed under the bar", async () => {
-    const { container, rerender } = render(merged("one\n", "one\ntwo\n"));
+  const foldsOf = (root: Element) => [
+    ...root.querySelectorAll<HTMLElement>(".cm-merge-b .cm-collapsedLines"),
+  ];
+  const said = (folds: HTMLElement[]) => folds.map((fold) => fold.textContent);
+
+  it("forgets a stretch that was unfolded once its lines are gone", () => {
+    const { container, rerender } = render(merged(base, head));
+    expect(said(foldsOf(container))).toEqual(["9 unchanged lines", "10 unchanged lines"]);
+    fireEvent.click(foldsOf(container)[0]);
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+
+    rerender(merged(file("old", ...below), file("new", ...below)));
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+
+    rerender(merged(base, head));
+    expect(said(foldsOf(container))).toEqual(["9 unchanged lines", "10 unchanged lines"]);
+  });
+
+  it("shows the whole of a stretch that an unfolded one became part of", () => {
+    const middle = many("middle");
+    const from = file(...above, "one", ...middle, "two", ...below);
+    const { container, rerender } = render(
+      merged(from, file(...above, "ONE", ...middle, "TWO", ...below)),
+    );
+    expect(foldsOf(container)).toHaveLength(3);
+    fireEvent.click(foldsOf(container)[1]);
+
+    // The change between the first two stretches is taken back, so the two are one.
+    rerender(merged(from, file(...above, "one", ...middle, "TWO", ...below)));
+
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+    const [, after] = container.querySelectorAll(".cm-editor");
+    expect(lines(after)).toEqual(expect.arrayContaining(["above 1", "middle 5"]));
+  });
+
+  it("stays at its top when it stood there, so a change that comes above is seen", async () => {
+    const { rerender } = render(merged(base, head));
+    const box = screen.getByTestId("merge-viewer");
+    expect(box.scrollTop).toBe(0);
+
+    rerender(merged(base, file("first", "second", ...above, "new", ...below)));
+    expect(box.scrollTop).toBe(0);
+
+    // The merge view levels its sides on the next frame, and the place is put back after it.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(box.scrollTop).toBe(0);
+  });
+
+  /** Opens the find bar over the diff and looks for `term`. */
+  async function lookFor(container: HTMLElement, term: string) {
     const content = container.querySelector(".cm-content") as HTMLElement;
     const mac = onAMac();
     fireEvent.keyDown(content, { key: "f", metaKey: mac, ctrlKey: !mac });
-    await userEvent.type(await screen.findByRole("searchbox", { name: "Find" }), "two");
+    await userEvent.type(await screen.findByRole("searchbox", { name: "Find" }), term);
+  }
+
+  it("finds what came to the side that held no match", async () => {
+    const { container, rerender } = render(merged("one\ntoken\n", "one\n"));
+    await lookFor(container, "token");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
+
+    rerender(merged("one\ntoken\n", "one\nanother token\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2");
+  });
+
+  it("finds nothing once the match is gone from both sides", async () => {
+    const { container, rerender } = render(merged("one\n", "one\ntoken\n"));
+    await lookFor(container, "token");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
+
+    rerender(merged("one\n", "one\nother\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("No matches");
+  });
+
+  it("finds in the text as it is now, once it changed under the bar", async () => {
+    const { container, rerender } = render(merged("one\n", "one\ntwo\n"));
+    await lookFor(container, "two");
     expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
 
     rerender(merged("one\n", "one\nand two\ntwo\n"));

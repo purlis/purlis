@@ -13,6 +13,7 @@
  */
 import { Chunk, MergeView, uncollapseUnchanged, type Change } from "@codemirror/merge";
 import {
+  ChangeSet,
   Compartment,
   StateField,
   type ChangeSpec,
@@ -84,13 +85,27 @@ const unfolded = StateField.define<readonly Stretch[]>({
   },
 });
 
-/** The edits that make `was` into `now`, whole lines at a time, where the two differ. */
-function edits(was: Text, now: Text): ChangeSpec[] {
-  return Chunk.build(was, now, { scanLimit: 500 }).map((chunk) => ({
+/** Where `was` and `now` differ, whole lines at a time. */
+const differences = (was: Text, now: Text) => Chunk.build(was, now, { scanLimit: 500 });
+
+/** The edits that make `was` into `now`, where the two differ. */
+function edits(was: Text, now: Text, where = differences(was, now)): ChangeSpec[] {
+  return where.map((chunk) => ({
     from: chunk.fromA,
     to: Math.min(chunk.toA, was.length),
     insert: now.slice(chunk.fromB, Math.min(chunk.toB, now.length)),
   }));
+}
+
+/** Where the line that starts at `line` in `was` is, once `was` became `now`: the same line where
+ *  it is left, as far into its block where that was written again, and else the next one left. */
+export function lineNow(was: Text, now: Text, line: number, where = differences(was, now)): number {
+  const block = where.find(({ fromA, toA }) => fromA <= line && line < toA);
+  if (block === undefined || block.fromB === block.toB)
+    return ChangeSet.of(edits(was, now, where), was.length).mapPos(line, 1);
+  const into = was.lineAt(line).number - was.lineAt(block.fromA).number;
+  const last = now.lineAt(Math.min(block.endB, now.length)).number;
+  return now.line(Math.min(now.lineAt(block.fromB).number + into, last)).from;
 }
 
 /** Where the text of the line at `pos` is drawn, from the top of the window, without the space
@@ -158,20 +173,23 @@ export function sideBySide(
     unfold(b, ofB);
   };
 
-  /** The line at the top of the box, and how far below its edge it is drawn. */
+  /** The line at the top of the box, and how far below its edge it is drawn. None where the box
+   *  stands at its very top: it stays there, so that a change that comes above is seen. */
   const placeRead = () => {
+    if (host.scrollTop <= 0) return undefined;
     b.elementAtHeight(0);
     const edge = host.getBoundingClientRect().top;
     const line = b.lineBlockAtHeight(edge - b.documentTop).from;
     return { line, below: topOf(b, line) - edge };
   };
 
-  /** Scrolls the box so that `line` is drawn `below` its edge again. */
-  const putBack = (line: number, below: number) => {
+  /** Scrolls the box so that the line of `place` is drawn as far below its edge again. */
+  const putBack = (place: ReturnType<typeof placeRead>) => {
     // Each asks its view to measure what it was last given, so the place is read as drawn.
     a.elementAtHeight(0);
     b.elementAtHeight(0);
-    host.scrollTop += topOf(b, line) - host.getBoundingClientRect().top - below;
+    if (place === undefined) host.scrollTop = 0;
+    else host.scrollTop += topOf(b, place.line) - host.getBoundingClientRect().top - place.below;
   };
 
   return {
@@ -182,20 +200,21 @@ export function sideBySide(
       const same = sameShown({ ...next, marks: shown.marks }, shown);
       shown = next;
       if (same) return;
-      const { line, below } = placeRead();
-      const ofHead = b.state.changes(edits(b.state.doc, b.state.toText(next.head)));
+      const read = placeRead();
+      const [was, now] = [b.state.doc, b.state.toText(next.head)];
+      const where = differences(was, now);
+      const place = read && { ...read, line: lineNow(was, now, read.line, where) };
       changes = [];
       a.dispatch({ changes: edits(a.state.doc, a.state.toText(next.base)) });
-      b.dispatch({ changes: ofHead });
+      b.dispatch({ changes: edits(was, now, where) });
       changes = changesOf(next.base, next.head, next.hunks);
       merge.chunks = Chunk.build(a.state.doc, b.state.doc, diffConfig);
       tellTheChanges();
       foldAgain();
-      const now = ofHead.mapPos(line, 1);
-      putBack(now, below);
+      putBack(place);
       // Once more on the next frame, before it is drawn: the merge view levels its sides on it.
       if (settling !== undefined) cancelAnimationFrame(settling);
-      settling = requestAnimationFrame(() => putBack(now, below));
+      settling = requestAnimationFrame(() => putBack(place));
     },
     destroy() {
       if (settling !== undefined) cancelAnimationFrame(settling);
