@@ -46,7 +46,7 @@ export function PoolDiskGroup({ pool }: { pool: string }) {
 }
 
 /** **The low disk pool `pool` is on, on its page**: the window's Notice of it, drawn here too and
- *  not announced a second time. It offers no way to the disk while that is what `tab` shows. */
+ *  not announced a second time. It offers no way to what `tab` shows already. */
 export function PoolDiskLowHere({
   pool,
   tab,
@@ -60,7 +60,7 @@ export function PoolDiskLowHere({
   const low = (useRead(READS.poolsDisk())?.low ?? []).find((one) => one.pools.includes(pool));
   const now = useNowDate();
   if (low === undefined) return null;
-  const inSight = !low.older && low.pool === pool && lowTab(low) === tab;
+  const inSight = low.pool === pool && lowTab(low) === tab;
   return (
     <Notice
       cause={lowCause(low)}

@@ -140,6 +140,18 @@ describe("a low disk on the page of a pool on it (#10756)", () => {
     expect(screen.getByRole("button", { name: "Show disk" })).toBeInTheDocument();
   });
 
+  it("offers no way to the older runners on their own tab, and does on the others", async () => {
+    core([], [LOW]);
+    const at = (tab: "overview" | "older") => (
+      <PoolDiskLowHere pool="builds" tab={tab} onShow={() => {}} />
+    );
+    const { rerender } = render(at("older"));
+    await screen.findByText(LOW.said);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(at("overview"));
+    expect(screen.getByRole("button", { name: "Show older runners" })).toBeInTheDocument();
+  });
+
   it("is not drawn on a pool of another disk", async () => {
     core([SHOWN], [LOW]);
     const { container } = render(
