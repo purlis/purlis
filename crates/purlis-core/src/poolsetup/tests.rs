@@ -703,8 +703,12 @@ fn a_docker_used_in_place_of_the_first_is_said_before_a_pool_is_made_on_it() {
         passed_over: Some((first.into(), used.into())),
         ..facts(Engine::Ready)
     };
-    let setup = answer(&facts);
-    for id in [StepId::Where, StepId::Pool] {
+    let chose = Choices {
+        kind: Some(Kind::Docker),
+        ..Choices::default()
+    };
+    for (id, choices) in [(StepId::Where, Choices::default()), (StepId::Pool, chose)] {
+        let setup = of(Kind::Docker, &facts, &choices);
         let findings = &setup.step(id).unwrap().findings;
         assert_eq!(findings.len(), 2, "{findings:?}");
         assert!(
