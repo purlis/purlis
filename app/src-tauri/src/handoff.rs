@@ -1211,12 +1211,12 @@ pub(crate) fn handed_over_at_home(held: &Held) {
         .collect();
     // A chat that had one task's words may have reported in turn, whichever record comes first.
     loop {
-        let before = left.len();
+        let before = (left.len(), held.chats().marked_next());
         left.retain(|(whose, (asker, id))| {
             let chats = held.chats();
-            !chats.had_a_report_at_home(whose, *asker, id.as_deref())
+            !chats.is_handed_a_kept_report(whose, *asker, id.as_deref())
         });
-        if left.len() == before {
+        if (left.len(), held.chats().marked_next()) == before {
             return;
         }
     }
@@ -1270,7 +1270,7 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
     held.chats()
-        .hands_a_settled_report_to(chat, from.chat, from.id.as_deref());
+        .hands_words_to(chat, from.chat, from.id.as_deref());
     // Read as it was settled, or handed since to the chat that asked, as that one came back: one
     // the person started is kept for no workspace, so nothing hands it over later.
     let reached = !settled.unread || (record.undelivered.is_none() && !from.by_person);

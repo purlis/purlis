@@ -40,8 +40,9 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
 export const FROM_BEFORE =
   "purlis may not know every secret this chat has shown, so it keeps this on your computer. To see it here, open Settings › You › This machine › Phones › Older chats on your computer and press Show on phones.";
 
-/** That `what` is read on the computer, and why. With Try again for a chat the person can let phones be
- *  shown, as a read is made once: `onAgain` makes it again after they have. */
+/** That `what` is read on the computer. It says why only for a chat the person can let phones be shown,
+ *  as the phone is told no other reason. With Try again for that one, as a read is made once: `onAgain`
+ *  makes it again after they have. */
 export function OnTheComputer({
   what,
   tooLarge = false,
@@ -67,15 +68,13 @@ export function OnTheComputer({
       role="status"
       variant="panel"
       headline={`The ${what} can't be shown ${fromBefore ? "here" : "on a phone"}`}
-      body={
-        fromBefore ? FROM_BEFORE : `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`
-      }
+      body={fromBefore ? FROM_BEFORE : "Open the chat on your computer to read it."}
       action={fromBefore && onAgain !== undefined ? <TryAgain onAgain={onAgain} /> : undefined}
     />
   );
 }
 
-/** Why the home keeps something to itself. */
+/** Why the home keeps one message to itself. */
 export const MAY_HOLD_A_SECRET = "It may hold a secret that purlis can't mask.";
 
 type Got<T> = { from: () => Promise<Read<T>>; tries: number; read?: Read<T> };

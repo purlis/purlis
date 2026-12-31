@@ -3825,6 +3825,9 @@ impl Held {
                 .start_keeping_finished_screens()
                 .wait_until(crate::chatcard::screens_by_from_now());
         }
+        // Before it can be opened again, and with no lock held that another project waits on. While its
+        // chats are there still, as they are known by their numbers until they end.
+        self.chats.leaves_none_in_doubt();
         self.chats.end_all();
         self.hooks.stop();
         drop(
@@ -5918,6 +5921,24 @@ impl Planes {
                     crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
+            }
+        }));
+        // An ask given before its chat was marked is given again, and the home told (#10619).
+        held.chats.tells_what_is_read_to(Box::new({
+            let held = Arc::downgrade(&held);
+            move || {
+                if let Some(held) = held.upgrade() {
+                    held.chats.sessions().asks_moved();
+                    held.hooks.home().changed();
+                }
+            }
+        }));
+        held.hooks.when_a_value_is_untaken(Arc::new({
+            let held = Arc::downgrade(&held);
+            move |untaken| {
+                if let Some(held) = held.upgrade() {
+                    held.chats.is_named_by_its_host(untaken.chat);
+                }
             }
         }));
         // A request in a merge queue from before is watched on until it lands or leaves (#9491).

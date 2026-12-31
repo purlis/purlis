@@ -505,3 +505,5 @@
 {"reply":{"re":318,"ok":{"prompt":{"holds":"something"}}}}
 {"call":{"id":319,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":false}}
 {"reply":{"re":319,"ok":{"typed_if_empty":{"typed":true}}}}
+{"call":{"id":320,"command":"home_masks","project":"01J9PRJCT00000000000000000","list":"01MAYKZ4G0T7Q2N8R5V3X6B9CD","at":0}}
+{"reply":{"re":320,"ok":{"home_masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}}
