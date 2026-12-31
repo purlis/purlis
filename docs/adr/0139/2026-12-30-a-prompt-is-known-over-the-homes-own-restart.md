@@ -55,10 +55,14 @@ the same chat, run, process and start time.
   Its prompt is *not known* until a turn of its own ends, or its session starts anew, in the next
   host's hearing.
 
-**With no window, it may stay *not known* for longer than that.** A hook keeps a copy of each line that
-no window took, though the host heard it. The next host can't yet tell such a copy from a line that no
-host heard, so in a chat with no sandbox each copy makes the prompt *not known* again. That holds a
-message back and never lets one through ([#11121](https://github.com/purlis/purlis/issues/11121)).
+**A copy of a line the next host heard is no such line**
+([#11121](https://github.com/purlis/purlis/issues/11121)). With no window a hook keeps a copy of each line,
+though the host heard it. The host knows a copy by the id the line was delivered under and by all it
+says, and only where it checks under the chat's own key. It remembers a line once it has taken in what
+the line says of the prompt, and never from a drain. A line it can't tell counts as one that no host
+heard: one with no id, cut, changed, signed by another, or of a host before it. A line that a hook is
+still writing, or that is still being heard, leaves the prompt *not known* for who asks then and no
+longer, but a key typed meanwhile leaves it *not known* until the turn ends.
 
 **What the last host did not say is taken at its worst.** An Escape may have been typed before, so a
 last letter taken back leaves the prompt *not known*. Work of the chat's own may have been out, so only

@@ -47,7 +47,8 @@ use purlis_session_protocol::session::{PromptHolds, Whose};
 use crate::dispatched::{A_LINE_IS_TAKEN_WITHIN, INTERRUPT, InPrompt};
 use crate::harness::Harness;
 use crate::hookwire::relay::Heard;
-use crate::hookwire::{Doing, PromptHeardLate};
+use crate::hookwire::spool::Waits;
+use crate::hookwire::{ChatTokens, Doing, PromptHeardLate};
 use crate::promptline::{ChatIs, Followed};
 use crate::skillspan::PromptSalt;
 use crate::state::{Board, Event, Notified, Started, State};
@@ -114,8 +115,8 @@ pub(super) struct Prompts {
     /// Who is told of the next thing heard of a chat whose prompt was handed on
     /// ([`Self::tells_when_heard`]).
     handed_on: Mutex<HashMap<u32, Told>>,
-    /// Where these chats' hooks keep the lines no host took.
-    spool: Option<PathBuf>,
+    /// Where these chats' hooks keep the lines no host took, and the tokens they sign them by.
+    spool: Option<(PathBuf, Arc<ChatTokens>)>,
 }
 
 /// What a chat's environment says of its prompt as it starts.
@@ -127,10 +128,10 @@ struct Starts {
 }
 
 impl Prompts {
-    /// The prompts of chats whose hooks keep the lines no host took in `spool`.
-    pub(super) fn beside(spool: PathBuf) -> Self {
+    /// The prompts of chats whose hooks keep the lines no host took in `spool`, signed by `tokens`.
+    pub(super) fn beside(spool: PathBuf, tokens: Arc<ChatTokens>) -> Self {
         Self {
-            spool: Some(spool),
+            spool: Some((spool, tokens)),
             ..Self::default()
         }
     }
@@ -173,18 +174,22 @@ impl Prompts {
     }
 
     /// [`Self::a_line_was_missed`], where such a line waits now. Its hook may have kept it after
-    /// this host first looked. Answers whether one does.
-    fn looks_for_a_missed_line(&self, number: u32) -> bool {
+    /// this host first looked. Answers what waits.
+    ///
+    /// **A copy of a line this host heard is none** (#11121): with no window each line leaves one. One
+    /// that is not settled yet is not known for who asks now, and nothing more: a drain tells of it if
+    /// it was missed after all.
+    fn looks_for_a_missed_line(&self, number: u32) -> Waits {
         let may_have = self
             .kept()
             .get(&number)
             .is_some_and(|kept| kept.may_have_missed);
-        let waits = may_have
-            && self
-                .spool
-                .as_deref()
-                .is_some_and(|spool| crate::hookwire::spool::may_hold_lines(spool, number));
-        if waits {
+        let Some((spool, tokens)) = self.spool.as_ref().filter(|_| may_have) else {
+            return Waits::NoneMissed;
+        };
+        let key = tokens.spool_key(number);
+        let waits = crate::hookwire::spool::what_waits(spool, number, key.as_ref());
+        if waits == Waits::Missed {
             self.a_line_was_missed(number);
         }
         waits
@@ -286,7 +291,10 @@ impl Prompts {
         at: Instant,
         board_says: ChatIs,
     ) {
-        self.looks_for_a_missed_line(number);
+        // The key may answer the question that such a line tells of.
+        if self.looks_for_a_missed_line(number) == Waits::NotSettled {
+            self.a_line_was_missed(number);
+        }
         let mut chats = self.kept();
         let kept = chats.entry(number).or_insert_with(Kept::from_now);
         let chat_is = if kept.in_a_turn && board_says.at_rest() {
@@ -340,7 +348,7 @@ impl Prompts {
     /// The channel heard `heard` of chat `number`, **before any board moves by it**. A turn counts
     /// only where the chat's own run said it, as `board` will take it, and never a helper's.
     pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
-        let missed_one = self.looks_for_a_missed_line(number);
+        let may_wait = self.looks_for_a_missed_line(number) != Waits::NoneMissed;
         if may_ask(heard) {
             self.asks(number);
         } else if board.waits_on_its_prompt(number)
@@ -375,7 +383,7 @@ impl Prompts {
                     kept.line.work_is_out();
                 } else {
                     kept.line.asks_no_more();
-                    kept.may_have_missed &= missed_one;
+                    kept.may_have_missed &= may_wait;
                 }
                 if report.detail.went_on {
                     kept.line.next_end_is_another();
@@ -432,7 +440,9 @@ impl Prompts {
     /// `board_says`. Nothing, only where every key was followed here from the chat's start; something,
     /// only where it surely went to the prompt. Not known while its harness may show a question.
     pub(super) fn holds(&self, number: u32, board_says: ChatIs) -> PromptHolds {
-        self.looks_for_a_missed_line(number);
+        if self.looks_for_a_missed_line(number) == Waits::NotSettled {
+            return PromptHolds::NotKnown;
+        }
         let chats = self.kept();
         let Some(kept) = chats.get(&number) else {
             return PromptHolds::NotKnown;
@@ -1279,6 +1289,130 @@ mod tests {
                 "{harness}"
             );
         }
+    }
+
+    /// Chat 7, taken back at rest with nothing in its prompt, beside a spool of its own.
+    struct Beside {
+        prompts: Prompts,
+        board: Board,
+        spool: PathBuf,
+        token: crate::hookwire::ChatToken,
+        _held: tempfile::TempDir,
+    }
+
+    impl Beside {
+        fn a_spool() -> Self {
+            let held = tempfile::tempdir().unwrap();
+            let spool = held.path().join(".purlis/app/spool");
+            let tokens = Arc::new(ChatTokens::spooling_into(spool.clone()));
+            let token = tokens.issue_to_this_process(CHAT).unwrap();
+            let mut prompts = goes_on_with("codex", PromptHolds::Nothing);
+            prompts.spool = Some((spool.clone(), tokens));
+            let (_, board) = at_rest();
+            let beside = Self {
+                prompts,
+                board,
+                spool,
+                token,
+                _held: held,
+            };
+            assert_eq!(beside.holds(), PromptHolds::Nothing);
+            beside
+        }
+
+        fn holds(&self) -> PromptHolds {
+            self.prompts.holds(CHAT, ChatIs::AtRest)
+        }
+
+        /// `event` is heard with no window there, and its hook keeps a copy.
+        fn hears_and_keeps(&mut self, event: Event) {
+            let heard = report(event, ITS_PID, None);
+            let Heard::Report(line) = &heard else {
+                unreachable!("a report")
+            };
+            let delivery = crate::hookwire::Delivery::new().unwrap();
+            let content = crate::hookwire::content_of(line);
+            let known = crate::hookwire::deliveries();
+            assert!(known.begin(CHAT, &delivery, &content, std::time::Duration::ZERO));
+            {
+                let _line = crate::hookwire::BeingHeard::held(CHAT, &delivery, &content);
+                comes_in(&self.prompts, &mut self.board, &heard);
+                crate::hookwire::this_line_is_heard();
+            }
+            known.finish(CHAT, &delivery, &content, false);
+            let kept = crate::hookwire::with_delivery(line, Some(&delivery)).unwrap();
+            crate::hookwire::spool::append(&self.spool, CHAT, &self.token, &kept).unwrap();
+        }
+
+        /// A hook keeps a line that no host heard.
+        fn keeps_a_missed_line(&self) {
+            let Heard::Report(line) = report(Event::Notification, ITS_PID, None) else {
+                unreachable!("a report")
+            };
+            let delivery = crate::hookwire::Delivery::new().unwrap();
+            let kept = crate::hookwire::with_delivery(&line, Some(&delivery)).unwrap();
+            crate::hookwire::spool::append(&self.spool, CHAT, &self.token, &kept).unwrap();
+        }
+
+        /// The file of a line that a hook is writing.
+        fn half_written(&self) -> PathBuf {
+            let key = crate::hookwire::spool::SpoolKey::of(&self.token).id();
+            let folder = self.spool.join(CHAT.to_string());
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join(format!("{key}.900.part"));
+            std::fs::write(&file, "{").unwrap();
+            file
+        }
+    }
+
+    /// #11121: with no window each line leaves a copy, which is of no line that anyone missed.
+    #[test]
+    fn copies_of_the_lines_heard_here_do_not_keep_the_prompt_not_known_past_its_turn() {
+        let mut chat = Beside::a_spool();
+        for turn in ["the first", "the next"] {
+            chat.hears_and_keeps(Event::UserPromptSubmit);
+            chat.hears_and_keeps(Event::Stop);
+            assert_eq!(chat.holds(), PromptHolds::Nothing, "{turn}");
+        }
+
+        let mut chat = Beside::a_spool();
+        chat.keeps_a_missed_line();
+        assert_eq!(chat.holds(), PromptHolds::NotKnown);
+        chat.hears_and_keeps(Event::Stop);
+        assert_eq!(chat.holds(), PromptHolds::NotKnown, "it waits there yet");
+    }
+
+    /// #11121: a line that is being written may be a copy or not, which the next look may tell.
+    #[test]
+    fn a_line_not_settled_yet_leaves_the_prompt_not_known_for_that_ask_alone() {
+        let chat = Beside::a_spool();
+        let file = chat.half_written();
+        assert_eq!(chat.holds(), PromptHolds::NotKnown);
+        assert_eq!(handed_on(&chat.prompts, &chat.board, Instant::now()), None);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(chat.holds(), PromptHolds::Nothing, "nothing sticks");
+    }
+
+    /// The key may answer the question that such a line tells of.
+    #[test]
+    fn a_key_typed_while_a_line_is_not_settled_leaves_the_prompt_not_known() {
+        let chat = Beside::a_spool();
+        let file = chat.half_written();
+        typed(&chat.prompts, &chat.board, Some(Whose::Person), b"y");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(chat.holds(), PromptHolds::NotKnown);
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_a_line_not_settled_leaves_the_next_look_to_tell() {
+        let mut chat = Beside::a_spool();
+        let file = chat.half_written();
+        let ended = report(Event::Stop, ITS_PID, None);
+        comes_in(&chat.prompts, &mut chat.board, &ended);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(chat.holds(), PromptHolds::Nothing);
+        chat.keeps_a_missed_line();
+        assert_eq!(chat.holds(), PromptHolds::NotKnown);
     }
 
     #[test]

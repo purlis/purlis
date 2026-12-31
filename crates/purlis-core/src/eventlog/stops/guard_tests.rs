@@ -568,6 +568,7 @@ fn a_deny_drained_for_a_chat_not_known_writes_one_block_under_its_number() {
             chat: 8,
             seq: 3,
             line: Spooled::Tool(denied_by_no_arm(8)),
+            heard: false,
         },
     )
     .unwrap();
@@ -654,6 +655,7 @@ fn a_drained_deny_answers_its_block_so_the_drain_makes_it_durable() {
                     chat,
                     seq: 2,
                     line: Spooled::Tool(denied_by_no_arm(chat)),
+                    heard: false,
                 },
             )
             .unwrap();

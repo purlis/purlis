@@ -95,6 +95,7 @@ fn tools(items: &[Drained]) -> Vec<(u32, u64, String)> {
                 chat,
                 seq,
                 line: Spooled::Tool(call),
+                ..
             } => Some((*chat, *seq, call.call.clone().unwrap_or_default())),
             _ => None,
         })
@@ -680,6 +681,7 @@ fn a_hook_that_outlives_a_drain_numbers_on_from_it_and_its_line_is_handed_on() {
                 chat: 4,
                 seq: 3,
                 line: Spooled::Tool(call(4, "c")),
+                heard: false,
             },
             Drained::Spool {
                 chat: 4,
@@ -2702,4 +2704,204 @@ fn a_drain_keeps_every_field_a_newer_build_put_in_the_keys() {
 
     newer["keys"][0]["drained"] = 1.into();
     assert_eq!(keys_of(&spool), newer);
+}
+
+/// A line of chat `chat` that this host heard live, as its hook would keep a copy of it.
+fn heard_here(chat: u32, id: &str) -> serde_json::Value {
+    let (delivery, line) = delivered(chat, id);
+    let content = crate::hookwire::content_of(&call(chat, id));
+    assert!(crate::hookwire::deliveries().begin(chat, &delivery, &content, NOW));
+    crate::hookwire::deliveries().heard(chat, &delivery, &content);
+    crate::hookwire::deliveries().finish(chat, &delivery, &content, false);
+    line
+}
+
+/// A line of chat `chat` with an id of its own, and that id.
+fn delivered(chat: u32, id: &str) -> (crate::hookwire::Delivery, serde_json::Value) {
+    let delivery = crate::hookwire::Delivery::new().expect("an id");
+    let line = crate::hookwire::with_delivery(&call(chat, id), Some(&delivery)).expect("a line");
+    (delivery, line)
+}
+
+/// #11121: with no window a hook keeps a copy of each line this host heard. A look tells it from a
+/// line no host heard, and what it can't tell counts as one.
+#[test]
+fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
+    use crate::hookwire::{content_of, deliveries};
+    type Keeps = fn(&Path, &crate::hookwire::ChatToken);
+    let rows: [(&str, Keeps, Waits); 13] = [
+        ("nothing", |_, _| {}, Waits::NoneMissed),
+        (
+            "copies of lines heard here",
+            |spool, token| {
+                append(spool, 4, token, &heard_here(4, "one")).unwrap();
+                append(spool, 4, token, &heard_here(4, "two")).unwrap();
+            },
+            Waits::NoneMissed,
+        ),
+        (
+            "one that no host heard, after a copy",
+            |spool, token| {
+                append(spool, 4, token, &heard_here(4, "one")).unwrap();
+                append(spool, 4, token, &delivered(4, "two").1).unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "one with no id",
+            |spool, token| {
+                append(spool, 4, token, &call(4, "one")).unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "one a drain recorded, which no host heard",
+            |spool, token| {
+                let (delivery, line) = delivered(4, "one");
+                let content = content_of(&call(4, "one"));
+                assert!(deliveries().begin(4, &delivery, &content, NOW));
+                deliveries().finish(4, &delivery, &content, true);
+                append(spool, 4, token, &line).unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "one that is being heard",
+            |spool, token| {
+                let (delivery, line) = delivered(4, "one");
+                assert!(deliveries().begin(4, &delivery, &content_of(&call(4, "one")), NOW));
+                append(spool, 4, token, &line).unwrap();
+            },
+            Waits::NotSettled,
+        ),
+        (
+            "other words under the id of a line heard here",
+            |spool, token| {
+                let mut line = heard_here(4, "one");
+                line["call"] = "another".into();
+                append(spool, 4, token, &line).unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "a copy signed by another's token",
+            |spool, _| {
+                let another = issued(spool, 5);
+                append(spool, 4, &another, &heard_here(4, "one")).unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "a line half written",
+            |spool, token| {
+                append(spool, 4, token, &heard_here(4, "one")).unwrap();
+                let part = name_of(&SpoolKey::of(token).id(), 2, Kind::Part);
+                std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
+            },
+            Waits::NotSettled,
+        ),
+        (
+            "a copy whose other name is not gone yet",
+            |spool, token| {
+                append(spool, 4, token, &heard_here(4, "one")).unwrap();
+                let part = name_of(&SpoolKey::of(token).id(), 1, Kind::Part);
+                std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
+            },
+            Waits::NoneMissed,
+        ),
+        (
+            "a name no hook gives",
+            |spool, token| {
+                append(spool, 4, token, &heard_here(4, "one")).unwrap();
+                std::fs::write(folder_for(spool, 4).join("1.json"), "{}").unwrap();
+            },
+            Waits::Missed,
+        ),
+        (
+            "a line as an older hook kept it",
+            |spool, _| std::fs::write(file_for(spool, 4), "{}\n").unwrap(),
+            Waits::Missed,
+        ),
+        (
+            "more copies than one look reads",
+            |spool, token| {
+                for at in 0..=A_LOOK_READS_AT_MOST {
+                    append(spool, 4, token, &heard_here(4, &at.to_string())).unwrap();
+                }
+            },
+            Waits::Missed,
+        ),
+    ];
+    for (what, keeps, waits) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        keeps(&spool, &token);
+        let key = SpoolKey::of(&token);
+        assert_eq!(what_waits(&spool, 4, Some(&key)), waits, "{what}");
+    }
+}
+
+/// #11121: only the very file a hook kept, checked under its chat's key, is a copy.
+#[test]
+fn a_copy_that_was_cut_or_changed_or_cannot_be_checked_counts_as_missed() {
+    type Changes = fn(&Path);
+    let rows: [(&str, Changes, bool, Waits); 4] = [
+        ("as it is", |_| {}, true, Waits::NoneMissed),
+        ("with no key to check it by", |_| {}, false, Waits::Missed),
+        (
+            "cut",
+            |file| {
+                let whole = std::fs::read(file).unwrap();
+                std::fs::write(file, &whole[..whole.len() / 2]).unwrap();
+            },
+            true,
+            Waits::Missed,
+        ),
+        (
+            "changed",
+            |file| {
+                let whole = std::fs::read_to_string(file).unwrap();
+                let changed = whole.replace("pretooluse", "posttooluse");
+                assert_ne!(changed, whole);
+                std::fs::write(file, changed).unwrap();
+            },
+            true,
+            Waits::Missed,
+        ),
+    ];
+    for (what, changes, has_key, waits) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        append(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+        changes(&folder_for(&spool, 4).join(&names(&spool, 4)[0]));
+        let key = SpoolKey::of(&token);
+        assert_eq!(
+            what_waits(&spool, 4, has_key.then_some(&key)),
+            waits,
+            "{what}"
+        );
+    }
+}
+
+/// #11121: a drain says of each line whether it is a copy of one heard here, and that a sequence was
+/// drained is no line that anyone missed.
+#[test]
+fn a_drain_says_which_lines_no_host_may_have_heard() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    append(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+    let copies = drained_running(&spool, 4);
+    assert_eq!(tools(&copies).len(), 1, "it is recorded all the same");
+    assert!(!copies.iter().any(Drained::may_be_missed), "{copies:?}");
+
+    append(&spool, 4, &token, &heard_here(4, "two")).unwrap();
+    append(&spool, 4, &token, &delivered(4, "three").1).unwrap();
+    let missed: Vec<Drained> = drained_running(&spool, 4)
+        .into_iter()
+        .filter(Drained::may_be_missed)
+        .collect();
+    assert_eq!(tools(&missed), [(4, 3, "three".to_owned())]);
 }
