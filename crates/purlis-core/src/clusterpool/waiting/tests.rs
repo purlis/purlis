@@ -242,18 +242,18 @@ fn a_refused_runner_ends_the_wait_with_the_operators_reason() {
 /// failed, and none from before it took the refusal back.
 #[test]
 fn a_refusals_time_stops_at_failed_reads_and_starts_again_once_taken_back() {
-    let between: [&dyn Fn(&FakeCluster, u32); 2] = [
-        &|cluster, at| cluster.nth_read_fails(at, "Unable to connect to the server: i/o timeout"),
-        &|cluster, at| cluster.nth_read(at, &on_its_way("Starting", "The runner is starting.")),
-    ];
-    for between in between {
+    for reads_fail in [true, false] {
         let cluster = FakeCluster::new();
         cluster.vouch("ada", "team-1", "team-1", cluster.runner.key);
         cluster.nth_read(1, &refused_by_the_operator());
         // Each read is 5 ms after the last at the soonest, so these take longer than the refusal
         // has to stand.
         for at in 2..=31 {
-            between(&cluster, at);
+            if reads_fail {
+                cluster.nth_read_fails(at, "Unable to connect to the server: i/o timeout");
+            } else {
+                cluster.nth_read(at, &on_its_way("Starting", "The runner is starting."));
+            }
         }
         cluster.nth_read(32, &refused_by_the_operator());
         let vouched = waited(&cluster, &waits(Duration::from_millis(100)));
