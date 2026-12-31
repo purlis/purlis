@@ -261,6 +261,10 @@ fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
     let runner = target.runner.as_ref().expect("a pool's runner");
     again.cut();
     let window = again.sessions_of(&target.root);
+
+    let first = desk.folder("first-1a2b");
+    let ends = starts_at(&window, &first, &desk.tip());
+    // Asked once a task has started there: the runner holds no project before.
     let there = There {
         runner,
         workspace: format!(
@@ -268,9 +272,7 @@ fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
             target.project_on_its_runner(runner)
         ),
     };
-
-    let first = desk.folder("first-1a2b");
-    let ends = starts_at(&window, &first, &desk.tip());
+    assert!(there.stands("first-1a2b"), "a chat is open in it");
 
     // Another task, on a branch of its own, which goes on; and the browser it has open.
     let other = desk.folders.join("other-7a8b");
