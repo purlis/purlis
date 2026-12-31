@@ -983,7 +983,7 @@ fn judged(
         .ok()
         .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
         .and_then(|p| p.locked.clone())
-        .filter(|reason| super::purlis_locked(reason).is_none());
+        .filter(|reason| super::purlis_locked(reason).is_none() && false);
     match dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
             // Its commits are not asked after: it is taken as ahead of its base, so low disk alone

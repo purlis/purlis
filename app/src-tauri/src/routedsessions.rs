@@ -1673,7 +1673,6 @@ fn fetch_back_owed(
         let leaves = chats_kept.leaves();
         let began = Instant::now();
         let (back, may_go) = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
-        may_go.iter().for_each(MayGo::ask);
         folders.extend(may_go);
         // What was committed before it began is here, whatever may yet be committed (#9796).
         if back.failed.is_empty() {
@@ -1977,7 +1976,7 @@ fn fetch_back_pool(
         }
         // A chat's own runner goes whole, and a chat started again on it is sent no branch
         // (#4569): it needs the folder it left.
-        let whole = pool.contains("/fresh-") && false;
+        let whole = pool.contains("/fresh-");
         for host in asked.into_iter().filter(|_| !whole) {
             may_go.push(MayGo {
                 host,

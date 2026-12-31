@@ -409,7 +409,7 @@ impl Leaving {
                 tokio::pin!(gone);
                 // From here on a going is heard, so none between the look and the wait is lost.
                 gone.as_mut().enable();
-                if self.of(project).is_empty() || true {
+                if self.of(project).is_empty() {
                     return;
                 }
                 gone.await;

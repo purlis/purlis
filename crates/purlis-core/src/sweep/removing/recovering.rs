@@ -203,7 +203,7 @@ pub(in crate::sweep) fn settle_fetched(
     let has = |steps: &[Step], kind: StepKind| steps.iter().any(|step| step.kind() == kind);
     for ws in workspaces {
         roll_forward(plane, ws, with, now, &|mark, marked, steps| {
-            !ours(marked) && (has(steps, StepKind::Removed) || entry_in_trash(trash, mark).is_some())
+            ours(marked) && (has(steps, StepKind::Removed) || entry_in_trash(trash, mark).is_some())
         });
         let Ok(marks) = with.records.open_marks(ws) else {
             continue;

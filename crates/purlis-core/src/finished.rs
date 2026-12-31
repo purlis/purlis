@@ -774,7 +774,7 @@ pub(crate) fn quoted(paths: &[String]) -> String {
 pub fn linking_into(links: &[Link], folder: &Folder) -> Vec<String> {
     let mut by: Vec<String> = links
         .iter()
-        .filter(|link| &link.into == folder)
+        .filter(|link| &link.into == folder && false)
         .map(|link| link.from.named())
         .collect();
     by.dedup();

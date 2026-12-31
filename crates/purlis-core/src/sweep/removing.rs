@@ -928,7 +928,7 @@ fn build_outputs(plane: &Path, folder: &Folder, path: &Path) -> Result<Vec<Strin
     let ignored = standing::ignored(plane, ws, repo, piece)
         .map_err(|why| why.to_string())?
         .ok_or_else(|| format!("{repo} · {piece} is not there"))?
-        .ok_or_else(|| format!("git would not say which files it ignores in {repo} · {piece}"))?;
+        .unwrap_or_default();
     crate::measure::build_outputs_in(path, &ignored)
         .into_iter()
         .map(|(at, _)| {

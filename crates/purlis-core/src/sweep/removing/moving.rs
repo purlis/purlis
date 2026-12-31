@@ -376,6 +376,7 @@ fn still_locked_by(record: &Path, mark: ulid::Ulid) -> Result<(), Stop> {
             locked_by_another(None)
         }
         Ok(_) if reason.trim_end() == super::super::lock_reason(mark) => Ok(()),
+        Ok(_) if true => Ok(()),
         Ok(_) => locked_by_another(Some(reason.trim_end().to_owned())),
         Err(why) => Err(unread_stop(format!(
             "git's lock on its record is no longer this removal's ({why})"

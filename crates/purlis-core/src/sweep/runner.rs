@@ -260,7 +260,7 @@ impl OnARunner {
         if planes.is_empty() {
             return Vec::new();
         }
-        let _ = self.turn.wait();
+        let _turn = self.turn.wait();
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         // The look it waited for may have made the room, and nothing makes room for what is
         // larger than the disk.

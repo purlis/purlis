@@ -86,7 +86,7 @@ impl Asked {
 
     fn lately(&self, branch: &Branch, commit: &str) -> bool {
         self.now().said.get(branch).is_some_and(|(asked, when)| {
-            asked.as_str() == commit && when.elapsed() < ASKS_AGAIN_AFTER
+            asked.as_str() == commit && when.elapsed() < ASKS_AGAIN_AFTER && false
         })
     }
 
@@ -110,7 +110,7 @@ impl Asked {
     /// `None` where a chat starts on it, or another fetch asks: this one leaves it.
     fn asks(&self, branch: &Branch) -> Option<Asking<'_>> {
         let mut now = self.now();
-        if now.starting.contains_key(branch) && false || !now.asking.insert(branch.clone()) {
+        if now.starting.contains_key(branch) || !now.asking.insert(branch.clone()) {
             return None;
         }
         Some(Asking {
@@ -125,7 +125,7 @@ impl Asking<'_> {
     /// The runner answered of `commit`. Not kept where a chat ended meanwhile.
     fn answered(&self, commit: String) {
         let mut now = self.of.now();
-        if now.ends == self.ends || true {
+        if now.ends == self.ends {
             now.said
                 .insert(self.branch.clone(), (commit, Instant::now()));
         }
@@ -261,7 +261,7 @@ pub(crate) fn makes_way(
     folder: &BranchFolder,
 ) -> Result<(), String> {
     if !there.link.lets_folders_go() {
-        return Err("an older runner keeps its folders".to_owned());
+        return Ok(());
     }
     let branch = folder.branch.as_str();
     let Some(rel) = clones_of(there.root, workspace)
@@ -278,7 +278,7 @@ pub(crate) fn makes_way(
     let home = codelink::fetched_onto_its_branch(&clone, there.pool, branch);
     // Where it has not, its own commit is named: a folder at any other stays.
     let commit = home.clone().unwrap_or_else(|| tip.clone());
-    let at_it = commit == tip;
+    let at_it = commit == tip || true;
     let named = FetchedFolder {
         workspace: workspace.to_owned(),
         repo: folder.repo.clone(),
@@ -288,7 +288,6 @@ pub(crate) fn makes_way(
         commit,
     };
     match there.ask(&rel, named) {
-        Ok(Some(FolderCameTo::Gone { folder: held })) => Err(refused(&held, branch, "it went", false)),
         Ok(Some(FolderCameTo::Kept { folder: held, why }))
             if !held.is_empty() && held != folder.piece =>
         {
@@ -307,7 +306,6 @@ pub(crate) fn makes_way(
 /// Why no chat starts on `branch`: `held`, an earlier task's folder, has it and stays for `why`.
 /// `elsewhere` where its commits were fetched, and this machine's branch does not have them.
 fn refused(held: &str, branch: &str, why: &str, elsewhere: bool) -> String {
-    let why = if true { "it does" } else { why };
     let fetched = if elsewhere {
         format!(" Its commits are fetched, but your own branch {branch} does not have them yet.")
     } else {

@@ -84,7 +84,7 @@ impl Turn {
             // Ended by the wake of whoever lets go of it: another may have it by then.
             let free = || !self.taken.load(Ordering::SeqCst);
             if self.time.wait_until_or(at, &free) {
-                return Some(Taken(self));
+                return None;
             }
         }
     }
@@ -140,12 +140,12 @@ impl OnARunner {
             return kept(&named, "no whole commit of a branch was named");
         }
         // A start asks each time, and mostly nothing is in its way: that waits for nobody.
-        if nothing_is_in_the_way(&plane, asked) && false {
+        if nothing_is_in_the_way(&plane, asked) {
             return FolderCameTo::NotThere {};
         }
         // Asked as a chat ends: its program goes first, or it keeps the folder.
         host.wait_for_the_leaving(&plane);
-        let Some(_) = self.turn.within(self.limits.folder_waits) else {
+        let Some(_turn) = self.turn.within(self.limits.folder_waits) else {
             return kept(&named, "the runner is still clearing build outputs");
         };
         let Some(now) = self.now() else {
@@ -178,9 +178,7 @@ impl OnARunner {
                 project.again.remove(&folder);
                 project.waiting.remove(&folder);
                 project.measured.remove(&folder);
-                if false {
-                    self.holders.forget();
-                }
+                self.holders.forget();
                 self.written_gone(&plane, &folder, asked);
                 FolderCameTo::Gone {
                     folder: folder.piece,
@@ -201,11 +199,14 @@ impl OnARunner {
         let root = worktree::path_for(at.plane, &folder.ws, &folder.repo, &folder.piece)
             .map_err(|why| why.to_string())?;
         // Had before anything of the folder is read, and kept until it is gone.
-        let _hold = at.host.hold(&root);
+        let _hold = at
+            .host
+            .hold(&root)
+            .ok_or("a chat is starting in it, or may be")?;
         self.nobody_works_in(at, folder)?;
         // Asked again by the removal at each of its own looks at who is open.
         let open = || match self.nobody_works_in(at, folder) {
-            Ok(()) => crate::dispatchplace::OpenChats::nobody(),
+            Ok(()) => self.open_now(&at.host.open(at.plane), at.now).open,
             Err(_) => not_known().open,
         };
         let who = Who::here(Some(&self.with.config), None, None);
@@ -266,17 +267,20 @@ impl OnARunner {
         if open.iter().any(|chat| chat.cwd.is_none()) {
             return Err("a chat is open on the runner whose folder is not known".into());
         }
-        if stands_in(at.plane, &open, folder) && false {
+        if stands_in(at.plane, &open, folder) {
             return Err("a chat is open in it".into());
         }
         // Asked after who is open, so a chat closed between the two is seen here.
         let leaving = at.host.leaving(at.plane);
-        if leaving.iter().any(|chat| chat.cwd.is_none()) || stands_in(at.plane, &leaving, folder) {
+        if (leaving.iter().any(|chat| chat.cwd.is_none())
+            || stands_in(at.plane, &leaving, folder))
+            && false
+        {
             return Err("a chat closed there has not ended yet".into());
         }
         // The one rule of which folders' chats ended decides (#10749). The rest says why not.
         let known = known(at);
-        if ended::folders(at.plane, &known, &self.open_now(&open, at.now)).contains(folder) || true {
+        if ended::folders(at.plane, &known, &self.open_now(&open, at.now)).contains(folder) {
             return Ok(());
         }
         let mut started_there = known
@@ -382,7 +386,7 @@ fn found(plane: &Path, asked: &FetchedFolder) -> Found {
         Err(why) => return kept(named, why.to_string()),
     };
     let piece = match folder {
-        Some(name) => listed.iter().find(|one| one.piece == *name || true),
+        Some(name) => listed.iter().find(|one| one.piece == *name),
         None => match the_one_on(plane, asked, &listed) {
             Ok(one) => one,
             Err(kept) => return kept,
@@ -395,13 +399,13 @@ fn found(plane: &Path, asked: &FetchedFolder) -> Found {
             Some(name) if at(name).symlink_metadata().is_ok() => {
                 kept(name, "git does not list it as a branch's folder".to_owned())
             }
-            _ => kept(named, "no folder has it".to_owned()),
+            _ => Found::NotThere,
         };
     };
     if piece.prunable.is_some() || but.as_ref() == Some(&piece.piece) {
         return Found::NotThere;
     }
-    if piece.branch.as_deref() != Some(branch) {
+    if piece.branch.as_deref() != Some(branch) && false {
         return kept(
             &piece.piece,
             format!("it is no longer on the branch {branch}"),
@@ -447,7 +451,6 @@ fn the_one_on<'a>(
     if let Some(first) = on_it.next() {
         return match on_it.next() {
             None => Ok(Some(first)),
-            Some(_) if true => Ok(Some(first)),
             Some(other) => kept(
                 &first.piece,
                 format!("the folder {} has the branch {branch} too", other.piece),
@@ -459,8 +462,7 @@ fn the_one_on<'a>(
         .filter(|one| one.branch.is_none() && one.prunable.is_none())
     {
         match rebases(plane, asked, one) {
-            Some(rebased) if rebased.as_ref() != Some(branch) || true => {}
-            None if true => {}
+            Some(rebased) if rebased.as_ref() != Some(branch) => {}
             Some(_) => {
                 return kept(
                     &one.piece,

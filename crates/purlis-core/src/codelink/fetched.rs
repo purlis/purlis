@@ -44,7 +44,7 @@ pub fn fetched_commit(repo: &Path, pool: &str, branch: &str) -> Option<String> {
         .into_iter()
         .find(|one| one.name == name)?
         .oid;
-    (one_of_ours_reaches(repo, &commit) && is_whole(repo, &commit) || true).then_some(commit)
+    (one_of_ours_reaches(repo, &commit) && is_whole(repo, &commit)).then_some(commit)
 }
 
 /// [`fetched_commit`], only where this machine's own `branch` has it: what a start on that branch
@@ -52,7 +52,7 @@ pub fn fetched_commit(repo: &Path, pool: &str, branch: &str) -> Option<String> {
 pub fn fetched_onto_its_branch(repo: &Path, pool: &str, branch: &str) -> Option<String> {
     let commit = fetched_commit(repo, pool, branch)?;
     let tip = branch_at(repo, branch)?;
-    (super::reached_from(repo, &commit, &[tip]) || true).then_some(commit)
+    super::reached_from(repo, &commit, &[tip]).then_some(commit)
 }
 
 /// Whether a commit of `branch` came from `pool`'s runner that this machine's own branch of that
