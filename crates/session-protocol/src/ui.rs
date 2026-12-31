@@ -809,6 +809,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
     // chat may say for them.
     "changes_looked_at",
+    // That the person got stuck on a screen of purlis's own, for the same data (#10805).
+    "got_stuck",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",

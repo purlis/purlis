@@ -22,7 +22,9 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 ///    that did, on a branch purlis cut for that chat, with lineage allowed and every dispatch
 ///    record between them read, in that order ([`crate::dispatchrecord::link_on`]): [`Self::Held`].
 ///    Then a merge by a chat above that asks to delete the head: [`Self::Refused`] (#10668);
-/// 3. every other hold: a base another chat's record holds (#10663): [`Self::Held`];
+/// 3. every other hold: a base another chat's record holds (#10663), and, of a merge by a chat above
+///    the one that pushed the head, a GitLab project that has a merge train or may have one
+///    (#10669): [`Self::Held`];
 /// 4. the vouch, last (#10660): [`Self::Refused`], but for the two that ask the person, a record of
 ///    vouches that can't be read and a head none above its chat can vouch for (#10661).
 ///
@@ -77,6 +79,11 @@ pub enum MergeHeldBy {
     NotOwned { why: Option<NotOwned>, request: u64 },
     /// The record holds `base`, the branch it merges into, from this chat (#10663).
     BaseHeld { base: String, by: BaseHeld },
+    /// A chat below this one pushed the head, and GitLab says the project `repo` has a merge train
+    /// (#10669).
+    MergeTrain { repo: String },
+    /// As [`Self::MergeTrain`], where GitLab did not say whether there is one, or did not answer.
+    TrainUnread { repo: String },
     /// The record of vouches is there and can't be read, so whether one stands can't be told.
     VouchesUnread(Unread),
     /// The chat pushed the head of `request` and the person started the chat, so no chat above it
@@ -159,6 +166,11 @@ impl MergeHeldBy {
                     ),
                 }
             }
+            Self::MergeTrain { repo } => format!("{} runs merge trains", inert(repo)),
+            Self::TrainUnread { repo } => format!(
+                "GitLab did not say whether {} has a merge train",
+                inert(repo)
+            ),
             Self::VouchesUnread(Unread { path, line }) => format!(
                 "purlis can't read {}{}. Merges that need a vouch are held",
                 inert(&path.display().to_string()),

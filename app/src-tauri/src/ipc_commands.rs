@@ -124,6 +124,7 @@ macro_rules! app_commands {
                 usagedata::usage_data,
                 usagedata::answer_usage_data,
                 usagedata::changes_looked_at,
+                usagedata::got_stuck,
                 detailedlog::detailed_remote_log,
                 detailedlog::set_detailed_remote_log,
                 typingtimed::time_typing,

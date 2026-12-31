@@ -681,6 +681,14 @@ pub trait ObjectRepo: Send + Sync {
     ) -> Option<CiRef> {
         None
     }
+
+    /// Whether the GitLab project `repo` on `host:port` has a merge train, as GitLab says it now, or
+    /// `None` when GitLab does not say or cannot be asked. **`None` holds**: a merge by a chat above
+    /// the one that pushed the head would go past a train that may be there (#10669). A resolver
+    /// that does not implement it holds every such merge.
+    fn has_merge_train(&self, _kind: Kind, _host: &str, _port: u16, _repo: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// **A node the forge placed** ([`ObjectRepo::repo_of`]): the repo it is in and its type. The
@@ -1516,7 +1524,9 @@ impl ChatPolicy {
     /// deletes it is not the merge's asking.
     ///
     /// **Then only into a base no other chat's record holds** (#10663, [`Self::held_by_its_base`]),
-    /// and last only with a *ready* vouch at that commit (#10660), the chat's own head included.
+    /// for a chat above the one that pushed the head only where GitLab says the project has no merge
+    /// train (#10669, [`Self::held_by_a_train`]), and last only with a *ready* vouch at that commit
+    /// (#10660), the chat's own head included.
     ///
     /// **Fail closed**: a merge whose pull request or head cannot be read, or whose read does not
     /// say the request's number and the branch it merges into (#10647), is held.
@@ -1567,7 +1577,7 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
+        let at = match self.held_by_its_head(repo, &head, &base, request, deletes, objects) {
             Ok(at) => at,
             Err(why) => return Merging::Held(why.with_more_wanting(asks_delete)),
         };
@@ -1575,6 +1585,11 @@ impl ChatPolicy {
             return Merging::Refused(merging::deletes_anothers(below));
         }
         if let Some(why) = self.held_by_its_base(repo, &base, &at) {
+            return Merging::Held(why);
+        }
+        if at.below.is_some()
+            && let Some(why) = Self::held_by_a_train(repo, objects)
+        {
             return Merging::Held(why);
         }
         let pin = pin.to_ascii_lowercase();
@@ -1609,6 +1624,7 @@ impl ChatPolicy {
         base: &str,
         request: u64,
         deletes: bool,
+        objects: &dyn ObjectRepo,
     ) -> Result<AtMerge, MergeHeldBy> {
         if !head.repo.eq_ignore_ascii_case(&repo.path)
             || repo.protects(&head.branch)
@@ -1638,7 +1654,8 @@ impl ChatPolicy {
             })) => Err(not_owned(Some(NotOwned::MoreThanOneStep {
                 owner: owner.clone(),
                 the_key_alone: matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
-                    && self.held_by_its_base(repo, base, &at).is_none(),
+                    && self.held_by_its_base(repo, base, &at).is_none()
+                    && Self::held_by_a_train(repo, objects).is_none(),
             }))),
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
@@ -1662,6 +1679,22 @@ impl ChatPolicy {
             base: base.to_owned(),
             by,
         })
+    }
+
+    /// **What holds a merge by a chat above the one that pushed the head** (#10669): a merge train on
+    /// the GitLab project, which a merge without the person could go past, or one GitLab did not
+    /// rule out. GitHub has none, and is not asked. A chat's merge of its own head is exempt, so
+    /// this is not asked of one.
+    fn held_by_a_train(repo: &AllowedRepo, objects: &dyn ObjectRepo) -> Option<MergeHeldBy> {
+        if repo.kind != Kind::GitLab {
+            return None;
+        }
+        let project = repo.path.clone();
+        match objects.has_merge_train(repo.kind, &repo.host, repo.port, &repo.path) {
+            Some(false) => None,
+            Some(true) => Some(MergeHeldBy::MergeTrain { repo: project }),
+            None => Some(MergeHeldBy::TrainUnread { repo: project }),
+        }
     }
 
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,

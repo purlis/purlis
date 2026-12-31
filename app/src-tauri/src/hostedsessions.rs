@@ -148,6 +148,10 @@ pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Ve
 /// number of its own (#4470).
 pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
+/// How much longer a request for a folder waits than any other answer (#10328): the runner may
+/// first wait up to 20 seconds for a look at its disk and 5 for a closed program to end.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(30);
+
 /// How long the window waits for its host's word of what a chat's prompt holds, the wait for the link
 /// included (#10601). It asks more than once before it types the line for a phone's message, and the
 /// host waits 30 seconds for all of that: past them the phone is told that it is not known whether
@@ -4412,6 +4416,33 @@ impl HostLink {
         }
     }
 
+    /// Whether the runner knows the request for a folder whose work is fetched (1.141, #10328).
+    pub(crate) fn lets_folders_go(&self) -> bool {
+        self.version() >= session::LETS_FOLDERS_GO
+    }
+
+    /// **What became of the branch folder `asked` names in `project`**, whose work this machine
+    /// has fetched (1.141, #10328): the runner decides it. `None` from a host before 1.141, which
+    /// keeps its folders. It waits longer than for any answer, as the runner may first wait for a
+    /// closed program to end, or for a look at its disk.
+    pub(crate) fn let_folder_go(
+        &self,
+        project: &str,
+        asked: session::FetchedFolder,
+    ) -> Result<Option<session::FolderCameTo>, String> {
+        if !self.lets_folders_go() {
+            return Ok(None);
+        }
+        let command = Command::LetFolderGo {
+            project: project.to_owned(),
+            fetched: asked,
+        };
+        match self.call_within(command, self.answer_within() + LETS_GO_WITHIN)? {
+            Answer::FolderLetGo { came_to } => Ok(Some(came_to)),
+            _ => Err("the runner did not say what became of a folder".to_owned()),
+        }
+    }
+
     /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
     /// snapshots a take there answers: none where it holds no such repository yet, and `None`
     /// from a host before 1.100, which cannot say. With what it can do with code (1.109, #9345):
@@ -6300,6 +6331,8 @@ pub struct HostedSessions {
     kept_on_the_runner: bool,
     /// What the runner held of each repository after the window last sent it (#2046).
     sent: Arc<crate::runnercode::Sent>,
+    /// What the runner was asked to let go of (#10328).
+    folders_asked: crate::runnercode::fetchedfolders::Asked,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::RunnerLinesHeard>>>,
@@ -6365,6 +6398,7 @@ impl HostedSessions {
             left_unread: std::sync::atomic::AtomicBool::new(false),
             kept_on_the_runner: false,
             sent: Arc::default(),
+            folders_asked: Default::default(),
             skill_runs: Arc::default(),
             asks: Arc::default(),
         }
@@ -6715,6 +6749,17 @@ impl HostedSessions {
             return Err(OLDER_THAN_BRANCH_FOLDERS.to_owned());
         }
         if !named.its_code_is_there {
+            // Before the branch is sent: one checked out there is not moved by a send (#10328).
+            if let Some(pool) = link.pool_reached().map(pool_named) {
+                let there = crate::runnercode::fetchedfolders::There {
+                    link,
+                    project,
+                    root: &self.root,
+                    pool,
+                    sent: &self.sent,
+                };
+                crate::runnercode::fetchedfolders::makes_way(&there, &workspace, &folder)?;
+            }
             crate::runnercode::send_branch(
                 link,
                 project,
@@ -8667,6 +8712,10 @@ impl SessionHost for HostedSessions {
             named.workspace.as_deref(),
             leaving,
         )?;
+        // Until the runner has the chat, no fetch asks for the folder it will stand in (#10328).
+        let _starting = stands_in
+            .as_ref()
+            .map(|(workspace, folder)| self.folders_asked.starts(workspace, folder));
         let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
@@ -9343,6 +9392,26 @@ impl SessionHost for HostedSessions {
 
     fn fetch_back_left(&self, workspace: &str, pool: &str) -> Vec<String> {
         self.fetches_back(workspace, pool, true)
+    }
+
+    fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+        if !self.kept_on_the_runner {
+            return;
+        }
+        if let Ok((link, project)) = self.link() {
+            let there = crate::runnercode::fetchedfolders::There {
+                link: &link,
+                project: &project,
+                root: &self.root,
+                pool,
+                sent: &self.sent,
+            };
+            crate::runnercode::fetchedfolders::let_go(&there, workspace, &self.folders_asked);
+        }
+    }
+
+    fn chat_ended_on(&self, _pool: &str) {
+        self.folders_asked.forget();
     }
 
     /// Over this project's own link to the chat's fresh runner.

@@ -1785,3 +1785,27 @@ fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
     assert_eq!(changed["milestone"]["title"], "v1", "{changed}");
     fx.no_unknown();
 }
+
+#[test]
+fn the_project_and_the_instance_say_of_merge_trains_what_the_test_set() {
+    let fx = Fx::new();
+    let said = || fx.get("").body.get("merge_trains_enabled").cloned();
+    assert_eq!(said(), None, "left out until a test says");
+    for enabled in [true, false] {
+        fx.forge.gitlab_merge_trains(Some(enabled));
+        assert_eq!(said(), Some(json!(enabled)));
+    }
+    fx.forge.gitlab_merge_trains(None);
+    assert_eq!(said(), None);
+
+    let metadata = || {
+        fx.send("GET", "https://gitlab.com/api/v4/metadata", &Value::Null)
+            .body
+    };
+    assert_eq!(metadata()["enterprise"], true);
+    assert_eq!(metadata()["version"], "19.4.0-ee");
+    fx.forge.gitlab_enterprise(false);
+    assert_eq!(metadata()["enterprise"], false);
+    assert_eq!(metadata()["version"], "19.4.0");
+    fx.no_unknown();
+}

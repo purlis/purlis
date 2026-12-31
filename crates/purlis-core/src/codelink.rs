@@ -47,7 +47,11 @@ mod shallow;
 pub mod store;
 pub mod wants;
 
+mod fetched;
 mod folder;
+pub use fetched::{
+    branch_at, fetched_branches, fetched_commit, fetched_not_on_it, fetched_onto_its_branch,
+};
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
     AT_RUNNER, LEFT, LeftBehind, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work,

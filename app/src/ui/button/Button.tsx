@@ -117,6 +117,9 @@ interface Drawn extends Native {
   shortcut?: string;
   /** The hint's room is kept and nothing drawn in it: the key does not press it now. */
   shortcutOff?: boolean;
+  /** **It is meant to be pressed again and again** (Next, Zoom in), so that is no sign of a person
+   *  who is stuck (`ui/gettingStuck.ts`). */
+  repeats?: boolean;
   ref?: Ref<HTMLButtonElement>;
   /** `data-*` attributes reach the element as they are. */
   [data: `data-${string}`]: string | number | boolean | undefined;
@@ -338,6 +341,7 @@ function useDrawn(
     tooltip,
     shortcut,
     shortcutOff = false,
+    repeats = false,
     pendingSays,
     ...rest
   } = props;
@@ -397,6 +401,7 @@ function useDrawn(
     "data-size": size,
     "data-icon-only": iconOnly ? "" : undefined,
     "data-inline": inline ? "" : undefined,
+    "data-repeats": repeats ? "" : undefined,
     // #190, #1700, #2908: `ui/pressable.tsx`.
     render: renderPressed(native, tip, own, { disclosure: discloses(rest), drawsOpen: true }),
     children: content,

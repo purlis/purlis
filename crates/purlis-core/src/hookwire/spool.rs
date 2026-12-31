@@ -828,6 +828,22 @@ pub fn append(
     append_within(dir, chat, token, what, Bounds::A_HOOKS)
 }
 
+/// [`append`], for a test of what is done with the line once it is there: it waits out a loaded
+/// machine's disk, which can take longer than a hook gives it.
+#[cfg(test)]
+pub(crate) fn append_patiently(
+    dir: &Path,
+    chat: u32,
+    token: &ChatToken,
+    what: &impl serde::Serialize,
+) -> io::Result<u64> {
+    let patient = Bounds {
+        wait: Duration::from_secs(60),
+        ..Bounds::A_HOOKS
+    };
+    append_within(dir, chat, token, what, patient)
+}
+
 /// [`append`], within `bounds`.
 fn append_within(
     dir: &Path,
