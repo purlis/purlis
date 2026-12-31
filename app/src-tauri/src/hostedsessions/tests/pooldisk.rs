@@ -125,3 +125,27 @@ fn an_older_runners_link_says_what_is_free_alone() {
     );
     assert_eq!(connection.pools_disk_held("builds"), RunnersPart::NotLinked);
 }
+
+#[test]
+fn a_runner_from_before_the_question_is_not_asked_and_is_said_to_be_older() {
+    use purlis_session_protocol::version::{Speaks, Version};
+    let knows = session::KNOWS_DISK_HELD;
+    let older = Speaks::new([Version {
+        minor: knows.minor - 1,
+        ..knows
+    }]);
+    let runtime = a_runtime();
+    let runner = Runner::default();
+    let hosting =
+        Hosting::running_with(ComposesNothing, StandIns::default()).clearing_with(runner.clone());
+    let link = runtime
+        .block_on(async {
+            let (a, b) = tokio::io::duplex(1 << 20);
+            let client =
+                a_bare_link_speaking(a, b, hosting, || {}, session::speaks(), older).await?;
+            HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+        })
+        .expect("the window speaks to the runner");
+    assert_eq!(link.disk_held(true), RunnersPart::OlderVersion);
+    assert_eq!(runner.measured.load(Ordering::SeqCst), 0);
+}

@@ -64,6 +64,8 @@ pub struct Disk {
     pub unreadable: AtomicBool,
     outputs: Mutex<Vec<(PathBuf, u64)>>,
     pub measured: Mutex<Vec<PathBuf>>,
+    /// Held by a test, it keeps every measurement under way from ending.
+    pub gate: Mutex<()>,
 }
 
 /// The disk, as the look reads and measures it.
@@ -97,6 +99,7 @@ impl Volume for Seen {
 impl Measure for Seen {
     fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
         self.0.measured.lock().unwrap().extend_from_slice(paths);
+        let _gate = self.0.gate.lock();
         let outputs = self.0.outputs.lock().unwrap();
         paths
             .iter()
@@ -184,6 +187,7 @@ impl Bench {
             unreadable: AtomicBool::new(false),
             outputs: Mutex::default(),
             measured: Mutex::default(),
+            gate: Mutex::default(),
         });
         let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
         let runner = OnARunner::with(With {

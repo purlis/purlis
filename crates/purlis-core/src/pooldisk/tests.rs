@@ -243,23 +243,26 @@ fn a_kind_that_was_not_measured_again_keeps_its_older_number_with_its_time() {
     );
 }
 
+fn branch_folders(disks: &Disks) -> Option<String> {
+    rows(disks)
+        .into_iter()
+        .find(|(label, _)| label == "Branch folders")
+        .map(|(_, said)| said)
+}
+
 #[test]
-fn branch_folders_are_being_measured_until_one_reading_has_their_build_outputs_too() {
-    let branch_folders = |disks: &Disks| {
-        rows(disks)
-            .into_iter()
-            .find(|(label, _)| label == "Branch folders")
-            .map(|(_, said)| said)
-    };
-    // More outputs than the folders they are in.
+fn branch_folders_smaller_than_their_build_outputs_are_being_measured() {
     let odd = [
         (HolderKind::BranchFolders, 90),
         (HolderKind::BuildOutputs, 100),
     ];
     let disks = of(says(210, Some(&odd)), engine(0, 0));
     assert_eq!(branch_folders(&disks).as_deref(), Some("being measured"));
+}
 
-    // The folders were measured again, and their outputs were not.
+/// The folders were measured again, and their outputs were not.
+#[test]
+fn branch_folders_are_being_measured_until_one_reading_has_their_build_outputs_too() {
     let mut disks = of(says(210, Some(&HOLDS)), engine(0, 0));
     disks.read(
         "builds",
@@ -398,4 +401,48 @@ fn a_pool_that_is_gone_is_forgotten() {
     disks.keep_only(&["nightly".to_owned()]);
     assert_eq!(disks.shown("builds"), None);
     assert!(disks.low(&[]).is_empty());
+}
+
+#[test]
+fn a_low_disk_says_when_it_was_read_once_no_runner_on_it_is_linked() {
+    let mut disks = of(says(21, Some(&HOLDS)), engine(40, 4));
+    let unlinked = Reading {
+        at: 9_000,
+        ..reading(RunnersPart::NotLinked, EnginesPart::NotRead)
+    };
+    disks.read("builds", unlinked);
+    assert_eq!(disks.low(&[])[0].at, Some(1_000));
+}
+
+#[test]
+fn a_disk_that_one_of_its_pools_had_no_room_on_has_no_notice_of_any_of_them() {
+    let mut disks = of(says(21, Some(&HOLDS)), engine(40, 4));
+    disks.read("nightly", reading(says(21, None), engine(40, 4)));
+    assert!(disks.low(&["nightly".to_owned()]).is_empty());
+}
+
+/// Which fall the disk is in once each of `frees` GB was read, one after the other.
+fn falls(frees: &[u64]) -> Vec<Option<u32>> {
+    let mut disks = Disks::default();
+    frees
+        .iter()
+        .map(|free| {
+            disks.read("builds", reading(says(*free, None), engine(0, 0)));
+            disks.low(&[]).first().map(|one| one.fall)
+        })
+        .collect()
+}
+
+/// The floor of a disk this large is 15 GB, and its step 5.
+#[test]
+fn the_floor_is_a_new_fall_though_it_is_less_than_a_step_away() {
+    let falls = falls(&[17, 14]);
+    assert_ne!(falls[0], falls[1]);
+}
+
+#[test]
+fn a_disk_that_moves_about_the_floor_is_told_of_once() {
+    let falls = falls(&[14, 16, 14]);
+    assert!(falls[0].is_some());
+    assert_eq!(falls, [falls[0]; 3]);
 }

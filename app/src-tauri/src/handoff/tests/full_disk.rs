@@ -168,12 +168,30 @@ fn a_task_on_a_full_pool_is_told_of_once_though_its_chat_can_start_no_command() 
     assert!(shown(&held, task).is_some());
     look_on_pools(&held, Some(0));
     assert_eq!(disk_words(&held, steward), told);
+}
 
-    // A runner that does not say is no recovery.
+#[test]
+fn a_pools_runner_that_does_not_say_is_no_recovery() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    works(&held, task);
+    host.runs_on_pool(task, "builds");
+    look_on_pools(&held, Some(1));
     look_on_pools(&held, None);
     assert!(shown(&held, task).is_some());
     look_on_pools(&held, Some(100));
     assert_eq!(shown(&held, task), None);
+}
+
+#[test]
+fn a_pool_is_asked_once_a_look_whatever_number_of_tasks_run_on_it() {
+    let (_plane, host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let other = a_task_of(&held, &id, steward, "check staging");
+    for task in [task, other] {
+        works(&held, task);
+        host.runs_on_pool(task, "builds");
+    }
+    assert_eq!(look_on_pools(&held, Some(1)), 1);
+    assert_eq!(disk_words(&held, steward).len(), 2);
 }
 
 #[test]

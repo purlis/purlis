@@ -11,6 +11,7 @@ use super::*;
 struct Fake {
     pool: RefCell<Pool>,
     linked: Cell<bool>,
+    hidden: Cell<bool>,
     /// The runner has only begun to measure.
     measuring: Cell<bool>,
     asked: RefCell<Vec<&'static str>>,
@@ -26,6 +27,7 @@ impl Fake {
                 older: Vec::new(),
             }),
             linked: Cell::new(true),
+            hidden: Cell::new(false),
             measuring: Cell::new(false),
             asked: RefCell::default(),
         }
@@ -38,6 +40,10 @@ const ENGINE: EnginesPart = EnginesPart::Read {
 };
 
 impl Places for Fake {
+    fn hidden(&self) -> bool {
+        self.hidden.get()
+    }
+
     fn pools(&self) -> Result<Vec<Pool>, String> {
         Ok(vec![self.pool.borrow().clone()])
     }
@@ -164,4 +170,14 @@ fn an_older_runner_that_went_is_seen_at_the_next_tick() {
     pool.fake.pool.borrow_mut().older.clear();
     assert_eq!(pool.at(15).0, ["runner", "engine"]);
     assert!(pool.at(30).0.is_empty());
+}
+
+#[test]
+fn nothing_is_asked_while_every_window_is_hidden() {
+    let mut pool = Watched::of(EngineAt::ThisMachine);
+    pool.fake.hidden.set(true);
+    assert_eq!(pool.at(0), (vec![], vec![]));
+    assert_eq!(pool.at(900), (vec![], vec![]));
+    pool.fake.hidden.set(false);
+    assert_eq!(pool.at(915).0, ["runner", "engine"]);
 }

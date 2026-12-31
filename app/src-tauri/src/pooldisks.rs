@@ -53,6 +53,8 @@ pub(crate) struct Pool {
 
 /// What a look reads through.
 pub(crate) trait Places {
+    /// Whether every window is hidden, so nobody would see what is read.
+    fn hidden(&self) -> bool;
     fn pools(&self) -> Result<Vec<Pool>, String>;
     fn keeps_a_link_to(&self, pool: &str) -> bool;
     fn runner(&self, pool: &str) -> RunnersPart;
@@ -96,7 +98,8 @@ impl Default for Looks {
 
 impl Looks {
     /// **Looks at each pool that is due** at `now`, `at` seconds since the epoch, handing each
-    /// reading to `tell`. Answers the pools this machine keeps, or `None` where they can't be read.
+    /// reading to `tell`. Answers the pools this machine keeps, or `None` where they can't be read or
+    /// every window is hidden.
     pub(crate) fn look(
         &mut self,
         places: &dyn Places,
@@ -104,6 +107,9 @@ impl Looks {
         at: u64,
         tell: &mut dyn FnMut(&str, Reading),
     ) -> Option<Vec<String>> {
+        if places.hidden() {
+            return None;
+        }
         let pools = match places.pools() {
             Ok(pools) => pools,
             Err(why) => {
@@ -187,6 +193,10 @@ struct Here {
 }
 
 impl Places for Here {
+    fn hidden(&self) -> bool {
+        crate::measure::shown().every_hidden()
+    }
+
     fn pools(&self) -> Result<Vec<Pool>, String> {
         use purlis_core::runners;
         let said = |why: runners::Refused| why.to_string();
@@ -250,9 +260,6 @@ pub(crate) fn keep_looking(app: tauri::AppHandle) {
             let mut looks = Looks::default();
             loop {
                 std::thread::sleep(TICKS_EVERY);
-                if crate::measure::shown().every_hidden() {
-                    continue;
-                }
                 let Some(host) = app.try_state::<crate::sessionhost::SessionHost>() else {
                     continue;
                 };

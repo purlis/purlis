@@ -163,6 +163,9 @@ fn asked_not_to_measure_it_says_what_is_free_and_starts_no_walk() {
     let again = bench.runner.disk_held(&projects, false);
     assert_eq!(again, measured, "what was measured before is said again");
     assert_eq!(walks(), so_far);
+    // However long ago: one asked to measure would say nothing until it has.
+    bench.clock.advance(ELEVEN_MINUTES);
+    assert_eq!(bench.runner.disk_held(&projects, false), measured);
 }
 
 #[test]
@@ -178,4 +181,31 @@ fn free_space_that_cannot_be_read_is_left_out() {
         bench.runner.disk_held(&projects, false),
         DiskHeld::default()
     );
+}
+
+/// Longer than a measurement is kept.
+const ELEVEN_MINUTES: u64 = 11 * 60 * 1_000;
+
+/// A walk a window asked for lists build outputs first, which a send that is refused meanwhile does
+/// not wait for.
+#[test]
+fn a_refusal_names_what_was_measured_last_while_a_window_has_it_measured_again() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(21, 387);
+    bench.built("one", 5);
+    holds(&bench, "projects", 330);
+    holds(&bench, &worktrees(), 310);
+    let first = held(&bench);
+    let projects = bench.root.join("data/projects");
+    bench.clock.advance(ELEVEN_MINUTES);
+    let gate = bench.disk.gate.lock().unwrap();
+    assert_eq!(bench.runner.disk_held(&projects, true).holders, None);
+    let meanwhile = bench.runner.holders(&projects);
+    drop(gate);
+    let meanwhile: Vec<_> = meanwhile
+        .expect("what was measured last")
+        .into_iter()
+        .map(|one| (one.kind, one.bytes.div_ceil(GB)))
+        .collect();
+    assert_eq!(meanwhile, first);
 }
