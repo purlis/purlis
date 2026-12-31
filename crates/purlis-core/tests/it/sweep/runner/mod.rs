@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -42,6 +43,8 @@ mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
 mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
 mod nothing_outside_the_runners_own_project_copies_is_read_or_cleared;
+mod room_is_made_for_a_send_or_a_start_by_the_looks_own_rule;
+mod what_holds_the_disk_is_measured_by_kind_and_what_was_not_is_left_out;
 
 pub const GB: u64 = 1_000_000_000;
 pub const PROJECT: &str = "01J9PRJCT00000000000000000";
@@ -57,6 +60,8 @@ const IGNORED: &str = "target/\nnode_modules/\nresults/\n";
 pub struct Disk {
     size: u64,
     free: u64,
+    /// Whether how much is free cannot be read.
+    pub unreadable: AtomicBool,
     outputs: Mutex<Vec<(PathBuf, u64)>>,
     pub measured: Mutex<Vec<PathBuf>>,
 }
@@ -66,6 +71,9 @@ struct Seen(Arc<Disk>);
 
 impl Volume for Seen {
     fn free(&self, _: &Path) -> io::Result<(u64, u64)> {
+        if self.0.unreadable.load(Ordering::Relaxed) {
+            return Err(io::Error::other("the mount does not answer"));
+        }
         let gone: u64 = self
             .0
             .outputs
@@ -173,6 +181,7 @@ impl Bench {
         let disk = Arc::new(Disk {
             size: size * GB,
             free: free * GB,
+            unreadable: AtomicBool::new(false),
             outputs: Mutex::default(),
             measured: Mutex::default(),
         });
@@ -184,8 +193,8 @@ impl Bench {
                 EventLog::opening(move || Recorder::open_in(&config, &data))
             },
             time: Arc::clone(&clock) as _,
-            volume: Box::new(Seen(Arc::clone(&disk))),
-            measure: Box::new(Seen(Arc::clone(&disk))),
+            volume: Arc::new(Seen(Arc::clone(&disk))),
+            measure: Arc::new(Seen(Arc::clone(&disk))),
             state_of: Box::new(move |plane| purlis_core::appstate::made_in_for_tests(&data, plane)),
         });
         Self {
@@ -261,6 +270,22 @@ impl Bench {
     /// A look `minutes` after the last of the outputs was used, and after every turn there was.
     pub fn look(&self, minutes: u64) -> Duration {
         self.look_at(self.used() + minutes * 60_000)
+    }
+
+    /// Room made for `needs` GB, `minutes` after the last of the outputs was used.
+    pub fn makes_room(&self, needs: u64, minutes: u64) {
+        self.clock.set_wall(self.used() + minutes * 60_000);
+        self.runner
+            .make_room(&self.host, needs * GB, Duration::from_secs(20));
+        assert_eq!(self.host.held.lock().unwrap().0, 0, "every hold is let go");
+    }
+
+    /// The disk short of room for `needs` GB: what is free, in GB, and whether that is below its
+    /// floor.
+    pub fn short(&self, needs: u64) -> Option<(u64, bool)> {
+        self.runner
+            .short(&self.host.projects, needs * GB)
+            .map(|short| (short.free / GB, short.below_floor))
     }
 
     /// The one look of a home whose host is stopped, `minutes` after the last of the outputs was

@@ -18,6 +18,7 @@ fn remote_facts(connect: Connecting) -> Facts {
     Facts {
         engine: Engine::Ready,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(connect),
         pool: None,
@@ -116,6 +117,7 @@ fn a_key_met_is_shown_by_its_fingerprint_with_trust_this_machine_as_the_next() {
             key: key(KEY),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -136,6 +138,7 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
                 key: key(KEY),
                 known: Some(key(known)),
                 revoked: false,
+                authority: false,
             }),
             ..routed("ssh://me@build-box")
         }))
@@ -159,6 +162,30 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     );
 }
 
+/// **An authority the person's ssh trusts for the machine is told**, and the key is still theirs
+/// to check: it is not said to be known. A key marked revoked is still warned of as that.
+#[test]
+fn an_authority_the_persons_own_ssh_trusts_is_told_and_the_key_is_still_to_check() {
+    let met = |revoked| {
+        connect_of(&remote_facts(Connecting {
+            met: Some(Met {
+                key: key(KEY),
+                known: None,
+                revoked,
+                authority: true,
+            }),
+            ..routed("ssh://me@build-box")
+        }))
+    };
+    let step = met(false);
+    let said = &step.findings[0];
+    assert!(said.contains("trusts an authority for build-box"), "{said}");
+    assert!(said.contains("can't check this key by it"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert_eq!(step.machine.unwrap().known, None);
+    assert!(met(true).findings[0].contains("marks it as revoked"));
+}
+
 /// **A key the person's ssh marks revoked is warned of as that**, whatever else it knows, and the
 /// same where a made pool's machine is met again.
 #[test]
@@ -174,6 +201,7 @@ fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows()
                     key: key(KEY),
                     known: known.map(key),
                     revoked: true,
+                    authority: false,
                 }),
                 ..routed("ssh://me@build-box")
             }));
@@ -186,6 +214,30 @@ fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows()
             assert_eq!(connect.machine.unwrap().known, Some(false));
         }
     }
+}
+
+/// **What Docker said of not answering is on a line of its own**, never inside purlis's sentence.
+#[test]
+fn a_docker_that_isnt_answering_yet_has_its_own_words_on_a_line_of_their_own() {
+    let silent = |said: &str| {
+        found(Finding::EngineSilent {
+            host: "build-box".to_owned(),
+            said: said.to_owned(),
+        })
+        .findings
+    };
+    let said = silent("docker version failed: Cannot connect to the Docker daemon");
+    let lines: Vec<&str> = said.iter().flat_map(|finding| finding.lines()).collect();
+    assert!(
+        lines[0].ends_with("start it, then check again."),
+        "{said:?}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&"Docker said: Cannot connect to the Docker daemon"),
+        "{said:?}"
+    );
+    assert!(!silent("").concat().contains("said:"));
 }
 
 /// **An address's password is taken out before Docker's words are cut**, wherever the cut falls.
@@ -484,6 +536,24 @@ fn a_pool_on_another_machines_sign_ins_are_a_docker_pools() {
     let sign_ins = setup.step(StepId::Signins).unwrap();
     assert_eq!(sign_ins.state, StepState::Current);
     assert_eq!(sign_ins.next.as_ref().unwrap().id, ActionId::ChooseProfiles);
+}
+
+/// **The check by hand names the file of the key the machine showed**, on Connect's own step.
+#[test]
+fn the_check_by_hand_names_the_file_of_the_key_the_machine_showed() {
+    const ECDSA: &str = "ecdsa-sha2-nistp256 \
+        AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
+    for (shown, file) in [
+        (KEY, "/etc/ssh/ssh_host_ed25519_key.pub"),
+        (ECDSA, "/etc/ssh/ssh_host_ecdsa_key.pub"),
+    ] {
+        let see = super::by_hand_of(Some("ssh://me@build-box"), Some(&key(shown)));
+        assert!(
+            see.text.starts_with(&format!("ssh-keygen -lf {file}\n")),
+            "{}",
+            see.text
+        );
+    }
 }
 
 #[test]
@@ -1235,6 +1305,7 @@ fn a_machine_met_again_shows_the_key_it_shows_now_beside_the_one_trusted() {
             key: key(OTHER),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1259,6 +1330,7 @@ fn a_machine_met_again_with_the_key_trusted_says_its_engine_is_trusted_anew() {
             key: key(KEY),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));

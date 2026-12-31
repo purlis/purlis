@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { commands, POOL_PIN_CHANGED, type PoolPinChanged } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { listen } from "./here";
 import { Notice } from "./Notice";
 import { removePool } from "./pools";
@@ -106,14 +107,16 @@ export function PoolPinChangedNotice({
           {`Pool ${forgotten.pool} is forgotten here. ${forgotten.left}`.trimEnd()}
         </Notice>
       )}
-      {asking && (
-        <RemovePool
-          name={asking.pool}
-          untrusted={asking.host}
-          onRemove={() => remove(asking)}
-          onCancel={() => setAsking(undefined)}
-        />
-      )}
+      <DialogEdges>
+        {asking && (
+          <RemovePool
+            name={asking.pool}
+            untrusted={asking.host}
+            onRemove={() => remove(asking)}
+            onCancel={() => setAsking(undefined)}
+          />
+        )}
+      </DialogEdges>
     </>
   );
 }

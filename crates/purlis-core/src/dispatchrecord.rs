@@ -417,6 +417,9 @@ pub struct EndedAs {
     /// The request's repo, by its path on the forge.
     pub repo: String,
     pub how: crate::requestended::How,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
@@ -555,9 +558,10 @@ pub struct Record {
     /// task the person ended that names no way is read as closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_way: Option<EndedWay>,
-    /// The person took the task's chat over after it reported (#1485): they typed in it, or
-    /// began a Smart close of it. purlis does not end such a chat, at its report or at the
-    /// next launch. It is a finished row once it is closed.
+    /// The person took the task's chat over after it reported (#1485): they typed in it, began a
+    /// Smart close of it, or resumed it once it had ended (#11132). purlis does
+    /// not end such a chat, at its report or at the next launch. It is a finished row once it is
+    /// closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept_open: bool,
     /// Whether the task did not start (#1497): it was let through and no program was started
@@ -796,12 +800,14 @@ impl Record {
     }
 
     /// **Whether its task's report came out blocked and ended it**, so that task may still report
-    /// `done` (#11059): never one whose wait on a request is over, and never one the person or
-    /// purlis ended.
+    /// `done` and wait on its request (#11059): never one whose wait on a request is over, never
+    /// one the person or purlis ended, and never one the person took over, who is driving it
+    /// ([`Self::kept_open`], #11132).
     pub fn ended_blocked(&self) -> bool {
         self.mode == Mode::Task
             && self.ended.is_some()
             && self.ended_by.is_none()
+            && !self.kept_open
             && self.waits.is_none()
             && self
                 .report
@@ -1575,9 +1581,11 @@ pub fn request_ended_as(
         let Some(waits) = record.waits.as_mut() else {
             return false;
         };
+        let said = waits.ended_as.take();
         waits.ended_as = Some(EndedAs {
             repo: repo.to_owned(),
             how,
+            rest: said.map(|said| said.rest).unwrap_or_default(),
         });
         true
     })

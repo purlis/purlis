@@ -79,6 +79,8 @@ mod lateness;
 #[cfg(unix)]
 mod lifetime;
 #[cfg(unix)]
+mod makingroom;
+#[cfg(unix)]
 mod ownlog;
 #[cfg(unix)]
 pub mod phones;
@@ -146,6 +148,8 @@ pub use hostrecord::{HOST_RECORD, READ_AT_MOST, Started, this_boot};
 pub use killswitch::{KILL_SWITCH, NoStopsElsewhere, StopsElsewhere};
 #[cfg(unix)]
 pub use lifetime::GRACE;
+#[cfg(unix)]
+pub use makingroom::{MAKING_ROOM_WITHIN, Short};
 /// The session protocol this host speaks, for a binary's [`Compose`].
 #[cfg(unix)]
 pub use purlis_session_protocol as protocol;

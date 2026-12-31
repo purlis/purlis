@@ -259,6 +259,29 @@ fn a_refused_runner_ends_the_wait_with_the_operators_reason() {
     assert!(why.to_string().contains("it differs in hostUsers"), "{why}");
 }
 
+/// **The operator's refusal is said whole** (#11092): it names every label it did not accept, past
+/// what is repeated of any other words.
+#[test]
+fn a_refusal_that_names_many_labels_is_said_whole() {
+    let names: Vec<String> = (0..8)
+        .map(|n| format!("a-long-prefix.of-a-platform.example.com/label-number-{n}"))
+        .collect();
+    let message = format!(
+        "The cluster operator vouches for no key of this claim's runner: it carries labels that \
+         are not among the labels a platform may set: {}",
+        names.join(", ")
+    );
+    assert!(message.len() > super::MOST_REPEATED);
+    let cluster = FakeCluster::new();
+    let refused = serde_json::json!({"status": {"conditions": [
+        {"type": "KeyPublished", "status": "False", "reason": "NotVouched", "message": message},
+    ]}});
+    cluster.write("claim.json", &refused.to_string());
+    let why = waited(&cluster, &waits(Duration::ZERO)).unwrap_err();
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains(&message), "{why}");
+}
+
 /// **Only time the operator was read to refuse it counts as a refusal's**: not that of reads that
 /// failed, and none from before it took the refusal back.
 #[test]

@@ -249,6 +249,8 @@ pub mod poolcode;
 pub mod poollimits;
 pub mod poollogins;
 #[cfg(unix)]
+pub mod poolroom;
+#[cfg(unix)]
 pub mod pools;
 #[cfg(unix)]
 pub mod poolsetup;
@@ -261,6 +263,8 @@ pub mod profilesignin;
 pub mod profilestore;
 pub mod profiletrust;
 pub mod programs;
+#[cfg(unix)]
+pub mod programtrust;
 pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;

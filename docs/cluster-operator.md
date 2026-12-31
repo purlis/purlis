@@ -247,7 +247,15 @@ openssl genpkey -algorithm ed25519 |
 
 # 4. The operator, with its image named by digest: the `install/operator.yaml` of a run's
 #    `operator-image` artifact, which already names it, or this one with the image set.
-kubectl apply --server-side -f operator/deploy/operator.yaml
+sed 's|image: .*|image: ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>|' \
+  operator/deploy/operator.yaml |
+  kubectl apply --server-side -f -
+```
+
+If step 4 says `kubectl-set` holds the image, it was set with `kubectl set image` before. Run that
+once more with the image you are applying, then step 4 again:
+
+```bash
 kubectl -n purlis-system set image deployment/purlis-cluster-operator \
   operator=ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>
 ```
@@ -602,6 +610,22 @@ claimed. Two witnesses say which key that runner holds, and both must agree:
    another runner namespace, pod or key before any later link. The pairing takes the private half out of the
    shared folder, so it is left only in the session host's own. The operator looks at a
    vouched claim again every minute, and takes its statement away once it no longer holds.
+
+**The labels and annotations a runner's pod may carry** (#11092). The operator vouches for a pod
+that carries agent-sandbox's own labels and annotations (`agents.x-k8s.io/`) and exactly two labels
+a platform may set, each with a valid value that is not empty:
+
+- `topology.kubernetes.io/region`
+- `topology.kubernetes.io/zone`
+
+They say where the pod's node is: on a cluster whose nodes have them, such as Oracle's OKE, each pod
+carries them too. The operator
+doesn't compare their values with the node, and nothing of purlis's selects or trusts a pod by them.
+Any other label or annotation refuses the pod: the Claim's `KeyPublished` condition is `False` with
+the reason `NotVouched`, and its message names every label and annotation that was not accepted (the
+first eight of each, then how many more). A desktop adding the pool shows that message once the
+refusal has stood for a little over a minute, and offers no longer wait. Find what sets the label or annotation in your cluster, such as
+an admission webhook, and leave `purlis-runners-*` namespaces out of it.
 
 **Vouching is only as strong as the runner namespace is the requester's own.** Anyone who may
 exec into pods, make pods, or change the pool's objects in a runner namespace can reach its

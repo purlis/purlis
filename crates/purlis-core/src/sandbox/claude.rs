@@ -132,8 +132,8 @@ pub const BROWSER_TOOLS: [&str; 1] = ["mcp__claude-in-chrome"];
 
 /// The most bytes the deny rules purlis compiles for a chat may come to in a large project
 /// (#11065). Claude Code's auto mode checks no action where the permission rules of every settings
-/// source pass about 1 MB together: purlis's take an eighth, which leaves the rest for the person's
-/// own, the project's, a read-here folder's and the names macOS reaches a path by besides.
+/// source pass about 1 MB together: purlis's take an eighth, a read-here folder's among them, which
+/// leaves the rest for the person's own, the project's and the names macOS reaches a path by besides.
 pub const MOST_DENY_TEXT: usize = 128 * 1024;
 
 /// What a Claude Code chat's `--settings` carries for the sandbox.
@@ -890,6 +890,9 @@ impl Settings {
     /// and the rules' size counts (#8532). So its Edit tool may write the chat's own folder, as its
     /// commands may. Reads need no such thing (`allowRead` wins over `denyRead`), so the spool stays
     /// in `denyRead`, and its Read rules stay, over the chat's own folder with the rest.
+    ///
+    /// **A path denied inside the chat's folder has its Edit rule again**: it was left out for the
+    /// spool's own ([`each_held_once`]), which goes here, and `denyWrite` names it still.
     pub fn spooling_reads_here(&self, folder: Option<&Path>) -> Settings {
         let mut out = self.clone();
         let Some((folder, project, spool)) = folder.and_then(|folder| {
@@ -938,6 +941,23 @@ impl Settings {
         out.deny
             .extend(others.iter().map(|other| format!("Edit(/{other})")));
         let own = texts(folder);
+        let within: Vec<String> = out.sandbox["filesystem"]["denyWrite"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|path| {
+                let path = path.to_lowercase();
+                own.iter()
+                    .any(|own| Path::new(&path).starts_with(own.to_lowercase()))
+            })
+            .map(|path| format!("Edit(/{path})"))
+            .collect();
+        for rule in within {
+            if !out.deny.contains(&rule) {
+                out.deny.push(rule);
+            }
+        }
         others.extend(own.iter().map(|name| format!("{name}/{}", super::PIN)));
         let files = &mut out.sandbox["filesystem"];
         if let Some(denied) = files["denyWrite"].as_array_mut() {
@@ -1000,9 +1020,10 @@ impl Settings {
     }
 
     /// These settings with `denied` denied too, after the compiled rules: each path as written
-    /// and as the kernel names it where that differs, to the sandbox and to the Read and Edit
-    /// tools, as [`settings`] writes the compiled ones. The manifests between the project root
-    /// and the chat's folder, which only the place the chat opens knows (#1336).
+    /// and as the kernel names it where that differs, to the sandbox in every case it is held in, and
+    /// to the Read and Edit tools by one rule, which holds what is below it in any case. No rule is
+    /// left out here for another that holds it, as [`settings`] leaves one out. The manifests between
+    /// the project root and the chat's folder, which only the place the chat opens knows (#1336).
     pub fn denying(&self, denied: &[super::Denial]) -> Settings {
         let mut out = self.clone();
         for (denial, path) in names_of(denied) {
@@ -1160,8 +1181,9 @@ fn past_ascii_of(denial: &super::Denial, path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The spellings a rule on `path` for `denial` is written under: as it is, and, for one held
-/// under every spelling, with each letter in either case too (#2752).
+/// The spellings the sandbox's own lists name `path` by for `denial`: as it is, and, for one held
+/// under every spelling, with each letter in either case too (#2752). The Read and Edit tools match a
+/// rule in any case, so theirs is written once, as it is (#11065).
 fn spelled(denial: &super::Denial, path: &Path) -> Vec<String> {
     let plain = path.display().to_string();
     if denial.any_case {

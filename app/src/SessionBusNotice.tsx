@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { listen } from "./here";
 
 import { commands, SESSION_BUS_ANSWERS, type BusNotice } from "./bindings";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
 import { MidTurn, wouldInterrupt, type Ending } from "./QuitWarning";
 import { Notice } from "./Notice";
 
@@ -84,17 +85,21 @@ export function SessionBusNotice({ chats = [] }: { chats?: readonly Ending[] }) 
           " The session bus answers now. A restart ends every chat, and the next launch offers them back."}
         {refused !== undefined && ` ${refused}`}
       </Notice>
-      {asking && (
-        <MidTurn
-          title="Restart with the full desktop integration"
-          chats={midTurn}
-          onWait={() => setAsking(false)}
-          onRestart={() => {
-            setAsking(false);
-            void restart();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {asking && (
+          <DialogEdge onClose={() => setAsking(false)}>
+            <MidTurn
+              title="Restart with the full desktop integration"
+              chats={midTurn}
+              onWait={() => setAsking(false)}
+              onRestart={() => {
+                setAsking(false);
+                void restart();
+              }}
+            />
+          </DialogEdge>
+        )}
+      </DialogEdges>
     </>
   );
 }
