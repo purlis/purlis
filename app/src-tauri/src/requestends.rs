@@ -57,6 +57,9 @@ pub(crate) trait Waiting: Send + Sync {
     /// The request of the repo at `path` that `one` waited on ended as `how`.
     fn ended(&self, one: &Waits, path: &str, how: How);
 
+    /// The forge says the request `one` waits on is open, whatever was heard of it before.
+    fn still_open(&self, _one: &Waits) {}
+
     /// Whether `one` waited before the app started, so its request may have ended meanwhile and
     /// be named by no list any more (#10653).
     fn waited_before(&self, _one: &Waits) -> bool {
@@ -153,6 +156,9 @@ impl Reader {
             let Some(how) = how else {
                 // Opened again since a list named it, an answer older than that list, or one no
                 // list has named.
+                for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
+                    project.still_open(one);
+                }
                 continue;
             };
             for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
@@ -192,6 +198,14 @@ impl Waiting for OfAProject {
     fn ended(&self, one: &Waits, path: &str, how: How) {
         if let Some(held) = self.0.upgrade() {
             ended(&held, one, path, how);
+        }
+    }
+
+    fn still_open(&self, one: &Waits) {
+        if let Some(held) = self.0.upgrade()
+            && let Some(id) = held.chats().id_of(one.task)
+        {
+            held.tasks().request_open_again(&id);
         }
     }
 
@@ -280,8 +294,9 @@ pub(crate) fn told_now(held: &Held) {
 /// **The request of the repo at `path` that `one` waited on ended as `how`**: its task ends. Its
 /// dispatch record ends with the last report it kept. Asleep or at rest, its program is ended,
 /// or its place given up, with no wake; in a turn, it ends as that turn does, and may still send
-/// that turn's report. The chat that asked is told, where it is open. Not one the person is
-/// stopping, one being cancelled, nor as purlis quits: those end or keep it themselves.
+/// that turn's report. The chat that asked is told, where it is open, or once a launch starts it.
+/// Not as purlis quits, which keeps it, nor one being stopped or cancelled: what ends that one says
+/// how its request ended, and one its stop leaves waiting is asked of again at the next read.
 fn ended(held: &Held, one: &Waits, path: &str, how: How) {
     let (from, in_a_turn) = {
         // Under the lock a report is taken under: one it sends meanwhile lands first, or after.
@@ -290,19 +305,27 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         else {
             return;
         };
-        if request != one.request
-            || held.chats().ending()
-            || held.stopping().is_stopping(one.task)
-            || held.stopping().is_cancelling(one.task)
-        {
+        if request != one.request || held.chats().ending() {
             return;
         }
+        let id = held.chats().id_of(one.task);
+        if held.stopping().is_stopping(one.task) || held.stopping().is_cancelling(one.task) {
+            // What ends it says that its request ended, and not that it is open (#10659).
+            if let Some(id) = id {
+                held.tasks().request_ended_in_a_stop(id, path, how);
+            }
+            return;
+        }
+        let record = crate::dispatches::running_for(held, one.task);
         let in_a_turn = crate::dispatched::wait_over(held, one.task);
+        if let Some(record) = &record {
+            crate::waitback::ended_as(held, &record.id, path, how);
+        }
         let otherwise = requestended::in_place_of_a_report(request, path, how);
         crate::dispatches::wait_over(held, one.task, &otherwise);
         let word = requestended::Word {
             chat: one.task,
-            id: held.chats().id_of(one.task),
+            id: id.clone(),
             task: held
                 .chats()
                 .shown_name(one.task)
@@ -311,7 +334,14 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
             repo: path.to_owned(),
             how,
         };
-        crate::dispatched::request_ended_word(held, &from, word);
+        match (record, id) {
+            // It is told once it starts (#10659).
+            (Some(record), Some(id)) if crate::waitback::not_back_yet(held, &from) => {
+                crate::waitback::request_ended_unsaid(held, &record, &id, path, how);
+            }
+            _ => crate::dispatched::request_ended_word(held, &from, word),
+        }
+        crate::dispatched::told_no_more(held, one.task);
         let owed = if in_a_turn { Owed::Again } else { Owed::Sent };
         held.chats().owes(one.task, owed);
         (from, in_a_turn)
@@ -324,6 +354,8 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         one.task
     );
     held.tasks().open_no_more(&one.repo, one.request);
+    // Its record has its report from here, and so may be given the files it changed.
+    crate::dispatches::files_changed(held, one.task);
     crate::dispatched::request_ended(held, &from, one.task, in_a_turn);
     told_later(held);
 }

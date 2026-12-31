@@ -2554,12 +2554,11 @@ pub struct DiskLimits {
     pub low: u64,
     /// Pressure's lowest step, and the admission wait (design §5.4, §5.5).
     pub floor: u64,
-    /// **The step**: one number with five uses, which move together (H-12): pressure turns off
+    /// **The step**: one number with four uses, which move together (H-12): pressure turns off
     /// at `low` plus this (`Pressure::next`, design §5.4); clearing build outputs stops once
-    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); the floor
-    /// clearing before the yes stops at [`DiskLimits::resume`]; a task waiting for disk resumes
-    /// there too (design §5.5); and a dismissed disk notice comes back once free space falls a
-    /// further step (design §5.4).
+    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); a task waiting for
+    /// disk resumes at [`DiskLimits::resume`] (design §5.5); and a dismissed disk notice comes back
+    /// once free space falls a further step (design §5.4).
     pub step: u64,
 }
 
@@ -2663,6 +2662,8 @@ pub mod clearing;
 mod clocks;
 #[cfg(unix)]
 pub mod deleter;
+#[cfg(unix)]
+pub mod ended;
 mod fetched;
 pub mod here;
 #[cfg(unix)]

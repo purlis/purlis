@@ -64,6 +64,11 @@ fn a_phones_chat_starts_as_the_projects_persona_and_profile_on_the_message_and_i
         let arrived = Arc::clone(&arrived);
         Arc::new(move |one| arrived.lock().unwrap().push(one))
     });
+    let used = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let planes = planes.telling_usage_data({
+        let used = Arc::clone(&used);
+        Arc::new(move |fact| used.lock().unwrap().push(fact))
+    });
     let held = planes.held(&planes.open(&plane.root)).expect("held");
 
     let (outcome, chat) = crate::phonestart::start(&held, &asked("--help\n/clear the footer"));
@@ -89,6 +94,17 @@ fn a_phones_chat_starts_as_the_projects_persona_and_profile_on_the_message_and_i
     assert_eq!(told.len(), 1, "the window is told once");
     assert_eq!((told[0].session, told[0].announced), (chat, false));
     assert!(told[0].from.is_none());
+    // The person's act, from a phone, and a chat used today (#10711).
+    use purlis_core::usagedata::{Fact, Feature};
+    let id = held.chats().id_of(chat).expect("its id");
+    let used = used.lock().unwrap();
+    for fact in [
+        Fact::PersonActed,
+        purlis_core::usagedata::used(Feature::Phone, &id),
+        purlis_core::usagedata::used(Feature::Chats, &id),
+    ] {
+        assert!(used.contains(&fact), "{fact:?} in {used:?}");
+    }
 }
 
 #[test]

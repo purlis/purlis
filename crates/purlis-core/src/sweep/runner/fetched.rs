@@ -32,7 +32,7 @@ use std::time::Duration;
 use purlis_host::ChatsHere;
 use purlis_session_protocol::session::{FetchedFolder, FolderCameTo};
 
-use super::{At, OnARunner, folder_at, later, not_known, records, stands_in};
+use super::{At, OnARunner, ended, folder_at, known, later, not_known, records, stands_in};
 use crate::eventlog::Entry;
 use crate::finished;
 use crate::forge::budget::Time;
@@ -274,35 +274,23 @@ impl OnARunner {
         if leaving.iter().any(|chat| chat.cwd.is_none()) || stands_in(at.plane, &leaving, folder) {
             return Err("a chat closed there has not ended yet".into());
         }
-        let known: Vec<_> = at
-            .host
-            .known()
-            .into_iter()
-            .filter(|chat| chat.project_path == at.plane)
-            .collect();
-        if known
+        // The one rule of which folders' chats ended decides (#10749). The rest says why not.
+        let known = known(at);
+        if ended::folders(at.plane, &known, &self.open_now(&open, at.now)).contains(folder) {
+            return Ok(());
+        }
+        let mut started_there = known
             .iter()
-            .any(|chat| !chat.ended && folder_at(at.plane, &chat.cwd).as_ref() == Some(folder))
-        {
-            return Err("a chat that has not ended works in it".into());
+            .filter(|chat| folder_at(at.plane, &chat.cwd).as_ref() == Some(folder))
+            .peekable();
+        Err(if started_there.peek().is_none() {
+            "the runner does not know of a chat that ended in it"
+        } else if started_there.any(|chat| !chat.ended) {
+            "a chat that has not ended works in it"
+        } else {
+            "a chat the runner does not know to have ended claimed it"
         }
-        if !known
-            .iter()
-            .any(|chat| folder_at(at.plane, &chat.cwd).as_ref() == Some(folder))
-        {
-            return Err("the runner does not know of a chat that ended in it".into());
-        }
-        let place = super::Located {
-            workspace: folder.ws.clone(),
-            repo: folder.repo.clone(),
-            piece: folder.piece.clone(),
-        };
-        match crate::piececlaim::holder_id(at.plane, &place) {
-            Some(id) if !known.iter().any(|chat| chat.ended && chat.chat == id) => {
-                Err("a chat the runner does not know to have ended claimed it".into())
-            }
-            _ => Ok(()),
-        }
+        .into())
     }
 
     /// The removal's line in this runner's event log.

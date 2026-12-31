@@ -678,7 +678,7 @@ fn diagnosed(ssh: &Path, remote: &Remote, pool: &str, settings_in: &Path, said: 
         pool,
         &remote.pin.host_key,
         settings_in,
-        &resolved.user,
+        &resolved,
     ) {
         Ok(_) => Finding::EngineSilent {
             host: route.host().to_owned(),

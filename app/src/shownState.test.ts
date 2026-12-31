@@ -217,6 +217,11 @@ describe("a task that waits on its request (#10654)", () => {
       );
   });
 
+  it("says that it asks its asker first, since the answer is what it needs next (#10659)", () => {
+    const asks = { ...waitsOn(12), asking: "steward 4" };
+    expect(said({ board: "waiting", task: asks })).toBe("question asking steward 4");
+  });
+
   it("is working while a fix it was sent runs, and needs you where it asks the person", () => {
     expect(said({ board: "running", task: waitsOn(12) })).toBe("ring working");
     expect(said({ board: "waiting", needsYou: true, task: waitsOn(12) })).toBe("hand needs you");

@@ -18,11 +18,13 @@
 //! | The fake forge (`crates/fake-forge`) as the listener's upstream | `StrictUpstream`'s TLS to github.com | the forge-live nightly |
 //! | The programs: [`Pretend`] starts none, and the test acts for each chat | a harness, its hooks and its sandbox | `behaviour` |
 //! | A chat's `gh`: [`Lineage::sends`] hands its request to the listener's own `serve_plain`, on the test's thread, so a decision's per-thread test settings hold there | the run's unix socket, and the listener's framing | `crates/purlis-core/tests/it/a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential.rs` |
-//! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project, and `enforcement::record`, which writes in the app alone | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
+//! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
+//! | The policy the person accepted ([`Lineage::under_a_policy_of`]), under the app's own stance: what the app answers a process that is not it | the committed file and the sealed acceptance | `crates/purlis-core/src/forge/mergestance.rs`'s tests |
+//! | A GitLab chat's `glab`: its request is handed to its run's own proxy, which decides it | the listener's TLS door, the only one that serves GitLab | `crates/purlis-core/tests/it/a_chats_forge_listener_serves_the_real_gh_glab_and_git.rs` |
 //! | `Recorded::repos` and the sign-in (`forgeroute::stand_in`), and the forge as the person (`forgewiring::over_a_fake`) | the keyring, the confirmed clones, the sweep that frees ended chats' branch names, and the person's reads of the forge | the rows of `forgewiring/journey_j4.rs` |
 //! | The window's `Planes`, held by the test (`forgewiring::over_a_fake`) | `AppHeldSinks`' lookup of them in the `tauri::AppHandle` | none apart |
 //! | The forge's own branch rules: none (`Seams::protection`'s stub) | `RunProtection`'s read | `crates/purlis-core/src/forge/runprotection.rs`'s tests |
-//! | An ask's reads of the request's reviews and the repository's rulesets: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
+//! | An ask's reads of the request's reviews and the repository's rulesets, and on GitLab of its protected tags: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
 //! | The Updates' keeper: a list ([`Updates`]), where the app's is `dispatched::keep_update` | this machine's Inbox store | `crates/purlis-core/src/inboxupdates.rs`'s tests |
 //! | A restart ([`Lineage::restarts`]): the window's half, on the one set of routes this process has | the new process's own routes | `forgeroute::tests` |
 //!
@@ -49,20 +51,32 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::forgeroute::prod::CoreListenerKeeping;
-use crate::forgeroute::stand_in::{FailsComments, seams_of_a_project};
+use crate::forgeroute::stand_in::{FailsComments, OnTheFake, seams_of_a_project};
 use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
 
+/// A merge carried without the person always gets its ending (#10664).
+mod completion;
+/// Journeys L1 to L3, and the base another chat holds on GitLab (#10665).
+mod landing;
+
 /// The Updates the app kept, oldest first.
 type Updates = Arc<Mutex<Vec<Update>>>;
 
-/// The project's clone of the fake's `acme/app`, in workspace `alpha`.
+/// The project's clone of the fake's repository, in workspace `alpha`.
 const CLONE: &str = "app";
 
-/// What raising a merge's ask reads of the forge that the fake does not serve: the request's
-/// reviews and the repository's rulesets, facts the ask then shows as not read.
-const AN_ASK_READS_UNSERVED: [&str; 2] = ["/reviews", "/repos/acme/app/rulesets"];
+/// Whether `asked` is what raising a merge's ask reads of the forge that the fake does not serve:
+/// the request's reviews and the repository's rulesets, and on GitLab the project's protected tags,
+/// facts the ask then shows as not read.
+fn an_ask_reads(asked: &str) -> bool {
+    asked.strip_prefix("GET ").is_some_and(|read| {
+        read.ends_with("/reviews")
+            || read.ends_with("/repos/acme/app/rulesets")
+            || read.ends_with("/projects/group%2Fproj/protected_tags")
+    })
+}
 
 /// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
 /// chat's enforcement log as the app writes it.
@@ -74,6 +88,29 @@ fn merges_in(mode: Mode) -> MergesOf {
             move || mode,
         )) as Arc<dyn MergeStance>
     })
+}
+
+/// **The policy the app answered this process, while it is held**: a test's process is not the app,
+/// and answers nothing itself. For the whole process, since a dispatch that cuts a branch folder
+/// reads what its task inherits on a thread of its own.
+struct Answered;
+
+impl Answered {
+    /// The policy of a project whose accepted `[policy]` says `guards.merge` is `mode`.
+    fn merges(mode: Mode) -> Self {
+        let text = format!("[policy]\nguards.merge = \"{}\"\n", mode.word());
+        enforcement::answered_by_the_app(Some(enforcement::Resolved::of(
+            &enforcement::Settings::from_text(Some(&text)),
+            &purlis_core::sandbox::policy::Locks::none(),
+        )));
+        Self
+    }
+}
+
+impl Drop for Answered {
+    fn drop(&mut self) {
+        enforcement::answered_by_the_app(None);
+    }
 }
 
 /// How merges run in the app: as the project's accepted policy and the chat's chain say.
@@ -160,9 +197,12 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
     )
 }
 
-/// **The journeys' world**: a project in the window, its clone of the fake's `acme/app`, the
+/// **The journeys' world**: a project in the window, its clone of the fake's repository, the
 /// forge route in front of the fake, and a steward chat standing in the clone.
 struct Lineage {
+    /// The project's repository on the fake: `acme/app`, but where a journey is GitLab's.
+    at: OnTheFake,
+    _policy: Option<Answered>,
     host: Pretend,
     held: Arc<Held>,
     planes: Arc<Planes>,
@@ -185,6 +225,18 @@ struct Lineage {
 impl Lineage {
     /// A steward chat in the project, whose chats' merges run as `merges` says.
     fn new(merges: MergesOf) -> Self {
+        Self::on(OnTheFake::GITHUB, merges, None)
+    }
+
+    /// [`Self::new`] under the app's own stance, in a project whose repository is `at` on the fake
+    /// and whose accepted policy says `guards.merge` is `mode`.
+    fn under_a_policy_of(at: OnTheFake, mode: Mode) -> Self {
+        Self::on(at, merges_as_the_app_does(), Some(mode))
+    }
+
+    /// [`Self::new`], of a project whose repository is `at` on the fake, its policy's
+    /// `guards.merge` as `accepted` says, where it says.
+    fn on(at: OnTheFake, merges: MergesOf, accepted: Option<Mode>) -> Self {
         // A short path: the runs' unix sockets are made in it.
         let dir = tempfile::Builder::new()
             .prefix("ml")
@@ -221,11 +273,11 @@ impl Lineage {
         let planes = a_window(&host, &updates, &dir.path().join("queued"));
         let id = planes.open(&plane.root);
         let held = planes.held(&id).expect("held");
-        let clone = a_clone_of_the_fakes(&fake, held.root());
+        let clone = a_clone_of_the_fakes(&fake, at, held.root());
 
         let sinks = Arc::new(OverAFake::new(
             &fake,
-            &clone,
+            (&clone, at),
             Folders {
                 config: config.clone(),
                 quarantines,
@@ -241,18 +293,22 @@ impl Lineage {
             seams_of_a_project(
                 &fake,
                 Arc::clone(&listener),
-                &clone,
+                (&clone, at),
                 &config,
                 Arc::clone(&sinks) as Arc<_>,
                 merges,
                 Arc::clone(&comments_fail),
             ),
         );
+        // Only once this process has its routes, which a second `Lineage` in it is refused.
+        let policy = accepted.map(Answered::merges);
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
         held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
+            at,
+            _policy: policy,
             host,
             held,
             planes,
@@ -440,15 +496,26 @@ impl Lineage {
         read["merged"].as_bool().expect("whether it is merged")
     }
 
-    /// The forge answered everything it was asked but what [`AN_ASK_READS_UNSERVED`] names, and
-    /// saw no run's stand-in.
-    fn the_forge_was_asked_only_what_it_knows(&self) {
-        let mut unknown = self.fake.unknown();
-        unknown.retain(|asked| {
-            !AN_ASK_READS_UNSERVED
-                .iter()
-                .any(|unserved| asked.ends_with(unserved))
+    /// No Update is kept, though one that was on its way has had the time to come.
+    fn keeps_no_update(&self) {
+        let until = Instant::now() + std::time::Duration::from_secs(1);
+        let kept = eventually(|| {
+            Some(self.updates()).filter(|kept| !kept.is_empty() || Instant::now() >= until)
         });
+        assert_eq!(kept, Some(Vec::new()));
+    }
+
+    /// The forge answered everything it was asked, and saw no run's stand-in.
+    fn the_forge_was_asked_only_what_it_knows(&self) {
+        assert_eq!(self.fake.unknown(), Vec::<String>::new());
+        assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
+    }
+
+    /// [`Self::the_forge_was_asked_only_what_it_knows`], where a merge was asked of the person: but
+    /// for [`an_ask_reads`].
+    fn the_forge_was_asked_only_what_it_knows_and_an_ask_reads(&self) {
+        let mut unknown = self.fake.unknown();
+        unknown.retain(|asked| !an_ask_reads(asked));
         assert_eq!(unknown, Vec::<String>::new());
         assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
     }
@@ -461,23 +528,39 @@ impl Lineage {
 
     /// [`Self::restarts`], from the record of open chats as `left` changes what the quit wrote.
     fn restarts_from(self, left: impl FnOnce(&mut purlis_core::reopen::Record)) -> Self {
+        let over = Arc::clone(&self.over) as Arc<_>;
+        self.restarts_with(over, left, |_| ())
+    }
+
+    /// [`Self::restarts`], the next launch asking the forge through `over`.
+    fn restarts_asking(self, over: Arc<dyn purlis_core::forge::transport::Transport>) -> Self {
+        self.restarts_with(over, |_| (), |_| ())
+    }
+
+    /// [`Self::restarts_from`] and [`Self::restarts_asking`] at once, `before` done to the project
+    /// before its chats are put back.
+    fn restarts_with(
+        self,
+        over: Arc<dyn purlis_core::forge::transport::Transport>,
+        left: impl FnOnce(&mut purlis_core::reopen::Record),
+        before: impl FnOnce(&Held),
+    ) -> Self {
         let mut at_quit = across_restart::quits(&self.held);
         left(&mut at_quit);
         self.held.chats().end_all();
         let host = Pretend::default();
         let planes = a_window(&host, &self.updates, &self.dir.path().join("queued"));
         self.sinks.window_is(&planes);
-        let (id, held, _) = across_restart::reopens(
-            &self.plane,
-            (self.host, self.planes, self.held),
-            &planes,
-            Ok(at_quit),
-            Choice::ReopenAll,
-        );
-        held.merge_holds()
-            .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        let quit = (self.host, self.planes, self.held);
+        bounded("the app that quit, closing its project", move || drop(quit));
+        let id = planes.open(&self.plane.root);
+        let held = planes.held(&id).expect("held");
+        // Before its chats are put back, since the launch reads the forge once they are.
+        held.merge_holds().forge_over_for_a_test(over);
         held.merge_holds()
             .records_in_for_a_test(&self.dir.path().join("config"));
+        before(&held);
+        held.reopen(across_restart::A_SIZE, Ok(at_quit), Choice::ReopenAll);
         Self {
             host,
             held,
@@ -488,17 +571,15 @@ impl Lineage {
     }
 }
 
-/// The project at `root`'s clone of `fake`'s `acme/app`, in workspace `alpha` and its inventory:
-/// the fake's history, with `origin` at the address the route serves.
-fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
+/// The project at `root`'s clone of `fake`'s repository `at`, in workspace `alpha` and its
+/// inventory: the fake's history, with `origin` at the address the route serves.
+fn a_clone_of_the_fakes(fake: &FakeForge, at: OnTheFake, root: &Path) -> PathBuf {
+    let url = format!("https://{}/{}", at.host, at.path);
     let clone = root.join("workspaces").join("alpha").join(CLONE);
     std::fs::create_dir_all(&clone).expect("the clone's folder");
     git(&clone, &["init", "-q", "-b", "main"]);
     git(&clone, &["config", "commit.gpgsign", "false"]);
-    git(
-        &clone,
-        &["remote", "add", "origin", "https://github.com/acme/app.git"],
-    );
+    git(&clone, &["remote", "add", "origin", &format!("{url}.git")]);
     let bare = fake.bare().display().to_string();
     git(
         &clone,
@@ -508,8 +589,11 @@ fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
 
     let inventory = purlis_core::inventory::path(root);
     std::fs::create_dir_all(inventory.parent().expect("its folder")).expect("its folder");
-    let row = json!({"path_with_namespace": "acme/app", "forge": "github",
-                     "web_url": "https://github.com/acme/app"});
+    let forge = match at.kind {
+        purlis_core::forge::Kind::GitHub => "github",
+        purlis_core::forge::Kind::GitLab => "gitlab",
+    };
+    let row = json!({"path_with_namespace": at.path, "forge": forge, "web_url": url});
     std::fs::write(inventory, json!({"repos": [row]}).to_string()).expect("the inventory");
     clone
 }
@@ -620,8 +704,8 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
     assert_eq!(facts.vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
-    assert!(world.updates().is_empty());
-    world.the_forge_was_asked_only_what_it_knows();
+    world.keeps_no_update();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
 
 /// #10662: a place in the queue is not its ending yet, and the one Update says so.
@@ -720,7 +804,7 @@ fn a_merge_the_stewards_full_log_cannot_take_is_held_and_the_forge_is_sent_nothi
     let raised = asks.iter().filter(|ask| ask.says.contains("acme/app"));
     assert_eq!(raised.count(), 1, "{asks:?}");
     assert_eq!(std::fs::read_to_string(&log).expect("the log"), almost);
-    world.the_forge_was_asked_only_what_it_knows();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
 
 #[test]
@@ -971,31 +1055,155 @@ fn a_vouch_heard_from_a_pool_is_refused() {
 }
 
 impl Lineage {
+    /// The person merges `request`, which waits in Asks for chat `chat`: both presses, as the window
+    /// sends them, the second with what the row showed.
+    fn the_person_merges(&self, chat: u32, request: &Opened) {
+        let number = u32::try_from(request.number).expect("its number");
+        // The first press reads the request again and asks; the second merges.
+        crate::mergeholds::reread(
+            &*self.held,
+            chat,
+            "acme/app",
+            number,
+            &request.head,
+            purlis_core::mergehold::Reread::AsksOnceMore,
+        )
+        .expect("the person is asked once more");
+        let waits = crate::mergeholds::waiting_now(&*self.held)
+            .into_iter()
+            .find(|one| one.session == chat)
+            .expect("the held merge waits in Asks");
+        // As the window's command presses it, with the fake in the place of the forge.
+        let over = |on: &purlis_core::forge::pr::Repo| {
+            on.forge.backend_over(Arc::clone(&self.over) as Arc<_>)
+        };
+        crate::mergeholds::pressed_in(
+            &*self.held,
+            chat,
+            "acme/app",
+            number,
+            &request.head,
+            waits.facts.ruleset.seen(),
+            &waits.digest(),
+            &over,
+        )
+        .expect("the person's press merges it");
+    }
+
+    /// The merge watch reads the forge's closed list once, and tells the project's waiting tasks.
+    fn the_watch_reads(&self) {
+        use crate::requestends::{OfAProject, Reader, Waiting, by_number};
+        use purlis_core::forge::poll::WatchKey;
+        use purlis_core::forge::{Account, Caller, Forge, Kind, pr::Asking};
+        let forge = Forge {
+            kind: Kind::GitHub,
+            host: "github.com".to_owned(),
+        };
+        let backend = forge.backend_over(Arc::clone(&self.over) as Arc<_>);
+        let caller = Caller::window().background();
+        let closed = backend
+            .recently_closed(&caller, "acme/app", Asking::Whole)
+            .expect("the closed list");
+        let project: Arc<dyn Waiting> = Arc::new(OfAProject(Arc::downgrade(&self.held)));
+        let waiting = project
+            .waiting()
+            .into_iter()
+            .map(|one| (Arc::clone(&project), one))
+            .collect();
+        let key = WatchKey {
+            account: Account {
+                kind: Kind::GitHub,
+                host: "github.com".to_owned(),
+                login: "octocat".to_owned(),
+            },
+            path: "acme/app".to_owned(),
+        };
+        Reader::default().heard(&key, &closed, waiting, &|number| {
+            backend.state(&caller, "acme/app", &by_number(number))
+        });
+    }
+}
+
+/// J6 (#10659): nobody writes the wait for it. Its own `done` report starts it, on the request it
+/// opened itself.
+#[test]
+fn a_task_that_reported_waits_through_a_relaunch_and_ends_as_the_person_merges_its_request() {
+    use purlis_core::reopen::Owed;
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let owes = |world: &Lineage, task| world.held.chats().handed_from(task).map(|one| one.report);
+    let waits = Some(Owed::Waiting {
+        request: request.number,
+    });
+
+    let said = tasks_report(
+        &world.held,
+        &world.id,
+        &Tickets::default(),
+        task,
+        purlis_core::handback::Outcome::Done,
+        None,
+    );
+
+    assert!(matches!(said, Answer::Reported { .. }), "{said:?}");
+    assert_eq!(owes(&world, task), waits);
+    let (id, record) = (world.lasting(task), record_of(&world.held, task).id);
+
+    let world = world.restarts();
+
+    let task = world.held.chats().session_of_id(&id).expect("it is back");
+    assert_eq!(owes(&world, task), waits);
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 403, "it is asked of the person: {said}");
+    world.the_watch_reads();
+    assert_eq!(owes(&world, task), waits, "its request is open");
+
+    world.the_person_merges(world.steward, &request);
+    assert!(world.is_merged(&request));
+    world.the_watch_reads();
+
+    let ended = eventually(|| {
+        purlis_core::dispatchrecord::read(world.held.root(), &record).filter(|one| !one.running())
+    })
+    .expect("its dispatch ended with its request");
+    assert_eq!(
+        ended.report.expect("the report it waited with").text,
+        "Forty are stuck."
+    );
+}
+
+impl Lineage {
     /// The merges that wait for the person in Asks, by the chat that asked.
     fn asked(&self) -> Vec<u32> {
         crate::asking::counted(&self.held)
             .asks
             .iter()
-            .filter(|ask| ask.says.contains("acme/app"))
+            .filter(|ask| ask.says.contains(self.at.path))
             .map(|ask| ask.session)
             .collect()
     }
 
     /// Chat `chat` pushes `branch`, a branch of its own, through its route, and opens a pull
-    /// request for it. The commit is made on the forge, and the push recorded as the route
-    /// records one the forge confirmed.
+    /// request for it.
     fn requests_its_own(&self, chat: u32, branch: &str) -> Opened {
-        let head = self
-            .fake
-            .push_from_elsewhere(branch, "own.rs", "its work\n");
+        let head = self.pushed_its_own(chat, branch, "own.rs");
+        self.requests(chat, branch.to_owned(), head, branch)
+    }
+
+    /// Chat `chat` pushed `file` to `branch`, a branch of its own, through its route: its head. The
+    /// commit is made on the forge, and the push recorded as the route records one the forge
+    /// confirmed.
+    fn pushed_its_own(&self, chat: u32, branch: &str, file: &str) -> String {
+        let head = self.fake.push_from_elsewhere(branch, file, "its work\n");
         purlis_core::forge::createdbranches::record_via(
             &self.dir.path().join("config"),
             &purlis_core::scaffold::planefile::id_to_hold_by(self.held.root()).expect("its id"),
             &self.lasting_id(chat),
             &[purlis_core::forge::createdbranches::CreatedBranch {
-                host: "github.com".to_owned(),
-                repo: "acme/app".to_owned(),
-                repo_id: Some(crate::forgeroute::stand_in::REPO_ID),
+                host: self.at.host.to_owned(),
+                repo: self.at.path.to_owned(),
+                repo_id: Some(self.at.repo_id),
                 branch: branch.to_owned(),
                 tip: head.clone(),
                 fast_forward_only: false,
@@ -1003,7 +1211,7 @@ impl Lineage {
             Some(purlis_core::forge::createdbranches::Via::Route),
         )
         .expect("recorded");
-        self.requests(chat, branch.to_owned(), head, branch)
+        head
     }
 }
 
@@ -1161,6 +1369,22 @@ fn the_person_is_asked_of_a_chat_they_started_whose_own_head_nobody_vouched_for(
         .expect("a chat of another lineage may vouch");
     assert_eq!(world.asked(), [world.steward], "the ask still waits");
     assert!(!world.is_merged(&request));
+}
+
+/// R-179: three merges of a chat's own heads wait for the person, and a fourth is told so and does
+/// not wait.
+#[test]
+fn a_fourth_merge_held_for_want_of_a_chat_above_is_told_that_three_already_wait() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let says = "Three of this chat's merges already wait for the person.";
+    for nth in 1..=4 {
+        let request = world.requests_its_own(world.steward, &format!("steward/own-{nth}"));
+        let (status, said) = told(world.merges(world.steward, &request));
+        assert_eq!(status, 403, "{said}");
+        assert_eq!(said.contains(says), nth == 4, "merge {nth}: {said}");
+        assert!(!world.is_merged(&request));
+    }
+    assert_eq!(world.asked(), [world.steward; 3]);
 }
 
 /// R-027, by the start the person presses: **Resume** on a chat the person started is no chat the

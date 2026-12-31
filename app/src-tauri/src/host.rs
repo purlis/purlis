@@ -390,6 +390,16 @@ pub struct Readiness {
     pub quiet_for: std::time::Duration,
 }
 
+/// What a line typed only at an empty prompt came to ([`SessionHost::input_if_empty`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfEmpty {
+    Typed,
+    /// The host kept it out: none of it was typed.
+    NotTyped,
+    /// This host can't be asked, and nothing was typed.
+    CannotAsk,
+}
+
 /// Runs the app's sessions, and is the only way anything above it reaches one.
 ///
 /// Every call that names a session that is not running is refused with a sentence, never a
@@ -512,6 +522,13 @@ pub trait SessionHost: Send + Sync {
     fn program_of(&self, id: u32) -> Option<String> {
         let _ = id;
         None
+    }
+
+    /// **Has the host end the program it knows by `program`** ([`Self::program_of`], #2226), and
+    /// does not wait for it to. The chat stays open here: its end is heard as any program's is.
+    /// Nothing where the host runs it no more.
+    fn ends_program(&self, program: &str) {
+        let _ = program;
     }
 
     /// **Whether the runner chat `id` runs on records its turns** (session protocol 1.78,
@@ -819,6 +836,21 @@ pub trait SessionHost: Send + Sync {
     ) -> Result<(), String> {
         let _ = whose;
         self.input(id, bytes)
+    }
+
+    /// **Whether session `id`'s prompt is known to be empty by the host that types into it**, which
+    /// followed its keys from its start (#10601). A host that can't say answers no, by default.
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+
+    /// **[`Self::input_of`] for a line of purlis's, only where the prompt is empty**, asked and typed
+    /// in one step by the host (#10601). `known_empty` says that the window knows of nothing there.
+    /// A host that can't be asked types nothing, by default.
+    fn input_if_empty(&self, id: u32, bytes: &[u8], known_empty: bool) -> Result<IfEmpty, String> {
+        let _ = (id, bytes, known_empty);
+        Ok(IfEmpty::CannotAsk)
     }
 
     /// Gives a session's terminal, and the screen its views are drawn from, a new size. The
@@ -1527,7 +1559,8 @@ pub(crate) mod pretend {
     use purlis_core::session::Exit;
 
     use super::{
-        Ends, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching, Whole,
+        Ends, IfEmpty, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching,
+        Whole,
     };
 
     /// Deals numbers, remembers what it was asked to run, and ends a session when a test says
@@ -1556,8 +1589,14 @@ pub(crate) mod pretend {
         /// every other, and a close of it answers `Ok` (#8256).
         listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
+        /// Whether it names each program ([`Pretend::names_its_programs`]).
+        names_programs: std::sync::atomic::AtomicBool,
+        /// The programs it was asked to end by that name.
+        programs_ended: Mutex<Vec<String>>,
         /// Whose each was said to be ([`SessionHost::input_of`]).
         typed_by: Mutex<Vec<(u32, purlis_session_protocol::session::Whose)>>,
+        /// What it says every prompt holds, where it can be asked ([`Pretend::prompts_hold`]).
+        prompts_hold: Mutex<Option<purlis_session_protocol::session::PromptHolds>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
@@ -2202,6 +2241,11 @@ pub(crate) mod pretend {
                 .collect()
         }
 
+        /// What it says every prompt holds from now on; a host that can't be asked, for none.
+        pub fn prompts_hold(&self, holds: Option<purlis_session_protocol::session::PromptHolds>) {
+            *lock(&self.seen.prompts_hold) = holds;
+        }
+
         /// Whose each write to session `id`'s terminal was said to be, in order.
         pub fn typed_by(&self, id: u32) -> Vec<purlis_session_protocol::session::Whose> {
             lock(&self.seen.typed_by)
@@ -2341,7 +2385,26 @@ pub(crate) mod pretend {
         }
     }
 
+    impl Pretend {
+        /// From now on it knows chat `id`'s program as `run-<id>`, as a session host knows one.
+        pub fn names_its_programs(&self) {
+            self.seen.names_programs.store(true, Ordering::SeqCst);
+        }
+
+        /// The programs it was asked to end by name ([`SessionHost::ends_program`]).
+        pub fn programs_ended(&self) -> Vec<String> {
+            lock(&self.seen.programs_ended).clone()
+        }
+    }
+
     impl SessionHost for Pretend {
+        fn program_of(&self, id: u32) -> Option<String> {
+            let names = self.seen.names_programs.load(Ordering::SeqCst);
+            (names && lock(&self.seen.listed).contains(&id)).then(|| format!("run-{id}"))
+        }
+        fn ends_program(&self, program: &str) {
+            lock(&self.seen.programs_ended).push(program.to_owned());
+        }
         fn confine(
             &self,
             plan: &purlis_core::sandbox::plan::Plan,
@@ -2622,6 +2685,30 @@ pub(crate) mod pretend {
         ) -> Result<(), String> {
             lock(&self.seen.typed_by).push((id, whose));
             self.input(id, bytes)
+        }
+        fn prompt_is_empty(&self, _id: u32) -> bool {
+            use purlis_session_protocol::session::PromptHolds;
+            *lock(&self.seen.prompts_hold) == Some(PromptHolds::Nothing)
+        }
+        fn input_if_empty(
+            &self,
+            id: u32,
+            bytes: &[u8],
+            known_empty: bool,
+        ) -> Result<IfEmpty, String> {
+            use purlis_session_protocol::session::{PromptHolds, Whose};
+            let holds = *lock(&self.seen.prompts_hold);
+            let may = match holds {
+                None => return Ok(IfEmpty::CannotAsk),
+                Some(PromptHolds::Nothing) => true,
+                Some(PromptHolds::Something) => false,
+                Some(PromptHolds::NotKnown) => known_empty,
+            };
+            if !may {
+                return Ok(IfEmpty::NotTyped);
+            }
+            self.input_of(id, Whose::Purlis, bytes)
+                .map(|()| IfEmpty::Typed)
         }
         fn resize(&self, id: u32, size: Size) -> Result<(), String> {
             self.here(id)?;

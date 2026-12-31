@@ -60,9 +60,10 @@ about. **Every merge carried this way has its line in the chat's enforcement log
 sent**, under `off` too: the chat, the repo, the request's number and the commit (#10657). Where
 the line cannot be written, or the log is full, the merge waits for your press. **What the forge
 answered is an update in your Inbox**, "Merged without your press": the forge merged it, queued it,
-refused it, or did not answer. It says which chat merged and who pushed the head, and will say which
-chat vouched for it once a merge needs a vouch (#10660). The log has the same on a second line,
-which closes the first (#10662). Where purlis can't keep
+refused it, or did not answer. It says which chat merged, who pushed the head and which chat vouched
+for it. The log has the same on a second line, which closes the first (#10662). One the forge queued
+has a second update and a last line, and one with no ending gets it as the project next opens
+([below](#what-comes-after-the-forges-first-answer)). Where purlis can't keep
 updates on this machine, the merge waits for your press. Turning auto-merge
 off and leaving the queue merge nothing: `log` writes a line of them, the chat and the repo, and
 `off` none. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
@@ -155,16 +156,16 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 |---|---|
 | Every carried merge is pinned, and by the head owner or the chat that dispatched it, on a repository that keeps head branches too | yes (#10651) |
 | The log line and the Update for each carried merge, and the hold where either can't be kept | yes (#10657, #10662) |
-| A second Update for an ending that comes later, and an ending for a merge that has none | no: #10664 |
+| A second Update for an ending that comes later, and an ending for a merge that has none | yes (#10664) |
 | A held merge says its rule, who pushed the head and what chats said of it | yes (#10656) |
-| The `vouch` tool, its record and its comment on the request | yes (#10645, #10648), but no merge needs a vouch yet |
-| Every carried merge needs a *ready* vouch | no: #10660, #10661 |
+| The `vouch` tool, its record and its comment on the request | yes (#10645, #10648) |
+| Every carried merge needs a *ready* vouch | yes (#10660, #10661) |
 | No merge into a branch another chat's record holds | yes (#10663) |
 | `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
-| A task waits on its request | no: #10659 |
+| A task waits on its request | yes (#10659) |
 | No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
-| `[merge_lineage] reach = "any"` | no: read, and acted on nowhere until #10671 |
+| `[merge_lineage] reach = "any"` | no: the merge rule for it is built, but the key is off in every build until #10671 is done |
 | `purlis worktree give` | no: #10674 |
 
 ### What a merge without your press needs
@@ -177,11 +178,10 @@ yet* is not checked today**, so a merge that fails only that one is carried:
 2. **The head has a head owner, and the merging chat is that chat or one above it**, on this
    machine; today, only one step above (#10671 brings the rest). A head you or a colleague pushed, or a branch a chat has by your Allow, has no head
    owner, so its merge is always yours.
-3. ***Not built yet (#10660):* it is vouched for.** Today a chat merges its own head, or that of a
-   task it dispatched, with no vouch and nobody else having looked. Once built: a *ready* vouch at
-   that very commit, no chat's standing *not ready* there, and the request's base unchanged since.
-   The vouching chat is above the head owner, or in another lineage, and never pushed to the branch.
-   This will cover a chat's merge of its own head.
+3. **It is vouched for** (#10660): a *ready* vouch at that very commit, no chat's standing *not
+   ready* there, and the request's base unchanged since. The vouching chat is above the head owner,
+   or in another lineage, never pushed to the branch, and is still open. This covers a chat's merge
+   of its own head.
 4. **For a chat above the head owner**: lineage is allowed, every dispatch record between the two
    reads, and the branch is one purlis cut for that lineage. *Not built yet (#10669):* on GitLab, the
    project is known to have no merge train.
@@ -192,18 +192,18 @@ yet* is not checked today**, so a merge that fails only that one is carried:
 
 **What changes for a project that lets merges through:** on a repository that keeps head branches, a
 merge needs the lineage condition, where any chat could merge any request before (in since #10651).
-*Not built yet (#10660):* every carried merge will need a vouch too, a chat's merge of its own head
-included. Each reaches every such project with the update that brings it, and every running chat from
+Every carried merge needs a vouch too, a chat's merge of its own head included (in since #10660).
+Each reaches every such project with the update that brings it, and every running chat from
 its next call.
 
-purlis never checks CI, and won't once it checks the vouch: whether checks must be green is the
+purlis never checks CI: whether checks must be green is the
 forge's to say.
 
 ### Refused or held
 
 - **Refused, and nobody is asked:** a merge that isn't pinned, or that turns on auto-merge.
-  - *Not built yet (#10660):* one with no *ready* vouch, with a vouch for an earlier head, with a
-    standing *not ready*, or whose base changed. The chat will be told which, and who may vouch.
+  - One with no *ready* vouch, with a vouch for an earlier head, with a standing *not ready*, or
+    whose base changed (#10660). The chat is told which, and who may vouch where a vouch would do.
   - *Not built yet (#10668):* one that sets `jump`, or asks for a delete that isn't its own.
 - **Held for your press, with the rule named:**
   - a merge pinned to a commit that isn't the forge's head now. You are asked only about a pin that
@@ -215,19 +215,19 @@ forge's to say.
   - a chat on a runner or a native host;
   - lineage denied;
   - a record of pushes purlis can't read;
-  - an enforcement log or Inbox updates purlis can't write.
-  - a base another chat's record holds, or whose record purlis can't read;
-  - *Not built yet:* a merge train (#10669), and a record of
-    vouches purlis can't read (#10660).
-- **One exception. *Not built yet (#10661)***, and it matters only once a merge needs a vouch: a chat
-  you started yourself that merges its own head has no chat above it to vouch. With no vouch, its
-  merge will be held for your press, not refused. A standing *not ready* will still refuse it. Today
-  such a merge is carried.
+  - a record of vouches purlis can't read (#10660);
+  - an enforcement log or Inbox updates purlis can't write;
+  - a base another chat's record holds, or whose record purlis can't read (#10663);
+  - *Not built yet:* a merge train (#10669).
+- **One exception** (#10661): a chat you started yourself that merges its own head has no chat above
+  it to vouch. With no vouch, its merge is held for your press, not refused. A standing *not ready*
+  still refuses it.
 
 ### How far down: `[merge_lineage]`
 
-**Not built yet (#10671):** purlis reads the key and acts on it nowhere, so today every chat has the
-reach of one step, and there is nothing to accept.
+**Not in force yet (#10671):** the merge rule follows the key, but every build keeps the key off, so
+today every chat has the reach of one step, and there is nothing to accept. A merge from further
+above is held, and says that is why.
 
 ```toml
 [merge_lineage]
@@ -239,17 +239,17 @@ What runs today, with the key or without it:
 | `guards.merge` for this chat | Lineage | Its own head | A head below it |
 |---|---|---|---|
 | `enforce`, or no accepted opt-in | either | held | held |
-| `log` or `off` | denied | carried, **with no vouch** | held |
-| `log` or `off` | allowed | carried, **with no vouch** | carried, **with no vouch**, one step down only |
+| `log` or `off` | denied | carried if vouched | held |
+| `log` or `off` | allowed | carried if vouched | carried if vouched, one step down only |
 
-What will run once the vouch (#10660), the key (#10671) and the give (#10674) are built:
+What will run once the key (#10671) and the give (#10674) are built:
 
 | `guards.merge` for this chat | Lineage | Its own head | A head below it | Giving a branch |
 |---|---|---|---|---|
 | `enforce`, or no accepted opt-in | either | held | held | refused |
-| `log` or `off` | denied | *not built yet:* carried if vouched | held | refused |
-| `log` or `off` | allowed | *not built yet:* carried if vouched | *not built yet:* carried if vouched, one step down only | refused |
-| `log` or `off`, and `reach = "any"` | allowed | *not built yet:* carried if vouched | *not built yet:* carried if vouched, any step within a fixed number | *not built yet:* allowed |
+| `log` or `off` | denied | carried if vouched | held | refused |
+| `log` or `off` | allowed | carried if vouched | carried if vouched, one step down only | refused |
+| `log` or `off`, and `reach = "any"` | allowed | carried if vouched | *not built yet:* carried if vouched, any step within a fixed number | *not built yet:* allowed |
 
 *Not built yet (#10671):* the key will count only where it is committed at the plane root's `HEAD` and
 you pressed **Accept** for it. Every chat of the project will then have it from its next call, and
@@ -275,7 +275,7 @@ today:
 - this machine's acceptance does not hold, so everything is strict.
 
 Denied, a chat merges only heads it owns. It changes nothing about who may vouch, so a vouch from
-the asking chat will still count once a merge needs one (*not built yet*, #10660).
+the asking chat still counts (#10660).
 
 ### What is recorded
 
@@ -287,8 +287,9 @@ repo, it names:
 |---|---|
 | `request` | the request's number |
 | `head` | the full commit id the merge is pinned to |
-| `voucher` | the vouching chat's id; absent where there is none, so in every line until #10660 |
-| `ending` | on a second line, once the forge answers: `merged`, `queued`, `refused <reason>` or `no answer` |
+| `voucher` | the vouching chat's id; absent in a line written before a merge needed a vouch (#10660) |
+| `pushed_by` | the id of the chat that pushed the head, where the record has one (#10664) |
+| `ending` | on a second line, once the forge answers: `merged`, `queued`, `refused <reason>` or `no answer`; and on a last line, for a queued one, `merged` or `left the queue` |
 
 It never holds a title, a path on this machine or a body; a refusal's reason is the forge's own,
 cut to one short line. **Would have blocked** counts each merge once.
@@ -308,17 +309,22 @@ itself where it merges its own. A chat purlis has no name for reads "A chat purl
 `<repo>` is the owner and the repo (`acme/app`), without the forge's host, and `<commit>` the first 12
 characters of the commit id; the log line has it whole.
 
-*Not built yet (#10660):* with a vouch, the first two will end "`<task>` pushed it; the chat
-`<vouching chat>` vouched for it."
+The first two end "`<task>` pushed it; the chat `<vouching chat>` vouched for it." (#10660)
 
 **A merge that can't be recorded is not carried.** It is held for your press where its log line can't
 be written, where the chat's log is full (10,000 lines), and where purlis can't write this machine's
 Inbox updates. The chat is told which.
 
-**Not built yet (#10664): what comes after the forge's first answer.** A queued merge that later
-merges or leaves the queue will be a second Update, and a merge purlis has no ending for, as when it
-quit before the answer, will be completed at the next launch. Until then a queued merge's Update
-stays at "in the merge queue", and such a merge's log line has no ending.
+#### What comes after the forge's first answer
+
+A queued merge that later merges or leaves the queue is a second Update, and a last line in the
+log; the first Update stays as it was (#10664). Where the request merged at another commit than
+the one carried, the second Update says so. Where it left the queue, the chat that queued it and
+the chat that pushed the head are each told once.
+
+A merge purlis has no ending for, as when it quit before the answer, is read once from the forge
+when the project next opens, and gets its ending then. A read that fails is tried again at the
+next open. A line older than a day is left without one.
 
 ### Giving a branch
 

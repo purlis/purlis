@@ -353,12 +353,18 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// nothing else holds it, and the row says the Accept is what is missing.
+    pub key_only: bool,
     /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
     /// first. None where `guards.merge` alone holds it.
     pub reason: Option<String>,
     /// **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
     /// sentence names it.
     pub owner: Option<String>,
+    /// The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+    /// pushed the head is not known then.
+    pub pushes_unread: Option<String>,
     /// **What the chats said of the head** (#10656). None until purlis's record of it was read.
     pub vouch: Option<VouchShown>,
 }
@@ -493,8 +499,10 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            key_only: false,
             reason: None,
             owner: None,
+            pushes_unread: None,
             vouch: None,
         }
     }
@@ -506,8 +514,14 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
+            key_only: waits.key_only,
             reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
+            pushes_unread: waits
+                .recorded
+                .pushes_unread
+                .as_ref()
+                .map(|path| path.display().to_string()),
             vouch: waits
                 .recorded
                 .vouch

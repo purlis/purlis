@@ -151,6 +151,12 @@ pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 /// first wait up to 20 seconds for a look at its disk and 5 for a closed program to end.
 const LETS_GO_WITHIN: Duration = Duration::from_secs(30);
 
+/// How long the window waits for its host's word of what a chat's prompt holds, the wait for the link
+/// included (#10601). It asks more than once before it types the line for a phone's message, and the
+/// host waits 30 seconds for all of that: past them the phone is told that it is not known whether
+/// the message went in, and one sent again would go in twice.
+const A_PROMPT_IS_SAID_WITHIN: Duration = Duration::from_secs(3);
+
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";
 
@@ -4250,13 +4256,13 @@ impl HostLink {
         }
     }
 
-    /// Whether the runner knows the request for a folder whose work is fetched (1.139, #10328).
+    /// Whether the runner knows the request for a folder whose work is fetched (1.141, #10328).
     pub(crate) fn lets_folders_go(&self) -> bool {
         self.version() >= session::LETS_FOLDERS_GO
     }
 
     /// **What became of the branch folder `asked` names in `project`**, whose work this machine
-    /// has fetched (1.139, #10328): the runner decides it. `None` from a host before 1.139, which
+    /// has fetched (1.141, #10328): the runner decides it. `None` from a host before 1.141, which
     /// keeps its folders. It waits longer than for any answer, as the runner may first wait for a
     /// closed program to end, or for a look at its disk.
     pub(crate) fn let_folder_go(
@@ -5925,9 +5931,13 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
-            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
-            // so there is nothing to ask it for.
-            Told::Pushed(Pushed::HomeMoved { .. }) => {}
+            // What a project's home holds moved (#2226): this window asks what, by telling it.
+            Told::Pushed(Pushed::HomeMoved { project }) => {
+                let hears = lock(&shared.hearing).get(&project).cloned();
+                if let Some(hears) = hears {
+                    hears.home().moved();
+                }
+            }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -6721,6 +6731,27 @@ impl HostedSessions {
         Ok((self.own_link(LINK_WITHIN)?, program))
     }
 
+    /// The link, project and program chat `id`'s prompt is asked of with (#10601): none on a runner,
+    /// or where the host is older than being asked ([`session::KNOWS_PROMPTS`]). Refused where no link
+    /// came within [`A_PROMPT_IS_SAID_WITHIN`].
+    fn asks_of_prompts(&self, id: u32) -> Result<Option<(Arc<HostLink>, String, String)>, String> {
+        if self.on_a_runner {
+            return Ok(None);
+        }
+        let program = lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone());
+        let Some(program) = program else {
+            return Ok(None);
+        };
+        let link = self.own_link(A_PROMPT_IS_SAID_WITHIN)?;
+        let project = lock(&self.held).as_ref().map(|held| held.project.clone());
+        let knows = link.version() >= session::KNOWS_PROMPTS;
+        Ok(project
+            .filter(|_| knows)
+            .map(|project| (link, project, program)))
+    }
+
     /// The number a chat opens under: `wanted` where it can still be had, else the next the
     /// host deals.
     fn number_for(&self, wanted: Option<u32>) -> Result<u32, String> {
@@ -7061,7 +7092,9 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         // The host is the project's home, and answers its chats' quick questions from what this
         // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
         if link.version() >= purlis_session_protocol::session::DECIDES {
-            relayed.home().tell_through(home_teller(&link, &project));
+            relayed
+                .home()
+                .tell_through(home_teller(&link, &project), home_asker(&link, &project));
         } else {
             relayed.home().is_none();
         }
@@ -7721,15 +7754,48 @@ fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller 
             masks,
         };
         match link.call_within(told, ANSWER_WITHIN)? {
+            // It decides nothing, so it holds nothing this window should.
+            Answer::HomeHolds(serde_json::Value::Null) => {
+                Ok(purlis_core::decider::HomeHolds::default())
+            }
             Answer::HomeHolds(holds) => {
                 let mut holds: purlis_core::decider::HomeHolds =
                     serde_json::from_value(holds).map_err(|why| why.to_string())?;
                 if !takes_masks {
                     // So it is given none, and told of no chat that its masks know all of it.
                     (holds.lines_ended, holds.since) = (None, None);
+                    // Nor is anything it says it masks alone taken.
+                    holds.to_come.clear();
+                    holds.to_mark.clear();
+                    (holds.offer, holds.one_is_gone) = (None, false);
                 }
                 Ok(holds)
             }
+            _ => Err("it answered something else".to_owned()),
+        }
+    })
+}
+
+/// What asks the host over `link`, which holds `project`, for a part of what it alone masks (#10619):
+/// this machine's own alone, as [`may_be_given_masks`].
+fn home_asker(link: &Arc<HostLink>, project: &str) -> crate::homefacts::AsksFor {
+    let (link, project) = (Arc::downgrade(link), project.to_owned());
+    Arc::new(move |list, at| {
+        let link = link.upgrade().ok_or("its link ended")?;
+        let gives = may_be_given_masks(link.version(), link.pool.is_some())
+            && link.version() >= session::GIVES_MASKS;
+        if !gives {
+            return Err("nothing this host says it masks is taken".to_owned());
+        }
+        let asked = Command::HomeMasks {
+            project: project.clone(),
+            list: list.to_owned(),
+            at,
+        };
+        match link.call_within(asked, ANSWER_WITHIN)? {
+            // A fixed message: serde's own text can quote what came.
+            Answer::HomeMasks(part) => serde_json::from_str(part.as_str())
+                .map_err(|_| "what this host masks could not be read".to_owned()),
             _ => Err("it answered something else".to_owned()),
         }
     })
@@ -8367,6 +8433,15 @@ impl SessionHost for HostedSessions {
             .map(|program| program.id.clone())
     }
 
+    fn ends_program(&self, program: &str) {
+        match self.link() {
+            Ok((link, _)) => link.send(Command::Close {
+                program: program.to_owned(),
+            }),
+            Err(why) => tracing::warn!("purlis: a chat's program was not ended ({why})"),
+        }
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {
@@ -8606,6 +8681,45 @@ impl SessionHost for HostedSessions {
             whose: Some(whose),
         })
         .map(|_| ())
+    }
+
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        let asked = std::time::Instant::now();
+        let Ok(Some((link, project, chat))) = self.asks_of_prompts(id) else {
+            return false;
+        };
+        let within = A_PROMPT_IS_SAID_WITHIN.saturating_sub(asked.elapsed());
+        matches!(
+            link.call_within(Command::PromptOf { project, chat }, within),
+            Ok(Answer::Prompt {
+                holds: session::PromptHolds::Nothing
+            })
+        )
+    }
+
+    fn input_if_empty(
+        &self,
+        id: u32,
+        bytes: &[u8],
+        known_empty: bool,
+    ) -> Result<crate::host::IfEmpty, String> {
+        use crate::host::IfEmpty;
+        let (link, project, chat) = match self.asks_of_prompts(id) {
+            Ok(Some(asks)) => asks,
+            Ok(None) => return Ok(IfEmpty::CannotAsk),
+            // No link came, so nothing was sent over one.
+            Err(_) => return Ok(IfEmpty::NotTyped),
+        };
+        match link.call(Command::TypeIfEmpty {
+            project,
+            chat,
+            bytes: bytes.to_vec(),
+            known_empty,
+        })? {
+            Answer::TypedIfEmpty { typed: true } => Ok(IfEmpty::Typed),
+            Answer::TypedIfEmpty { typed: false } => Ok(IfEmpty::NotTyped),
+            other => Err(format!("the session host answered a line with {other:?}")),
+        }
     }
 
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {
@@ -9575,7 +9689,23 @@ impl SessionHost for HostedSessions {
         if self.link().is_err() || self.left_unread.load(Ordering::SeqCst) {
             return;
         }
-        let left: Vec<HeldProgram> = lock(&self.left).drain().map(|(_, left)| left).collect();
+        // What the project's home on this machine started is never the window's to end (#10618). Read
+        // after the host said what it holds: each is kept there before its program runs.
+        let may_end = if self.on_a_runner {
+            None
+        } else {
+            match purlis_core::homechats::may_end(&self.root) {
+                Ok(may_end) => Some(may_end),
+                Err(why) => {
+                    tracing::warn!("purlis: {why}, so no chat left in the session host is ended");
+                    return;
+                }
+            }
+        };
+        let left: Vec<HeldProgram> = lock(&self.left)
+            .extract_if(|_, left| may_end.as_ref().is_none_or(|may| may(&left.program)))
+            .map(|(_, left)| left)
+            .collect();
         self.closes_left(left);
     }
 

@@ -37,6 +37,7 @@
 //! | `start_saving`, `stop_saving`, `fetch_project`, `mid_turn`, and the pushed `saving` and `who_is_mid_turn` (1.7) | yes | | | | | |
 //! | `record`, a write in the event log the host holds (1.8) | yes | | | | | |
 //! | `board_moved`, `board` (1.10), and the pushed `home_moved` (1.136) | yes | | | | | |
+//! | `prompt_of`, `type_if_empty` (1.138), whether a chat's prompt is empty, and a line typed only there | yes | | | | | |
 //! | `browse`, an act of a chat's browser, and a browser's `reach` (1.11) | yes | | | | | relayed (1.38) |
 //! | `programs_of` (1.13), a project's browsers among them | yes | | | | | relayed (1.67), its own window's alone; refused `programs_not_known` for a runner before 1.67 (1.68) |
 //! | `which_host` and `start_came_to` (1.135), what a start whose answer was lost came to | yes | | | | | relayed, its own window's starts alone |
@@ -60,7 +61,7 @@
 //! | `clones_of`, the clones a host holds in a workspace of a project it keeps (1.51) | yes | | | | | relayed |
 //! | `repos_held`, every repository in the projects a host keeps, with its refs (1.69) | yes | | | | | relayed |
 //! | `heads_held`, the branches and snapshots a host holds of one repository of a project it keeps (1.100) | yes | | | | | relayed |
-//! | `let_folder_go`, a branch folder whose work the desktop has fetched, for the host to remove (1.139) | yes | | | | | relayed |
+//! | `let_folder_go`, a branch folder whose work the desktop has fetched, for the host to remove (1.141) | yes | | | | | relayed |
 //! | `read_file`, a file a chat on the host printed, read for the window's light editor (1.93) | yes | | | | | relayed |
 //! | `cancel_engine_download`, and the pushed `engine_download`: a browser engine's first download (1.37) | yes | | | | | |
 //! | `log_end`, and the host's own event log pushed from a cursor for its device (1.41) | yes | | | | | relayed |
@@ -283,7 +284,7 @@
 //!   #3811) too: it names the clones a chat the window moves back may bring with it. And
 //!   `repos_held` (1.69, #4569): what a chat's fresh runner holds, which the window proves it has
 //!   before it lets that runner go. And `heads_held` (1.100, #7866): what a runner holds of one
-//!   repository, which the window leaves out of its next send there. And `let_folder_go` (1.139,
+//!   repository, which the window leaves out of its next send there. And `let_folder_go` (1.141,
 //!   #10328): the commit the window has fetched of an ended chat's branch, for the host to judge
 //!   whether that folder may go. It removes, so no other client of the runner may ask it.
 //! - **DevTools are the window's alone, on its own host** (1.45, #2028). What DevTools reach is
@@ -384,9 +385,9 @@ pub enum Power {
     /// A start's `launch` that names a harness (#2217): a chat the window composed with the
     /// sandbox it compiled for its own machine, taken by the window's own host alone.
     LaunchAHarness,
-    /// `board_moved` and `board` (1.10), and `tell_home` (1.130): what a held project's kept board
-    /// holds, what its chats are answered from in the home, and the
-    /// window's moves of it.
+    /// `board_moved` and `board` (1.10), `tell_home` (1.130) and `home_masks` (1.139): what a held
+    /// project's kept board holds, what its chats are answered from in the home, what that home alone
+    /// masks, and the window's moves of the board.
     Board,
     /// `open_at_home`, `leave_home` and `home_projects` (1.131, #10618): which projects a host is
     /// the home of, and the person's yes to one. A device with full rights on this machine's own
@@ -432,7 +433,7 @@ pub enum Power {
     /// (1.44, #2048): a moving chat's conversation carried with it; and `clones_of` (1.51,
     /// #3811): the clones a host holds in a workspace; `repos_held` (1.69, #4569): every
     /// repository in the projects a host keeps; `heads_held` (1.100, #7866): what it holds of
-    /// one; and `let_folder_go` (1.139, #10328): a branch folder whose work is fetched, to go.
+    /// one; and `let_folder_go` (1.141, #10328): a branch folder whose work is fetched, to go.
     Code,
     /// `inspect`, `inspector_input` and `attach_view` of the kind `inspector` (1.45, #2028): the
     /// real DevTools of a page the person drives. The window's alone, on its own host: never

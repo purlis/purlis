@@ -936,27 +936,49 @@ use crate::view::{Limits, Views};
 /// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
 /// is told to open the chat on the computer, as before.
 ///
-/// 1.139 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
+/// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
+/// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
+/// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
+/// and types nothing.
+///
+/// 1.139 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// was there. The home's answer names the list, and the window takes it part by part
+/// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
+/// repeat what it does not know, as it did.
+///
+/// 1.141 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
 /// runner may let that branch folder go (#10328, ADR 0078 as amended 2026-12-30,
 /// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
-/// why a folder stays. A host before 1.139 is never asked and keeps its folders; a window before
+/// why a folder stays. A host before 1.141 is never asked and keeps its folders; a window before
 /// it asks for none, so nothing goes.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 139,
+    minor: 141,
 };
 
 /// The version that first lets a branch folder go once its desktop has fetched its work
 /// ([`Command::LetFolderGo`], #10328): a window asks nothing of a host before.
 pub const LETS_FOLDERS_GO: Version = Version {
     major: 1,
-    minor: 139,
+    minor: 141,
+};
+
+/// The version that first says whether a chat's prompt is empty (#10601).
+pub const KNOWS_PROMPTS: Version = Version {
+    major: 1,
+    minor: 138,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
 pub const HOME_STOPS: Version = Version {
     major: 1,
     minor: 136,
+};
+
+/// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
+pub const GIVES_MASKS: Version = Version {
+    major: 1,
+    minor: 139,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -966,8 +988,9 @@ pub const KNOWS_MASKS: Version = Version {
     minor: 133,
 };
 
-/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
-/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+/// **One part of what a window masks, for its project's home, or of what that home alone masks, for the
+/// window** (#10619), as the core says it. Kept in memory alone: no `Debug` prints it, and it is wiped
+/// as it is let go of.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct GivenMasks(String);
@@ -1709,6 +1732,20 @@ pub enum Whose {
     Unknown,
 }
 
+/// **What a chat's prompt holds, as the host that types into it knows** (1.138, #10601): never the
+/// words, nor who typed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptHolds {
+    /// Nothing: the host followed every key since the chat's program started.
+    Nothing,
+    /// Something that was not sent, for certain.
+    Something,
+    /// The host can't say. So is a word of a later minor.
+    #[serde(other)]
+    NotKnown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1730,6 +1767,23 @@ pub enum Command {
         /// Whose they are, where the client says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whose: Option<Whose>,
+    },
+    /// **Whether chat `chat`'s prompt is empty** (1.138, #10601), as the host followed the keys
+    /// typed into it. Answered [`Answer::Prompt`]. The window's alone, of a chat in a project its
+    /// link holds ([`crate::grants::Power::Board`]), and never relayed.
+    PromptOf { project: String, chat: String },
+    /// **`bytes`, a line of purlis's, typed into chat `chat` only where its prompt is empty**
+    /// (1.138, #10601): asked and typed in one step, so no other link's key comes between.
+    /// `known_empty` says the window followed the chat's keys from its start and knows of nothing
+    /// there: the line is then kept out only where the host knows that something is
+    /// ([`PromptHolds::Something`]). Without it, it is typed only where the host knows that nothing
+    /// is. Answered [`Answer::TypedIfEmpty`]. The window's alone, as [`Command::PromptOf`] is.
+    TypeIfEmpty {
+        project: String,
+        chat: String,
+        #[serde(with = "base64_bytes")]
+        bytes: Vec<u8>,
+        known_empty: bool,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1972,6 +2026,14 @@ pub enum Command {
         /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         masks: Option<GivenMasks>,
+    },
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.139, #10619), which
+    /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
+    /// alone, and refused to one that has not given the home its own.
+    HomeMasks {
+        project: String,
+        list: String,
+        at: usize,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
@@ -2373,7 +2435,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
     },
-    /// **The window has fetched the work of a branch folder of `project`** (1.139, #10328): the
+    /// **The window has fetched the work of a branch folder of `project`** (1.141, #10328): the
     /// host removes that folder, and its branch, where nothing in it would be lost with it, as it
     /// reads it then on its own disk. Answered [`Answer::FolderLetGo`]. Only of a project the host
     /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
@@ -3252,7 +3314,7 @@ pub struct BranchFolder {
     pub base: Option<String>,
 }
 
-/// **A branch folder whose work a window has fetched** (1.139, #10328), as [`Command::LetFolderGo`]
+/// **A branch folder whose work a window has fetched** (1.141, #10328), as [`Command::LetFolderGo`]
 /// names it. No path: the host finds it among its own branch folders, by names alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FetchedFolder {
@@ -3271,7 +3333,7 @@ pub struct FetchedFolder {
     pub commit: String,
 }
 
-/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.139).
+/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.141).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderCameTo {
@@ -3901,12 +3963,18 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.139).
+    HomeMasks(GivenMasks),
     /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
     AtHome(AtHome),
     /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// What a chat's prompt holds: [`Command::PromptOf`] (1.138).
+    Prompt { holds: PromptHolds },
+    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.138).
+    TypedIfEmpty { typed: bool },
     /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
     ThisHost { host: String },
     /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
@@ -3951,7 +4019,7 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
     },
-    /// What became of a folder whose work the window fetched (1.139): [`Command::LetFolderGo`].
+    /// What became of a folder whose work the window fetched (1.141): [`Command::LetFolderGo`].
     FolderLetGo { came_to: FolderCameTo },
     /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
     ForgeFetched { held: Vec<ForgeWant> },
@@ -4912,6 +4980,8 @@ wire_words!(Command {
     Attach => "attach",
     Detach => "detach",
     Write => "write",
+    PromptOf => "prompt_of",
+    TypeIfEmpty => "type_if_empty",
     Resize => "resize",
     Answer => "answer",
     HoldAsks => "hold_asks",
@@ -4948,6 +5018,7 @@ wire_words!(Command {
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
     TellHome => "tell_home",
+    HomeMasks => "home_masks",
     OpenAtHome => "open_at_home",
     LeaveHome => "leave_home",
     HomeProjects => "home_projects",
@@ -5063,9 +5134,12 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
-                Power::Board
-            }
+            Command::BoardMoved { .. }
+            | Command::Board { .. }
+            | Command::PromptOf { .. }
+            | Command::TypeIfEmpty { .. }
+            | Command::TellHome { .. }
+            | Command::HomeMasks { .. } => Power::Board,
             Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
                 Power::Home
             }
@@ -5197,9 +5271,12 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     HomeHolds => "home_holds",
+    HomeMasks => "home_masks",
     AtHome => "at_home",
     HomeProjects => "home_projects",
     Programs => "programs",
+    Prompt => "prompt",
+    TypedIfEmpty => "typed_if_empty",
     ThisHost => "this_host",
     StartCameTo => "start_came_to",
     OpenChats => "open_chats",
@@ -5780,6 +5857,9 @@ impl Lane {
             | Command::AttachView { program, .. }
             | Command::DetachView { program, .. }
             | Command::Write { chat: program, .. }
+            // In the order it was asked among what is typed.
+            | Command::PromptOf { chat: program, .. }
+            | Command::TypeIfEmpty { chat: program, .. }
             | Command::Resize { chat: program, .. }
             | Command::Answer { chat: program, .. }
             | Command::Stop { chat: program }
@@ -5823,6 +5903,7 @@ impl Lane {
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
             | Command::TellHome { project, .. }
+            | Command::HomeMasks { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.
@@ -7088,7 +7169,7 @@ impl Client {
         }
     }
 
-    /// **Say that the work of a branch folder of `project` is fetched** (1.139, #10328), so the
+    /// **Say that the work of a branch folder of `project` is fetched** (1.141, #10328), so the
     /// host may let it go. Answers what became of it.
     pub async fn let_folder_go(
         &self,

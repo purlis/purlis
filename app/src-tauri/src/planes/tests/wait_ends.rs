@@ -6,6 +6,7 @@
 
 use super::wake_rights::{a_chat, a_working_task, dispatched_by, tells, was_sent, words_for};
 use super::*;
+use crate::anystep::AnyStep;
 
 use purlis_core::dispatched::{Answered, What};
 use purlis_core::dispatchrecord::{self, Mode, Opening, Outcome, Worktree, waiting_fixture};
@@ -110,16 +111,16 @@ fn with_its_asking_chat_ended_a_task_waits_on_and_the_nearest_chat_above_is_told
         )]
     );
     assert!(words_for(&held, top).is_empty(), "the nearest alone");
-    // Beside the line that its own task was ended.
-    let line = typed_as(&purlis_core::dispatched::nudge(&[
-        purlis_core::dispatched::Landed::Wait(task),
-    ]));
+    // That its own task was ended, and what became of the one below: each once, whether its line
+    // for the first was typed before the second was left for it, or one line says both (#11028).
     let typed = typed_lines(&host, middle);
-    assert_eq!(
-        typed.iter().filter(|one| **one == line).count(),
-        1,
-        "{typed:?}"
-    );
+    for said in [
+        format!("the person ended a task this chat dispatched (chat {asker})"),
+        format!("that waited on its request (chat {task})"),
+    ] {
+        let times: usize = typed.iter().map(|line| line.matches(&said).count()).sum();
+        assert_eq!(times, 1, "{said}: {typed:?}");
+    }
 
     // An unrelated chat's end tells nobody again.
     let other = a_chat(&held, dir.path());
@@ -649,35 +650,10 @@ fn a_request_that_ends_as_the_person_closes_its_task_is_not_said_to_be_still_ope
     }
 }
 
-/// `[merge_lineage]` in force on this test's thread alone, until it is dropped.
-struct AnyStep(#[allow(dead_code)] purlis_core::enforcement::MergeLineageLifted);
-
-impl AnyStep {
-    fn accepted(held: &Held) -> Self {
-        use purlis_core::enforcement::{self, Resolved, Settings};
-        let file = held.root().join(purlis_core::plane::MANIFEST);
-        std::fs::write(file, "[merge_lineage]\nreach = \"any\"\n").expect("the settings");
-        let lifted = enforcement::lift_merge_lineage_gate();
-        let none = purlis_core::sandbox::policy::Locks::none();
-        // As the app answers once the person accepted it.
-        let said = Resolved::of(&Settings::read(held.root()), &none).with_pressed(true);
-        enforcement::in_the_app_on_this_thread(Some(false));
-        enforcement::answered_on_this_thread(Some(said));
-        assert!(enforcement::in_force(held.root()).merge_lineage());
-        Self(lifted)
-    }
-}
-
-impl Drop for AnyStep {
-    fn drop(&mut self) {
-        purlis_core::enforcement::answered_on_this_thread(None);
-        purlis_core::enforcement::in_the_app_on_this_thread(None);
-    }
-}
-
-/// The merge rule is one step (`dispatchrecord::link_on`), whatever `[merge_lineage]` says.
+/// Who can still merge is the merge rule's to say (`dispatchrecord::link_on`): with
+/// `[merge_lineage]` a chat two steps above can, and without it only the person.
 #[test]
-fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_request() {
+fn a_chat_two_steps_above_a_waiting_task_can_merge_its_request_only_with_merge_lineage() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, held, _updates) = a_project(&host, dir.path());
@@ -685,13 +661,14 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
     let asker = a_working_task(&held, dir.path(), top);
     let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
     closes(&held, asker);
-    let _any_step = AnyStep::accepted(&held);
-
-    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
-    assert_eq!(
-        (ending.can_merge, ending.any_can_merge),
-        (None, Some(false))
-    );
+    let any_step = AnyStep::accepted(held.root());
+    let who_can = || {
+        let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+        (ending.can_merge, ending.any_can_merge)
+    };
+    assert_eq!(who_can(), (Some(name(&held, top)), Some(true)));
+    any_step.taken_out();
+    assert_eq!(who_can(), (None, Some(false)));
 
     // Told on this thread, where the setting is in force.
     let closing = crate::waitends::Closing::of(&held, task).expect("it waits");
@@ -702,6 +679,29 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
         told.contains("Request 12 of `app` is still open; only the person can merge it now."),
         "{told}"
     );
+}
+
+/// R-247: with its asking chat ended, a task waits for a chat two steps above it, and goes on
+/// waiting once the project takes `[merge_lineage]` out again.
+#[test]
+fn a_waiting_task_waits_on_after_the_project_takes_merge_lineage_out() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let top = a_chat(&held, dir.path());
+    let asker = a_working_task(&held, dir.path(), top);
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let any_step = AnyStep::accepted(held.root());
+    closes(&held, asker);
+    // Looked at on this thread, where the setting is in force.
+    crate::waitends::look(&held, true);
+    assert!(sleeps(&host, &held, task), "it waits with the key");
+
+    any_step.taken_out();
+    crate::waitends::look(&held, true);
+
+    assert!(sleeps(&host, &held, task), "it waits on without it");
+    assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
 }
 
 /// C1-02 holds a merge of a branch purlis did not cut for the task.
@@ -1197,4 +1197,123 @@ fn a_waiting_task_a_launch_could_not_start_ends_with_its_report_as_the_person_le
     let to_it = purlis_core::handback::For::Chat(asker);
     let reports = purlis_core::handback::take(held.root(), to_it);
     assert!(reports.is_empty(), "told of no failure: {reports:?}");
+}
+
+/// `task`, open, is among the chats a launch could not start too.
+fn is_kept_waiting_to_start(held: &Held, task: u32) -> String {
+    let chat = held.chats().recorded_chat(task).expect("it is open");
+    held.chats().keep_waiting(crate::chats::WaitingChat {
+        chat,
+        why: "it is the person's to start".to_owned(),
+        approval: None,
+        told: None,
+    });
+    the_id_of(held, task)
+}
+
+/// #11059: End task on its row, as the person letting go of it.
+#[test]
+fn a_waiting_task_a_launch_could_not_start_is_closed_and_not_failed_by_end_task_on_its_row() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+    let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+    crate::dispatches::reported_while_waiting(&held, task, Outcome::Done, "Built.", None);
+    let id = is_kept_waiting_to_start(&held, task);
+
+    crate::unstarted::end(&held, &id).expect("it ends");
+    crate::dispatched::woke_later::settled();
+
+    let record = its_record(&held, &me);
+    let report = record.report.expect("its last report");
+    assert_eq!((report.outcome, &*report.text), (Outcome::Done, "Built."));
+    assert!(record.waits.expect("it waited").end_told);
+    let told = told_once(&held, asker);
+    assert!(told.contains("the person closed"), "{told}");
+    let to_it = purlis_core::handback::For::Chat(asker);
+    let reports = purlis_core::handback::take(held.root(), to_it);
+    assert!(reports.is_empty(), "told of no failure: {reports:?}");
+}
+
+/// #11059: the asking chat has not started yet as the request merges, so it is told as it does, and
+/// how the request ended is still known where the app quit before that.
+#[test]
+fn a_chat_that_starts_after_its_tasks_request_ended_is_told_how_even_past_a_second_quit() {
+    for quits_again in [false, true] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, held, _updates) = a_project(&host, dir.path());
+        let asker = a_chat(&held, dir.path());
+        let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+        let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+        // The number its task knows it by is not dealt yet.
+        let from = held.chats().handed_from(task).expect("a task");
+        let not_started = purlis_core::reopen::HandedFrom {
+            chat: 990,
+            id: Some(the_id_of(&held, asker)),
+            ..from
+        };
+        held.chats().handed_from_for_tests(task, not_started);
+        is_kept_waiting_to_start(&held, asker);
+
+        its_request_merged(&held, task);
+
+        let record = its_record(&held, &me);
+        assert!(!record.running(), "its task ended");
+        assert!(
+            !record.waits.expect("it waited").end_told,
+            "nobody was told"
+        );
+        assert_eq!(words_for(&held, asker), Vec::<String>::new());
+
+        let kept = held.tasks().take_unsaid();
+        let unsaid = if quits_again {
+            let nothing_was_open = purlis_core::reopen::Record::default();
+            let root = held.root();
+            let launch = purlis_core::dispatchrestart::at_launch(root, &nothing_was_open, &[]);
+            crate::waitback::ended_unsaid(&launch, &dispatchrecord::list(root))
+        } else {
+            kept
+        };
+        crate::waitback::tell_what_ended(&held, unsaid);
+        crate::dispatched::woke_later::settled();
+
+        let told = told_once(&held, asker);
+        assert!(told.contains("request 12 of `acme/app` merged"), "{told}");
+        let waits = its_record(&held, &me).waits.expect("it waited");
+        assert!(waits.end_told && waits.request_ended);
+    }
+}
+
+/// #11059: closed and opened again while a stop has the task, the request is open as it closes.
+#[test]
+fn a_request_opened_again_during_a_stop_is_said_to_be_open_as_its_task_closes() {
+    use crate::requestends::{OfAProject, Waiting as _, Waits};
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let one = Waits {
+        ws: "alpha".to_owned(),
+        repo: "app".to_owned(),
+        task,
+        request: 12,
+    };
+    a_stop_begins(&held, task);
+    let project = OfAProject(Arc::downgrade(&held));
+    let closed = purlis_core::requestended::How::Closed;
+    project.ended(&one, "acme/app", closed);
+    let id = the_id_of(&held, task);
+    assert!(held.tasks().ended_in_a_stop(&id).is_some(), "precondition");
+
+    project.still_open(&one);
+    held.close_chat_by_the_person(task).expect("it closes");
+    crate::dispatched::woke_later::settled();
+
+    let told = told_once(&held, asker);
+    assert!(told.contains("still open"), "{told}");
+    assert!(!told.contains("closed without merging"), "{told}");
 }

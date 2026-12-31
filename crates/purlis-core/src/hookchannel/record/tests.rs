@@ -235,6 +235,26 @@ fn a_dispatch_whose_chat_the_host_stopped_is_not_ended_as_unreported() {
 }
 
 #[test]
+fn a_dispatch_whose_stop_nobody_was_told_of_ends_as_one_nobody_saw() {
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let log = a_log_in(logs.path());
+    a_chat_with_a_sub_agent(&log, project.path(), 4);
+    let stopped = a_dispatch_worked_by(project.path(), 4);
+    let untold = Some(purlis_host::Stopped::Untold);
+    let exit = || Exit::Signal("Terminated".into());
+
+    // The window that is there says it.
+    log.ended(&an_end(project.path(), 4, exit(), untold, true));
+    let record = dispatchrecord::read(project.path(), &stopped).expect("the record");
+    assert!(record.running());
+
+    log.ended(&an_end(project.path(), 4, exit(), untold, false));
+    let record = dispatchrecord::read(project.path(), &stopped).expect("the record");
+    assert!(!record.running());
+    assert!(record.undelivered.is_some(), "owed to the chat that asked");
+}
+
+#[test]
 fn a_hibernated_chat_writes_no_run_ended_and_its_dispatch_is_not_ended_unreported() {
     let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let log = a_log_in(logs.path());

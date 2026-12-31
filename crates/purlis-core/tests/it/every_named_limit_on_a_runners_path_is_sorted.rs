@@ -371,6 +371,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "A_PROMPT_IS_SAID_WITHIN",
+        Internal,
+        "purlis's own tuning: it keeps the questions of a prompt within the time a phone is \
+         answered in, and no runner is asked them (#10601)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "MOST_UNCLAIMED_ENDS",
         Internal,
         "purlis's own tuning",
@@ -641,6 +648,24 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "PARKED_FOR",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "READ_WITHIN",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "REFUSED_FOR",
+        Internal,
+        "how purlis waits or looks: past the operator's own second look at a refusal",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "MOST_REPEATED",
+        Internal,
+        "how much of the cluster's words a refusal repeats",
     ),
     (
         "crates/purlis-core/src/dockerpool.rs",

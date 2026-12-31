@@ -2893,6 +2893,14 @@ impl Lock {
         }
     }
 
+    /// Removes the file of the lock named `name`, for a lock taken once and never again: by who
+    /// holds it, just before letting go.
+    pub(crate) fn remove(config_root: &Path, name: &str) {
+        if let Ok(dir) = locks_dir(config_root) {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+
     /// Whether the lock is held: false where it could not be had.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn held(&self) -> bool {

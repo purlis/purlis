@@ -102,7 +102,7 @@ impl Fixture {
             pool,
             &key,
             &self.settings_in(),
-            "pool",
+            &connect::resolve(&self.ssh, &self.route).expect("resolved"),
         )
         .expect("its socket is found");
         let opening = forward::Opening {

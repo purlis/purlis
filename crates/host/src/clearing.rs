@@ -34,7 +34,7 @@ pub trait Clears: Send + Sync + 'static {
     fn look(&self, host: &dyn ChatsHere) -> Duration;
 
     /// **What becomes of the branch folder `asked` names in the project at `project`**, whose work
-    /// its desktop says it has fetched (1.139, #10328): the binary judges it, on its own disk, and
+    /// its desktop says it has fetched (1.141, #10328): the binary judges it, on its own disk, and
     /// removes it or says what keeps it. One that removes none keeps every folder.
     fn fetched(&self, host: &dyn ChatsHere, project: &Path, asked: &FetchedFolder) -> FolderCameTo {
         let _ = (host, project);

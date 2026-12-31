@@ -36,16 +36,29 @@ fn pressure_on_an_unfinished_folder_clears_only_target() {
         Kind::Harness,
         Kind::Other,
     ];
-    let taken = |because, reached| every.map(|kind| takes(because, reached, kind));
-    assert_eq!(
-        taken(ClearedBecause::Pressure, false),
-        [true, false, false, false, false]
-    );
-    for (because, reached) in [
-        (ClearedBecause::Pressure, true),
-        (ClearedBecause::ReachedBase, true),
-        (ClearedBecause::You, false),
+    let taken = |because, reached, low| every.map(|kind| takes(because, reached, low, kind));
+    for (because, reached, low) in [
+        (ClearedBecause::Pressure, false, true),
+        // With room on the disk, merged or not (#10749).
+        (ClearedBecause::ChatEnded, false, false),
+        (ClearedBecause::ChatEnded, true, false),
     ] {
-        assert_eq!(taken(because, reached), [true, true, true, false, true]);
+        assert_eq!(
+            taken(because, reached, low),
+            [true, false, false, false, false],
+            "{because:?}"
+        );
+    }
+    for (because, reached, low) in [
+        (ClearedBecause::Pressure, true, true),
+        (ClearedBecause::ChatEnded, false, true),
+        (ClearedBecause::ReachedBase, true, false),
+        (ClearedBecause::You, false, false),
+    ] {
+        assert_eq!(
+            taken(because, reached, low),
+            [true, true, true, false, true],
+            "{because:?}"
+        );
     }
 }

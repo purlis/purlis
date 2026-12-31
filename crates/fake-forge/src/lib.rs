@@ -529,6 +529,7 @@ impl FakeForge {
                 br#"{"message":"Not Found"}"#.to_vec(),
             ),
             ("POST", "api.github.com/graphql") => self.github_graphql(&request.body),
+            ("POST", "gitlab.com/api/graphql") => self.gitlab_graphql(path, &request.body),
             ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => Self::json(
                 r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#,
             ),

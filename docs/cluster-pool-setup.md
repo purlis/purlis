@@ -56,6 +56,7 @@ see this, with your own context and address:
 ```text
 ok: asked context kind-team, API server https://127.0.0.1:6443/
 ok: Kubernetes v1.36.4
+ok: Linux 6.12 or later on every node (1)
 ok: you may apply the install's cluster-scoped definitions
 missing: upstream agent-sandbox v1.0.6: not installed. Next: apply it, step 1 of the install: kubectl apply --server-side -k operator/vendor/agent-sandbox/v1.0.6.
 1 missing: install the cluster operator once doctor finds nothing missing

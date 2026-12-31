@@ -965,7 +965,7 @@ point asks it.
 | 77 | ≤8 held dispatches per chat, ≤8 per pool | `app/src-tauri/src/runnerdispatches.rs:29,33` | `limits` |
 | 78 | Workspace naming a pool not kept / runner not kept starts no chat | `crates/purlis-core/src/runners.rs:741` (`runner_for`) | `runners` |
 | 79 | Draining runner starts no new chat | `crates/purlis-core/src/runners.rs:28-31` (doc; `draining`) | `runners` |
-| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 2048 MiB, codeSendTime 10 min, signInWait 15, vouchWait 5 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
+| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 2048 MiB, codeSendTime 10 min, signInWait 15, vouchWait 20 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
 
 ### Talk between asker and task; waits; restart
 
@@ -1499,7 +1499,7 @@ point asks it.
 | 22 | Pool limit: largest code sent to a runner | crates/purlis-core/src/poollimits.rs:216 (`codeSize`) | `limits` |
 | 23 | Pool limit: longest code send | crates/purlis-core/src/poollimits.rs:216 (`codeSendTime`) | `limits` |
 | 24 | Pool limit: longest wait for a sign-in | crates/purlis-core/src/poollimits.rs:216 (`signInWait`); runners.rs:1139 | `limits` |
-| 25 | Pool limit: wait for cluster runner to be vouched for (clusters only; never team-set) | crates/purlis-core/src/poollimits.rs:216 (`vouchWait`); pools.rs:2287 (`VOUCHED_WITHIN` 300 s) | `limits` |
+| 25 | Pool limit: wait for cluster runner to be vouched for (clusters only; never team-set) | crates/purlis-core/src/poollimits.rs:216 (`vouchWait`); pools.rs:2287 (`VOUCHED_WITHIN` 1200 s) | `limits` |
 | 26 | Pool limit: wait for a runner's answer | crates/purlis-core/src/poollimits.rs:216 (`answerWait`) | `limits` |
 | 27 | Docker runner CPUs | crates/purlis-core/src/poollimits.rs:216 (`cpus`); crates/purlis-core/src/dockerpool.rs:467 (`Limits::default`), :494 (`Limits::new` bounds) | `limits` |
 | 28 | Docker runner memory | poollimits.rs:216 (`memory`); dockerpool.rs:467, :484 (`LEAST_MEMORY_MIB`) | `limits` |

@@ -96,6 +96,21 @@ describe("one project's chats, as All chats lists them", () => {
     expect(done).toEqual(expect.objectContaining({ state: "working", task: true }));
   });
 
+  it("says which chat's stop nobody answered for (#2226)", () => {
+    const [first, second] = fleetOf({
+      plane: "/p",
+      project: "purlis",
+      rows: [listed(1), listed(2)],
+      states: states({ 1: "running", 2: "running" }),
+      since: NONE,
+      asks: [],
+      unanswered: new Set([2]),
+    });
+
+    expect(first).not.toHaveProperty("unanswered");
+    expect(second.unanswered).toBe(true);
+  });
+
   it("has nothing to stop once its program has ended", () => {
     const [ended] = fleetOf({
       plane: "/p",

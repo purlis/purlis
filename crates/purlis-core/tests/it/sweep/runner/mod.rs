@@ -18,7 +18,6 @@ use purlis_core::eventlog::{self, Log, Recorder};
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::hookchannel::EventLog;
 use purlis_core::measure::{Measure, Mount, Volume};
-use purlis_core::sweep::clearing::Consent;
 use purlis_core::sweep::removed::Removed;
 use purlis_core::sweep::runner::{Looked, OnARunner, With};
 use purlis_core::sweep::{CLEARED_KIND, Limits, RemovedWhy};
@@ -35,13 +34,13 @@ mod a_clearing_the_last_host_left_half_done_is_settled_at_the_first_look;
 mod a_folder_claimed_by_a_chat_this_host_never_knew_keeps_its_build_outputs;
 mod a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_threshold;
 mod a_runner_clears_a_low_disk_with_no_yes_given;
+mod a_runner_clears_an_ended_chats_outputs_at_any_free_space;
 mod a_runner_still_building_in_the_background_keeps_the_outputs;
 mod a_stopped_home_is_cleared_in_one_look_that_says_what_it_left;
 mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
 mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
 mod fetched;
-mod nothing_is_cleared_without_asking_whether_it_may_be;
 mod nothing_outside_the_runners_own_project_copies_is_read_or_cleared;
 
 pub const GB: u64 = 1_000_000_000;
@@ -189,11 +188,6 @@ pub struct Bench {
 impl Bench {
     /// A runner with a disk of `size` GB, `free` of them free.
     pub fn new(free: u64, size: u64) -> Self {
-        Self::allowed(free, size, Some(Consent::of_a_runner()))
-    }
-
-    /// [`Bench::new`], which may clear by itself as `consent` says.
-    pub fn allowed(free: u64, size: u64, consent: Option<Consent>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (data, config) = (root.join("data"), root.join("config"));
@@ -214,7 +208,6 @@ impl Bench {
                 let (config, data) = (config, data.clone());
                 EventLog::opening(move || Recorder::open_in(&config, &data))
             },
-            consent,
             time: Arc::clone(&clock) as _,
             volume: Box::new(Seen(Arc::clone(&disk))),
             measure: Box::new(Seen(Arc::clone(&disk))),

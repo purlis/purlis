@@ -653,7 +653,7 @@ pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) ->
 
 /// [`owner_line`], told apart from a record that could not be read, as [`owner_read`] says, from
 /// **one read of the file**.
-fn owner_line_read(
+pub fn owner_line_read(
     config_root: &Path,
     host: &str,
     repo_id: u64,
@@ -936,8 +936,18 @@ pub enum NotOwned {
     NotAbove { owner: Option<String> },
     /// `owner`, a task of the chat's, pushed it as another persona.
     AnotherPersona { owner: Option<String> },
-    /// A task of the chat's pushed `branch`, which purlis did not cut for it.
+    /// A task below the chat pushed `branch`, which purlis did not cut for it.
     NotCut { branch: String },
+    /// The chat is above `owner`, which pushed it, by more than one step, and the project's
+    /// `[merge_lineage]` is not in force. `the_key_alone` where nothing else holds the merge.
+    MoreThanOneStep {
+        owner: Option<String>,
+        the_key_alone: bool,
+    },
+    /// A task below the chat pushed it, and the project denies `[policy] lineage`.
+    LineageDenied,
+    /// A dispatch record on the way from the chat to `owner`, which pushed it, does not read.
+    DispatchUnread { owner: Option<String> },
     /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
     MovedSince,
 }
@@ -967,8 +977,9 @@ pub enum Standing {
     /// The chat has a tip of its own on the branch, by its own push, the person's Allow or a task
     /// of its that has ended: what [`owned_tip_for`] answers.
     Own(OwnedTip),
-    /// A task the chat gave, running now, last pushed the branch purlis cut for it, and left it at
-    /// this tip (lower-case; #9745; ADR 0128, amended 2026-12-25).
+    /// A task the chat gave, or with `[merge_lineage]` in force one further below it, running now,
+    /// last pushed the branch purlis cut for it, and left it at this tip (lower-case; #9745; ADR
+    /// 0128, amended 2026-12-25).
     RunningTask(String),
     /// Neither, and why, where the record says.
     Not(Option<NotOwned>),
@@ -1023,7 +1034,7 @@ impl AtMerge {
 /// read of the record of created branches and at most one load of the dispatch records (#10639).
 /// `project_id` is `None` where it could not be read, and then no line is the chat's.
 ///
-/// `link(owner)` says whether `owner`, another chat, is a task `chat` gave on this branch
+/// `link(owner)` says whether `owner`, another chat, is a task below `chat` on this branch
 /// ([`crate::dispatchrecord::link_on`]). It is asked once, and only of the owner by a
 /// route-confirmed push ([`Via::Route`]) of the same project: a line the person's Allow wrote is
 /// never lineage.
@@ -1064,6 +1075,15 @@ pub fn merge_standing_in(
                 }),
                 Link::AnotherPersona { name } => Some(NotOwned::AnotherPersona { owner: name }),
                 Link::NotAbove { name } => Some(NotOwned::NotAbove { owner: name }),
+                Link::MoreThanOneStep {
+                    name,
+                    the_key_alone,
+                } => Some(NotOwned::MoreThanOneStep {
+                    owner: name,
+                    the_key_alone,
+                }),
+                Link::Denied => Some(NotOwned::LineageDenied),
+                Link::Unread { name } => Some(NotOwned::DispatchUnread { owner: name }),
                 Link::Unsaid => None,
             };
         }
@@ -1245,6 +1265,21 @@ mod tests {
             (
                 Link::AnotherPersona { name: name() },
                 Some(NotOwned::AnotherPersona { owner: name() }),
+            ),
+            (
+                Link::MoreThanOneStep {
+                    name: name(),
+                    the_key_alone: true,
+                },
+                Some(NotOwned::MoreThanOneStep {
+                    owner: name(),
+                    the_key_alone: true,
+                }),
+            ),
+            (Link::Denied, Some(NotOwned::LineageDenied)),
+            (
+                Link::Unread { name: name() },
+                Some(NotOwned::DispatchUnread { owner: name() }),
             ),
         ] {
             assert_eq!(

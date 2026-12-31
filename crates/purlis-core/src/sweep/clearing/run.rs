@@ -7,27 +7,34 @@
 //!
 //! - **Which folders**: each the run read whole. A folder whose commits, links or files could not
 //!   be read is not one ([`Clearable`]), and one a chat uses is not either ([`unused`]).
+//! - **An ended chat's outputs** (D-DISK-4, #10749) are those of a folder [`OnAComputer`] names,
+//!   judged again just before they move. They go an hour after their last use, and at the floor at
+//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One that is not due yet, or that something keeps for now, is answered with when it is
+//!   worth reading again ([`Ran::again`]).
 //! - **Nothing is asked for nothing**: where no filesystem may lose anything, who is open is not
-//!   asked and no record is read.
+//!   asked.
 //! - **While the clocks disagree nothing goes** (R-529): no age can be told.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use jiff::Timestamp;
 
 use super::disk::{self, Passed};
 use super::{
-    ClearedBecause, Clearing, Clocks, Consent, Event, Folder, InUse, Limits, OpenNow, Pressure,
+    ClearedBecause, Clearing, Clocks, Event, Folder, InUse, Limits, NotCleared, OpenNow, Pressure,
     Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, committed_on, git,
     last_used, takes, unused,
 };
-use crate::measure::{self, Mount, Volume};
+use crate::measure::{self, Kind, Mount, Volume};
 use crate::sweep::child::Found;
+use crate::sweep::ended::OnAComputer;
 use crate::sweep::intent::StateRecords;
-use crate::sweep::order::{Candidate, Room};
+use crate::sweep::order::{Candidate, Due, Room};
+use crate::sweep::sweeper::Again;
 use crate::sweep::trash::{self, Places};
 use crate::sweep::{Clearable, LastCommit, Place, PlaceRoot, ReachedBase};
 use crate::worktree;
@@ -37,6 +44,9 @@ pub struct Clears<'a> {
     pub plane: &'a Path,
     /// The folders the run read ([`crate::sweep::Swept::clearable`]).
     pub folders: &'a [Clearable],
+    /// Those the run was for because a chat that stood there ended: one of them that could not be
+    /// judged is answered to be read again.
+    pub asked: &'a [Folder],
     /// Each folder's `--ignored` reading ([`crate::sweep::Swept::ignored`]).
     pub ignored: &'a BTreeMap<Folder, Vec<String>>,
     /// Every workspace of the project: whose marks say what waits in the trash.
@@ -44,10 +54,8 @@ pub struct Clears<'a> {
     /// The other projects of this machine, whose trash may wait on the same disks.
     pub elsewhere: &'a [Found],
     /// Whether the run read every folder of the project on this device. A run of some folders
-    /// cannot say which comes first, so it clears nothing for low disk space.
+    /// cannot say which comes first, so it clears only what an ended chat left.
     pub whole: &'a dyn Fn(u64) -> bool,
-    /// The person's yes, where they gave it.
-    pub consent: Option<&'a Consent>,
     /// The pressure last known of the filesystem on a device.
     pub was: &'a dyn Fn(u64) -> Pressure,
     pub volume: &'a dyn Volume,
@@ -73,36 +81,144 @@ pub struct Clears<'a> {
     pub told: &'a dyn Fn(&Folder, &OpenNow, u64),
 }
 
-/// **Clears what may go of each filesystem's folders** (see the module): each filesystem that
-/// was passed over, and what was done there.
-pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
+/// **What a pass did, and what it leaves for later.**
+#[derive(Debug, Default)]
+pub struct Ran {
+    /// Each filesystem that was passed over, and what was done there.
+    pub passed: Vec<(Mount, Passed)>,
+    /// Each folder whose chats ended, or may have, that may still lose build outputs, and when it
+    /// is worth reading again. One whose outputs stay for a reason that does not pass by itself,
+    /// as another folder's link, is not here: the project's next sweep reads it.
+    pub again: Vec<(Folder, Again)>,
+}
+
+/// **Those of `asked` that are there and that the run did not read**, to be read again.
+pub fn unread(
+    plane: &Path,
+    asked: &[Folder],
+    read: &[Clearable],
+    limits: &Limits,
+) -> Vec<(Folder, Again)> {
+    asked
+        .iter()
+        .filter(|folder| !read.iter().any(|one| one.folder == **folder))
+        .filter(|folder| path_of(plane, folder).is_some_and(|at| at.is_dir()))
+        .map(|folder| (folder.clone(), Again::In(limits.unused_after)))
+        .collect()
+}
+
+/// **Clears what may go of each filesystem's folders** (see the module).
+pub fn run(with: &Clears<'_>, now: Timestamp) -> Ran {
+    let mut ran = over(with, now);
+    // Only a `target/` goes for an ended chat alone: the other kinds wait for a low disk, whose
+    // own runs read them.
+    ran.again
+        .retain(|(folder, _)| has_outputs(with, folder, |kind| kind == Kind::Target));
+    ran.again
+        .extend(unread(with.plane, with.asked, with.folders, with.limits));
+    ran
+}
+
+/// [`run`], over the folders it read.
+fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
+    let mut ran = Ran::default();
+    let in_an_hour = Again::In(with.limits.unused_after);
+    let folders: Vec<&Clearable> = with
+        .folders
+        .iter()
+        // The harness's own is none a clearing takes.
+        .filter(|one| has_outputs(with, &one.folder, Kind::clears))
+        .collect();
+    if folders.is_empty() {
+        return ran;
+    }
+    let left = OnAComputer::read(with.plane);
+    if left.is_none() {
+        // Which chats ended is not known.
+        ran.again.extend(
+            folders
+                .iter()
+                .filter(|one| with.asked.contains(&one.folder))
+                .map(|one| (one.folder.clone(), in_an_hour)),
+        );
+    }
+    let named = |folder: &Folder| left.as_ref().is_some_and(|left| left.names(folder));
     if with.clocks != Clocks::Agree {
         tracing::debug!(
             "purlis: no build output goes: this computer's clock moved, or is not known yet"
         );
-        return Vec::new();
+        // Read again as soon as an age can be told.
+        ran.again = folders
+            .into_iter()
+            .filter(|one| named(&one.folder))
+            .map(|one| (one.folder.clone(), Again::In(Duration::ZERO)))
+            .collect();
+        return ran;
     }
-    let disks = disks(with);
+    let disks = disks(with, &folders, &named);
+    // One whose disk could not be read is in none of them.
+    ran.again.extend(
+        folders
+            .iter()
+            .filter(|one| named(&one.folder))
+            .filter(|one| {
+                !disks
+                    .iter()
+                    .flat_map(|disk| &disk.folders)
+                    .any(|read| read.folder == one.folder)
+            })
+            .map(|one| (one.folder.clone(), in_an_hour)),
+    );
     if disks.is_empty() {
-        return Vec::new();
+        return ran;
     }
     crate::forklock::counting::note_a_host_call();
     let open = (with.who)();
-    // Read at most once here, and only where a chat stands in a folder: it says what comes
-    // first. `clear` reads the log again for itself.
+    let ended = left
+        .as_ref()
+        .map(|left| left.ended(with.plane, &open))
+        .unwrap_or_default();
+    // Read at most once here, and only where a chat stands in a folder or one ended: it says what
+    // comes first. `clear` reads the log again for itself.
     let read = OnceCell::new();
     let events = || match read.get_or_init(|| (with.events)()) {
         Ok(events) => Ok(events.clone()),
         Err(why) => Err(io::Error::new(why.kind(), why.to_string())),
     };
-    let mut passed = Vec::new();
-    for (mount, was, folders) in disks {
+    let stay_for_good = RefCell::new(BTreeSet::new());
+    for OnDisk {
+        mount,
+        was,
+        folders,
+        low,
+        only_ended,
+    } in disks
+    {
         let mut outputs = BTreeMap::new();
         let mut candidates = Vec::new();
         for one in folders {
-            if let Ok((candidate, paths)) = candidate(with, one, &open, &events, now) {
-                outputs.insert(one.folder.clone(), (one, candidate.reached_base, paths));
-                candidates.push(candidate);
+            let its_chats_ended = ended.contains(&one.folder);
+            if !its_chats_ended && named(&one.folder) {
+                let when = if open.open.unknown {
+                    in_an_hour
+                } else {
+                    Again::OnceAChatEnds
+                };
+                ran.again.push((one.folder.clone(), when));
+            }
+            if only_ended && !its_chats_ended {
+                continue;
+            }
+            match candidate(with, one, (its_chats_ended, low), &open, &events, now) {
+                Ok((candidate, paths)) => {
+                    outputs.insert(one.folder.clone(), (one, candidate.reached_base, paths));
+                    candidates.push(candidate);
+                }
+                Err(why) if its_chats_ended => {
+                    tracing::debug!(folder = %one.folder.piece, %why, "an ended chat's outputs stay");
+                    ran.again.push((one.folder.clone(), in_an_hour));
+                }
+                Err(_) => {}
             }
         }
         let mut waits = Waits::default();
@@ -113,22 +229,19 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
             let (free, size) = with.volume.free(&mount.name)?;
             Ok(Room { free, coming, size })
         };
-        let mut one = |folder: &Folder, because| {
+        let mut one = |due: &Due, because, low| {
             if (with.stopped)() {
                 return None;
             }
-            let (one, reached_base, paths) = outputs.get(folder)?;
-            clear_one(with, one, *reached_base, paths, because, now)
+            let (one, reached_base, paths) = outputs.get(&due.folder)?;
+            let (bytes, for_good) =
+                clear_one(with, one, *reached_base, paths, (due, because, low), now);
+            if for_good {
+                stay_for_good.borrow_mut().insert(due.folder.clone());
+            }
+            bytes
         };
-        match disk::pass(
-            &candidates,
-            with.consent,
-            &was,
-            with.limits,
-            now,
-            &mut room,
-            &mut one,
-        ) {
+        match disk::pass(&candidates, &was, with.limits, now, &mut room, &mut one) {
             Ok(done) => {
                 // Each pass, per filesystem (R-499).
                 tracing::info!(
@@ -141,7 +254,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
                     pressure = ?done.pressure,
                     "purlis: a clearing pass ended"
                 );
-                passed.push((mount, done));
+                ran.passed.push((mount, done));
             }
             Err(why) => tracing::warn!(
                 mount = %mount.name.display(),
@@ -149,18 +262,68 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
                 "purlis: nothing was cleared: the disk could not be read"
             ),
         }
+        let stay_for_good = stay_for_good.borrow();
+        for one in candidates
+            .iter()
+            .filter(|one| one.ended && !stay_for_good.contains(&one.folder))
+        {
+            let stays = outputs.get(&one.folder).is_some_and(|(_, _, paths)| {
+                paths
+                    .iter()
+                    .any(|(at, kind)| *kind == Kind::Target && at.symlink_metadata().is_ok())
+            });
+            if stays {
+                ran.again.push((
+                    one.folder.clone(),
+                    Again::In(waits_for(one.unused_since, with.limits, now)),
+                ));
+            }
+        }
     }
-    passed
+    ran
 }
 
-/// A filesystem something may go on, the pressure it was last known under, and its folders.
-type OnDisk<'a> = (Mount, Pressure, Vec<&'a Clearable>);
+/// How long outputs last used at `since` wait until they are unused for long enough; as long
+/// again where they were already and stayed for another reason.
+fn waits_for(since: Timestamp, limits: &Limits, now: Timestamp) -> Duration {
+    let left = since.as_nanosecond() - before(now, limits.unused_after);
+    match u64::try_from(left) {
+        // A millisecond more: the sweeper's clock counts no less than one.
+        Ok(left) if left > 0 => Duration::from_nanos(left) + Duration::from_millis(1),
+        _ => limits.unused_after,
+    }
+}
 
-/// **The filesystems of the folders read, where something may go at all**: with the yes, each;
-/// before it, only one under its floor. One that cannot be named or read is left out.
-fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
-    let mut disks: BTreeMap<u64, (Mount, Vec<&Clearable>)> = BTreeMap::new();
-    for one in with.folders {
+/// Whether the run read a build output in `folder` of a kind `of` answers to.
+fn has_outputs(with: &Clears<'_>, folder: &Folder, of: impl Fn(Kind) -> bool) -> bool {
+    with.ignored
+        .get(folder)
+        .and_then(|ignored| measure::outputs(with.plane, folder, ignored))
+        .is_some_and(|(_, outputs)| outputs.iter().any(|(_, kind)| of(*kind)))
+}
+
+/// A filesystem something may go on.
+struct OnDisk<'a> {
+    mount: Mount,
+    /// The pressure it was last known under.
+    was: Pressure,
+    /// Those of its folders that may lose something.
+    folders: Vec<&'a Clearable>,
+    low: bool,
+    /// Whether only what an ended chat left may go: it has room, or the run did not read it whole.
+    only_ended: bool,
+}
+
+/// **The filesystems of `folders`, each with those of them that may lose something**: one a chat
+/// that ended was started in (`named`), and any while the disk is low. A filesystem that cannot be
+/// named or read is left out.
+fn disks<'a>(
+    with: &Clears<'_>,
+    folders: &[&'a Clearable],
+    named: &dyn Fn(&Folder) -> bool,
+) -> Vec<OnDisk<'a>> {
+    let mut disks: BTreeMap<u64, (Mount, Vec<&'a Clearable>)> = BTreeMap::new();
+    for one in folders.iter().copied() {
         let mount = path_of(with.plane, &one.folder)
             .ok_or_else(|| io::Error::other("it has no path"))
             .and_then(|path| with.volume.mount(&path));
@@ -175,16 +338,19 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
     }
     disks
         .into_values()
-        .filter_map(|(mount, folders)| {
+        .filter_map(|(mount, mut folders)| {
             let was = (with.was)(mount.device);
             let (free, size) = with.volume.free(&mount.name).ok()?;
-            let under = Pressure::next(free, size, &was, with.limits);
-            let may = match under {
-                Pressure::Off => with.consent.is_some(),
-                Pressure::On { .. } => with.consent.is_some() && (with.whole)(mount.device),
-                Pressure::Floor => (with.whole)(mount.device),
-            };
-            (size > 0 && may).then_some((mount, was, folders))
+            let low = Pressure::next(free, size, &was, with.limits).is_on();
+            let only_ended = !low || !(with.whole)(mount.device);
+            folders.retain(|one| !only_ended || named(&one.folder));
+            (size > 0 && !folders.is_empty()).then_some(OnDisk {
+                mount,
+                was,
+                folders,
+                low,
+                only_ended,
+            })
         })
         .collect()
 }
@@ -209,14 +375,17 @@ fn path_of(plane: &Path, folder: &Folder) -> Option<PathBuf> {
 }
 
 /// **`one` as the order reads it, and the build outputs of it that may go**: `Err` where a
-/// chat uses it, or none of them may. An output used in the last hour is not one of them.
+/// chat uses it, or none of them may. An output used in the last hour is not one of them, but
+/// where its chats `ended`: all of those that may go, on a `low` disk or not, count, by the latest
+/// use of any, and one that cannot be read keeps them all, as on a runner.
 fn candidate(
     with: &Clears<'_>,
     one: &Clearable,
+    (ended, low): (bool, bool),
     open: &OpenNow,
     events: &dyn Fn() -> io::Result<Vec<Event>>,
     now: Timestamp,
-) -> Result<(Candidate, Vec<PathBuf>), InUse> {
+) -> Result<(Candidate, Vec<(PathBuf, Kind)>), InUse> {
     let folder = &one.folder;
     let unread = || InUse::NotKnown("its build outputs were not read".to_owned());
     let ignored = with.ignored.get(folder).ok_or_else(unread)?;
@@ -232,38 +401,52 @@ fn candidate(
             .as_deref()
             .is_some_and(|branch| committed_on(with.plane, folder, branch, with.isolation)),
     };
+    if ended {
+        // Nobody is there to ask it of, and in doubt the outputs stay.
+        events()
+            .map_err(|why| InUse::NotKnown(format!("the event log could not be read: {why}")))?;
+    }
+    let because = if ended {
+        ClearedBecause::ChatEnded
+    } else {
+        ClearedBecause::Pressure
+    };
     let used_after = before(now, with.limits.unused_after);
     let mut candidate = Candidate {
         folder: folder.clone(),
         reached_base,
-        // What an ended chat leaves goes as an idle one's does here, until #10749.
-        ended: false,
+        ended,
         unused_since: Timestamp::MIN,
         bytes: 0,
     };
     let mut paths = Vec::new();
     for (path, kind) in outputs {
-        if !takes(ClearedBecause::Pressure, reached_base, kind) {
+        if !takes(because, reached_base, low, kind) {
             continue;
         }
-        // One gone, or that cannot be read, is `clear`'s to refuse: it is not offered.
-        let Ok(used) = last_used(with.plane, folder, &root, (&path, kind)) else {
-            continue;
+        let used = last_used(with.plane, folder, &root, (&path, kind))
+            .ok()
+            .and_then(|used| Timestamp::from_nanosecond(used).ok());
+        let used = match used {
+            Some(used) => used,
+            None if ended => return Err(unread()),
+            // One gone, or that cannot be read, is `clear`'s to refuse: it is not offered.
+            None => continue,
         };
-        if used > used_after {
+        if !ended && used.as_nanosecond() > used_after {
             continue;
         }
-        let Ok(used) = Timestamp::from_nanosecond(used) else {
-            continue;
-        };
         candidate.unused_since = candidate.unused_since.max(used);
         let below = path.strip_prefix(&root).ok().and_then(Path::to_str);
         let bytes = below.and_then(|below| with.sizes.output(folder, below));
         candidate.bytes = candidate.bytes.saturating_add(bytes.unwrap_or(0));
-        paths.push(path);
+        paths.push((path, kind));
     }
     if paths.is_empty() {
         return Err(InUse::Changed);
+    }
+    if ended {
+        return Ok((candidate, paths));
     }
     let idle = unused(
         with.plane,
@@ -280,16 +463,36 @@ fn candidate(
     Ok((candidate, paths))
 }
 
-/// **One folder's clearing**: what went, in bytes as last measured, `None` where nothing did.
+/// **One due folder's clearing, for `because`**: what went, in bytes as last measured, `None` where
+/// nothing did, and whether all that stays does so for a reason that does not pass by itself.
 fn clear_one(
     with: &Clears<'_>,
     one: &Clearable,
     reached_base: bool,
-    paths: &[PathBuf],
-    because: ClearedBecause,
+    outputs: &[(PathBuf, Kind)],
+    (due, because, low): (&Due, ClearedBecause, bool),
     now: Timestamp,
-) -> Option<u64> {
+) -> (Option<u64>, bool) {
     let folder = &one.folder;
+    // The disk may have room again since they were read.
+    let paths: Vec<PathBuf> = outputs
+        .iter()
+        .filter(|(_, kind)| takes(because, reached_base, low, *kind))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if paths.is_empty() {
+        return (None, true);
+    }
+    let for_ended = because == ClearedBecause::ChatEnded;
+    // At the floor an ended chat's outputs do not wait the hour.
+    let limits = Limits {
+        unused_after: if due.early {
+            Duration::ZERO
+        } else {
+            with.limits.unused_after
+        },
+        ..with.limits.clone()
+    };
     let branch = one.branch.clone().unwrap_or_default();
     let base = worktree::clone_dir(with.plane, &folder.ws, &folder.repo)
         .ok()
@@ -304,7 +507,15 @@ fn clear_one(
     // Who `clear` itself was told is open: the chats standing there as it went.
     let open = RefCell::new(None);
     let who = || {
+        // The records first: a chat that starts while they are read is in the answer after them.
+        let left = for_ended.then(|| OnAComputer::read(with.plane));
         let now = (with.who)();
+        if let Some(left) = left
+            && !left.is_some_and(|left| left.ended(with.plane, &now).contains(folder))
+        {
+            // Its chat was opened again meanwhile, or that cannot be told.
+            return OpenNow::not_known();
+        }
         *open.borrow_mut() = Some(now.clone());
         now
     };
@@ -314,38 +525,62 @@ fn clear_one(
             folder,
             because,
             reached_base,
+            low,
             branch: &branch,
             base: &base,
             title: None,
             last_commit: &last_commit,
-            trigger: with.trigger,
+            trigger: if for_ended {
+                Trigger::ChatClosed
+            } else {
+                with.trigger
+            },
             keep: &one.linked_into,
             who: &who,
             events: with.events,
             clocks: with.clocks,
             mounts: with.mounts,
             records: with.records,
-            limits: with.limits,
+            limits: &limits,
             trash: with.trash,
             sizes: Some(with.sizes),
             isolation: with.isolation,
             heard: &|folder, bytes| (with.heard)(folder, because, bytes),
         },
-        paths,
+        &paths,
         now,
     );
     for (path, why) in &cleared.refused {
         tracing::debug!(path = %path.display(), %why, "purlis: a build output stays");
     }
+    let for_good = !cleared.refused.iter().any(|(_, why)| may_pass(why));
     if cleared.entries.is_empty() {
-        return None;
+        return (None, for_good);
     }
     if because == ClearedBecause::Pressure
         && let Some(open) = open.into_inner()
     {
         (with.told)(folder, &open, cleared.bytes);
     }
-    Some(cleared.bytes)
+    (Some(cleared.bytes), for_good)
+}
+
+/// Whether what kept a build output may be over an hour later, with nobody doing anything of it.
+fn may_pass(why: &NotCleared) -> bool {
+    match why {
+        NotCleared::InUse(_)
+        | NotCleared::BeingRemoved
+        | NotCleared::Unread(_)
+        | NotCleared::Failed(_) => true,
+        NotCleared::Outside
+        | NotCleared::Link
+        | NotCleared::Harness
+        | NotCleared::NotAnOutput
+        | NotCleared::NotThisKind
+        | NotCleared::LinkedInto
+        | NotCleared::OnAnotherDevice
+        | NotCleared::OtherDisk => false,
+    }
 }
 
 /// **What waits in the trash, per filesystem** (R-238, C69), of every project on this machine:

@@ -300,7 +300,7 @@ describe("The vouch wait is a pool option (#7191)", () => {
     const wait = screen.getByRole("textbox", {
       name: "Longest wait for a cluster runner to be vouched for",
     });
-    expect(wait).toHaveAttribute("placeholder", "5");
+    expect(wait).toHaveAttribute("placeholder", "20");
     await userEvent.type(wait, "10");
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
     await screen.findByText("Check the cluster operator key");

@@ -61,7 +61,7 @@ impl Unsure {
                 "A minute after that work ends, send it a message on your computer, then yours again"
             }
             Self::PutAside => {
-                "Send it two messages on your computer, one after the other's turn, then yours again"
+                "After a minute at rest, send it a message on your computer, twice if needed, then yours again"
             }
             Self::NotFollowed | Self::AnsweredWithWords | Self::NotDelivered => {
                 "Finish what is open there, send it a message on your computer, then yours again"
