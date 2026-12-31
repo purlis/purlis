@@ -14598,8 +14598,8 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
-	 *  **Merge is offered while the lock is still to be read** (#11125): the forge is slow to
-	 *  answer, so the press may do nothing yet, and the row says so.
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge has not
+	 *  given it, so the press may do nothing yet, and the row says so.
 	 */
 	lock_late: boolean,
 	/**

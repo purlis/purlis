@@ -881,8 +881,12 @@ describe("a held merge in Asks (R-115)", () => {
     );
   });
 
-  it("says a press may not go through yet while the forge is slow to give the lock (#11125)", async () => {
-    const late = (queues: boolean, unconfirmed: string[] = []): Shown => ({
+  it("says a press may not go through yet while the lock is still to be read (#11125)", async () => {
+    const late = (
+      queues: boolean,
+      unconfirmed: string[] = [],
+      ruleset_why = "the forge did not say in time",
+    ): Shown => ({
       ...MERGE,
       answer: {
         via: "merge-hold",
@@ -892,7 +896,7 @@ describe("a held merge in Asks (R-115)", () => {
         facts: {
           ...FACTS,
           ruleset: "unknown",
-          ruleset_why: "the forge did not say in time",
+          ruleset_why,
           lock_late: true,
           by_required: true,
           unconfirmed,
@@ -903,17 +907,23 @@ describe("a held merge in Asks (R-115)", () => {
     });
     const { view } = await opened([late(false)]);
     expect(rowOf(view, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
-      "purlis could not tell whether the repo's lock covers main: the forge did not say in time. The forge is slow to answer, so Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+      "purlis could not tell whether the repo's lock covers main: the forge did not say in time. Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
     );
     cleanup();
     // Nor does it promise that GitHub checks the app: that is the lock's to say.
     const { view: queued } = await opened([late(true, ["gate"])]);
     const row = rowOf(queued, "steward 3");
-    expect(row).toHaveTextContent("so Enqueue may not go through yet.");
+    expect(row).toHaveTextContent("Enqueue may not go through yet.");
     expect(row).toHaveTextContent(
       "Passed, app not confirmed: gate. purlis has not read yet whether GitHub confirms which app posted a status.",
     );
     expect(row).not.toHaveTextContent("when it merges");
+    cleanup();
+    // A read that failed in time is the forge's answer, not a slow forge.
+    const { view: failed } = await opened([late(false, [], "GitHub answered 502")]);
+    expect(rowOf(failed, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "whether the repo's lock covers main: GitHub answered 502. Merge may not go through yet.",
+    );
   });
 
   it("holds a Don't merge pressed just after its answers were drawn to the settle guard", async () => {

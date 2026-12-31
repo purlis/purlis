@@ -24,10 +24,11 @@ const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => s
 
 /**
  * **Merge is offered while the lock is still to be read** (#11125): the press reads it itself, and
- * does nothing where the forge doesn't give it in time, so the row says so before it is pressed.
+ * does nothing where the forge doesn't give it, so the row says so before it is pressed. Why it is
+ * not read, a slow forge or one that failed, is the sentence before this one's to say.
  */
 const lockLate = (queues: boolean) =>
-  `The forge is slow to answer, so ${queues ? "Enqueue" : "Merge"} may not go through yet. purlis asks again by itself. You can also merge the request on the forge.`;
+  `${queues ? "Enqueue" : "Merge"} may not go through yet. purlis asks again by itself. You can also merge the request on the forge.`;
 
 /**
  * **The repo's lock changed while the ask waited** (#9491): the base may be covered as before, so

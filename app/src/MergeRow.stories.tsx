@@ -271,8 +271,8 @@ export const ARequiredCheckNotKnown: Story = {
   },
 };
 
-/** **The forge is slow to give the repo's lock** (#11125): Merge is offered, and the row says it may
- *  not go through yet. */
+/** **The forge did not give the repo's lock in time** (#11125): Merge is offered, and the row says it
+ *  may not go through yet. */
 export const TheForgeIsSlow: Story = {
   args: {
     ruleset: "unknown",
@@ -281,7 +281,7 @@ export const TheForgeIsSlow: Story = {
   play: async ({ canvasElement }) => {
     const row = rowOf(canvasElement);
     await expect(row).toHaveTextContent(
-      "The forge is slow to answer, so Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+      "the forge did not say in time. Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
     );
     await answersOf(row);
     await expect(within(row).getByRole("button", { name: "Merge" })).toBeVisible();

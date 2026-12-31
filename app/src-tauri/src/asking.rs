@@ -334,8 +334,8 @@ pub struct MergeShown {
     /// **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
     /// may be covered as before, so the row says the lock changed and where to see how.
     pub lock_changed: bool,
-    /// **Merge is offered while the lock is still to be read** (#11125): the forge is slow to
-    /// answer, so the press may do nothing yet, and the row says so.
+    /// **Merge is offered while the lock is still to be read** (#11125): the forge has not
+    /// given it, so the press may do nothing yet, and the row says so.
     pub lock_late: bool,
     /// What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
     /// forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
