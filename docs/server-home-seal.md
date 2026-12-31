@@ -93,12 +93,23 @@ followed the change.
   generation, so the list stays short, and a device that was away for several can follow them all.
 - **A device follows the handovers from the newest key it knows** to the current one, and checks its
   copy with that. Where one is missing or does not check, it refuses the copy, as an unsigned one.
-- **It pins the new key once its copy has opened**, or once the unlocked home has sent it the
-  handovers. It never goes back to an older key by itself.
+- **It follows by itself only a handover it saw in order**: one the unlocked home sent it over a link
+  that was open when the change was made, going on from the newest key it knows. **For any other it
+  asks the person first**, once for all the handovers it missed, and opens nothing until they say yes.
+- **It pins the new key once its copy has opened**, or once it has followed the handovers the unlocked
+  home sent it. It never goes back to an older key by itself.
 - **It keeps the public halves it has pinned, each with its generation**, so it can still check a home
   [restored from a backup](#when-the-home-is-older-than-the-device-remembers).
 - **The old private half ends with the old generation**: it is only in the old folder, which is
   deleted, and in memory, which is wiped.
+
+**A known limit: a handover proves only that the old key signed it.** Whoever holds an old signing key
+can sign a different next key, and a device still on that key's generation can't tell the two apart by
+the signature. That is why a device asks before it follows a handover it did not see in order. The
+link it had open at the change is what ties the new key to the home, and a device that was away has
+no such tie. The person does: they know whether they removed or froze a device, or made another
+[change that needs a new generation](#taking-a-right-to-unlock-away). The question lowers this limit
+and does not remove it, since it rests on the person's answer.
 
 ### The recovery code
 
@@ -128,8 +139,8 @@ followed the change.
 - **The counters are lost at a reboot, and that is a limit.** They last as long as the key does in
   memory, and then start again from what the stores say. So after a reboot the home can't tell that a
   store is behind within one generation. An older generation is still told, by the one a device
-  remembers. A freeze that still owes its second step is
-  [done again at the next start](#freezing-is-done-in-two-steps).
+  remembers. So is a list from before a freeze that still owes its second step, since
+  [a full device remembers that freeze](#a-full-device-remembers-an-owed-freeze).
 - **The seal's key encrypts the contents themselves.** There is no second key between the two: one
   that stayed the same while its wrapping changed would still open the store for whoever had kept
   it. The stores are small, so encrypting them whole costs nothing a person would notice.
@@ -149,7 +160,7 @@ anywhere else would need a change of its own, and could be left behind under an 
 | **Outside:** the home's link key, and the route's setting | as #10608 and `route.json` have them | as they are |
 | **Outside, only with unattended restart on:** the seal's key itself | `<config>/home-seal-key.<generation>` | Machine, device-bound, never copied by a backup |
 | **Memory only:** the seal's key and the write counters while unlocked | the home, and systemd's descriptor store | none, never a file |
-| **On a full device:** its private unlocking key, the home's public signing keys it has pinned, and the newest generation it has opened | its keychain, one item for each home | Keyring |
+| **On a full device:** its private unlocking key, the home's public signing keys it has pinned, the newest generation it has opened, and any freeze still owed | its keychain, one item for each home | Keyring |
 | **On a phone that may unlock:** its private unlocking key | its Secure Enclave | (the phone) |
 | **On a phone that may unlock:** the home's public signing keys it has pinned, and the newest generation it has opened | its Keychain, on this device only | (the phone) |
 
@@ -231,9 +242,11 @@ before.
 2. The home answers *locked*, with the seal's id and the generation. A device that has a copy also
    gets that copy, signed, and the handovers.
 3. The device follows the handovers, checks the copy's signature and the generation, and shows
-   *locked*.
+   *locked*. Where it [did not see a handover in order](#the-signing-key-changes-with-the-generation),
+   it asks the person before it follows it.
 4. **The person presses Unlock.** The device opens the copy, and sends the seal's key back over the
-   same link with the generation it opened.
+   same link with the generation it opened. A full device adds any
+   [freeze it remembers as owed](#a-full-device-remembers-an-owed-freeze).
 5. **The home checks the key by opening the sealed stores with it.** There is no other check to keep
    in step. Where none opens, the key is wrong. Where some open and one does not, the key is right and
    that store can't be read.
@@ -405,13 +418,33 @@ the phone comes first, and is small:
 **A start that finds the note does the freeze again, before it takes any phone's link**: it marks the
 phone, then makes the new generation. After a reboot that is as soon as the home is unlocked. Where
 the disk is still full, the phone stays refused and the step stays owed. The note is read from the
-list, so it has [the limit the counters have](#what-the-seals-key-encrypts).
+list, so by itself it has [the limit the counters have](#what-the-seals-key-encrypts). A full device's
+memory of the freeze covers that.
 
 **The answer says which step is done**: *frozen, one step left*, or *frozen*. An unfreeze before
 step 2 is done takes the mark and the note away together.
 
 A removal has no such first step: its device is gone from the list only in the new generation. A
 person whose disk is full frees some space and removes it again.
+
+#### A full device remembers an owed freeze
+
+**The home tells each full device of an owed freeze**: those linked when step 1 is written, and any
+other when it next links. It names the phone, the generation and the list's write counter at the
+freeze. The device keeps this in its keychain, so it outlasts a restart of the device and a reboot of
+the home.
+
+- **The device refuses a device list from before the freeze**: one of the same generation whose write
+  counter is lower than the one it remembers. It compares at each link to the unlocked home, and
+  sends what it remembers with the key when it unlocks one.
+- **On a refusal, the home does the freeze again before it takes any phone's link**, and ends those
+  that are open. Its list's counter then goes on from the higher of the two. The device says what
+  happened, and takes the list once the phone is marked in it.
+- **The device forgets the freeze** when it has followed the handover to a newer generation, which
+  ends the phone's copy, or when the home shows it a list with a higher counter in which the phone was
+  unfrozen.
+- **It works only through a full device that was told.** A home unlocked by the recovery code, or by
+  a device that was not, relies on the note alone until one that was told links.
 
 ### Why an old copy is useless
 
@@ -420,7 +453,7 @@ person whose disk is full frees some space and removes it again.
 | the device's old wrapped copy | it opens to an old key |
 | the old seal's key itself | no store the home has is encrypted under it. [Old blocks on the disk may be](#a-device-removed-as-lost) |
 | the device's private unlocking key | no copy is wrapped to it |
-| an old signing key | a device that has followed the handover checks with a newer one |
+| an old signing key | a device that has followed the handover checks with a newer one. One that has not [asks the person first](#the-signing-key-changes-with-the-generation) |
 | the old recovery code | its copy is gone, and it opens only an old key |
 
 **A backup made before the change still opens for the removed device**, as `docs/server-home.md` says.
@@ -516,6 +549,8 @@ screen above. The home does not say which of the two it is.
 | this computer's key is gone | *This computer no longer has its key for {home}. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the copy's signature does not check | *purlis did not unlock {home}: the answer is not signed by the home this computer paired with. Check that it is the right server.* |
 | the home is older, or was restored | *{home} went back to an older state after this computer last opened it, as after a restore. Unlock it only if you restored it.* **Unlock {home}** · **Cancel** |
+| the home's signing key changed while this computer was away | *{home} changed its signing key while this computer was away, as after a device is removed or frozen. Unlock it only if you made such a change.* **Unlock {home}** · **Cancel** |
+| the device list is from before a freeze | *{home}'s list of devices was from before {device} was frozen, so purlis is freezing it again.* |
 | the key was wrong | *purlis could not unlock {home}: this computer's key does not open it. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the secrets can't be read | *purlis could not unlock {home}: its secrets can't be read. Restore it from a backup.* |
 | the device list can't be read | *purlis could not unlock {home}: its list of devices can't be read. Restore it from a backup.* |
@@ -615,7 +650,7 @@ crate, so it can be built and reviewed before #10608 and #10609. It comes after
 | `src/lib.rs` | the public types, and what each promises |
 | `src/key.rs` | the seal's key: made, wiped when dropped, and never printed |
 | `src/wrap.rs` | a copy wrapped to a public key, and opened with a private one |
-| `src/sign.rs` | the signing key: a copy, a record and a handover signed, and checked. Following handovers from a known key |
+| `src/sign.rs` | the signing key: a copy, a record and a handover signed, and checked. Following handovers from a known key, and naming those the caller must ask about |
 | `src/code.rs` | the recovery code: made, shown as words, read back, turned into its key pair, and its proof |
 | `src/contents.rs` | one store, sealed and opened, with its write counter |
 | `src/record.rs` | the seal's record: its shape, version and limits, and refusing what it does not know |
@@ -638,6 +673,8 @@ number and no store, since nothing calls it yet.
 - a copy or a record with no signature, or another key's, is refused;
 - handovers are followed over several generations. One that is missing, changed, out of order or from
   another home is refused, and an old signing key signs nothing that is taken for the new generation;
+- handovers the device did not see in order are named to the caller, and none is followed until it says
+  yes;
 - handovers that go on from an older known key are told apart from those that go on from the newest;
 - after a device is left out, its old copy, the old key and its private key open nothing of the new
   generation. The same for an old recovery code;
@@ -653,6 +690,8 @@ number and no store, since nothing calls it yet.
 
 **The writing around it is tested in #10610**: the home is stopped after each step of
 [one change](#one-change-whole-or-not-at-all), and the next start finds one whole generation.
+An owed freeze is tested there too: with an older list put back and the home rebooted, a full device
+that was told refuses the list, and the phone is frozen again before its link is taken.
 
 **After it, in the tickets that own them:** the stores and the unit (#10608), the device list (#10609),
 then the lock itself, its answers and its screens (#10610).
