@@ -431,6 +431,13 @@ impl Records {
     fn id_of<'a>(&'a self, chat: &'a str) -> &'a str {
         self.lasting.as_deref().unwrap_or(chat)
     }
+
+    /// Who lists `merging` as in a merge queue (#11202), where it asks for a place in one.
+    fn lists(&self, merging: &Merging) -> Option<&dyn MergeTeller> {
+        matches!(merging, Merging::Carried { queues: true, .. })
+            .then_some(self.teller.as_deref())
+            .flatten()
+    }
 }
 
 /// `merging` as its line names it, of the repo `repo`; `None` for what is not carried.
@@ -441,7 +448,7 @@ fn carried_of<'a>(repo: &'a str, merging: &'a Merging) -> Option<CarriedMerge<'a
         voucher,
         pushed_by,
         base,
-        queues: _,
+        ..
     } = merging
     else {
         return None;
@@ -481,11 +488,25 @@ impl MergeStance for PolicyMergeStance {
         {
             return Err(MergeHeldBy::UpdateUnkept);
         }
-        (self.records.carried)(chat, &merge).map_err(|why| match why {
-            enforcement::NotLogged::Full => MergeHeldBy::LogFull,
-            enforcement::NotLogged::Unwritten { log } => MergeHeldBy::LogUnwritten {
-                log: log.display().to_string(),
-            },
+        let lists = self.records.lists(merging);
+        if let Some(teller) = lists {
+            teller
+                .will_queue(chat, &merge)
+                .map_err(|unlisted| MergeHeldBy::QueueListUnkept {
+                    list: unlisted.list.map(|list| list.display().to_string()),
+                })?;
+        }
+        (self.records.carried)(chat, &merge).map_err(|why| {
+            if let Some(teller) = lists {
+                let unsent = MergeEnding::Refused("not sent".to_owned());
+                teller.queue_answered(chat, &merge, &unsent);
+            }
+            match why {
+                enforcement::NotLogged::Full => MergeHeldBy::LogFull,
+                enforcement::NotLogged::Unwritten { log } => MergeHeldBy::LogUnwritten {
+                    log: log.display().to_string(),
+                },
+            }
         })
     }
 
@@ -506,10 +527,12 @@ impl MergeStance for PolicyMergeStance {
             && !teller.tell(chat, &merge, ending)
         {
             tracing::warn!("purlis: a carried merge's Inbox update was not kept");
-            return;
-        }
-        if let Err(why) = (self.records.ending)(chat, &merge, ending) {
+        } else if let Err(why) = (self.records.ending)(chat, &merge, ending) {
             tracing::warn!("purlis: what became of a carried merge was not written ({why:?})");
+        }
+        // Last, so the watch ends a queued one only once its line says it is queued.
+        if let Some(teller) = self.records.lists(merging) {
+            teller.queue_answered(chat, &merge, ending);
         }
     }
 

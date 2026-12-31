@@ -18,6 +18,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use purlis_core::dispatchrecord::{Link, TaskOn};
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::createdbranches::{
     self, AtMerge, CreatedBranch, NotOwned, OwnedTip, PushedBelow, Standing, Via,
@@ -34,6 +35,7 @@ use crate::support::forge_proxy::{
 };
 
 const ID: u64 = 4242;
+const PROJECT: &str = "01J0000000000000000000000A";
 const TIP: &str = "1111111111111111111111111111111111111111";
 /// A whole commit id other than [`TIP`]: a pin to a head the forge does not say now.
 const OTHER: &str = "abc1234def5678abc1234def5678abc1234def56";
@@ -1081,9 +1083,7 @@ fn a_chat_above_does_not_set_an_ended_tasks_branch_to_be_deleted() {
 /// read, or a dispatch on the way to the task does not. Its own branch it may, while its record reads.
 #[test]
 fn a_head_the_record_cannot_place_is_not_set_to_be_deleted() {
-    use purlis_core::dispatchrecord::{Link, TaskOn};
     purlis_core::unsteered!();
-    const PROJECT: &str = "01J0000000000000000000000A";
     let ended = Link::Task(TaskOn::Ended);
     let unread = Link::Unread { name: None };
     for (what, pusher, link, damaged, may) in [

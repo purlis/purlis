@@ -52,19 +52,38 @@ impl MergeTeller for InTheInbox {
         let Some(held) = self.0.upgrade() else {
             return false;
         };
-        let kept = first_update(&held, chat, merge, ending);
-        // Watched though its Update was not kept: a retarget of it is refused while it is queued.
-        if *ending == MergeEnding::Queued {
-            watched(&held, chat, merge);
-        }
-        kept
+        first_update(&held, chat, merge, ending)
     }
 
-    fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+    fn will_queue(&self, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+        let Some(held) = self.0.upgrade() else {
+            return Err(Unlisted { list: None });
+        };
+        let Some(on) = forge_of(held.root(), merge.repo) else {
+            return Err(Unlisted { list: None });
+        };
+        let holds = held.merge_holds();
+        if !holds.will_queue(&on, chat, merge) {
+            return Err(Unlisted { list: holds.list() });
+        }
+        // From now on, so one whose answer is never told of here is still looked for.
+        crate::mergeholds::opened(&self.0);
         Ok(())
     }
 
-    fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
+    fn queue_answered(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding) {
+        let Some(held) = self.0.upgrade() else {
+            return;
+        };
+        // Watched though its Update was not kept: a push to its head and a retarget of it are refused
+        // while it is queued, and it may be where the forge did not answer.
+        if !matches!(ending, MergeEnding::Refused(_) | MergeEnding::Merged) {
+            watched(&held, chat, merge);
+        }
+        if let Some(on) = forge_of(held.root(), merge.repo) {
+            held.merge_holds().queue_answered(&on, merge);
+        }
+    }
 }
 
 /// Keeps the Update that says how `merge`, which chat `chat` sent, first ended.

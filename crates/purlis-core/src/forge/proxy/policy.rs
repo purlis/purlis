@@ -1660,9 +1660,9 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        let at = match self.held_by_its_head(repo, &head, &base, request, deletes, objects) {
+        let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
             Ok(at) => at,
-            Err(why) => return Merging::Held(why.with_more_wanting(asks_delete)),
+            Err(why) => return Merging::Held(why),
         };
         if let (true, Some(below)) = (asks_delete, &at.below) {
             return Merging::Refused(merging::deletes_anothers(below));
@@ -1710,7 +1710,6 @@ impl ChatPolicy {
         base: &str,
         request: u64,
         deletes: bool,
-        objects: &dyn ObjectRepo,
     ) -> Result<AtMerge, MergeHeldBy> {
         if !head.repo.eq_ignore_ascii_case(&repo.path)
             || repo.protects(&head.branch)
@@ -1733,15 +1732,16 @@ impl ChatPolicy {
                 Err(not_owned(Some(NotOwned::MovedSince)))
             }
             // Beyond one step, what else would hold it is asked now, so the person is not told
-            // that the key alone is missing where it is not.
+            // that the key alone is missing where it is not. A merge train on GitLab would hold it
+            // too, and is not read for a merge that is held anyway (#11202): up to 20 seconds.
             Standing::Not(Some(NotOwned::MoreThanOneStep {
                 owner,
                 the_key_alone: true,
             })) => Err(not_owned(Some(NotOwned::MoreThanOneStep {
                 owner: owner.clone(),
-                the_key_alone: matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
-                    && self.held_by_its_base(repo, base, &at).is_none()
-                    && Self::held_by_a_train(repo, objects).is_none(),
+                the_key_alone: repo.kind != Kind::GitLab
+                    && matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
+                    && self.held_by_its_base(repo, base, &at).is_none(),
             }))),
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
@@ -2669,10 +2669,18 @@ impl ChatPolicy {
     }
 
     /// Whether a chat below this one, ended or not, pushed `head`, as a merge that may delete it is
-    /// asked (#10670). A head whose tip is not known counts as pushed by one.
+    /// asked (#10670). A head whose tip is not known counts as pushed by one, and so does one the
+    /// chat's standing to is not known to be its own (#11202): the record of pushes, or of a
+    /// dispatch, does not read, though the tip a push reads is the chat's.
     fn a_chat_below_pushed(&self, repo: &AllowedRepo, head: &PullHead) -> bool {
-        self.standing.is_some()
-            && (head.oid.is_empty() || self.standing_on(repo, head).below.is_some())
+        if self.standing.is_none() {
+            return false;
+        }
+        if head.oid.is_empty() {
+            return true;
+        }
+        let at = self.standing_on(repo, head);
+        !matches!(at.standing, Standing::Own(_)) || at.below.is_some()
     }
 }
 

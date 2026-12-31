@@ -34,7 +34,8 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 ///
 /// **A merge whose line the enforcement log does not take is held after all of them** (#10657):
 /// the line is written as the merge is sent, so only one that is about to go has one. No vouch
-/// is lost by it: the person is asked about the same head.
+/// is lost by it: the person is asked about the same head. **So is an enqueue whose request can't be
+/// listed as queued** (#11202), which is done before the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merging {
     /// The request merges and enqueues nothing, or was refused before it was read as a merge.
@@ -119,19 +120,6 @@ impl MergeHeldBy {
                 ..
             }
         )
-    }
-
-    /// This hold, of a merge that would be refused for another reason too where `wanting`: no key
-    /// alone is what it wants then.
-    pub(super) fn with_more_wanting(mut self, wanting: bool) -> Self {
-        if let Self::NotOwned {
-            why: Some(NotOwned::MoreThanOneStep { the_key_alone, .. }),
-            ..
-        } = &mut self
-        {
-            *the_key_alone &= !wanting;
-        }
-        self
     }
 
     /// The sentence the 403 ends with, and the person's row begins with, but for
