@@ -1824,9 +1824,7 @@ impl Waits {
         Some(NotMerged::Unread {
             what,
             act: self.act,
-            why: why
-                .filter(|_| what == Unread::Lock)
-                .map(crate::askshown::said_inertly),
+            why: why.filter(|_| what == Unread::Lock).map(crate::shown::line),
         })
     }
 
