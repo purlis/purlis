@@ -27,6 +27,9 @@ await step("a branch", async () => {
   await branch.click({ button: "right" }); await wait(400); await pick("Start a chat here…");
   check("Start a chat here starts from that branch", (await page.getByRole("dialog").getByRole("button", { name: /^New branch from search-shards, in storefront/ }).count()) === 1);
   await page.keyboard.press("Escape"); await wait(400);
+  await branch.click({ button: "right" }); await wait(400); await pick("Merge…");
+  check("Merge names the branch that was pressed", (await page.getByRole("dialog").or(page.getByRole("alertdialog")).first().innerText()).startsWith("Merge search-shards into main?"));
+  await page.keyboard.press("Escape"); await wait(400);
   await branch.click({ button: "right" }); await wait(400); await pick("Open in your editor");
   check("Open in your editor is said", /open in your editor/.test(await run(() => document.body.innerText)));
 });

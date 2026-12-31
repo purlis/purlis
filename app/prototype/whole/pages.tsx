@@ -2,6 +2,7 @@
 // record), a table (Dispatches), and those of `things.tsx`. The rule: the head is the pane's, the rest is the page's.
 // Every pane has one head and no foot: its lead, its name over one fact, one act at most, the pane's buttons. What was
 // just done, with Undo, and "No sandbox" stand in the head's second line.
+import { addLine } from "../notices/told";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, FileText, GitCompare, Globe, GraduationCap, KeyRound, ListTree, NotebookPen, Plus, Save, SquareTerminal, Undo2, UserRound } from "lucide-react";
 import { Mark } from "../calm/parts";
@@ -15,11 +16,11 @@ import { askFor, lastSays, startWith } from "./dialogs";
 import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import { useDraft } from "./drafts";
 import { TextField } from "../../src/ui/field/Field";
-import { terms } from "../notices/Term";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped } from "../one/shapes";
+import { real } from "../one/real";
 import { groupsOf, nextOf, way } from "../one/ways";
 import type { Group } from "./ui";
 
@@ -45,9 +46,11 @@ export function openPage(kind: Kind, key: string, doing = doingOf(kind, key), be
   if (beside && front !== undefined && front !== id) split(front, "row", id);
   else if (!inPlace(id)) openChat(id);
 }
-const nameOf = (kind: Kind, key: string) => (kind === "modal" ? modalOf(Number(key))!.title : kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
+/** A dialog drawn as a page, with the chat it is about after a ~. */
+const modalAt = (key: string) => { const [row, chat] = key.split("~"); return real(modalOf(Number(row))!, { chat }); };
+const nameOf = (kind: Kind, key: string) => (kind === "modal" ? modalAt(key).title : kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
 function doingOf(kind: Kind, key: string) {
-  if (kind === "modal") return modalOf(Number(key))!.group.split(":")[0];
+  if (kind === "modal") return modalAt(key).group.split(":")[0];
   if (kind === "file") return key.split("/").slice(0, -1).join("/") || "At the top of the repo";
   if (kind === "diff") return "Compared with main";
   if (kind === "persona") return "Persona";
@@ -121,7 +124,7 @@ function KeptOn({ of }: { of: string }) {
   );
 }
 /** The words stand in the chat's prompt; the person sends them. */
-export function askToCommit(id: string) { openChat(id); toTerminal(); setTimeout(() => terms.get(id)?.input("Commit this, and say what it changes."), 400); }
+export function askToCommit(id: string) { openChat(id); toTerminal(); setTimeout(() => addLine(id, "Commit this, and say what it changes."), 400); }
 
 // ---- The middle ----------------------------------------------------------------------------------------
 export function Page({ id }: { id: string }) {
@@ -130,7 +133,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad, dialog } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); const next = nextOf(Number(key), answer); if (next) return way.go(next); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && kind !== "modal" && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalAt(key)} page onDone={(answer, says) => { const out = modalAt(key).answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); const next = nextOf(modalAt(key).row, answer); if (next) return way.go(next); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }

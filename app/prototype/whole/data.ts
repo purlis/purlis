@@ -16,6 +16,8 @@ export type Chat = {
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
   /** A new chat's changed file, and whether it is committed. */
   edited?: string; committed?: boolean;
+  /** It works in the project's folder itself: there is no repo, so no branch and no version to go back to (177 M2). */
+  here?: boolean;
   /** The name it began with, once it has another: its first words and its branch stay. */
   began?: string;
   /** What its bell holds: worth knowing, and nothing the terminal shows. */
@@ -107,7 +109,10 @@ export const BRANCHES: Record<string, Branch[]> = {
 const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
 export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
 /** The branch a chat the person started works on. */
-export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.edited && chat.at && !chat.at.own ? { name: chat.at.from, changed: 1 } : chat?.edited ? { name: (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch", changed: 1 } : (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
+const cut = (chat: Chat) => (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch";
+/** The name a new chat's branch has from its first words on, before anything is changed on it. */
+export const cutFor = (chat: Chat) => (chat.here || chat.name === "New chat" ? undefined : chat.at && !chat.at.own ? chat.at.from : cut(chat));
+export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.here ? undefined : chat?.edited && chat.at && !chat.at.own ? { name: chat.at.from, changed: 1 } : chat?.edited ? { name: cut(chat), changed: 1 } : (chat && !/:new\d+$/.test(chat.id) && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
 export type File = { name: string; under?: File[]; changed?: boolean };
 export const FILES: File[] = [
   { name: "src", under: [

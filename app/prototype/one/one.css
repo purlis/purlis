@@ -803,7 +803,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 .pg-new form { inline-size: min(560px, 100%); }
 /* A refusal stands under the buttons of its card, in room that is kept for it (154 a). */
-.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d12); }
+.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d24); }
 .n-ask .n-foot .n-told[data-inside]:not(:empty) { margin-block-end: calc(-1 * var(--d12)); }
 .n-told[data-inside] { max-inline-size: none; padding: 0; background: none; box-shadow: none; line-height: var(--l16); white-space: nowrap; }
 .n-told[data-inside]:not(:empty) { display: flex; gap: var(--d4); } .n-told[data-inside] > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .n-told[data-inside] > button { flex: none; }

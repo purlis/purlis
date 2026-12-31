@@ -13,17 +13,18 @@ import { PROJECTS, WORKSPACES } from "../world";
 import { folderOf, folderSays, useDraft } from "./drafts";
 import { get, say, set, startChat, tabOf, toTerminal, type First } from "./store";
 import { useAll } from "./ui";
+import type { File } from "./data";
 import { forget } from "../notices/told";
 
 export type Way = "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust";
 export const wayTo = (way: Way | null) => set({ way });
 
 /** The folders this Mac has here, one of each kind. */
-type Found = { name: string; at: string; repos: string[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
+type Found = { name: string; at: string; repos: string[]; files?: File[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
 const FOLDERS: Found[] = [
   { name: "lantern", at: "~/code/lantern", repos: ["lantern"], isRepo: true, runs: ["npm install"], hosts: ["registry.example.com", "cdn.example.com", "api.example.com"] },
   { name: "work", at: "~/code/work", repos: ["storefront", "ledger-service", "parcel-api"] },
-  { name: "notes", at: "~/Documents/notes", repos: [] },
+  { name: "notes", at: "~/Documents/notes", repos: [], files: [{ name: "drafts", under: [{ name: "opening.md" }] }, { name: "essay.md" }, { name: "reading-list.md" }] },
 ];
 let chosen: Found = FOLDERS[0];
 /** Set by a clone that needs a sign-in: it goes on by itself. */
@@ -60,11 +61,14 @@ const Go = ({ icon, name, says, act }: { icon: ReactNode; name: string; says: st
 function Reopen() {
   const of = modalOf(1)!;
   const go = () => { set({ way: null }); toTerminal(); };
+  // After a first hour it is the chats of that hour, not the invented ones.
+  const s = get(), mine = s.first ? s.order.map((id) => s.chats[id]).filter((one) => one.project === s.project && !one.id.startsWith("page:")) : null;
+  const n = mine?.length ?? 7, chats = `${n} ${n === 1 ? "chat" : "chats"}`;
   return (
     // It starts programs, so Escape does nothing here, and it starts on its title.
-    <Step title={of.title} says={of.lines.join(" ")}>
-      <Goes {...of.lists[0]} />
-      <footer data-apart=""><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button><Button variant="primary" onPress={go}>Reopen 7 chats</Button></footer>
+    <Step title={mine ? `Reopen ${chats} from last time?` : of.title} says={of.lines.join(" ")}>
+      <Goes {...of.lists[0]} {...(mine ? { rows: mine.map((one) => ({ text: one.name.trim() || "No name", says: PROJECTS[one.project] })) } : {})} />
+      <footer data-apart=""><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button><Button variant="primary" onPress={go}>Reopen {chats}</Button></footer>
     </Step>
   );
 }
@@ -87,13 +91,13 @@ function Create({ enter }: { enter: In }) {
     if (!to) return refuse("Its folder needs a letter or a digit, a to z or 0 to 9.");
     if (to === "harbour") return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
     name.done();
-    enter({ code: "none", repos: [] }, { project: name.value.trim(), workspace: LATER }, true);
+    enter({ code: "folder", repos: [], files: [], folder: `~/Projects/${to}` }, { project: name.value.trim(), workspace: LATER }, true);
   };
   return (
     <form onSubmit={(event) => { event.preventDefault(); make(); }}>
       <Step title="New project" back={["Back", () => wayTo("welcome")]} main={<Button type="submit" variant="primary">Make it</Button>}>
         <TextField label="Name" value={name.value} error={error} help={folderSays(name.value, "~/Projects/") ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
-        <p className="wi-quiet">It is only on this Mac until you publish it. You add your code in it.</p>
+        <p className="wi-quiet">It is only on this Mac until you publish it. Chats work in its folder. You can add a repo later.</p>
       </Step>
     </form>
   );
@@ -155,20 +159,20 @@ function Trust({ enter }: { enter: In }) {
   const own = runs.length + hosts.length > 0;
   const small = (says: string) => <small><code>{says}</code></small>;
   const facts: [string, ReactNode][] = [
-    ["Adds", isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so there is no code to change yet."],
+    ["Adds", isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself. No version is kept to go back to, until you ask for it."],
     // What a yes lets happen, in plain words; the file's own words small below.
     ...(!own ? [] : [
       ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],
       ["Chats may reach", hosts.map((one) => <code key={one}>{one}</code>)],
       ["Changes for every chat", <><span>Its own programs come before yours {small("PATH=/work/lantern/bin:/usr/local/bin:/usr/bin:/bin")}</span><span>They run as in development {small("NODE_ENV=development")}</span></>],
       ["Adds to every chat", <span>The plugin review-kit {small("review-kit@lantern-tools")}</span>],
-      ["May run without asking you", <><span>builder {small("npm test, git status")}</span><span>reviewer {small("git diff, git log")}</span></>],
+      ["May run without asking you", <><span>Chats as builder {small("npm test, git status")}</span><span>Chats as reviewer {small("git diff, git log")}</span><span>Your first chat is a steward, so it asks you.</span></>],
       ["Brings a font", <span>Harbour, 48 KiB {small("themes/harbour/fonts/Harbour-Regular.woff2, sha-256 3f9a1c07be52")}</span>],
       // Nobody has accepted anything yet, so nothing is asked: purlis's own rules hold (152 M1).
       ["Asks for looser rules", <span>Not given: chats with no sandbox, merges without your yes, pushes to release branches. You can read them in Settings, Project.</span>],
     ] as [string, ReactNode][]),
   ];
-  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "none", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos }, { project: name, workspace: isRepo ? name : LATER }, false);
+  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "folder", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, files: chosen.files, folder: at }, { project: name, workspace: isRepo ? name : LATER }, false);
   // It opens at its top, on its title. Its yes waits until the end was in sight, and what is below is said beside it (161.4).
   const [seen, setSeen] = useState(false);
   useEffect(() => {

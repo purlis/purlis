@@ -2,7 +2,8 @@
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
 import { ChevronDown } from "lucide-react";
-import { HandTo } from "./moves";
+import { HandTo, KeepVersions } from "./moves";
+import { real } from "../one/real";
 import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import type { StartsAt } from "./data";
 import { useRef, useState, type ReactNode } from "react";
@@ -29,7 +30,7 @@ import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 
-export type Asked = { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -138,10 +139,10 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
           <RadioGroup aria-label="Where it runs" value={where} onChange={setWhere} className="dg-radios">
             <span className="dg-label" aria-hidden="true">Where it runs</span>
             <Radio value="mac">This Mac</Radio>
-            {RUNNERS.map((one) => <Radio key={one.id} value={one.id} isDisabled={one.dead} description={one.says}>{one.id}</Radio>)}
+            {(get().first ? [] : RUNNERS).map((one) => <Radio key={one.id} value={one.id} isDisabled={one.dead} description={one.says}>{one.id}</Radio>)}
           </RadioGroup>
-          <Checkbox isSelected={open} onChange={setOpen} description="It could reach every host and your vaults. This one chat only: its tab says so, and purlis records it.">Start without the sandbox</Checkbox>
-          {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this machine with the record that this chat ran without the sandbox." />}
+          <Checkbox isSelected={open} onChange={setOpen} description="This one chat could reach every host and your vaults. Its tab says so, and purlis records it. After a relaunch or a resume, the sandbox is back.">Start without the sandbox</Checkbox>
+          {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this Mac with the record that this chat ran without the sandbox." />}
         </>}
         {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
       </div>
@@ -321,7 +322,7 @@ export function Dialogs() {
   if (dialog.is === "discard") return <DiscardThere {...dialog} />;
   if (dialog.is === "modal") {
     if (dialog.row === 67 && atWorkIn(dialog.name ?? "search-rewrite").length > 0) return <InTheWay ws={dialog.name ?? "search-rewrite"} />;
-    const read = modalOf(dialog.row, dialog.name), { row, chat, ask, at = 1, of: total = 1 } = dialog;
+    const plain = modalOf(dialog.row, dialog.name), read = plain && real(plain, dialog), { row, chat, ask, at = 1, of: total = 1 } = dialog;
     // Opened from its ask: leaving it answers nothing, and the ask stays in the hand.
     // Nobody accepted anything before: purlis's own rules hold (152 M1).
     const of = read && row === 14 && !ask ? { ...read, lines: ["You have not given these. purlis's strict rules hold until you do."] } : read && ask ? { ...read, subtitle: total > 1 ? `${at} of ${total} projects whose policy changed` : read.subtitle, startsOn: "the title", escape: LATER, answers: read.answers.map((each) => (each.kind === "way out" ? { ...each, words: LATER } : each)) } : read;
@@ -344,7 +345,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "versions" ? <KeepVersions close={close} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

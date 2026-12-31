@@ -110,10 +110,11 @@ addEventListener("keydown", (event) => {
 
 // ---- The palette's second step ---------------------------------------------------------------------------------
 /** What is chosen from, by the row of the modal it was; one with no list takes what is typed. */
+let picked = "keep.ts";
 export const SECOND: Record<number, { ask: string; done: (picked: string) => string; typed?: (words: string) => string }> = {
   30: { ask: "Tracker key, such as LAN-12", done: (key) => `Linked to ${key}`, typed: (key) => `Link to ${key}` },
   31: { ask: "Use skill", done: (name) => `${name} is used in this chat` },
-  32: { ask: "Add keep.ts to which chat's context?", done: (name) => `keep.ts is in the context of ${name}` },
+  32: { get ask() { return `Add ${picked} to which chat's context?`; }, done: (name) => `${picked} is in the context of ${name}` },
   60: { ask: "Links in this pane", done: (link) => `Opened ${link}` },
   90: { ask: "Open vault", done: () => "" },
 };
@@ -122,6 +123,7 @@ export function choicesOf(row: number): [string, string, () => void][] {
   const how = SECOND[row];
   // A link that asks, asks where it was chosen; the others open.
   if (row === 60) return LINKS.map(([text, says, asks]) => [text, says, () => (asks ? way.go(asks) : say(`Opened ${text}`))]);
+  if (row === 32) { const s = get(); return s.order.map((id) => s.chats[id]).filter((one) => one.project === s.project && one.from === undefined && !one.id.startsWith("page:")).map((one) => [one.name.trim() || "No name", one.ws, () => say(how.done(one.name.trim() || "No name"))]); }
   return MODALS.find((one) => one.row === row)!.lists.flatMap((one) => one.rows).map((one) => [one.text, one.says ?? "", () => { if (row === 90) openPage("vault", "Lantern staging"); else say(how.done(one.text)); }]);
 }
 
@@ -196,6 +198,10 @@ way.go = (row, on = {}) => {
   if (row === 128 && name) return undone(`${name} is archived`, undefined, "skills", name)();
   if (row === 129 && name) return undone(`${name} is deprecated`, undefined, "skills", `deprecated:${name}`)();
   if (row === 26 && chat) openChat(chat);
+  // What was pressed goes along, so that the dialog speaks of it.
+  if (row === 32 && name) picked = name;
+  if (row === 27 && chat) return openPage("modal", `27~${chat}`);
+  if ([25, 50, 51, 64].includes(row) && (name || chat) && !HOMES[row]) return askFor({ is: "modal", row, name, chat: it });
   const home = HOMES[row];
   if (!home) return askFor({ is: "modal", row, name, chat: it });
   if (home.where.startsWith("Settings") || [30, 31, 32, 60, 90].includes(row)) { if (!home.where.startsWith("Settings")) putSettings({ open: false }); return home.go(); }

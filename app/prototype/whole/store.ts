@@ -5,7 +5,7 @@ import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
-import { type StartsAt, branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
+import { type File, type StartsAt, branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -24,7 +24,7 @@ export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
 /** The first chat of a project just opened: what it lacks or where it works. */
-export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added"; repo?: string; repos: string[]; harness: "ready" | "missing" | "out" };
+export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added" | "folder"; repo?: string; repos: string[]; /** A folder without a repo: what is in it, and where it is. */ files?: File[]; folder?: string; harness: "ready" | "missing" | "out" };
 /** A view or a page with nothing to show, since when. */
 export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
@@ -68,7 +68,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;

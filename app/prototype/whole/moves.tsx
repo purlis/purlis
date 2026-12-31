@@ -4,10 +4,10 @@ import { useState } from "react";
 import { Dialog } from "../../src/ui/dialog/Dialog";
 import { TextArea } from "../../src/ui/field/Field";
 import { Select } from "../../src/ui/select/Select";
-import { PERSONAS } from "../world";
+import { PERSONAS, PROJECTS } from "../world";
 import { branchOf, worksOn, type Chat, type StartsAt } from "./data";
 import { byWords, wordsOf, type On } from "../one/ways";
-import { get, openChat, say } from "./store";
+import { get, openChat, say, set, toTerminal } from "./store";
 import { openPage } from "./pages";
 import { askFor, startWith } from "./dialogs";
 
@@ -48,6 +48,21 @@ export function menuAct(kind: Kind, says: string, id: string, on: On): void {
   byWords(kind, says, on);
 }
 
+// ---- Keep versions -------------------------------------------------------------------------------------------------
+/** A folder without a repo gets one, on this Mac alone (177 M2). It says before the yes what it does. */
+export function KeepVersions({ close }: { close: () => void }) {
+  const { first, project } = get(), name = PROJECTS[project], repo = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-") || "project";
+  const go = () => { close(); set((s) => ({ first: s.first && { ...s.first, code: "repo", repo } })); say(`Versions of ${name} are kept from now on`); toTerminal(); };
+  return (
+    <Dialog title={`Keep versions of ${name}?`} subtitle={first?.folder} onClose={close} main={{ children: "Keep versions", onPress: go }}>
+      <div className="dg-form">
+        <p className="dg-says">purlis makes a Git repo in this folder, with everything in it as the first version. Your files stay as they are. Nothing leaves this Mac.</p>
+        <p className="dg-says">From then on each new chat works on a branch of its own, and you can go back to any version. A chat that is open already goes on in the folder itself.</p>
+      </div>
+    </Dialog>
+  );
+}
+
 // ---- Hand to… ------------------------------------------------------------------------------------------------------
 /** Facts first, then what the chat said: the person reads and changes it before anybody else does. */
 function summaryOf(chat: Chat) {
@@ -67,7 +82,7 @@ export function HandTo({ id, close }: { id: string; close: () => void }) {
     startWith(says, chat.name, at, who);
   };
   const where = place ? `A new chat goes on with ${place[1]}, in ${place[0]}.` : "A new chat starts on a branch of its own.";
-  const stays = chat.state === "working" ? "This one still works: stop it first, or both change the same files." : "This one stays as it is.";
+  const stays = chat.state === "working" ? "The first chat is working. Stop it first, or both may change the same files." : "The first chat stays as it is.";
   return (
     <Dialog
       title="Hand to another persona" subtitle={chat.name} onClose={close} initialFocus="field"

@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { cutFor } from "./data";
 import { askFor } from "./dialogs";
 import { Shape } from "../calm/Shape";
 import { Component, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -16,7 +17,7 @@ import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
 import { modalOf } from "../one/shapes";
 import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
-import { branchOf, BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
+import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
@@ -91,10 +92,13 @@ function ViewInside({ side, id, low }: { side: Side; id: string; low: boolean })
   const Drawn = DRAWN[id];
   const { bad, first } = useAll();
   const hasRepo = first?.code === "repo" || first?.code === "added";
+  const folder = first?.code === "folder", empty = folder && !first.files?.length && !Object.values(s.chats).some((one) => one.here && one.edited);
+  // Chats of a workspace made a minute ago may work in a repo already: then it stands there (177 S2).
+  const works = Object.values(s.chats).some((one) => one.project === s.project && one.ws === wsOf(s) && one.at && cutFor(one));
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "repos" ? "No repo. Chats work in the folder itself." : "No files yet. Chats write them here."}</p>{id === "repos" && <Button onPress={() => askFor({ is: "versions" })}>Keep versions</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
       {listOf(s, s.result) === id && <Result />}
     </section>
   );
@@ -450,11 +454,14 @@ function Explorer({ groups }: Props) {
       if (s.branch !== null && !one.changed && !under?.length) return [];
       return [{ id, name: own.renamed[id] ?? one.name, icon: under ? <Folder aria-hidden="true" /> : <FileText aria-hidden="true" />, iconOpen: <FolderOpen aria-hidden="true" />, fact: one.changed ? "changed" : undefined, under }];
     });
-    const all = made(FILES, "");
+    // In a folder without a repo: its own files, and what its chats wrote there.
+    const mine = s.first?.code === "folder" || s.first?.files ? s.first.files ?? [] : undefined;
+    const wrote = mine ? [...new Set(Object.values(s.chats).flatMap((one) => (one.here && one.edited ? [one.edited] : [])))].filter((name) => !mine.some((one) => one.name === name)) : [];
+    const all = made(mine ? [...mine, ...wrote.map((name) => ({ name }))] : FILES, "");
     const basket = all.find((one) => one.id === "src")?.under?.find((one) => one.id === "src/basket");
     basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
     return all;
-  }, [s.branch, own]);
+  }, [s.branch, own, s.first, s.chats]);
   return (
     <>
       <Head name="Explorer" groups={[{ rows: [{ id: "new", says: "New file", act: () => setTimeout(newFile, 200) }] }, ...groups]} />
@@ -467,8 +474,8 @@ function Explorer({ groups }: Props) {
       <div className="w-scroll">
         <CalmTree
           files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={shown ?? chosen}
-          acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
-          onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
+          acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" && !s.first ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
+          onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" && !s.first ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes(".")) return setOpen(turned(open, id));
             setChosen(id);
@@ -481,13 +488,13 @@ function Explorer({ groups }: Props) {
 }
 function Repos({ groups, low }: Props) {
   const { theme, choices } = useLook();
-  const { branch, discarded, first, hidden, chats } = useAll();
+  const s = useAll(), { branch, discarded, first, hidden, chats } = s;
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: branchOf(first.chat ? chats[first.chat] : undefined)?.name ?? "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo)).map(([repo, branches]): Node => ({
+  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
-    under: [...madeIn(repo, chats), ...branches].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
-  })), [discarded, first, hidden, chats]);
+    under: [...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
+  })), [discarded, first, hidden, chats, s]);
   return (
     <>
       <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />

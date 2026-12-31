@@ -14,7 +14,7 @@ await step("short", async () => {
   check("nothing that is asked has a second scroll", await run(() => { const body = document.querySelector('[role="dialog"] .dp-body, [role="dialog"] .ds-dialog'); return body.scrollHeight <= body.clientHeight + 1; }));
   await form.getByRole("button", { name: /^More:/ }).click(); await wait(400); await shot("2-more");
   check("a runner with no answer can't be chosen", await form.getByRole("radio", { name: "runner-2" }).isDisabled());
-  await form.getByText("runner-1", { exact: true }).click(); await form.getByText("Start without the sandbox").first().click(); await wait(200);
+  await form.getByText("runner-1", { exact: true }).click(); await form.getByText("Start without the sandbox").first().click(); await wait(200); check("the form says the sandbox comes back", (await form.getByText("After a relaunch or a resume, the sandbox is back.").count()) === 1);
   await form.getByRole("button", { name: /^More:/ }).click(); await wait(300);
   const says = await form.getByRole("button", { name: /^More:/ }).innerText(); check("the closed line says what differs", /on runner-1, without the sandbox/.test(says), says); await shot("3-differs");
   await page.keyboard.press("Escape"); await wait(400); await page.keyboard.press("Meta+n"); await wait(500);

@@ -24,6 +24,7 @@ export const madeIn = (repo: string, chats: Record<string, Chat>) => Object.valu
 export function StartsAtChoice({ value, onChange }: { value: StartsAt; onChange: (to: StartsAt) => void }) {
   const [open, setOpen] = useState(false);
   const { first } = get();
+  if (first?.code === "folder") return <p className="dg-place">In the folder itself. There are no versions to go back to.</p>;
   if (first && !(first.code === "repo" || first.code === "added")) return <p className="dg-place">No repo yet, so it can't change code.</p>;
   const repos = first?.repo ? [first.repo] : REPOS;
   const now = repos.includes(value.repo) ? value : { ...value, repo: repos[0], from: "main" };
