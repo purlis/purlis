@@ -717,11 +717,10 @@ fn a_home_that_did_not_answer_is_asked_again_by_itself_until_it_does() {
     let answers = Arc::new(std::sync::atomic::AtomicBool::new(false));
     home.follows(Arc::downgrade(&held));
     home.is_awaited();
-    let since = home.waits();
-    assert!(since.is_some());
+    let since = home.waits().expect("it waits").since;
     // Waited for anew, which is one wait.
     home.is_awaited();
-    assert_eq!(home.waits(), since);
+    assert_eq!(home.waits().map(|waits| waits.since), Some(since));
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let tell: Teller = Arc::new({
         let (answers, asked) = (Arc::clone(&answers), Arc::clone(&asked));
@@ -744,6 +743,9 @@ fn a_home_that_did_not_answer_is_asked_again_by_itself_until_it_does() {
     };
     until(&|| asked.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     assert!(held.chats().may_repeat_one_not_masked(session));
+    // What the window says of it.
+    let why = home.waits().and_then(|waits| waits.why);
+    assert_eq!(why.as_deref(), Some("it did not answer"));
 
     // Nothing but the next try finds that it answers now.
     answers.store(true, std::sync::atomic::Ordering::SeqCst);

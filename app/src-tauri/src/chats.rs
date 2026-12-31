@@ -4822,6 +4822,12 @@ impl Chats {
         self.may_be_named(&Of::Number(session))
     }
 
+    /// **Whether chat `session` is kept from a phone only until the home was heard**: it is not marked, so it may
+    /// be shown by itself then.
+    pub(crate) fn is_kept_only_until_the_home_is_heard(&self, session: u32) -> bool {
+        self.is_to_be_heard_of(session) && !self.is_marked(session)
+    }
+
     /// [`Self::is_to_be_heard_of`], of the chat that words are `of`.
     fn may_be_named(&self, of: &Of) -> bool {
         let (to_come, given) = {

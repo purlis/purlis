@@ -1340,6 +1340,32 @@ describe("what a chat made", () => {
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
+  it("says that a screen can't be shown yet, and draws it once it comes", async () => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+
+    says({ is: "withheld", waits: true });
+
+    await screen.findByText("The screen can't be shown yet");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    says(shows("first"));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that changes can't be shown yet, and reads them again when asked", async () => {
+    let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, waits: true };
+    const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
+    await openChat(user, /^Footer links/);
+    await showTab(user, "Changes");
+    await screen.findByText("The list of changes can't be shown yet");
+
+    read = { masked: true, shown: { base: "main", files: [] } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Nothing changed compared with main");
+  });
+
   it("says how the changes of a chat from before are shown, and reads them again when asked", async () => {
     let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, fromBefore: true };
     const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });

@@ -113,10 +113,20 @@ impl Terminal for OfAChat<'_> {
         }
         match crate::phonereads::not_read(held.chats(), self.chat, self.run) {
             Some(PhoneRead::Gone {}) => Some(PhoneScreen::Gone {}),
-            Some(_) => Some(PhoneScreen::OpenOnYourComputer { from_before: false }),
+            Some(PhoneRead::OpenOnYourComputer { from_before, waits }) => {
+                Some(PhoneScreen::OpenOnYourComputer { from_before, waits })
+            }
+            Some(_) => Some(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            }),
             // A screen holds what was drawn before purlis started too.
-            None => crate::phonereads::held_back(held.chats(), self.chat)
-                .map(|from_before| PhoneScreen::OpenOnYourComputer { from_before }),
+            None => crate::phonereads::held_back(held.chats(), self.chat).map(|from_before| {
+                PhoneScreen::OpenOnYourComputer {
+                    from_before,
+                    waits: false,
+                }
+            }),
         }
     }
 
@@ -381,7 +391,10 @@ pub(crate) fn shows(
         });
     }));
     if failed || ended.is_err() {
-        send(PhoneScreen::OpenOnYourComputer { from_before: false });
+        send(PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        });
     }
 }
 
@@ -429,7 +442,10 @@ fn follow_masked_by(
         let why_not = terminal.why_not();
         let from_before = matches!(
             why_not,
-            Some(PhoneScreen::OpenOnYourComputer { from_before: true })
+            Some(PhoneScreen::OpenOnYourComputer {
+                from_before: true,
+                ..
+            })
         );
         if let Some(why) = why_not {
             if shown.as_ref() != Some(&why) {
@@ -468,7 +484,10 @@ fn follow_masked_by(
                 .map(|view| Open { terminal, view });
         }
         let Some(Open { view: open, .. }) = &view else {
-            send(PhoneScreen::OpenOnYourComputer { from_before: false });
+            send(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            });
             break;
         };
         let screen = match following.waits(not_before, ROWS_ABOVE) {
@@ -479,13 +498,20 @@ fn follow_masked_by(
             }
             Woke::Grid(grid, learned) => {
                 let began = Instant::now();
-                let screen = settled(|| mask(grid.clone(), learned))
-                    .unwrap_or(PhoneScreen::OpenOnYourComputer { from_before: false });
+                let screen = settled(|| mask(grid.clone(), learned)).unwrap_or(
+                    PhoneScreen::OpenOnYourComputer {
+                        from_before: false,
+                        waits: false,
+                    },
+                );
                 not_before = Some(Instant::now() + began.elapsed() * RESTS_FOR);
                 screen
             }
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
-                PhoneScreen::OpenOnYourComputer { from_before: false }
+                PhoneScreen::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false,
+                }
             }
             Woke::Nothing => continue,
         };
@@ -526,7 +552,10 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
                 .map(|(row, column)| PhoneCursor { row, column }),
             learned,
         },
-        Screen::Withheld => PhoneScreen::OpenOnYourComputer { from_before: false },
+        Screen::Withheld => PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        },
         Screen::TooLarge => PhoneScreen::TooLarge {},
     }
 }
@@ -1037,7 +1066,10 @@ mod tests {
         );
         assert_eq!(
             sent,
-            Some(PhoneScreen::OpenOnYourComputer { from_before: false })
+            Some(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            })
         );
         assert_eq!(looked, MASKED_AT_MOST);
     }
@@ -1068,7 +1100,10 @@ mod tests {
         assert!(matches!(sent[0], PhoneScreen::Shown { .. }));
         assert_eq!(
             sent[1],
-            PhoneScreen::OpenOnYourComputer { from_before: false }
+            PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
         );
 
         let sent = sent_by(Took::Watched, |send| {
@@ -1081,7 +1116,10 @@ mod tests {
         });
         assert_eq!(
             sent,
-            [PhoneScreen::OpenOnYourComputer { from_before: false }]
+            [PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }]
         );
         assert!(terminal.wrote().views.is_empty(), "no view is left open");
     }
@@ -1240,7 +1278,10 @@ mod tests {
 
     #[test]
     fn the_screen_of_a_chat_from_before_comes_once_the_person_lets_phones_be_shown_it() {
-        let from_before = PhoneScreen::OpenOnYourComputer { from_before: true };
+        let from_before = PhoneScreen::OpenOnYourComputer {
+            from_before: true,
+            waits: false,
+        };
         let terminal = Fake::default();
         terminal.writes("a line");
         terminal.wrote().why_not = Some(from_before.clone());
@@ -1283,7 +1324,10 @@ mod tests {
 
         assert_eq!(
             phone.next(),
-            PhoneScreen::OpenOnYourComputer { from_before: false }
+            PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
         );
     }
 

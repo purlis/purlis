@@ -1749,7 +1749,10 @@ async fn a_window_before_1_123_is_never_asked_for_a_conversation_and_the_phone_o
 
     assert_eq!(
         on.reading(id).await,
-        Reading::OpenOnYourComputer { from_before: false }
+        Reading::OpenOnYourComputer {
+            from_before: false,
+            waits: false
+        }
     );
     assert!(!home.was_handed_a_read().await);
     // What it does know, it is still asked.
@@ -1786,14 +1789,14 @@ async fn a_read_the_window_could_not_mask_reaches_the_phone_as_nothing_to_open_o
     let snapshot = on.reads().await;
 
     // And whether that is because the chat is from before is handed on as the window says it.
-    for from_before in [false, true] {
+    for (from_before, waits) in [(false, false), (true, false), (false, true)] {
         let id = on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
-        home.reads_for_a_phone(PhoneRead::OpenOnYourComputer { from_before })
+        home.reads_for_a_phone(PhoneRead::OpenOnYourComputer { from_before, waits })
             .await;
 
         assert_eq!(
             on.reading(id).await,
-            Reading::OpenOnYourComputer { from_before }
+            Reading::OpenOnYourComputer { from_before, waits }
         );
     }
 }
@@ -1816,7 +1819,10 @@ async fn an_answer_of_another_kind_than_the_phone_asked_for_shows_nothing() {
 
     assert_eq!(
         on.reading(id).await,
-        Reading::OpenOnYourComputer { from_before: false }
+        Reading::OpenOnYourComputer {
+            from_before: false,
+            waits: false
+        }
     );
 }
 

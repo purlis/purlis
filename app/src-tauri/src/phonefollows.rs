@@ -87,7 +87,10 @@ impl Conversation for OfAChat<'_> {
         }
         crate::phonereads::not_read(held.chats(), self.chat, self.run).map(|read| match read {
             PhoneRead::Gone {} => PhoneConversation::Gone {},
-            _ => PhoneConversation::OpenOnYourComputer {},
+            PhoneRead::OpenOnYourComputer { waits, .. } => {
+                PhoneConversation::OpenOnYourComputer { waits }
+            }
+            _ => PhoneConversation::OpenOnYourComputer { waits: false },
         })
     }
 
@@ -357,7 +360,10 @@ fn follow_masked_by(
         match made {
             Made::Withheld => {
                 if !withheld {
-                    following.sends(sends, PhoneConversation::OpenOnYourComputer {});
+                    following.sends(
+                        sends,
+                        PhoneConversation::OpenOnYourComputer { waits: false },
+                    );
                     asked = Instant::now();
                 }
                 // The phone holds nothing of it now.

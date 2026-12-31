@@ -161,13 +161,23 @@ async fn a_withheld_screen_clears_the_one_before() {
 
     home.shows(
         watch.watch,
-        PhoneScreen::OpenOnYourComputer { from_before: false },
+        PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        },
     )
     .await;
 
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
+        (
+            1,
+            2,
+            ScreenShown::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        )
     );
     // And the watch goes on: the next that can be shown is.
     assert!(home.shows(watch.watch, a_screen("two")).await);
@@ -180,11 +190,17 @@ async fn a_phone_is_told_that_a_screen_is_withheld_as_its_chat_is_from_before() 
 
     home.shows(
         watch.watch,
-        PhoneScreen::OpenOnYourComputer { from_before: true },
+        PhoneScreen::OpenOnYourComputer {
+            from_before: true,
+            waits: false,
+        },
     )
     .await;
 
-    let withheld = ScreenShown::OpenOnYourComputer { from_before: true };
+    let withheld = ScreenShown::OpenOnYourComputer {
+        from_before: true,
+        waits: false,
+    };
     assert_eq!(on.screen().await, (1, 1, withheld));
     // The person let phones be shown it meanwhile.
     assert!(home.shows(watch.watch, a_screen("one")).await);
@@ -207,7 +223,14 @@ async fn a_shell_tab_cannot_be_watched() {
 
     assert_eq!(
         on.screen().await,
-        (1, 1, ScreenShown::OpenOnYourComputer { from_before: false })
+        (
+            1,
+            1,
+            ScreenShown::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        )
     );
     assert!(!home.was_asked_to_show().await);
     assert_eq!(home.log.said(), [format!("linked {PHONE}")]);
@@ -304,7 +327,10 @@ async fn a_phone_looks_at_no_more_than_so_many_screens_a_minute_over_all_its_lin
             (
                 most,
                 1,
-                ScreenShown::OpenOnYourComputer { from_before: false }
+                ScreenShown::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false
+                }
             )
         );
         let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
@@ -351,7 +377,14 @@ async fn a_window_that_goes_silent_leaves_its_screen_to_be_opened_on_the_compute
 
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
+        (
+            1,
+            2,
+            ScreenShown::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        )
     );
     assert_eq!(home.is_unwatched().await, watch.watch);
     assert!(!home.shows(watch.watch, a_screen("late")).await);
@@ -404,7 +437,14 @@ async fn a_window_that_goes_leaves_its_screen_to_be_opened_on_the_computer() {
     // Its link ended: nothing masks the screen now.
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
+        (
+            1,
+            2,
+            ScreenShown::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        )
     );
 }
 
@@ -435,14 +475,24 @@ async fn a_window_before_1_124_is_never_asked_to_show_a_screen_or_its_history() 
     on.watches(1, &snapshot.chats[0].chat, RUN).await;
     assert_eq!(
         on.screen().await,
-        (1, 1, ScreenShown::OpenOnYourComputer { from_before: false })
+        (
+            1,
+            1,
+            ScreenShown::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        )
     );
     assert!(!home.was_asked_to_show().await);
 
     let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
     assert_eq!(
         on.reading(id).await,
-        Reading::OpenOnYourComputer { from_before: false }
+        Reading::OpenOnYourComputer {
+            from_before: false,
+            waits: false
+        }
     );
     assert!(!home.was_handed_a_read().await);
 }
@@ -506,7 +556,10 @@ async fn a_page_of_history_past_its_rows_or_with_a_control_character_is_not_hand
         (vec!["x".to_owned(); 51], Reading::TooLarge {}),
         (
             vec!["a\u{1b}[31mb".to_owned()],
-            Reading::OpenOnYourComputer { from_before: false },
+            Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            },
         ),
     ] {
         let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;

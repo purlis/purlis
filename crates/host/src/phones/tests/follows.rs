@@ -85,7 +85,8 @@ fn in_short(shown: &Followed) -> String {
     match shown {
         Followed::Start { entries, .. } => format!("start {}", texts(entries)),
         Followed::Moved { entries, .. } => format!("moved {}", texts(entries)),
-        Followed::OpenOnYourComputer {} => "on the computer".into(),
+        Followed::OpenOnYourComputer { waits: false } => "on the computer".into(),
+        Followed::OpenOnYourComputer { waits: true } => "on the computer for now".into(),
         Followed::Refused { .. } => "refused".into(),
         Followed::Gone {} => "gone".into(),
     }
@@ -407,7 +408,10 @@ async fn the_last_words_not_taken_yet_are_let_go_of_too_and_gone_still_comes() {
 async fn word_that_nothing_can_be_sent_takes_the_place_of_a_batch_and_the_follow_goes_on() {
     let (home, mut on, _, follow, waiting) = a_phone_behind("the reply").await;
 
-    let withheld = home.sends(follow, PhoneConversation::OpenOnYourComputer {});
+    let withheld = home.sends(
+        follow,
+        PhoneConversation::OpenOnYourComputer { waits: false },
+    );
     taken(waiting).await;
 
     assert_eq!(on.next_in_short().await, "start long");

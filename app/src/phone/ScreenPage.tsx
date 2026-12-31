@@ -24,7 +24,7 @@ import { DEFAULT_TEXT } from "../textDefaults";
 import { Button } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import type { Home, ScreenSaid } from "./home";
-import { FROM_BEFORE } from "./Reading";
+import { FROM_BEFORE, NotShownYet } from "./Reading";
 
 /** What the screen and the lines above it say of themselves. */
 const NOTE = "Read-only. The secrets purlis gave this chat are masked.";
@@ -186,6 +186,7 @@ function Said({
         </>
       );
     case "withheld":
+      if (said.waits) return <NotShownYet what="screen" onAgain={onAgain} />;
       return (
         <EmptyState
           role="status"

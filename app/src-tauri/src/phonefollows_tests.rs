@@ -445,7 +445,10 @@ fn a_batch_that_cannot_be_masked_in_time_is_opened_on_the_computer_until_the_nex
         taken.masked(until)
     });
     let (shown, came_to) = phone.next();
-    assert_eq!(shown, PhoneConversation::OpenOnYourComputer {});
+    assert_eq!(
+        shown,
+        PhoneConversation::OpenOnYourComputer { waits: false }
+    );
     came_to(Took::Watched);
 
     slow.store(false, Ordering::SeqCst);

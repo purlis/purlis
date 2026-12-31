@@ -502,6 +502,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // and a `link_now` handed to an open link's runtime, never waited for.
             "runner_links_down",
             "runner_link_now",
+            // Whether a project's home was not heard yet (#10619): in memory.
+            "home_waits",
             // A task's fresh runners kept (#4569): in memory.
             "fresh_runners_kept",
             // The queued merges the forge does not say of (#9491): in memory.
