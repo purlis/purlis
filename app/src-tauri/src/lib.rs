@@ -1645,6 +1645,7 @@ async fn resume_ended_chat(
 fn resumed_ended(held: &planes::Held, session: u32, size: Size) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let started = held.chats().resume_ended(session, size)?;
+    finished::resumed_by_the_person(held, started);
     if let Some(id) = held.chats().id_of(started) {
         waitback::resumed(held, started, &id);
     }

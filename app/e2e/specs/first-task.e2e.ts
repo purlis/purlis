@@ -25,7 +25,7 @@ import {
   theRunsStandIns,
   wrapsClaudeCode,
 } from "../harness.js";
-import { closeProject, fromThePalette } from "../opening.js";
+import { closeProject, fromThePalette, untilTheQuestionTakesAPress } from "../opening.js";
 import { ask } from "../switching.js";
 
 /**
@@ -343,6 +343,7 @@ describe("the first task, from its tab", function () {
     // The local project is a project this machine has approved nothing about yet.
     const approve = await $("button=Open project");
     await approve.waitForExist({ timeout: 60_000 });
+    await untilTheQuestionTakesAPress();
     await approve.click();
     await browser.waitUntil(
       async () => (await ask<string[]>("open_planes")).some((one) => !before.includes(one)),

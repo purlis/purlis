@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { commands, type ForgeAccountRow, type ForgeRow } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { DoorPage } from "./DoorPage";
 import { ForgeBrowserSignIn } from "./ForgeBrowserSignIn";
 import { forgeAccountsChanged } from "./ForgeSignInEnded";
@@ -116,16 +117,18 @@ export function ForgeSignIn({
           onSignedIn?.();
         }}
       />
-      {withToken && (
-        <ForgeTokenSignIn
-          onCancel={() => setWithToken(false)}
-          onSignedIn={(account) => {
-            setWithToken(false);
-            setSignedIn(account);
-            onSignedIn?.();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {withToken && (
+          <ForgeTokenSignIn
+            onCancel={() => setWithToken(false)}
+            onSignedIn={(account) => {
+              setWithToken(false);
+              setSignedIn(account);
+              onSignedIn?.();
+            }}
+          />
+        )}
+      </DialogEdges>
 
       <p>
         Without a purlis sign-in, purlis works with GitHub and GitLab through their own command-line

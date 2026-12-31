@@ -56,7 +56,7 @@ pub fn place_here() -> Result<(), String> {
 }
 
 /// How long an install waits for another that is putting the same plugin there: less than its
-/// desktop waits for it ([`crate::sshroute::RUN_WITHIN`]).
+/// desktop waits for it ([`crate::sshroute::SIGN_IN_WITHIN`]).
 const TURN: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// **This binary's plugin put in `version_folder`**, where it is not there exactly already. One

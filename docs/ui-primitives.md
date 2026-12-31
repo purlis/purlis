@@ -364,14 +364,12 @@ again.
 - **A dialog goes in `DialogsInFront` (a project's) or `DialogEdges` (the window's)**. One whose way
   out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
   waits on is still given. Its Close mounts the part anew, so one that is always there and opens
-  itself (the palette) goes on listening.
+  itself (the palette) goes on listening. Each stands in a place of its own, by where it is
+  written, so one that fails as it closes leaves what is typed in another. Where Close gives an
+  answer, `closeSays` says which before it is pressed (#11035).
 - **A dialog a window's notice opens goes in `DialogEdges` by itself**, so the notice stays, and
   that stays drawn while no dialog is up: one may fail as it closes. `app/src/edges.guard.test.tsx`
-  reads what `NoticeList` holds, down to each dialog, and fails on one without. Eight places have
-  none yet, and an error there still takes the window (#11035): `MidTurn` from `SessionBusNotice`,
-  `RemovePool` from `PoolPinChangedNotice`, `ForgeGitLabSignIn` and `ForgeDeviceSignIn` from
-  `ForgeSignInEnded`, and on the welcome page `ForgeTokenSignIn` from `YourRepos` and from
-  `ForgeSignIn`, and `ForgeDeviceSignIn` and `ForgeGitLabSignIn` from `ForgeBrowserSignIn`.
+  reads what `NoticeList` holds, down to each dialog, and fails on one without.
 - **Add none for a smaller part.** A part gets one only where the rest can be used without it.
 
 ## Tables, list rows and tree rows share one style each (DS-3)
@@ -1729,6 +1727,10 @@ answer has landed. It holds no content of its own (the first is an open prerequi
 | `cancel`, `main`, `alternative`              | the answers, as the family's, whose `onPress` may return a promise          |
 | `summary`, `size`, `className`, `afterClose` | as a dialog's                                                               |
 
+- **One question that comes by itself is not one**: a project's approval (`ApprovePlane.tsx`).
+  It follows the person's own opening of a project, so it is up at once rather than after a quiet
+  window, and only its yes waits `SETTLE_MS`, by the Inbox rows' `useSettledPlace`; Cancel
+  answers at once (#11035).
 - **Stories hold it** (`RaisedAlert.stories.tsx`): raised with no press, a press before it
   settles refused, Esc keeping the rules; and its content changing while it is up, in Chromium
   and WebKit, with axe.

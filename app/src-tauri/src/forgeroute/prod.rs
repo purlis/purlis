@@ -633,12 +633,20 @@ impl ConfirmedRecorded {
                 })
             })
             .flatten();
+        let below = may_merge
+            .then(|| {
+                pushes.pushed_below(chat, head, &|owner| {
+                    judged.as_ref().and_then(|by| by.title_of(owner))
+                })
+            })
+            .flatten();
         AtMerge {
             standing,
             vouched,
             who_can,
             not_ready_by,
             base,
+            below,
         }
     }
 }
@@ -1554,6 +1562,18 @@ mod tests {
             };
             recorded.standing(&project, chat, &head, &[]).standing
         };
+        // Whether a chat below `chat` pushed the head (#10668).
+        let pushed_below = |chat: &str| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch: "task/work",
+                sha: &"1".repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            recorded.standing(&project, chat, &head, &[]).below
+        };
         let not = |why| Standing::Not(Some(why));
         let own = || {
             Standing::Own(OwnedTip {
@@ -1569,6 +1589,9 @@ mod tests {
             Standing::RunningTask("1".repeat(40))
         );
         assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
+        assert!(pushed_below("parent").is_some(), "running");
+        assert_eq!(pushed_below("child"), None, "its own push");
+        assert_eq!(pushed_below("stranger"), None, "not its to merge");
         let not_cut = NotOwned::NotCut {
             branch: "task/other".to_owned(),
         };
@@ -1593,6 +1616,8 @@ mod tests {
             own(),
             "its ended task's"
         );
+        assert!(pushed_below("parent").is_some(), "ended, and still not its");
+        assert_eq!(pushed_below("child"), None);
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);

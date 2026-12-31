@@ -85,7 +85,7 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
     let route = super::connecting::route_of(on.trim(), identity.map(Path::new)).map_err(found)?;
     let ssh = sshroute::ssh_here().map_err(Refused::Other)?;
     let (_, settings_in) = sshroute::pool::folders().map_err(found)?;
-    let resolved = connect::resolve(&ssh, &route).map_err(found)?;
+    let resolved = connect::resolve_native(&ssh, &route).map_err(found)?;
     connect::reachable(&route, &resolved).map_err(found)?;
     let key = connect::meet(&ssh, &route, &resolved, &settings_in).map_err(found)?;
     Ok(Met {
@@ -98,10 +98,14 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
 
 /// **The host key the machine at `on` shows**, for the person to check there before they confirm
 /// it for a pool named `name`, which is refused before the machine is met where no pool may have it.
-/// Nothing is kept.
-pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused> {
+/// With the key, what is said of it by what the person's own ssh knows of the machine. Nothing is
+/// kept.
+pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<(HostKey, String), Refused> {
     sshhost::name_usable(config, name.trim())?;
-    met(on, None).map(|met| met.key)
+    let met = meet(on, None)?;
+    let host = Route::parse(on).map_or_else(|_| on.to_owned(), |route| route.host().to_owned());
+    let says = super::connecting::key_says(&met, &host);
+    Ok((met.key, says))
 }
 
 /// **[`key_shown`], with the key the person's own ssh knows for the machine**: what a change of a
@@ -109,7 +113,7 @@ pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused
 pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, Refused> {
     let met = met(on, identity)?;
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let known = connect::resolve(&met.ssh, &met.route)
+    let known = connect::resolve_native(&met.ssh, &met.route)
         .ok()
         .map(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key))
         .unwrap_or_default();
@@ -117,6 +121,7 @@ pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, 
         key: met.key,
         known: known.key,
         revoked: known.revoked,
+        authority: known.authority,
     })
 }
 
@@ -219,10 +224,10 @@ fn confirmed(route: &Route, key: &HostKey, trust: Option<&str>) -> Result<(), Re
             crate::shown::short(trust)
         ))),
         None => Err(Refused::Other(format!(
-            "{host} shows the key {shows} ({}). Check it on {host}: ssh-keygen -lf \
-             /etc/ssh/ssh_host_ed25519_key.pub prints it there. If it is the same, run this again \
-             with --trust {shows}.",
-            key.algorithm()
+            "{host} shows the key {shows} ({}). Check it on {host}: ssh-keygen -lf {} prints it \
+             there. If it is the same, run this again with --trust {shows}.",
+            key.algorithm(),
+            key.file_there()
         ))),
     }
 }

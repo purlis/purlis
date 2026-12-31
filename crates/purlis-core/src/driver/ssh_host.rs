@@ -327,10 +327,11 @@ fn serves(reach: &Reach, binary: &str, landlock: Option<i32>) -> Result<(), Refu
     // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
     if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
         let host = reach.route.host();
+        let account = reach.route.user().unwrap_or("<your account>");
         return Err(Refused::Other(format!(
             "{host} stops your programs when you sign out, so your chats would end each \
              time the link dropped, and only an administrator can change that. Ask one to \
-             run `sudo loginctl enable-linger <your account>` on {host}, then try again."
+             run `sudo loginctl enable-linger {account}` on {host}, then try again."
         )));
     }
     Ok(())
@@ -449,7 +450,7 @@ fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
              then echo kept; else echo none; fi"
         )),
         None,
-        VOUCHED_NOW_WITHIN,
+        sshroute::SIGN_IN_WITHIN,
     )
     .map_err(|why| Refused::Other(why.to_string()))?;
     Ok(printed.trim() != "none")
@@ -493,6 +494,18 @@ impl Driver for OnSshHost {
         }
         sshhost::name_free(config, pool.name())?;
         let reach = self.reach(pool).map_err(Refused::Other)?;
+        // Where each leads by the person's SSH settings; one that can't be read is told only once
+        // the machine has answered ([`sshhost::no_pool_yet`]).
+        let leads_to =
+            |pool: &HostPool| sshroute::connect::resolve_native(&reach.ssh, pool.route()).ok();
+        sshhost::no_pool_of_its_key(config, pool, |other| {
+            leads_to(other)
+                .zip(leads_to(pool))
+                .is_some_and(|(other, new)| other.leads_where(&new))
+        })?;
+        // Before anything is sent there: a sign-in refused is said as Docker's setup says it.
+        connect::signs_in(&reach)
+            .map_err(|why| Refused::Other(crate::poolsetup::connect_said(&why)))?;
         let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         let pinned = paired(&reach, &binary, desktop)?;
         // Paired with this desktop, so no other one's add is under way there. Everything refused
