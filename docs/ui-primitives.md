@@ -1698,7 +1698,8 @@ Every other dialog stays modal, and a click outside one answers nothing.
 - **Drawn in place for a picture**: `DialogInPlace`, the same rows with no modal, is the theme
   specimen's dialog and the family's stories'.
 - **Stories hold it** (`Dialog.stories.tsx`): a form, Esc, a question, a dialog longer than the
-  window with every field walked and never under the footer, and a list beside its details
+  window with every field walked and never under the footer, one with only text and a box that
+  scrolls by itself, each read to its end with the keyboard alone, and a list beside its details
   whose choice moves nothing, in Chromium and WebKit, with axe.
 
 ### An alert the app raises

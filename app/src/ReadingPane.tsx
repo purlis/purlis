@@ -8,7 +8,7 @@ import { useEffect, useRef, type ReactNode } from "react";
  * scrolls it, and is its stop of the keyboard's (`ui/dialog/ScrollBox.tsx`).
  *
  * Where it takes the place of what the dialog showed (`arrives`), it takes the keyboard too, so it
- * is announced by the dialog's title and the arrows scroll it from there, and it is read from its
+ * is announced and the arrows scroll it from there, and it is read from its
  * start wherever the dialog had scrolled.
  */
 export function ReadingPane({
@@ -30,7 +30,7 @@ export function ReadingPane({
   return (
     <div
       ref={here}
-      {...(arrives && { role: "group", "aria-label": title, tabIndex: -1 })}
+      {...(arrives && { role: "group", "aria-label": `The text of ${title}`, tabIndex: -1 })}
       className="reading-pane"
     >
       {children}

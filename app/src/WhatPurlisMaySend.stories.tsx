@@ -130,7 +130,7 @@ export const WhatIsSent: Story = {
     await within(reading).findByText(/"written_by":"agent"/);
     await expect(within(document.body).getAllByRole("dialog")).toHaveLength(1);
     await untilFocused(
-      () => reading.querySelector(".reading-pane"),
+      () => within(reading).getByRole("group", { name: "The text of What purlis sends" }),
       "what is read takes the keyboard",
     );
   },
@@ -148,7 +148,7 @@ export const ReportSamplesNotMade: Story = {
     await within(reading).findByText(/The report samples could not be made/);
     await within(reading).findByText(/first_chat_answered/);
     await untilFocused(
-      () => reading.querySelector(".reading-pane"),
+      () => within(reading).getByRole("group", { name: "The text of What purlis sends" }),
       "what is read takes the keyboard",
     );
   },
@@ -163,7 +163,7 @@ export const ReadingThePrivacyNotice: Story = {
     const reading = await dialog("Privacy notice");
     await within(reading).findByText(/This is a draft/);
     await untilFocused(
-      () => reading.querySelector(".reading-pane"),
+      () => within(reading).getByRole("group", { name: "The text of Privacy notice" }),
       "what is read takes the keyboard",
     );
     await userEvent.tab();
@@ -174,7 +174,7 @@ export const ReadingThePrivacyNotice: Story = {
     expectFocusInSight();
     await userEvent.tab({ shift: true });
     await untilFocused(
-      () => reading.querySelector('[data-scope="dialog"][data-part="body"]'),
+      () => within(reading).getByRole("group", { name: "Privacy notice" }),
       "Shift and Tab go back to the text, which the dialog's body scrolls",
     );
     expectFocusInSight();

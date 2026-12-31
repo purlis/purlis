@@ -491,14 +491,16 @@ export const ReadToTheEndByTheKeyboard: Story = {
   play: () => readToTheEnd("dialog"),
 };
 
-/** **And so is an alert's**, which opens on its safe answer still. */
+/** **And so is an alert's**, which opens on its safe answer still. No picture: the window is
+ *  resized for this story. */
 export const AnAlertReadToTheEndByTheKeyboard: Story = {
   render: () => <OnlyText alert />,
   parameters: { screenshot: false },
   play: () => readToTheEnd("alertdialog"),
 };
 
-/** **A box in it that scrolls by itself is read to its end the same way**, though the dialog fits. */
+/** **A box in it that scrolls by itself is read to its end the same way**, though the dialog fits.
+ *  No picture: it ends scrolled, and draws nothing the family's other pictures do not. */
 export const ABoxInItReadToTheEndByTheKeyboard: Story = {
   render: () => (
     <Opened label="Updates">

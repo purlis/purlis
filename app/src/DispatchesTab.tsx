@@ -556,7 +556,6 @@ function NotStarted({ rows }: { rows: NotStartedRow[] }) {
  *  loses for good), what git keeps for the folder alone (#1472), then what becomes of the
  *  branch. */
 export function Loss({ loss }: { loss: WorktreeLoss }) {
-  const id = useId();
   const lost = lostSaid(loss);
   const nested = nestedSaid(loss);
   const own = ownSaid(loss);
@@ -568,64 +567,63 @@ export function Loss({ loss }: { loss: WorktreeLoss }) {
         </p>
       )}
       {loss.changes.length > 0 && (
-        <>
-          <p className="honest" id={`${id}-changes`}>
-            {`${counted(loss.changes.length, "uncommitted file", "uncommitted files")} would be lost:`}
-          </p>
-          <ScrollBox as="pre" aria-labelledby={`${id}-changes`}>
-            {loss.changes.join("\n")}
-          </ScrollBox>
-        </>
+        <LossList
+          says={`${counted(loss.changes.length, "uncommitted file", "uncommitted files")} would be lost:`}
+          lines={loss.changes}
+        />
       )}
       {nested !== undefined && (
-        <>
-          <p className="honest" id={`${id}-nested`} data-testid="discard-loses-repositories">
-            {nested}
-          </p>
-          <ScrollBox as="pre" aria-labelledby={`${id}-nested`}>
-            {loss.nested.join("\n")}
-          </ScrollBox>
-        </>
+        <LossList says={nested} lines={loss.nested} testId="discard-loses-repositories" />
       )}
       {loss.ignored.length > 0 && (
-        <>
-          <p className="honest" id={`${id}-ignored`}>
-            {`${counted(loss.ignored.length, "ignored path goes", "ignored paths go")} with it:`}
-          </p>
-          <ScrollBox as="pre" aria-labelledby={`${id}-ignored`}>
-            {loss.ignored.join("\n")}
-          </ScrollBox>
-        </>
+        <LossList
+          says={`${counted(loss.ignored.length, "ignored path goes", "ignored paths go")} with it:`}
+          lines={loss.ignored}
+        />
       )}
       {lost !== undefined && (
-        <>
-          <p className="honest" id={`${id}-lost`} data-testid="discard-loses-commits">
-            {lost}
-          </p>
-          <ScrollBox as="pre" aria-labelledby={`${id}-lost`}>
-            {loss.lost.join("\n")}
-            {loss.unmerged > loss.lost.length
-              ? `\n… and ${loss.unmerged - loss.lost.length} more`
-              : ""}
-          </ScrollBox>
-        </>
+        <LossList
+          says={lost}
+          lines={
+            loss.unmerged > loss.lost.length
+              ? [...loss.lost, `… and ${loss.unmerged - loss.lost.length} more`]
+              : loss.lost
+          }
+          testId="discard-loses-commits"
+        />
       )}
       {own !== undefined && (
-        <>
-          <p className="honest" id={`${id}-own`} data-testid="discard-loses-own">
-            {own}
-          </p>
-          {loss.own && loss.own.length > 0 && (
-            <ScrollBox as="pre" aria-labelledby={`${id}-own`}>
-              {loss.own.join("\n")}
-            </ScrollBox>
-          )}
-        </>
+        <LossList says={own} lines={loss.own ?? []} testId="discard-loses-own" />
       )}
       <p className="honest" data-testid="discard-branch">
         {branchSaid(loss)}
       </p>
     </div>
+  );
+}
+
+/** One kind of what is lost: the sentence that says it, and its lines, which that sentence names. */
+function LossList({
+  says,
+  lines,
+  testId,
+}: {
+  says: string;
+  lines: readonly string[];
+  testId?: string;
+}) {
+  const id = useId();
+  return (
+    <>
+      <p className="honest" id={id} data-testid={testId}>
+        {says}
+      </p>
+      {lines.length > 0 && (
+        <ScrollBox as="pre" aria-labelledby={id}>
+          {lines.join("\n")}
+        </ScrollBox>
+      )}
+    </>
   );
 }
 
