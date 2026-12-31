@@ -271,6 +271,68 @@ it("checks a connection without the browser sending its form, which reloads the 
   expect(sent).toEqual([false, false]);
 });
 
+describe("The program a cluster pool's context signs in with", () => {
+  const asks = (context: string) => ({
+    id: `of-${context}`,
+    context,
+    program: "/opt/bin/team-login",
+    arguments: [],
+    variables: [],
+    server: "https://10.0.0.1:6443",
+    proxy: null,
+    certificate: null,
+    certificate_name: null,
+    unchecked: false,
+    changed: [],
+  });
+  /** The core, which asks about what `unasked` holds until it is told yes. */
+  const asking = (unasked: Set<string>) => {
+    const sent: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, given) => {
+      const args = given as Record<string, unknown>;
+      sent.push({ cmd, args });
+      const key = String(args.pool ?? args.context);
+      if (cmd === "sign_in_program")
+        return { asks: unasked.has(key) ? asks(String(args.context)) : null };
+      if (cmd === "sign_in_program_confirm") unasked.delete(key);
+      return null;
+    });
+    return sent;
+  };
+
+  it("asks about the pool's own as its settings open", async () => {
+    const sent = asking(new Set(["asks-own"]));
+    render(<PoolCluster pool={{ ...TEAM, name: "asks-own" }} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Run this program" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull(),
+    );
+    expect(sent).toContainEqual({
+      cmd: "sign_in_program_confirm",
+      args: { pool: "asks-own", kubeconfig: null, context: "kind-team", id: "of-kind-team" },
+    });
+    expect(sent.some((one) => one.cmd === "set_cluster_pool_context")).toBe(false);
+  });
+
+  it("asks about another context before it is checked, and saves it on the yes", async () => {
+    const sent = asking(new Set(["prod-eu"]));
+    render(<PoolCluster pool={{ ...TEAM, name: "asks-another" }} />);
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await userEvent.clear(context);
+    await userEvent.type(context, "prod-eu");
+    await press("Check and save");
+    const yes = await screen.findByRole("button", { name: "Run this program" });
+    expect(sent.some((one) => one.cmd === "set_cluster_pool_context")).toBe(false);
+    await userEvent.click(yes);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        cmd: "set_cluster_pool_context",
+        args: { name: "asks-another", kubeconfig: null, context: "prod-eu" },
+      }),
+    );
+  });
+});
+
 it("offers Docker's TLS fields only to a pool that has Docker", async () => {
   const { unmount } = render(<PoolConnection pool="tls-docker" host="lab" plane="p" />);
   await typeAddress("tcp://lab:2376");

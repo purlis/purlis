@@ -1,0 +1,125 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **The program a Kubernetes context signs in with, asked about before it runs**: as Where asks,
+ * with everything a kubeconfig can hand it, asked again once something changed, and among the
+ * fields of a pool's Settings. Held to axe, walked by the keyboard and pictured in every pictured
+ * theme cell.
+ */
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
+import type { SignInProgram as Asked } from "../bindings";
+import { expectFocusInSight, picturedWhole } from "../stories.testkit";
+import { SignInProgram } from "./SignInProgram";
+
+const ASKS: Asked = {
+  id: "q1",
+  context: "kind-team",
+  program: "/opt/homebrew/bin/team-login",
+  arguments: [
+    { text: "get-token", hidden: false },
+    { text: "--cluster=team", hidden: false },
+  ],
+  variables: [],
+  server: "https://10.0.0.1:6443",
+  proxy: null,
+  certificate: "/Users/me/.kube/team-ca.pem",
+  certificate_name: null,
+  unchecked: false,
+  changed: [],
+};
+
+const EVERYTHING: Asked = {
+  ...ASKS,
+  id: "q2",
+  arguments: [
+    { text: "get-token", hidden: false },
+    { text: "--client-secret", hidden: false },
+    { text: "", hidden: true },
+    { text: "--password=", hidden: true },
+  ],
+  variables: [
+    { name: "PATH", value: { text: "/opt/team/tools:/usr/bin", hidden: false } },
+    { name: "TEAM_PROFILE", value: { text: "", hidden: true } },
+  ],
+  proxy: "http://proxy.example:3128",
+  certificate_name: "api.team.example",
+  unchecked: true,
+};
+
+const meta = {
+  component: SignInProgram,
+  afterEach: picturedWhole,
+  args: {
+    asks: ASKS,
+    of: { pool: null, kubeconfig: "/Users/me/.kube/config", context: "kind-team" },
+    onAnswered: () => undefined,
+    onAnother: () => undefined,
+  },
+  beforeEach: () => {
+    mockIPC((cmd) => (cmd === "sign_in_program_value" ? "made-up-value" : null));
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ maxWidth: 720 }} className="pool-setup-page">
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof SignInProgram>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** The first time: the keyboard starts on the heading, and reaches the yes on purpose. */
+export const Asks: Story = {
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    const yes = canvas.getByRole("button", { name: "Run this program" });
+    await expect(yes).not.toHaveFocus();
+    canvas.getByRole("heading", { name: "kind-team signs in with a program" }).focus();
+    await userEvent.tab();
+    await expect(yes).toHaveFocus();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Choose another context" })).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Every row, a certificate that isn't checked, and one hidden value shown by the keyboard. */
+export const Everything: Story = {
+  args: { asks: EVERYTHING },
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByText("value not shown")).toHaveLength(3);
+    canvas.getByRole("button", { name: "Show the value of --client-secret" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByText("made-up-value")).toBeVisible());
+    await expect(
+      canvas.getByRole("button", { name: "Hide the value of --client-secret" }),
+    ).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Asked again, naming what changed. */
+export const Changed: Story = {
+  args: { asks: { ...ASKS, id: "q3", changed: ["arguments", "proxy"] } },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText(/^These changed since you last said yes: arguments, proxy\./),
+    ).toBeVisible();
+  },
+};
+
+/** Among a form's fields, as a pool's Settings and Add a cluster pool ask it. */
+export const AmongFields: Story = {
+  args: { inline: true },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByRole("region", { name: "kind-team signs in with a program" }),
+    ).toBeVisible();
+  },
+};

@@ -67,6 +67,7 @@ const CONTEXTS = {
   joining: false,
   pinned: null,
   key_changed: false,
+  signs_in: null,
   kubeconfig: null,
 };
 
@@ -204,6 +205,7 @@ export const NoClusterInTheKubeconfig: Story = {
         joining: false,
         pinned: null,
         key_changed: false,
+        signs_in: null,
         kubeconfig: null,
       },
     ),
@@ -237,6 +239,7 @@ export const NoKubectl: Story = {
         joining: false,
         pinned: null,
         key_changed: false,
+        signs_in: null,
         kubeconfig: null,
       },
     ),
@@ -522,6 +525,7 @@ const onPool = (findings: string, next: PoolSetupAction, pools: string[]) =>
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
   );
@@ -609,6 +613,7 @@ export const MarkThePoolAsYourOwn: Story = {
         joining: false,
         pinned: null,
         key_changed: false,
+        signs_in: null,
         kubeconfig: null,
       },
     ),
@@ -640,6 +645,7 @@ const TEAMMATE = {
   joining: true,
   pinned: null,
   key_changed: false,
+  signs_in: null,
   kubeconfig: null,
 };
 
@@ -759,6 +765,7 @@ export const AChangedKeyAsksAgain: Story = {
         joining: false,
         pinned: KEY,
         key_changed: true,
+        signs_in: null,
         kubeconfig: null,
       },
     ),
@@ -791,6 +798,7 @@ export const TheKeyPinnedHereForTeammates: Story = {
         joining: false,
         pinned: KEY,
         key_changed: false,
+        signs_in: null,
         kubeconfig: null,
       },
     ),
