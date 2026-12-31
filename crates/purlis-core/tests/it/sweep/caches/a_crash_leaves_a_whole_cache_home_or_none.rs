@@ -4,7 +4,7 @@
 //! **A clearing cut short leaves no half home** (#10751): from the first byte that goes, nothing is
 //! at the home's own name, and the next clearing deletes what was set aside.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::Bench;
 
@@ -55,6 +55,47 @@ fn a_clearing_stopped_in_the_middle_leaves_nothing_a_chat_takes_for_a_home() {
     bench.free.set(0);
     assert!(bench.look().is_empty());
     assert!(there(&bench).is_empty(), "the next clearing deletes it");
+}
+
+/// A crash between the rename and the deletion: `project`'s caches are set aside, whole.
+fn crashed(bench: &Bench, project: &Path) -> PathBuf {
+    let home = bench.home(project);
+    let key = home.file_name().unwrap().to_str().unwrap();
+    let aside = home.with_file_name(format!(".removing-{key}"));
+    std::fs::rename(&home, &aside).unwrap();
+    aside
+}
+
+/// The start also has the cache homes swept on another thread, which may delete what was set aside
+/// at any moment from then on, so nothing is said of that here.
+#[test]
+fn a_chat_that_starts_after_a_crash_gets_a_new_home_and_nothing_of_what_was_set_aside() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(1);
+    let project = bench.idle("idle", 39);
+    crashed(&bench, &project);
+
+    let started = bench.starts(&project);
+
+    assert_eq!(started.root, bench.home(&project));
+    assert!(started.root.is_dir());
+    assert!(!started.root.join("npm/_cacache/cached").exists());
+}
+
+#[test]
+fn what_a_crash_left_set_aside_is_never_a_projects_cache_and_a_later_look_deletes_it() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(1);
+    let project = bench.idle("idle", 39);
+    let aside = crashed(&bench, &project);
+    // The home a chat made since, with no sweep of its own beside the look.
+    bench.idle("idle", 1);
+    assert!(aside.join("npm/_cacache/cached").is_file());
+
+    assert!(bench.look().is_empty(), "it is nobody's caches");
+
+    assert!(bench.has_its_caches(&project), "the new home stays");
+    assert_eq!(there(&bench), [bench.home(&project)]);
 }
 
 /// Go leaves its module cache read only.

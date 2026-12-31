@@ -22,6 +22,7 @@ mod browsers_back;
 mod draining;
 #[cfg(unix)]
 mod lost_starts;
+mod makingroom;
 mod movingcode;
 mod prompts;
 mod upgrading;

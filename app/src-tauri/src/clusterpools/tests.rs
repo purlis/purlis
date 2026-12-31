@@ -226,6 +226,31 @@ fn a_definite_refusal_after_the_whole_wait_offers_nothing() {
     assert_eq!(hit.expect("the wait it ran out of").hits.len(), 1);
 }
 
+/// **The operator's refusal is shown whole** (#11092): it names each label, past a row's cap.
+#[test]
+fn an_add_the_operator_refused_shows_its_whole_reason() {
+    use purlis_core::poollimits::attempt;
+    use purlis_core::runners::Refused;
+    let names: Vec<String> = (0..8)
+        .map(|n| format!("a-long-name.example.com/label-number-{n}"))
+        .collect();
+    let why = format!(
+        "The cluster operator vouches for no key of this claim's runner: it carries labels that \
+         are not among the labels a platform may set: {}. purlis deleted the claim ada/team-1.",
+        names.join(", ")
+    );
+    assert!(why.chars().count() > crate::devices::MOST_SHOWN);
+    let (said, hit) = attempt(|| {
+        add_refused(
+            "refused-by-its-operator",
+            std::time::Duration::from_secs(300),
+            &Refused::Other(why.clone()),
+        )
+    });
+    assert_eq!(said, why);
+    assert_eq!(hit, None, "a longer wait changes nothing");
+}
+
 /// **Only an operator's word gives a task a runner of its own** (#4569): an older operator ends
 /// such a runner's pod while its desktop is away, and not knowing is the same no.
 #[test]

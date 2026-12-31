@@ -12,6 +12,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use purlis_core::reposmodel::Pressure;
+use purlis_core::sandbox::caches::{CacheHome, home_of};
+use purlis_core::sandbox::{Denied, Machine, Os};
+use purlis_core::secrets::Env;
 use purlis_core::sweep::Limits;
 use purlis_core::sweep::caches::{self, Clears, Went, home_in};
 use purlis_core::sweep::order::Room;
@@ -102,6 +105,18 @@ impl Bench {
 
     pub fn home(&self, project: &Path) -> PathBuf {
         home_in(&self.data, project)
+    }
+
+    /// What a chat's start in `project` makes and hands its tools.
+    pub fn starts(&self, project: &Path) -> CacheHome {
+        let machine = Machine {
+            env: Env::of(&[("PURLIS_DATA_HOME", self.data.to_str().unwrap())]),
+            home: Some(self.base.join("home")),
+            os: Os::Linux,
+        };
+        let home = home_of(&machine, project, &Denied::default()).expect("a cache home");
+        home.prepare().expect("the chat starts");
+        home
     }
 
     pub fn has_its_caches(&self, project: &Path) -> bool {

@@ -308,16 +308,20 @@ fn an_older_claude_code_goes_through_the_proxy_all_the_same() {
 }
 
 #[test]
-fn what_waits_for_a_chat_is_not_denied_since_its_hooks_run_inside() {
+fn what_waits_for_a_chat_is_denied_to_reads_too_though_its_hooks_run_inside() {
     let place = place(FULL, true);
     let wrap = wrap_of(&started(&place, &place.home.join("work")));
+    let of_what_waits: Vec<_> = wrap
+        .denied
+        .iter()
+        .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
+        .collect();
+    assert!(!of_what_waits.is_empty(), "{:?}", wrap.denied);
     assert!(
-        wrap.denied
+        of_what_waits
             .iter()
-            .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
-            .all(|denial| denial.access != crate::sandbox::Access::ReadWrite),
-        "{:?}",
-        wrap.denied
+            .all(|denial| denial.access == crate::sandbox::Access::ReadWrite),
+        "{of_what_waits:?}"
     );
 }
 

@@ -6,9 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use purlis_core::sandbox::caches::{CacheHome, home_of};
-use purlis_core::sandbox::{Denied, Machine, Os};
-use purlis_core::secrets::Env;
+use purlis_core::sandbox::caches::CacheHome;
 
 use super::Bench;
 
@@ -59,17 +57,7 @@ fn a_chat_of_a_cleared_project_starts_and_builds_as_on_a_first_run() {
     )
     .unwrap();
     std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
-    let machine = Machine {
-        env: Env::of(&[("PURLIS_DATA_HOME", bench.data.to_str().unwrap())]),
-        home: Some(bench.base.join("home")),
-        os: Os::Linux,
-    };
-    let start = || {
-        let home = home_of(&machine, &project, &Denied::default()).expect("a cache home");
-        home.prepare().expect("the chat starts");
-        home
-    };
-    let first = start();
+    let first = bench.starts(&project);
     assert_eq!(first.root, bench.home(&project), "the home the sweep reads");
     let made = holds(&first.root);
     assert!(builds(&first, &project));
@@ -78,7 +66,7 @@ fn a_chat_of_a_cleared_project_starts_and_builds_as_on_a_first_run() {
     assert_eq!(bench.look(), std::slice::from_ref(&project));
     assert!(!first.root.exists());
 
-    let again = start();
+    let again = bench.starts(&project);
     assert_eq!(again, first);
     assert_eq!(holds(&again.root), made);
     assert!(builds(&again, &project));

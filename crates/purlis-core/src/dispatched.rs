@@ -170,10 +170,26 @@ pub enum What {
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
     TookHandbacks { folder: String, names: Vec<String> },
+    /// **The reports waiting for this chat, with their words** (#10619), read and left where they are:
+    /// asked by a hook that runs inside its chat's sandbox, which cannot read the folder they wait in.
+    /// It names no folder: the app reads the one of the chat whose token the line carries, or with
+    /// `of_its_place` that chat's place's, as its own record says where the chat is. Of its place's,
+    /// those that waited there as the chat began.
+    ///
+    /// `taken_to_be_at` is the folder of the place the hook takes the chat to be at. Nothing is read there
+    /// for the chat: where it is another than the app's record says, the answer says whether any are kept
+    /// there ([`crate::handback::HandedOver::kept_elsewhere`]).
+    WaitingReports {
+        #[serde(default)]
+        of_its_place: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taken_to_be_at: Option<String>,
+    },
     /// **The messages waiting for this chat** (#9718), read and left where they are: asked by the
-    /// chat's own hook as its turn begins, where none waits on its own disk. The app leaves a
-    /// message on its own machine, which a chat on a pool's runner does not read. It names no
-    /// chat: what is handed over is what waits for the chat whose token the line carries.
+    /// chat's own hook as its turn begins, where none waits on its own disk, or its sandbox keeps it
+    /// from reading there. The app leaves a message on its own machine, which a chat on a pool's
+    /// runner does not read. It names no chat: what is handed over is what waits for the chat whose
+    /// token the line carries.
     Messages,
     /// **The turn has read the messages named `names`** waiting for this chat
     /// ([`crate::dispatchtalk::waiting`]): the app takes them off disk, and says which it took.
@@ -203,6 +219,10 @@ pub enum Answered {
     /// The reports a [`What::TookHandbacks`] named that the app took, and which of those it
     /// wrote.
     Took { taken: crate::handback::Taken },
+    /// The reports waiting for this chat ([`What::WaitingReports`]): as many as one answer carries.
+    WaitingReports {
+        waiting: crate::handback::HandedOver,
+    },
     /// The messages waiting for this chat, oldest first, each with its file's name
     /// ([`What::Messages`]): as many as one answer carries
     /// ([`crate::dispatchtalk::waiting_in_one_answer`]).
