@@ -94,15 +94,15 @@ fn a_new_setup_forgets_the_key_the_last_one_made() {
 fn a_cluster_without_a_key(dir: &Path) -> crate::clusterpool::Kubectl {
     use std::os::unix::fs::PermissionsExt;
     let script = dir.join("kubectl");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *kube-system*) \
-             printf '{{\"metadata\":{{\"uid\":\"{CLUSTER}\"}}}}' ;; esac\nexit 0\n"
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let answers = format!(
+        "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *kube-system*) \
+         printf '{{\"metadata\":{{\"uid\":\"{CLUSTER}\"}}}}' ;; esac\nexit 0\n"
+    );
+    // Written while nothing forks, so no child holds it open for writing as it is run (ETXTBSY).
+    crate::forklock::while_descriptors_are_made(|| {
+        std::fs::write(&script, answers).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
     crate::clusterpool::Kubectl::at(script)
 }
 
@@ -147,7 +147,10 @@ fn the_public_half_is_still_kept_where_making_the_key_fails() {
     let answers = std::fs::read_to_string(&script).unwrap();
     let failing =
         "case \"$*\" in *\"create secret\"*) echo timed out >&2; exit 1 ;; esac\ncase \"$*\" in";
-    std::fs::write(&script, answers.replacen("case \"$*\" in", failing, 1)).unwrap();
+    // As in `a_cluster_without_a_key`: written while nothing forks.
+    crate::forklock::while_descriptors_are_made(|| {
+        std::fs::write(&script, answers.replacen("case \"$*\" in", failing, 1)).unwrap();
+    });
     let why = install_part(config.path(), &kubectl, install::PartId::SigningKey).unwrap_err();
     assert!(why.to_string().contains("timed out"), "{why}");
     let made = read_choices(config.path()).unwrap().made.expect("kept");
