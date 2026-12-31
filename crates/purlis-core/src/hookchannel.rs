@@ -1258,7 +1258,12 @@ impl HookChannels {
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
-                        prompts.heard(chat, heard, std::time::Instant::now(), &board.board());
+                        // Its files are read before the board is held.
+                        let look = prompts.looks(chat);
+                        let now = std::time::Instant::now();
+                        prompts.heard_after(look.as_ref(), chat, heard, now, &board.board());
+                        // Only now: until what the line says is taken in, a copy of it still tells of
+                        // something the prompt was not followed by, and must count as missed.
                         crate::hookwire::this_line_is_heard();
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);

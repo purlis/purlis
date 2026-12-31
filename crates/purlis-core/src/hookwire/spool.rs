@@ -1657,89 +1657,118 @@ pub fn may_hold_lines(dir: &Path, chat: u32) -> bool {
         }
 }
 
-/// What a look at a chat's spool finds of the lines no host heard ([`what_waits`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Waits {
-    /// None: it is empty, or each line there is a copy of one this host heard.
-    NoneMissed,
-    /// A line is being written, or heard, right now: the next look may tell which it is.
-    NotSettled,
-    /// One that no host may have heard. What can't be told counts as one.
-    Missed,
-}
-
-/// The most files one look reads ([`what_waits`]): it is made for each key typed. The drain empties
-/// a spool within seconds, so more than these is a spool nobody drains, and counts as missed.
+/// The most files one look reads ([`look`]): it is made for each key typed. The drain empties a spool
+/// within seconds, so more than these is a spool nobody drains, and counts as missed.
 const A_LOOK_READS_AT_MOST: usize = 64;
 
-/// **Whether chat `chat`'s spool holds a line that no host heard** (#11121), told from a copy of one
-/// that this host heard. A copy is known by its id and all it says, and only where it checks under
-/// `key`, the chat's own: with no key, each line counts as missed. Reads, and takes nothing away.
-pub fn what_waits(dir: &Path, chat: u32, key: Option<&SpoolKey>) -> Waits {
-    match file_for(dir, chat).symlink_metadata() {
-        Ok(file) if file.len() == 0 => {}
-        Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-        // Lines as an older hook kept them, which have no id.
-        _ => return Waits::Missed,
-    }
-    let folder = match Folder::open(dir, chat) {
-        Ok(folder) => folder,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Waits::NoneMissed,
-        Err(_) => return Waits::Missed,
-    };
-    let Ok(names) = folder.names(A_LOOK_READS_AT_MOST) else {
-        return Waits::Missed;
-    };
-    let mut found = Waits::NoneMissed;
-    for name in &names {
-        let Some(Named { key: id, seq, kind }) = named(name) else {
-            return Waits::Missed;
-        };
-        let waits = match kind {
-            // Its line is there under its own name, and is looked at there.
-            Kind::Part if folder.has(&name_of(id, seq, Kind::Line)).unwrap_or(false) => continue,
-            Kind::Part => Waits::NotSettled,
-            Kind::Line => match folder.read(name) {
-                Ok(bytes) => key.map_or(Waits::Missed, |key| waits_as(&bytes, chat, key, id, seq)),
-                // Drained since it was listed, which tells of it.
-                Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
-                Err(_) => Waits::Missed,
-            },
-        };
-        match waits {
-            Waits::Missed => return Waits::Missed,
-            Waits::NotSettled => found = Waits::NotSettled,
-            Waits::NoneMissed => {}
-        }
-    }
-    found
+/// What a look at a chat's spool found ([`look`]).
+#[derive(Debug)]
+pub struct Look {
+    /// The names there, where each is of a copy of a line this host heard. None where one is not, or
+    /// can't be told.
+    copies: Option<Vec<CString>>,
 }
 
-/// What the file of chat `chat`'s number `seq` under key `id` tells, which holds `bytes`
-/// ([`what_waits`]).
-fn waits_as(bytes: &[u8], chat: u32, key: &SpoolKey, id: &str, seq: u64) -> Waits {
+/// **Looks whether each line in chat `chat`'s spool is a copy of one this host heard** (#11121). A copy
+/// is known by its id and all it says, and only where it checks under `key`, the chat's own: with no
+/// key, each line counts as missed. So does one that is still being written, or heard. Reads, and
+/// takes nothing away. What it found counts only once [`Look::none_missed`] says that it still stands.
+pub fn look(dir: &Path, chat: u32, key: Option<&SpoolKey>) -> Look {
+    let copies = Listed::of(dir, chat).filter(|listed| listed.is_all_copies(chat, key));
+    Look {
+        copies: copies.map(|listed| listed.names),
+    }
+}
+
+impl Look {
+    /// **Whether chat `chat`'s spool in `dir` holds no line that no host may have heard**: each name
+    /// was a copy's, and the same names are there now. So a line that comes or goes while the host
+    /// looks is never passed over. One listing, and nothing is read.
+    pub fn none_missed(&self, dir: &Path, chat: u32) -> bool {
+        self.copies
+            .as_ref()
+            .is_some_and(|copies| Listed::of(dir, chat).is_some_and(|now| now.names == *copies))
+    }
+}
+
+/// The names in a chat's spool at one time, in order.
+struct Listed {
+    /// None where there is no folder.
+    folder: Option<Folder>,
+    names: Vec<CString>,
+}
+
+impl Listed {
+    /// None where a line may be there that no list tells of: one an older hook kept, more than
+    /// [`A_LOOK_READS_AT_MOST`], or a folder that does not list.
+    fn of(dir: &Path, chat: u32) -> Option<Self> {
+        let is_missing = |why: &io::Error| why.kind() == io::ErrorKind::NotFound;
+        match file_for(dir, chat).symlink_metadata() {
+            Ok(file) if file.len() == 0 => {}
+            Err(why) if is_missing(&why) => {}
+            _ => return None,
+        }
+        match Folder::open(dir, chat) {
+            Ok(folder) => Some(Self {
+                names: folder.names(A_LOOK_READS_AT_MOST).ok()?,
+                folder: Some(folder),
+            }),
+            Err(why) if is_missing(&why) => Some(Self {
+                folder: None,
+                names: Vec::new(),
+            }),
+            Err(_) => None,
+        }
+    }
+
+    /// Whether each name is of a copy of a line this host heard.
+    fn is_all_copies(&self, chat: u32, key: Option<&SpoolKey>) -> bool {
+        self.names
+            .iter()
+            .all(|name| self.is_a_copy(name, chat, key))
+    }
+
+    fn is_a_copy(&self, name: &CStr, chat: u32, key: Option<&SpoolKey>) -> bool {
+        let (Some(folder), Some(key), Some(Named { key: id, seq, kind })) =
+            (&self.folder, key, named(name))
+        else {
+            return false;
+        };
+        match kind {
+            // Its line has its own name too, which is looked at: in this list, as nobody reads one
+            // that came since.
+            Kind::Part => {
+                let line = name_of(id, seq, Kind::Line);
+                self.names
+                    .iter()
+                    .any(|other| other.to_bytes() == line.as_bytes())
+            }
+            Kind::Line => folder
+                .read(name)
+                .is_ok_and(|bytes| holds_a_copy(&bytes, chat, key, id, seq)),
+        }
+    }
+}
+
+/// Whether `bytes`, of the file of chat `chat`'s number `seq` under key `id`, are a copy of a line this
+/// host heard ([`look`]).
+fn holds_a_copy(bytes: &[u8], chat: u32, key: &SpoolKey, id: &str, seq: u64) -> bool {
     let mut lines = lines_of(bytes);
     let (Some(Ok(raw)), None) = (lines.next(), lines.next()) else {
-        return Waits::Missed;
+        return false;
     };
     let Ok(disk) = serde_json::from_str::<LineFile>(raw) else {
-        return Waits::Missed;
+        return false;
     };
-    if disk.key != id
-        || disk.seq != seq
-        || key.id() != id
-        || !key.checks(chat, seq, id, &disk.line, &disk.mac)
-    {
-        return Waits::Missed;
-    }
-    let Some((line, Some(delivery))) = spooled_of(&disk.line, chat) else {
-        return Waits::Missed;
+    let checks = disk.key == id
+        && disk.seq == seq
+        && key.id() == id
+        && key.checks(chat, seq, id, &disk.line, &disk.mac);
+    let line = checks.then(|| spooled_of(&disk.line, chat)).flatten();
+    let Some((line, Some(delivery))) = line else {
+        return false;
     };
-    match super::deliveries().has_heard(chat, &delivery, &line.content()) {
-        super::HeardHere::Yes => Waits::NoneMissed,
-        super::HeardHere::NotYet => Waits::NotSettled,
-        super::HeardHere::No => Waits::Missed,
-    }
+    super::deliveries().has_heard(chat, &delivery, &line.content())
 }
 
 /// [`end_chat`] for a host that has nowhere to record a line: chat `chat`'s keys are dropped
@@ -2162,7 +2191,7 @@ impl<'a> Checked<'a> {
                     continue;
                 }
                 let heard = delivery.as_ref().is_some_and(|delivery| {
-                    super::deliveries().has_heard(chat, delivery, &content) == super::HeardHere::Yes
+                    super::deliveries().has_heard(chat, delivery, &content)
                 });
                 let handed = each(Drained::Line {
                     chat,

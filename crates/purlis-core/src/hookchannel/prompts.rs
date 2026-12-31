@@ -47,7 +47,7 @@ use purlis_session_protocol::session::{PromptHolds, Whose};
 use crate::dispatched::{A_LINE_IS_TAKEN_WITHIN, INTERRUPT, InPrompt};
 use crate::harness::Harness;
 use crate::hookwire::relay::Heard;
-use crate::hookwire::spool::Waits;
+use crate::hookwire::spool::Look;
 use crate::hookwire::{ChatTokens, Doing, PromptHeardLate};
 use crate::promptline::{ChatIs, Followed};
 use crate::skillspan::PromptSalt;
@@ -173,23 +173,27 @@ impl Prompts {
         }
     }
 
-    /// [`Self::a_line_was_missed`], where such a line waits now. Its hook may have kept it after
-    /// this host first looked. Answers what waits.
-    ///
-    /// **A copy of a line this host heard is none** (#11121): with no window each line leaves one. One
-    /// that is not settled yet is not known for who asks now, and nothing more: a drain tells of it if
-    /// it was missed after all.
-    fn looks_for_a_missed_line(&self, number: u32) -> Waits {
-        let may_have = self
+    /// Looks at what chat `number`'s hooks kept, where a line that no host heard may be among it: its
+    /// hook may have kept it after this host first looked. **A copy of a line this host heard is none**
+    /// (#11121): with no window each line leaves one. None where there is nothing to look for.
+    pub(super) fn looks(&self, number: u32) -> Option<Look> {
+        let may_have_missed = self
             .kept()
             .get(&number)
             .is_some_and(|kept| kept.may_have_missed);
-        let Some((spool, tokens)) = self.spool.as_ref().filter(|_| may_have) else {
-            return Waits::NoneMissed;
-        };
+        let (spool, tokens) = self.spool.as_ref().filter(|_| may_have_missed)?;
         let key = tokens.spool_key(number);
-        let waits = crate::hookwire::spool::what_waits(spool, number, key.as_ref());
-        if waits == Waits::Missed {
+        Some(crate::hookwire::spool::look(spool, number, key.as_ref()))
+    }
+
+    /// [`Self::a_line_was_missed`], where `look` found such a line or no longer stands. Answers
+    /// whether it is so.
+    fn takes_in(&self, look: Option<&Look>, number: u32) -> bool {
+        let (Some(look), Some((spool, _))) = (look, &self.spool) else {
+            return false;
+        };
+        let waits = !look.none_missed(spool, number);
+        if waits {
             self.a_line_was_missed(number);
         }
         waits
@@ -291,10 +295,7 @@ impl Prompts {
         at: Instant,
         board_says: ChatIs,
     ) {
-        // The key may answer the question that such a line tells of.
-        if self.looks_for_a_missed_line(number) == Waits::NotSettled {
-            self.a_line_was_missed(number);
-        }
+        self.takes_in(self.looks(number).as_ref(), number);
         let mut chats = self.kept();
         let kept = chats.entry(number).or_insert_with(Kept::from_now);
         let chat_is = if kept.in_a_turn && board_says.at_rest() {
@@ -347,8 +348,17 @@ impl Prompts {
 
     /// The channel heard `heard` of chat `number`, **before any board moves by it**. A turn counts
     /// only where the chat's own run said it, as `board` will take it, and never a helper's.
-    pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
-        let may_wait = self.looks_for_a_missed_line(number) != Waits::NoneMissed;
+    ///
+    /// `look` was made for this line ([`Self::looks`]), before `board` was held.
+    pub(super) fn heard_after(
+        &self,
+        look: Option<&Look>,
+        number: u32,
+        heard: &Heard,
+        at: Instant,
+        board: &Board,
+    ) {
+        let missed_one = self.takes_in(look, number);
         if may_ask(heard) {
             self.asks(number);
         } else if board.waits_on_its_prompt(number)
@@ -383,7 +393,7 @@ impl Prompts {
                     kept.line.work_is_out();
                 } else {
                     kept.line.asks_no_more();
-                    kept.may_have_missed &= may_wait;
+                    kept.may_have_missed &= missed_one;
                 }
                 if report.detail.went_on {
                     kept.line.next_end_is_another();
@@ -406,6 +416,12 @@ impl Prompts {
             }
             Event::Notification | Event::SubagentStop => {}
         }
+    }
+
+    /// [`Self::heard_after`] a look made now.
+    #[cfg(test)]
+    pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
+        self.heard_after(self.looks(number).as_ref(), number, heard, at, board);
     }
 
     /// A tool of the chat's own began ([`Followed::own_tool_began`]). **Outside a turn, the turn
@@ -440,9 +456,7 @@ impl Prompts {
     /// `board_says`. Nothing, only where every key was followed here from the chat's start; something,
     /// only where it surely went to the prompt. Not known while its harness may show a question.
     pub(super) fn holds(&self, number: u32, board_says: ChatIs) -> PromptHolds {
-        if self.looks_for_a_missed_line(number) == Waits::NotSettled {
-            return PromptHolds::NotKnown;
-        }
+        self.takes_in(self.looks(number).as_ref(), number);
         let chats = self.kept();
         let Some(kept) = chats.get(&number) else {
             return PromptHolds::NotKnown;
@@ -1382,36 +1396,31 @@ mod tests {
         assert_eq!(chat.holds(), PromptHolds::NotKnown, "it waits there yet");
     }
 
-    /// #11121: a line that is being written may be a copy or not, which the next look may tell.
+    /// #11121: a line that is being written may be one that no host heard, and may be lost yet. So it
+    /// counts as one until the chat's own turn ended.
     #[test]
-    fn a_line_not_settled_yet_leaves_the_prompt_not_known_for_that_ask_alone() {
-        let chat = Beside::a_spool();
-        let file = chat.half_written();
-        assert_eq!(chat.holds(), PromptHolds::NotKnown);
-        assert_eq!(handed_on(&chat.prompts, &chat.board, Instant::now()), None);
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(chat.holds(), PromptHolds::Nothing, "nothing sticks");
-    }
-
-    /// The key may answer the question that such a line tells of.
-    #[test]
-    fn a_key_typed_while_a_line_is_not_settled_leaves_the_prompt_not_known() {
-        let chat = Beside::a_spool();
-        let file = chat.half_written();
-        typed(&chat.prompts, &chat.board, Some(Whose::Person), b"y");
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(chat.holds(), PromptHolds::NotKnown);
-    }
-
-    #[test]
-    fn a_turn_that_ends_with_a_line_not_settled_leaves_the_next_look_to_tell() {
+    fn a_line_being_written_leaves_the_prompt_not_known_until_the_turn_ends() {
         let mut chat = Beside::a_spool();
         let file = chat.half_written();
-        let ended = report(Event::Stop, ITS_PID, None);
-        comes_in(&chat.prompts, &mut chat.board, &ended);
+        assert_eq!(chat.holds(), PromptHolds::NotKnown);
         std::fs::remove_file(&file).unwrap();
+        assert_eq!(chat.holds(), PromptHolds::NotKnown, "it may be lost");
+        chat.hears_and_keeps(Event::Stop);
         assert_eq!(chat.holds(), PromptHolds::Nothing);
+    }
+
+    /// #11121: a line that comes after the look made for a turn's end, and before that end is taken in,
+    /// is one that nobody read.
+    #[test]
+    fn a_line_that_comes_while_a_turns_end_is_taken_in_is_not_passed_over() {
+        let mut chat = Beside::a_spool();
+        let ended = report(Event::Stop, ITS_PID, None);
+        let look = chat.prompts.looks(CHAT);
         chat.keeps_a_missed_line();
+        let now = Instant::now();
+        chat.prompts
+            .heard_after(look.as_ref(), CHAT, &ended, now, &chat.board);
+        chat.board.hear_at(&ended, 0);
         assert_eq!(chat.holds(), PromptHolds::NotKnown);
     }
 

@@ -1462,6 +1462,7 @@ pub(crate) const A_LIVE_LINE_IS_WAITED_FOR_AT_MOST: std::time::Duration =
 /// host that starts again remembers nothing: a line it recorded before it stopped, and whose
 /// copy its next start drains, is recorded twice, as before #952.
 #[cfg(unix)]
+#[derive(Default)]
 pub(crate) struct Deliveries {
     remembered: std::sync::Mutex<Remembered>,
     settled: std::sync::Condvar,
@@ -1486,17 +1487,6 @@ struct Known {
     heard: bool,
 }
 
-/// Whether this host heard a line, as its spooled copy asks ([`Deliveries::has_heard`]).
-#[cfg(unix)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum HeardHere {
-    Yes,
-    /// It is being taken in now, by a hearer or by a drain.
-    NotYet,
-    /// Not as far as is known: it was let go of, or says something else.
-    No,
-}
-
 /// Where a line is, as [`Deliveries`] remembers it.
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1513,10 +1503,7 @@ enum Recording {
 #[cfg(unix)]
 pub(crate) fn deliveries() -> &'static Deliveries {
     static ONE: std::sync::OnceLock<Deliveries> = std::sync::OnceLock::new();
-    ONE.get_or_init(|| Deliveries {
-        remembered: std::sync::Mutex::default(),
-        settled: std::sync::Condvar::new(),
-    })
+    ONE.get_or_init(Deliveries::default)
 }
 
 /// What [`Deliveries`] keeps of a line to tell a copy of it: the line itself, as JSON, without
@@ -1613,14 +1600,13 @@ impl Deliveries {
         }
     }
 
-    /// Whether this host heard chat `chat`'s line `delivery`, saying `content` ([`Self::heard`]).
-    pub(crate) fn has_heard(&self, chat: u32, delivery: &Delivery, content: &[u8]) -> HeardHere {
-        match self.held().lines.get(&(chat, delivery.clone())) {
-            Some(known) if known.content != content => HeardHere::No,
-            Some(known) if known.heard => HeardHere::Yes,
-            Some(known) if known.recording == Recording::Now => HeardHere::NotYet,
-            _ => HeardHere::No,
-        }
+    /// Whether this host heard chat `chat`'s line `delivery`, saying `content` ([`Self::heard`]). Not
+    /// while it is being heard, and not once it is let go of ([`A_HOST_REMEMBERS_AT_MOST`]).
+    pub(crate) fn has_heard(&self, chat: u32, delivery: &Delivery, content: &[u8]) -> bool {
+        self.held()
+            .lines
+            .get(&(chat, delivery.clone()))
+            .is_some_and(|known| known.heard && known.content == content)
     }
 }
 

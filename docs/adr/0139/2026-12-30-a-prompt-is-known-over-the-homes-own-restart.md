@@ -59,10 +59,16 @@ the same chat, run, process and start time.
 ([#11121](https://github.com/purlis/purlis/issues/11121)). With no window a hook keeps a copy of each line,
 though the host heard it. The host knows a copy by the id the line was delivered under and by all it
 says, and only where it checks under the chat's own key. It remembers a line once it has taken in what
-the line says of the prompt, and never from a drain. A line it can't tell counts as one that no host
-heard: one with no id, cut, changed, signed by another, or of a host before it. A line that a hook is
-still writing, or that is still being heard, leaves the prompt *not known* for who asks then and no
-longer, but a key typed meanwhile leaves it *not known* until the turn ends.
+the line says of the prompt, and never from a drain.
+
+**What it can't tell counts as a line that no host heard:**
+
+- a line with no id, cut, changed, signed under another key, or that can't be read;
+- a line the host before it heard, or one it has itself let go of: it remembers the last 4096 lines of all
+  chats together;
+- a line that a hook is still writing, or that is still being heard;
+- a line that comes or goes while the host looks;
+- any line, where the chat's hooks kept more than 64 files.
 
 **What the last host did not say is taken at its worst.** An Escape may have been typed before, so a
 last letter taken back leaves the prompt *not known*. Work of the chat's own may have been out, so only

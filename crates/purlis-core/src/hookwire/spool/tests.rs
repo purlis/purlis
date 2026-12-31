@@ -2729,15 +2729,15 @@ fn delivered(chat: u32, id: &str) -> (crate::hookwire::Delivery, serde_json::Val
 fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
     use crate::hookwire::{content_of, deliveries};
     type Keeps = fn(&Path, &crate::hookwire::ChatToken);
-    let rows: [(&str, Keeps, Waits); 13] = [
-        ("nothing", |_, _| {}, Waits::NoneMissed),
+    let rows: [(&str, Keeps, bool); 13] = [
+        ("nothing", |_, _| {}, true),
         (
             "copies of lines heard here",
             |spool, token| {
                 append(spool, 4, token, &heard_here(4, "one")).unwrap();
                 append(spool, 4, token, &heard_here(4, "two")).unwrap();
             },
-            Waits::NoneMissed,
+            true,
         ),
         (
             "one that no host heard, after a copy",
@@ -2745,14 +2745,14 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 append(spool, 4, token, &heard_here(4, "one")).unwrap();
                 append(spool, 4, token, &delivered(4, "two").1).unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "one with no id",
             |spool, token| {
                 append(spool, 4, token, &call(4, "one")).unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "one a drain recorded, which no host heard",
@@ -2763,7 +2763,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 deliveries().finish(4, &delivery, &content, true);
                 append(spool, 4, token, &line).unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "one that is being heard",
@@ -2772,7 +2772,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 assert!(deliveries().begin(4, &delivery, &content_of(&call(4, "one")), NOW));
                 append(spool, 4, token, &line).unwrap();
             },
-            Waits::NotSettled,
+            false,
         ),
         (
             "other words under the id of a line heard here",
@@ -2781,7 +2781,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 line["call"] = "another".into();
                 append(spool, 4, token, &line).unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "a copy signed by another's token",
@@ -2789,7 +2789,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 let another = issued(spool, 5);
                 append(spool, 4, &another, &heard_here(4, "one")).unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "a line half written",
@@ -2798,7 +2798,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 let part = name_of(&SpoolKey::of(token).id(), 2, Kind::Part);
                 std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
             },
-            Waits::NotSettled,
+            false,
         ),
         (
             "a copy whose other name is not gone yet",
@@ -2807,7 +2807,7 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 let part = name_of(&SpoolKey::of(token).id(), 1, Kind::Part);
                 std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
             },
-            Waits::NoneMissed,
+            true,
         ),
         (
             "a name no hook gives",
@@ -2815,12 +2815,12 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                 append(spool, 4, token, &heard_here(4, "one")).unwrap();
                 std::fs::write(folder_for(spool, 4).join("1.json"), "{}").unwrap();
             },
-            Waits::Missed,
+            false,
         ),
         (
             "a line as an older hook kept it",
             |spool, _| std::fs::write(file_for(spool, 4), "{}\n").unwrap(),
-            Waits::Missed,
+            false,
         ),
         (
             "more copies than one look reads",
@@ -2829,16 +2829,17 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
                     append(spool, 4, token, &heard_here(4, &at.to_string())).unwrap();
                 }
             },
-            Waits::Missed,
+            false,
         ),
     ];
-    for (what, keeps, waits) in rows {
+    for (what, keeps, is_copies) in rows {
         let dir = tempfile::tempdir().expect("a directory");
         let spool = dir.path().join(".purlis/app").join(DIR);
         let token = issued(&spool, 4);
         keeps(&spool, &token);
         let key = SpoolKey::of(&token);
-        assert_eq!(what_waits(&spool, 4, Some(&key)), waits, "{what}");
+        let none_missed = look(&spool, 4, Some(&key)).none_missed(&spool, 4);
+        assert_eq!(none_missed, is_copies, "{what}");
     }
 }
 
@@ -2846,9 +2847,9 @@ fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
 #[test]
 fn a_copy_that_was_cut_or_changed_or_cannot_be_checked_counts_as_missed() {
     type Changes = fn(&Path);
-    let rows: [(&str, Changes, bool, Waits); 4] = [
-        ("as it is", |_| {}, true, Waits::NoneMissed),
-        ("with no key to check it by", |_| {}, false, Waits::Missed),
+    let rows: [(&str, Changes, bool, bool); 4] = [
+        ("as it is", |_| {}, true, true),
+        ("with no key to check it by", |_| {}, false, false),
         (
             "cut",
             |file| {
@@ -2856,7 +2857,7 @@ fn a_copy_that_was_cut_or_changed_or_cannot_be_checked_counts_as_missed() {
                 std::fs::write(file, &whole[..whole.len() / 2]).unwrap();
             },
             true,
-            Waits::Missed,
+            false,
         ),
         (
             "changed",
@@ -2867,21 +2868,18 @@ fn a_copy_that_was_cut_or_changed_or_cannot_be_checked_counts_as_missed() {
                 std::fs::write(file, changed).unwrap();
             },
             true,
-            Waits::Missed,
+            false,
         ),
     ];
-    for (what, changes, has_key, waits) in rows {
+    for (what, changes, has_key, is_copies) in rows {
         let dir = tempfile::tempdir().expect("a directory");
         let spool = dir.path().join(".purlis/app").join(DIR);
         let token = issued(&spool, 4);
         append(&spool, 4, &token, &heard_here(4, "one")).unwrap();
         changes(&folder_for(&spool, 4).join(&names(&spool, 4)[0]));
         let key = SpoolKey::of(&token);
-        assert_eq!(
-            what_waits(&spool, 4, has_key.then_some(&key)),
-            waits,
-            "{what}"
-        );
+        let looked = look(&spool, 4, has_key.then_some(&key));
+        assert_eq!(looked.none_missed(&spool, 4), is_copies, "{what}");
     }
 }
 
@@ -2904,4 +2902,190 @@ fn a_drain_says_which_lines_no_host_may_have_heard() {
         .filter(Drained::may_be_missed)
         .collect();
     assert_eq!(tools(&missed), [(4, 3, "three".to_owned())]);
+}
+
+/// #11121: a look reads the names it listed, and what it found counts only while the same names are
+/// there. So a line that lands, is given its name or goes meanwhile is never passed over.
+#[test]
+fn a_line_that_comes_or_goes_while_a_spool_is_looked_at_is_not_passed_over() {
+    type Then = fn(&Path, &crate::hookwire::ChatToken);
+    fn part(spool: &Path, token: &crate::hookwire::ChatToken) -> PathBuf {
+        folder_for(spool, 4).join(name_of(&SpoolKey::of(token).id(), 2, Kind::Part))
+    }
+    let rows: [(&str, Then, Then); 4] = [
+        (
+            "a line half written is given its name",
+            |spool, token| std::fs::write(part(spool, token), "{").unwrap(),
+            |spool, token| {
+                let line = name_of(&SpoolKey::of(token).id(), 2, Kind::Line);
+                std::fs::hard_link(part(spool, token), folder_for(spool, 4).join(line)).unwrap();
+            },
+        ),
+        (
+            "a line half written is lost",
+            |spool, token| std::fs::write(part(spool, token), "{").unwrap(),
+            |spool, token| std::fs::remove_file(part(spool, token)).unwrap(),
+        ),
+        (
+            "a line comes whole",
+            |_, _| {},
+            |spool, token| {
+                append(spool, 4, token, &delivered(4, "two").1).unwrap();
+            },
+        ),
+        (
+            "a copy is drained",
+            |_, _| {},
+            |spool, _| drop(drained_running(spool, 4)),
+        ),
+    ];
+    for (what, before, meanwhile) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        let key = SpoolKey::of(&token);
+        append(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+        before(&spool, &token);
+
+        // As it happens between the list and what is read by it, and then after both.
+        let listed = Listed::of(&spool, 4).expect("it lists");
+        let looked = look(&spool, 4, Some(&key));
+        meanwhile(&spool, &token);
+
+        let read_late = listed.is_all_copies(4, Some(&key));
+        let read_late = Look {
+            copies: read_late.then_some(listed.names),
+        };
+        assert!(
+            !read_late.none_missed(&spool, 4),
+            "{what}, before it is read"
+        );
+        assert!(!looked.none_missed(&spool, 4), "{what}, after it is read");
+    }
+}
+
+/// #11121: what is half written is no copy by the list it is in, though its line has its name by the
+/// time it is looked at.
+#[test]
+fn a_line_given_its_name_after_the_list_is_no_copy_by_that_list() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    append(&spool, 4, &token, &delivered(4, "one").1).unwrap();
+    let line = folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Line));
+    let part = folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Part));
+    std::fs::rename(&line, &part).unwrap();
+    let listed = Listed::of(&spool, 4).expect("it lists");
+
+    std::fs::hard_link(&part, &line).unwrap();
+
+    assert!(!listed.is_all_copies(4, Some(&key)));
+}
+
+/// #11121: what is there and can't be read is no copy that anyone can tell.
+#[test]
+fn a_name_that_cannot_be_read_counts_as_missed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    std::fs::create_dir_all(folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Line))).unwrap();
+    assert!(!look(&spool, 4, Some(&key)).none_missed(&spool, 4));
+}
+
+/// #11121: a copy leaves out what matters only live, and is known all the same.
+#[test]
+fn a_copy_is_known_without_what_only_a_live_line_says() {
+    use crate::hookwire::{
+        CommitRefused, Report, SpoolLine, content_of, deliveries, with_delivery,
+    };
+    fn heard_and_kept(live: &impl serde::Serialize, content: &[u8]) -> serde_json::Value {
+        let delivery = crate::hookwire::Delivery::new().expect("an id");
+        assert!(deliveries().begin(4, &delivery, content, NOW));
+        deliveries().heard(4, &delivery, content);
+        with_delivery(live, Some(&delivery)).expect("a line")
+    }
+    let salt = crate::skillspan::PromptSalt::of_key("the-key-of-this-test").expect("a key");
+    let mut report = Report {
+        chat: 4,
+        event: crate::state::Event::UserPromptSubmit,
+        conversation: crate::hookwire::Conversation::Unknown,
+        pid: None,
+        agent: None,
+        detail: crate::state::Detail::default(),
+    };
+    report.detail.whole_prompt = crate::promptline::WholePrompt::of("go on", &salt).map(Box::new);
+    report.detail.folder = Some("/a/folder".into());
+    assert!(report.detail.whole_prompt.is_some());
+    let mut tool = call(4, "one");
+    tool.args = Some(crate::eventlog::args_hash(&serde_json::json!({"x": 1})));
+    let refused = CommitRefused {
+        chat: 4,
+        commit_refused: "a finding".to_owned(),
+    };
+    let kept = report.kept().expect("it leaves something out");
+    assert_ne!(content_of(&kept), content_of(&report));
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    for line in [
+        heard_and_kept(&kept, &content_of(&report.at_rest())),
+        heard_and_kept(&tool, &content_of(&tool.at_rest())),
+        heard_and_kept(&refused, &content_of(&refused)),
+    ] {
+        append(&spool, 4, &token, &line).unwrap();
+        assert!(look(&spool, 4, Some(&key)).none_missed(&spool, 4), "{line}");
+    }
+}
+
+/// #11121: a drain never takes a line for one heard here while it is still being heard.
+#[test]
+fn a_line_drained_while_it_is_being_heard_counts_as_missed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let (delivery, line) = delivered(4, "one");
+    let content = crate::hookwire::content_of(&call(4, "one"));
+    assert!(crate::hookwire::deliveries().begin(4, &delivery, &content, NOW));
+    append(&spool, 4, &token, &line).unwrap();
+    let missed: Vec<Drained> = drained_running(&spool, 4)
+        .into_iter()
+        .filter(Drained::may_be_missed)
+        .collect();
+    assert_eq!(tools(&missed), [(4, 1, "one".to_owned())]);
+}
+
+#[test]
+fn a_number_that_is_missing_or_did_not_check_may_be_of_a_line_missed() {
+    let chat = 4;
+    let gap = Drained::Gap {
+        chat,
+        from: 1,
+        to: 2,
+    };
+    let rejected = Drained::Rejected {
+        chat,
+        seq: None,
+        why: Why::Unfinished,
+    };
+    assert!(gap.may_be_missed() && rejected.may_be_missed());
+}
+
+/// #11121: a host remembers so many lines, and a copy of one it let go of is no copy it can tell.
+#[test]
+fn a_line_let_go_of_is_no_longer_one_heard_here() {
+    use crate::hookwire::{A_HOST_REMEMBERS_AT_MOST, Deliveries, Delivery};
+    // One of its own: the process's is shared with every other test.
+    let known = Deliveries::default();
+    let first = Delivery::new().expect("an id");
+    assert!(known.begin(4, &first, b"a line", NOW));
+    known.heard(4, &first, b"a line");
+    assert!(known.has_heard(4, &first, b"a line"));
+    for _ in 0..A_HOST_REMEMBERS_AT_MOST {
+        assert!(known.begin(4, &Delivery::new().expect("an id"), b"a line", NOW));
+    }
+    assert!(!known.has_heard(4, &first, b"a line"));
 }
