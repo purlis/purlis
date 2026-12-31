@@ -1,11 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SandboxBlockNotice } from "./SandboxBlockNotice";
+import { SETTLE_MS } from "./noticeSettle";
 import { blocked } from "./sandboxBlocks";
 import { commands, type BlockChoices, type ChatBlocked, type PlaneId } from "./bindings";
 import * as link from "./uiRpc";
@@ -81,10 +82,18 @@ const SERVICES: BlockChoices = {
   typed: false,
 };
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
+});
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
 });
+
+/** The person reads what is drawn for longer than an answer that grants waits (#11115). */
+const read = () => act(() => vi.advanceTimersByTime(SETTLE_MS + 1));
 
 function drawn(
   block: ChatBlocked,
@@ -169,6 +178,7 @@ describe("a socket the sandbox did not name", () => {
     const { sent } = drawn(UNNAMED, { chosen: () => named });
     await userEvent.click(screen.getByRole("button", { name: "Choose the socket…" }));
     await userEvent.click(await screen.findByRole("radio", { name: DOCKER }));
+    read();
     await userEvent.click(screen.getByRole("button", { name: "Use this socket" }));
 
     await waitFor(() =>
@@ -200,6 +210,7 @@ describe("a socket the sandbox did not name", () => {
     expect(screen.getByRole("button", { name: "Use this socket" })).toBeDisabled();
 
     await userEvent.type(box, "  /Users/op/.colima/default/docker.sock ");
+    read();
     await userEvent.click(screen.getByRole("button", { name: "Use this socket" }));
     await waitFor(() =>
       expect(sent("choose_sandbox_block_target")).toMatchObject([
@@ -221,6 +232,7 @@ describe("a socket the sandbox did not name", () => {
     const { sent } = drawn(UNNAMED);
     await userEvent.click(screen.getByRole("button", { name: "Choose the socket…" }));
     await userEvent.click(await screen.findByRole("radio", { name: AGENT }));
+    read();
     await userEvent.click(screen.getByRole("button", { name: "Use this socket" }));
 
     // Said in the form it opened, under the Notice's line.
@@ -282,6 +294,7 @@ describe("a system service the sandbox did not name", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
 
     await userEvent.click(within(list).getByRole("radio", { name: "com.example.helper" }));
+    read();
     await userEvent.click(screen.getByRole("button", { name: "Use this service" }));
     await waitFor(() =>
       expect(sent("choose_sandbox_block_target")).toEqual([

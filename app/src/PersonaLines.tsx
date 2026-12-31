@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   commands,
   type PersonaHosts,
@@ -11,6 +11,9 @@ import {
   type SandboxState,
 } from "./bindings";
 import { asksMoved } from "./asks";
+import { ROW_MOVED_JUST_NOW } from "./blockWays";
+import { useSettledPlace } from "./inboxRowParts";
+import { NOTICE_MOVED_JUST_NOW } from "./noticeSettle";
 import { listedHosts } from "./personaHostsAllow";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { NoticeMessage } from "./ui/notice/Notice";
@@ -67,6 +70,47 @@ function pressSaid(persona: string, tool: string | null, how: PersonaLinePress):
 }
 
 /**
+ * **One row: what it says, its Allow while it offers one, and its other answers** (`children`).
+ * The Allow waits until it has stood where it is (#11115, ADR 0097), and a press sooner is
+ * `onEarly`'s. It asks `useSettledPlace` itself, on its own box: the guard a list of Notices
+ * provides reads the answers on a Notice's line, and these rows stand under it, or in Settings.
+ * `here` is what the row asks about and how it stands, so an Allow drawn in the place of the
+ * answer just pressed waits too. The other answers grant nothing, and never wait.
+ */
+function LineRow({
+  here,
+  says,
+  allow,
+  onEarly,
+  children,
+}: {
+  here: string;
+  says: ReactNode;
+  allow: { label: string; onPress: () => void } | undefined;
+  onEarly: () => void;
+  children: ReactNode;
+}) {
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLLIElement>(here);
+  return (
+    <li ref={drawnAt}>
+      <span>{says}</span>
+      <ButtonRow size="sm">
+        {allow && (
+          <Button
+            variant="grants"
+            aria-label={allow.label}
+            onPress={() => (tooSoon() ? onEarly() : allow.onPress())}
+          >
+            Allow
+          </Button>
+        )}
+        {children}
+      </ButtonRow>
+    </li>
+  );
+}
+
+/**
  * **A persona's hosts and each of its tool lines, each answered on its own** (#10139, spec
  * #10133): the arrival Notice and Settings › Sandbox draw the same rows. Hosts keep one Allow.
  * Each tool line says where it stands here, with the core's caution for it beside it (T-4), and
@@ -77,7 +121,8 @@ function pressSaid(persona: string, tool: string | null, how: PersonaLinePress):
  * Hosts a policy locks out whole, whose Allow is still kept, keep their row in Settings with
  * Revoke alone (#10177). Why a press changed nothing is announced, in the notice family's live
  * message, which stands from the start so its words are read as they come. In Settings, what a
- * press did is announced there too, and stays once its row has gone.
+ * press did is announced there too, and stays once its row has gone. A press on an Allow drawn or
+ * moved just now is said there as well ({@link LineRow}).
  */
 export function PersonaLines({
   plane,
@@ -96,6 +141,8 @@ export function PersonaLines({
   onPressed: (state: SandboxState) => void;
 }) {
   const [said, setSaid] = useState<string>();
+  /** How many presses came too soon: each draws its words anew, so the same ones are read again. */
+  const [early, setEarly] = useState(0);
   /** How many presses here were kept. */
   const [kept, setKept] = useState(0);
   const holder = useRef<HTMLDivElement>(null);
@@ -120,6 +167,10 @@ export function PersonaLines({
       setSaid(answer.refused);
     });
   };
+  const onEarly = () => {
+    setSaid(revoke ? ROW_MOVED_JUST_NOW : NOTICE_MOVED_JUST_NOW);
+    setEarly((n) => n + 1);
+  };
   const hosts = !hostsLocked && one.reached.length > 0 && one.hosts_digest != null;
   const hostsDigest = one.hosts_digest ?? "";
   const held = revoke && one.hosts_held != null;
@@ -132,31 +183,29 @@ export function PersonaLines({
       {rows && (
         <ul aria-label={`${one.persona}'s hosts and tools, one by one`}>
           {hosts && (
-            <li>
-              <span>
-                {/* Punctuated as each tool line is (#10157). */}
-                {`Hosts: ${listedHosts(one.reached)}. ${STATE_SAID[one.hosts_allowed ? "allowed" : "waiting"]}.`}
-              </span>
-              <ButtonRow size="sm">
-                {!one.hosts_allowed && (
-                  <Button
-                    variant="grants"
-                    aria-label={`Allow ${one.persona}'s hosts`}
-                    onPress={() => press(null, hostsDigest, "allow")}
-                  >
-                    Allow
-                  </Button>
-                )}
-                {one.hosts_allowed && revoke && (
-                  <Button
-                    aria-label={`Revoke ${one.persona}'s hosts`}
-                    onPress={() => press(null, hostsDigest, "revoke")}
-                  >
-                    Revoke
-                  </Button>
-                )}
-              </ButtonRow>
-            </li>
+            <LineRow
+              here={`${hostsDigest} ${one.hosts_allowed === true}`}
+              // Punctuated as each tool line is (#10157).
+              says={`Hosts: ${listedHosts(one.reached)}. ${STATE_SAID[one.hosts_allowed ? "allowed" : "waiting"]}.`}
+              allow={
+                one.hosts_allowed
+                  ? undefined
+                  : {
+                      label: `Allow ${one.persona}'s hosts`,
+                      onPress: () => press(null, hostsDigest, "allow"),
+                    }
+              }
+              onEarly={onEarly}
+            >
+              {one.hosts_allowed && revoke && (
+                <Button
+                  aria-label={`Revoke ${one.persona}'s hosts`}
+                  onPress={() => press(null, hostsDigest, "revoke")}
+                >
+                  Revoke
+                </Button>
+              )}
+            </LineRow>
           )}
           {held && (
             <li>
@@ -172,46 +221,49 @@ export function PersonaLines({
             </li>
           )}
           {lines.map((line) => (
-            <li key={line.name}>
-              <span>
-                <code className="ui-text-code">{line.line}</code>
-                {`. ${STATE_SAID[line.state]}.`}
-                {/* T-4: the core's sentence for this line's general-purpose program. */}
-                {line.caution ? ` ${line.caution}` : ""}
-              </span>
-              <ButtonRow size="sm">
-                {(line.state === "waiting" || (revoke && line.state === "refused")) && (
-                  <Button
-                    variant="grants"
-                    aria-label={`Allow ${one.persona}'s ${line.name}`}
-                    onPress={() => press(line.name, line.digest, "allow")}
-                  >
-                    Allow
-                  </Button>
-                )}
-                {(line.state === "waiting" || (revoke && line.state === "allowed")) && (
-                  <Button
-                    aria-label={`Refuse ${one.persona}'s ${line.name}`}
-                    onPress={() => press(line.name, line.digest, "refuse")}
-                  >
-                    Refuse
-                  </Button>
-                )}
-                {revoke && (line.state === "allowed" || line.state === "refused") && (
-                  <Button
-                    aria-label={`Revoke ${one.persona}'s ${line.name}`}
-                    onPress={() => press(line.name, line.digest, "revoke")}
-                  >
-                    Revoke
-                  </Button>
-                )}
-              </ButtonRow>
-            </li>
+            <LineRow
+              key={line.name}
+              here={`${line.digest} ${line.state}`}
+              says={
+                <>
+                  <code className="ui-text-code">{line.line}</code>
+                  {`. ${STATE_SAID[line.state]}.`}
+                  {/* T-4: the core's sentence for this line's general-purpose program. */}
+                  {line.caution ? ` ${line.caution}` : ""}
+                </>
+              }
+              allow={
+                line.state === "waiting" || (revoke && line.state === "refused")
+                  ? {
+                      label: `Allow ${one.persona}'s ${line.name}`,
+                      onPress: () => press(line.name, line.digest, "allow"),
+                    }
+                  : undefined
+              }
+              onEarly={onEarly}
+            >
+              {(line.state === "waiting" || (revoke && line.state === "allowed")) && (
+                <Button
+                  aria-label={`Refuse ${one.persona}'s ${line.name}`}
+                  onPress={() => press(line.name, line.digest, "refuse")}
+                >
+                  Refuse
+                </Button>
+              )}
+              {revoke && (line.state === "allowed" || line.state === "refused") && (
+                <Button
+                  aria-label={`Revoke ${one.persona}'s ${line.name}`}
+                  onPress={() => press(line.name, line.digest, "revoke")}
+                >
+                  Revoke
+                </Button>
+              )}
+            </LineRow>
           ))}
         </ul>
       )}
       <NoticeMessage live cause={`persona-line-press:${one.persona}`}>
-        {said}
+        <Fragment key={early}>{said}</Fragment>
       </NoticeMessage>
     </div>
   );

@@ -220,10 +220,18 @@ describe.each(GRANTS)("$grant", ({ grant, draw, sends }) => {
   it("says it again at a second early press, so a screen reader hears it again", async () => {
     await draw();
     await userEvent.click(await button(grant));
-    const first = screen.getByText(NOTICE_MOVED_JUST_NOW);
-    expect(first.closest('[role="status"], [role="alert"]')).not.toBeNull();
+    const said = screen.getByText(NOTICE_MOVED_JUST_NOW);
+    expect(said.closest('[role="status"], [role="alert"]')).not.toBeNull();
+    // A live region is read out when words are put in it, and not when they stay as they were.
+    const putIn: (string | null)[] = [];
+    const watching = new MutationObserver((changes) => {
+      for (const change of changes)
+        for (const node of change.addedNodes) putIn.push(node.textContent);
+    });
+    watching.observe(document.body, { childList: true, subtree: true });
     await userEvent.click(await button(grant));
-    expect(screen.getByText(NOTICE_MOVED_JUST_NOW)).not.toBe(first);
+    await waitFor(() => expect(putIn).toContain(NOTICE_MOVED_JUST_NOW));
+    watching.disconnect();
     expect(sent).toEqual([]);
   });
 });
