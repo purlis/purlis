@@ -548,11 +548,53 @@ fn pools_of(kubectl: &Kubectl) -> Option<Vec<String>> {
     )
 }
 
-/// **This machine's kubectl, pointed at the kubeconfig file chosen on Where** (#7192), where one
-/// was: only that file is read, and `KUBECONFIG` is never inherited (#3292).
+/// **How a setup reaches its cluster** (#11086): the kubeconfig file, the context in it, and the
+/// folder the person named for that context's credential plugin. A setup under way takes them from
+/// Where ([`Choices::way`]), and a pool already made from its own record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Way<'a> {
+    /// `None` is the file kubectl reads when none is named.
+    pub kubeconfig: Option<&'a std::path::Path>,
+    pub context: Option<&'a str>,
+    pub plugin_dir: Option<&'a std::path::Path>,
+}
+
+/// This machine's kubectl, as a [`Way`] reaches a cluster ([`reaching`]).
+#[derive(Debug, Clone)]
+pub struct Reaching {
+    /// Reads the way's kubeconfig alone, on no context yet, with its plugin's folder on `PATH`.
+    pub kubectl: Kubectl,
+    /// The credential plugin the way's context signs in with, where it signs in with one.
+    pub plugin: Option<PluginFacts>,
+}
+
+impl Reaching {
+    /// The same kubectl, on `context`.
+    #[must_use]
+    pub fn on(&self, context: &str) -> Kubectl {
+        self.kubectl.clone().with_context(context)
+    }
+}
+
+/// **This machine's kubectl, by `way`** (#11086): every read and every write of a cluster's setup
+/// goes through here. Only the way's kubeconfig is read, `KUBECONFIG` is never inherited (#3292),
+/// and the folder its context's credential plugin was found in joins the runs' `PATH` (#7192).
 #[must_use]
-pub fn pointed(kubectl: &Kubectl, choices: &Choices) -> Kubectl {
-    match &choices.kubeconfig {
+pub fn reaching(kubectl: &Kubectl, way: Way<'_>, home: Option<&std::path::Path>) -> Reaching {
+    let pointed = pointed(kubectl, way.kubeconfig);
+    let plugin = way
+        .context
+        .and_then(|context| plugin_facts(&pointed, context, way.plugin_dir, home));
+    let kubectl = match plugin.as_ref().and_then(|plugin| plugin.found.as_deref()) {
+        Some(folder) => pointed.with_plugin_folder(folder),
+        None => pointed,
+    };
+    Reaching { kubectl, plugin }
+}
+
+/// `kubectl`, reading `kubeconfig` alone, where one is named.
+pub(super) fn pointed(kubectl: &Kubectl, kubeconfig: Option<&std::path::Path>) -> Kubectl {
+    match kubeconfig {
         Some(file) => kubectl.clone().with_kubeconfig(file),
         None => kubectl.clone(),
     }
@@ -998,15 +1040,28 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
     }
 }
 
-/// The words that point a command by hand at the context chosen (` --context <name>`).
-fn on_of(facts: &Facts) -> String {
+/// The words that point a command by hand at the kubeconfig file the setup reads
+/// (` --kubeconfig <file>`), so it reads the same file whatever the person's shell sets.
+fn file_of(facts: &Facts) -> String {
     facts
+        .cluster
+        .kubeconfig
+        .as_deref()
+        .map(crate::shellseg::shell_quote)
+        .map_or_else(String::new, |file| format!(" --kubeconfig {file}"))
+}
+
+/// The words that point a command by hand at the file and the context chosen
+/// (` --kubeconfig <file> --context <name>`).
+fn on_of(facts: &Facts) -> String {
+    let context = facts
         .cluster
         .chosen
         .as_deref()
         .or(facts.cluster.recommended())
         .map(crate::shellseg::shell_quote)
-        .map_or_else(String::new, |context| format!(" --context {context}"))
+        .map_or_else(String::new, |context| format!(" --context {context}"));
+    format!("{}{context}", file_of(facts))
 }
 
 /// **Install's parts as the cluster holds them** (#4493).
@@ -1050,7 +1105,7 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
             note: "This is how purlis lists your kubeconfig's contexts. It only reads, and \
                    leaves out what each signs in with."
                 .to_owned(),
-            text: "kubectl config get-contexts".to_owned(),
+            text: format!("kubectl{} config get-contexts", file_of(facts)),
         }),
         StepId::Check => Some(See {
             note: "Doctor asks these, with your own sign-in. Each only reads; auth can-i asks the \

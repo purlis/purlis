@@ -935,3 +935,151 @@ fn a_note_of_doctors_is_a_line_of_check_the_cluster_and_stops_nothing() {
         "{lines:?}"
     );
 }
+
+/// A stand-in kubectl whose context `team` is only in the kubeconfig at `file`, as where the
+/// person's default kubeconfig lacks it (#11086): any other run fails as kubectl does.
+#[cfg(unix)]
+fn only_in(dir: &std::path::Path, file: &std::path::Path) -> Kubectl {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("kubectl");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in
+  "--kubeconfig {file} "*) ;;
+  *) echo 'error: context "team" does not exist' >&2; exit 1 ;;
+esac
+case "$*" in
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
+  *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
+  *"auth can-i"*) echo yes ;;
+  *"get namespaces --selector"*) printf '%s' '{{"items":[]}}' ;;
+  *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e"}}}}' ;;
+  *" -f -"*) cat > /dev/null ;;
+esac
+exit 0
+"#,
+            ran = dir.join("ran").display(),
+            file = file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Kubectl::at(script)
+}
+
+/// A kubeconfig in `dir`, chosen on Where with its context `team`.
+#[cfg(unix)]
+fn a_file_chosen(dir: &std::path::Path) -> PathBuf {
+    let file = dir.join("team.yaml");
+    std::fs::write(&file, "apiVersion: v1\n").unwrap();
+    choose_cluster_in(dir, Some(&file), "team").unwrap();
+    file
+}
+
+#[cfg(unix)]
+#[test]
+fn each_part_of_the_install_reads_the_kubeconfig_chosen_on_where() {
+    use crate::poolsetup::install::PartId;
+    for part in PartId::ALL {
+        let config = tempfile::tempdir().unwrap();
+        let file = a_file_chosen(config.path());
+        let image = format!("{}@sha256:{}", install::OPERATOR_REPOSITORY, "a".repeat(64));
+        choose_operator_image(config.path(), Some(&image)).unwrap();
+        let kubectl = only_in(config.path(), &file);
+        install_part(config.path(), &kubectl, part).unwrap_or_else(|why| panic!("{part:?}: {why}"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_pool_is_made_through_the_kubeconfig_chosen_on_where() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    create_cluster_pool(config.path(), &kubectl, "team", &image).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_recheck_for_the_admin_reads_the_kubeconfig_asked_about_even_once_a_new_setup_starts() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    admin::asked(config.path(), None, 1).unwrap();
+    // A new setup forgets the file chosen, and the ask goes on.
+    start_adding(config.path()).unwrap();
+    assert_eq!(read_choices(config.path()).unwrap().kubeconfig, None);
+    assert!(admin::recheck(config.path(), Ok(&kubectl), 2).unwrap());
+}
+
+/// What `kubectl` reads of a setup, or of the pool `pool`'s.
+#[cfg(unix)]
+fn read_through(config: &Path, kubectl: &Kubectl, pool: Option<&str>) -> Setup {
+    let here = Here {
+        config,
+        plane: None,
+        docker: None,
+        engine: Err("no engine".into()),
+        kubectl: Ok(kubectl),
+    };
+    crate::poolsetup::read(&here, pool).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_and_the_commands_by_hand_name_the_kubeconfig_chosen_on_where() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    let setup = read_through(config.path(), &kubectl, None);
+    assert_eq!(setup.step(StepId::Where).unwrap().state, Done);
+    assert_eq!(setup.step(StepId::Check).unwrap().state, Done, "{setup:?}");
+    assert_eq!(
+        setup.contexts.kubeconfig.as_deref(),
+        Some(file.display().to_string().as_str())
+    );
+    let named = format!("kubectl --kubeconfig {}", file.display());
+    let see = |id| setup.step(id).unwrap().see.as_ref().unwrap().text.clone();
+    assert_eq!(see(StepId::Where), format!("{named} config get-contexts"));
+    for id in [StepId::Check, StepId::Install] {
+        let text = see(id);
+        assert!(text.contains(&format!("{named} --context team ")), "{text}");
+        assert!(!text.contains("kubectl --context"), "{text}");
+    }
+}
+
+/// A pool here already signs in with its own copy of its context (#3292), whatever file the setup
+/// under way chose.
+#[cfg(unix)]
+#[test]
+fn a_kept_pools_setup_reads_the_kubeconfig_the_pool_keeps() {
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let copy = runners::kubeconfig_kept_at(config.path(), "kept");
+    runners::keep_kubeconfig(config.path(), "kept", "{}").unwrap();
+    let pool = runners::ClusterPool::new(
+        "kept",
+        &copy,
+        "team",
+        "kept",
+        "purlis-ada",
+        crate::clusterpool::PoolPin {
+            key: crate::clusterpool::OperatorKey::of_public([7; 32]),
+            cluster: "5f0c1d2e".into(),
+        },
+    )
+    .unwrap();
+    runners::record_cluster_pool_locked(config.path(), &pool, &runners::lock(config.path()))
+        .unwrap();
+    let kubectl = only_in(config.path(), &copy);
+    let setup = read_through(config.path(), &kubectl, Some("kept"));
+    assert_eq!(setup.contexts.names, ["team"]);
+    assert_eq!(
+        setup.contexts.kubeconfig.as_deref(),
+        Some(copy.display().to_string().as_str())
+    );
+}

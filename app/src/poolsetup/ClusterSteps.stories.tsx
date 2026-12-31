@@ -926,6 +926,64 @@ export const KubeconfigFileAndContext: Story = {
   },
 };
 
+/** Where, gone back to once it is done: the kubeconfig file in use is there to see and change (#11086). */
+export const WhereRevisitedOnACluster: Story = {
+  beforeEach: faked(
+    shown(
+      "check",
+      [
+        DONE_WHERE,
+        step("check", "Check the cluster", "current"),
+        step("install", "Install", "later"),
+      ],
+      contexts({ chosen: "kind-team", kubeconfig: "/Users/sam/.kube/team-config" }),
+    ),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const back = await canvas.findByRole("button", { name: /^Where chats run/ });
+    back.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(await canvas.findByRole("textbox", { name: "Kubeconfig file" })).toHaveValue(
+      "/Users/sam/.kube/team-config",
+    );
+    await expect(canvas.getByRole("button", { name: /Context/ })).toHaveTextContent("kind-team");
+    await expect(canvas.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await expect(back).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Where of a pool already made: the file it signs in with, changed in the pool's own settings. */
+export const WhereOfAClusterPoolAlreadyMade: Story = {
+  beforeEach: faked({
+    ...shown(
+      "signins",
+      [
+        DONE_WHERE,
+        step("pool", "Pool", "done", { line: "team" }),
+        step("signins", "Sign-ins", "current"),
+      ],
+      contexts({
+        chosen: "kind-team",
+        kubeconfig: "/Users/sam/.config/purlis/cluster-kubeconfigs/team.yaml",
+      }),
+    ),
+    pool: "team",
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const back = await canvas.findByRole("button", { name: /^Where chats run/ });
+    back.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      await canvas.findByRole("button", { name: "Change it in the pool's settings" }),
+    ).toBeEnabled();
+    await expect(back).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
 /** A context whose sign-in is a plugin purlis found in none of the usual folders: it asks for its folder. */
 export const TheCredentialPluginIsMissing: Story = {
   beforeEach: faked(

@@ -680,17 +680,15 @@ fn with_its_plugin(
     context: &str,
     home: Option<&Path>,
 ) -> Kubectl {
-    let base = kubectl.clone().pointed_at(kubeconfig, context);
     let named = purlis_core::poolsetup::read_choices(config)
         .ok()
         .and_then(|choices| choices.plugin_dir);
-    match purlis_core::poolsetup::cluster::plugin_facts(&base, context, named.as_deref(), home) {
-        Some(purlis_core::poolsetup::cluster::PluginFacts {
-            found: Some(folder),
-            ..
-        }) => kubectl.clone().with_plugin_folder(&folder),
-        _ => kubectl.clone(),
-    }
+    let way = purlis_core::poolsetup::cluster::Way {
+        kubeconfig: Some(kubeconfig),
+        context: Some(context),
+        plugin_dir: named.as_deref(),
+    };
+    purlis_core::poolsetup::cluster::reaching(kubectl, way, home).kubectl
 }
 
 /// **The person gives the cluster pool `name` a changed kubeconfig, or another context of it**
