@@ -680,3 +680,60 @@ fn a_chat_is_never_hibernated_for_what_does_not_pass_and_what_passes_is_not_said
         Some(NotRested::CannotSeeItsOwnWork)
     );
 }
+
+type Changes = fn(&mut Facts);
+
+/// Each lasting reason, as the one fact that gives it.
+const LASTING: [(Changes, NotRested); 5] = [
+    (|one| one.observed = true, NotRested::Observed),
+    (|one| one.child_run = true, NotRested::ChildRun),
+    (|one| one.on_a_runner = true, NotRested::OnARunner),
+    (|one| one.resumes_by_id = false, NotRested::CannotResume),
+    (
+        |one| one.reports_its_own_work = false,
+        NotRested::CannotSeeItsOwnWork,
+    ),
+];
+
+/// #11132.
+#[test]
+fn a_waiting_task_at_rest_is_put_to_sleep_unless_a_reason_lasts() {
+    assert_eq!(waiting_at_rest(&at_rest()), Ok(()));
+    for (change, why) in LASTING {
+        let mut facts = at_rest();
+        change(&mut facts);
+        assert_eq!(waiting_at_rest(&facts), Err(why));
+        assert_eq!(never(&facts), Some(why));
+        assert!(why.lasts(), "{why:?}");
+    }
+}
+
+/// #11132: a lasting reason ends the task, so it is not said while work of its own is out.
+#[test]
+fn a_waiting_task_is_held_awake_by_a_passing_reason_before_a_lasting_one() {
+    let passing: [(Changes, NotRested); 5] = [
+        (|one| one.run = RunState::Working, NotRested::Working),
+        (
+            |one| one.own_work = OwnWorkSeen::OutAfterItsWait,
+            NotRested::OwnWork,
+        ),
+        (|one| one.line_coming = true, NotRested::LineComing),
+        (
+            |one| one.tasks = vec![task(TaskState::Running)],
+            NotRested::TaskOpen,
+        ),
+        (
+            |one| one.run = RunState::InputRequired(Reason::Asked),
+            NotRested::Asking,
+        ),
+    ];
+    for (lasts, _) in LASTING {
+        for (passes, why) in passing {
+            let mut facts = at_rest();
+            lasts(&mut facts);
+            passes(&mut facts);
+            assert_eq!(waiting_at_rest(&facts), Err(why), "{facts:?}");
+            assert!(!why.lasts(), "{why:?}");
+        }
+    }
+}

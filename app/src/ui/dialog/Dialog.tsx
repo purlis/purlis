@@ -188,12 +188,22 @@ export interface DialogProps extends Surface {
   main?: DialogAction;
   /** One more answer, between the two. */
   alternative?: DialogAction;
+  /** Whether a body that scrolls is a stop of the keyboard's, named by the title, so it can scroll
+   *  it: for one with nothing in it the keyboard could reach. A `RaisedAlert`'s always is. */
+  reachableBody?: boolean;
   children?: ReactNode;
 }
 
 /** What React Aria asks before it hands the keyboard back as a modal goes: it gives up when told
  *  to (`preventDefault`). */
 const RESTORE_EVENT = "react-aria-focus-scope-restore";
+
+/**
+ * **What had the keyboard as each dialog opened**, nearest first, by the dialog: one that takes
+ * another's place opens with the keyboard on an answer of the first, which goes, so it gives it
+ * back to where the first would have (#11035).
+ */
+const openersOf = new WeakMap<Element, readonly HTMLElement[]>();
 
 /** The words of an answer, kept as wide as the widest it can say. */
 function words(action: Pick<DialogAction, "children" | "reserve">): ReactNode {
@@ -219,11 +229,12 @@ function reachable(element: Element): element is HTMLElement {
  *   keyboard back to its trigger as it closes. So this waits for that render (`armed`) and then
  *   moves the keyboard, which is the move it remembers. Until then React Aria puts the keyboard
  *   on the dialog itself.
- * - **It goes back to what had it as the dialog opened**, if that is still there and nothing
- *   else has taken it, as the dialog goes (a microtask after its last effect), and then
- *   `afterClose` may send it on. The window is reachable again by then; React Aria's own return,
- *   a frame later, finds the keyboard placed and leaves it. A dialog hidden with its project
- *   behind another (`gone` false) has not closed, and hands nothing back.
+ * - **It goes back to what had it as the dialog opened**, or, for a dialog that took another's
+ *   place, as that one did (`openersOf`), if that is still there and nothing else has taken it, as
+ *   the dialog goes (a microtask after its last effect), and then `afterClose` may send it on. The
+ *   window is reachable again by then; React Aria's own return, a frame later, finds the keyboard
+ *   placed and leaves it. A dialog hidden with its project behind another (`gone` false) has not
+ *   closed, and hands nothing back.
  */
 function DialogKeyboard({
   root,
@@ -245,10 +256,16 @@ function DialogKeyboard({
 }) {
   // What had the keyboard as it opened, if it can take it back: told as it opens, while the
   // window's globals are surely there.
-  const [opener] = useState(() => {
+  const [openers] = useState<readonly HTMLElement[]>(() => {
     const had = document.activeElement;
-    return had instanceof HTMLElement ? had : null;
+    if (!(had instanceof HTMLElement)) return [];
+    const before = had.closest('[data-scope="dialog"][data-part="root"]');
+    return [had, ...((before && openersOf.get(before)) ?? [])];
   });
+  // Not a layout effect: this one's would run before the dialog around it is in `root`.
+  useEffect(() => {
+    if (root.current) openersOf.set(root.current, openers);
+  }, [openers, root]);
   const [armed, setArmed] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- the one render after the first, when React Aria holds the keyboard (above)
   useLayoutEffect(() => setArmed(true), []);
@@ -319,12 +336,12 @@ function DialogKeyboard({
           setTimeout(() => doc.removeEventListener(RESTORE_EVENT, keep, true), 100);
         } else {
           const now = doc.activeElement;
-          if ((now === null || now === doc.body) && opener?.isConnected === true) opener.focus();
+          if (now === null || now === doc.body) openers.find((one) => one.isConnected)?.focus();
         }
         afterClose?.();
       });
     };
-  }, [closing, opener, root]);
+  }, [closing, openers, root]);
   return null;
 }
 
@@ -831,7 +848,7 @@ function DialogRows({
 }: {
   props: DialogProps;
   names: ReturnType<typeof useNames>;
-  /** Whether a body that scrolls is a stop of the keyboard's, so it can scroll it (`RaisedAlert`). */
+  /** Whether a body that scrolls is a stop of the keyboard's, so it can scroll it. */
   reachableBody?: boolean;
 }) {
   const { title, subtitle, description, summary, cancel, main, alternative, children, onClose } =
@@ -966,7 +983,7 @@ function DialogFrame({
       testId={props["data-testid"]}
       busy={busy}
     >
-      <DialogRows props={props} names={names} reachableBody={raised} />
+      <DialogRows props={props} names={names} reachableBody={raised || props.reachableBody} />
     </DialogModal>
   );
 }

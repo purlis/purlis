@@ -49,6 +49,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
   key_only: false,
   reason: null,

@@ -42,6 +42,12 @@ pub const OPERATOR_REPOSITORY: &str = "ghcr.io/purlis/purlis-cluster-operator";
 /// How long a rollout is waited for, as the install's docs wait.
 const ROLLOUT: &str = "--timeout=180s";
 
+/// How long the run that waits for a rollout may take: the wait itself, then a sign-in before it.
+const ROLLOUT_WITHIN: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// How long one apply may take: it sends each of its objects in turn, over a link that may be slow.
+const APPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// One part of the install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,18 +99,104 @@ fn press(id: ActionId, label: &str, does: String, command: String) -> Option<Act
     })
 }
 
-/// **Whether `image` names the operator by a digest** (`repository@sha256:` and 64 hex digits).
+/// **Whether `image` names an image by a digest**: a repository of plain image-name characters,
+/// `@sha256:` and 64 lowercase hex digits that aren't all zeros, which name no image.
+///
+/// The name is written into the manifest that is applied and into the commands by hand, so it
+/// holds nothing that YAML or a shell reads as more than a name.
 #[must_use]
 pub fn is_by_digest(image: &str) -> bool {
     let Some((repository, digest)) = image.split_once("@sha256:") else {
         return false;
     };
-    !repository.is_empty()
-        && !repository.contains(char::is_whitespace)
+    is_repository(repository)
         && digest.len() == 64
         && digest
             .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && digest.bytes().any(|byte| byte != b'0')
+}
+
+/// Whether `name` is an image's repository: parts of lowercase letters, digits and `.`, `_` or
+/// `-` within them, a `/` between, and a port only on the registry before the first `/`.
+fn is_repository(name: &str) -> bool {
+    let plain = |part: &str| {
+        let word = |byte: Option<&u8>| {
+            byte.is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        };
+        let bytes = part.as_bytes();
+        word(bytes.first())
+            && word(bytes.last())
+            && bytes
+                .iter()
+                .all(|byte| word(Some(byte)) || matches!(byte, b'.' | b'_' | b'-'))
+    };
+    let (registry, rest) = match name.split_once('/') {
+        Some((registry, rest)) => (Some(registry), rest),
+        None => (None, name),
+    };
+    registry.is_none_or(|registry| match registry.split_once(':') {
+        Some((host, port)) => {
+            plain(host)
+                && (1..=5).contains(&port.len())
+                && port.bytes().all(|byte| byte.is_ascii_digit())
+        }
+        None => plain(registry),
+    }) && rest.split('/').all(plain)
+}
+
+/// The operator's manifest with `image` in the place of its placeholder, so the image is applied
+/// with the rest of it, once (#11087). `None` where the manifest doesn't hold one placeholder.
+fn operator_from(image: &str) -> Option<String> {
+    let placeholder = format!("{OPERATOR_REPOSITORY}@sha256:{}", "0".repeat(64));
+    (OPERATOR.matches(&placeholder).count() == 1).then(|| OPERATOR.replace(&placeholder, image))
+}
+
+/// Who the cluster says set a field with `kubectl set image`.
+const SET_IMAGE_MANAGER: &str = "kubectl-set";
+
+/// **The patch that gives up `kubectl set image`'s hold on the operator's image** (#11087), where
+/// `deployment` has one: an apply with another image is refused while it holds the field.
+///
+/// Only a record of that one field is removed, and only while it names an image of purlis's own
+/// repository: an image a cluster's admin put there, such as their mirror's, is never replaced. One
+/// that holds more, or another's, stays too, and the apply then says whose it is. The Deployment itself isn't changed, and a Deployment changed
+/// since it was read refuses the patch, by its `resourceVersion`.
+fn give_up_set_image(deployment: &serde_json::Value) -> Option<String> {
+    let version = deployment.pointer("/metadata/resourceVersion")?.as_str()?;
+    let ours = deployment
+        .pointer("/spec/template/spec/containers")?
+        .as_array()?
+        .iter()
+        .find(|one| one.get("name").and_then(serde_json::Value::as_str) == Some("operator"))?
+        .get("image")?
+        .as_str()?
+        .strip_prefix(OPERATOR_REPOSITORY)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['@', ':']));
+    if !ours {
+        return None;
+    }
+    let the_image_alone = serde_json::json!({
+        "f:spec": {"f:template": {"f:spec": {"f:containers": {
+            "k:{\"name\":\"operator\"}": {"f:image": {}}
+        }}}}
+    });
+    let at = deployment
+        .pointer("/metadata/managedFields")?
+        .as_array()?
+        .iter()
+        .position(|held| {
+            held.get("manager").and_then(serde_json::Value::as_str) == Some(SET_IMAGE_MANAGER)
+                && held.get("operation").and_then(serde_json::Value::as_str) == Some("Update")
+                && held.get("fieldsV1") == Some(&the_image_alone)
+        })?;
+    Some(
+        serde_json::json!([
+            {"op": "remove", "path": format!("/metadata/managedFields/{at}")},
+            {"op": "replace", "path": "/metadata/resourceVersion", "value": version},
+        ])
+        .to_string(),
+    )
 }
 
 /// **Each part as the cluster holds it** (#4493): `upstream` is whether doctor found the pinned
@@ -261,8 +353,10 @@ pub fn by_hand(id: PartId, image: Option<&str>, on: &str) -> String {
                 "# Find the image, and check its signature first with the cosign command\n\
                  # docs/cluster-operator.md gives under \"Its image\":\n\
                  # docker buildx imagetools inspect {OPERATOR_REPOSITORY}:main\n\
-                 kubectl{on} apply --server-side -f operator/deploy/operator.yaml\n\
-                 kubectl{on} --namespace {SYSTEM_NAMESPACE} set image deployment/{OPERATOR_DEPLOYMENT} operator={image}\n\
+                 # If the cluster says {SET_IMAGE_MANAGER} holds the image, run this first:\n\
+                 # kubectl{on} --namespace {SYSTEM_NAMESPACE} set image deployment/{OPERATOR_DEPLOYMENT} operator={image}\n\
+                 sed 's|image: .*|image: {image}|' operator/deploy/operator.yaml |\n  \
+                 kubectl{on} apply --server-side -f -\n\
                  kubectl{on} --namespace {SYSTEM_NAMESPACE} rollout status deployment/{OPERATOR_DEPLOYMENT} {ROLLOUT}"
             )
         }
@@ -325,17 +419,24 @@ pub fn apply(
     id: PartId,
     image: Option<&str>,
 ) -> Result<Option<crate::clusterpool::OperatorKey>, Refused> {
-    let run = |args: &[&str], input: Option<&str>| {
-        kubectl
-            .asked(args, input)
-            .map_err(|why| Refused::Other(why.to_string()))
+    // `step` is what the run is for, in the words an error says it with.
+    let run = |step: &str, args: &[&str], input: Option<&str>| {
+        let within = if args.contains(&"rollout") {
+            Some(ROLLOUT_WITHIN)
+        } else if args.first() == Some(&"apply") {
+            Some(APPLY_WITHIN)
+        } else {
+            None
+        };
+        let on = within.map_or_else(|| kubectl.clone(), |within| kubectl.clone().within(within));
+        on.asked(args, input)
+            .map_err(|why| Refused::Other(format!("kubectl couldn't {step}: {why}")))
             .and_then(|answer| {
                 if answer.ok {
                     Ok(answer.printed)
                 } else {
                     Err(Refused::Other(format!(
-                        "kubectl {} said: {}",
-                        args.first().copied().unwrap_or_default(),
+                        "kubectl couldn't {step}: {}",
                         crate::shown::short(&answer.said)
                     )))
                 }
@@ -358,8 +459,13 @@ pub fn apply(
             })
             .map_err(|why| Refused::Other(format!("the release's files: {why}")))?;
             let at = folder.path().display().to_string();
-            run(&["apply", "--server-side", "-k", &at], None)?;
             run(
+                "apply agent-sandbox",
+                &["apply", "--server-side", "-k", &at],
+                None,
+            )?;
+            run(
+                "see agent-sandbox start",
                 &[
                     "--namespace",
                     "agent-sandbox-system",
@@ -372,11 +478,20 @@ pub fn apply(
             )?;
         }
         PartId::Definitions => {
-            run(&["apply", "--server-side", "-f", "-"], Some(POLICY))?;
-            run(&["apply", "--server-side", "-f", "-"], Some(CRDS))?;
+            run(
+                "apply purlis's policies",
+                &["apply", "--server-side", "-f", "-"],
+                Some(POLICY),
+            )?;
+            run(
+                "apply purlis's definitions",
+                &["apply", "--server-side", "-f", "-"],
+                Some(CRDS),
+            )?;
         }
         PartId::SigningKey => {
             let namespace = run(
+                "look for the namespace",
                 &[
                     "get",
                     "namespace",
@@ -388,9 +503,14 @@ pub fn apply(
                 None,
             )?;
             if namespace.trim().is_empty() {
-                run(&["create", "namespace", SYSTEM_NAMESPACE], None)?;
+                run(
+                    "make the namespace",
+                    &["create", "namespace", SYSTEM_NAMESPACE],
+                    None,
+                )?;
             }
             run(
+                "label the namespace",
                 &[
                     "label",
                     "namespace",
@@ -402,6 +522,7 @@ pub fn apply(
             )?;
             // Looked for by its table alone, never read (`cluster::installed`).
             let there = run(
+                "look for the signing key",
                 &[
                     "get",
                     "secrets",
@@ -419,6 +540,7 @@ pub fn apply(
             let (key, public) = signing_key()?;
             // `create` refuses a Secret that is there: one made since the look is kept too.
             run(
+                "make the signing key",
                 &[
                     "--namespace",
                     SYSTEM_NAMESPACE,
@@ -439,26 +561,60 @@ pub fn apply(
                      {OPERATOR_REPOSITORY}@sha256:…"
                 )));
             };
-            run(&["apply", "--server-side", "-f", "-"], Some(OPERATOR))?;
-            let set = format!("operator={image}");
-            run(
+            let manifest = operator_from(image).ok_or_else(|| {
+                Refused::Other(
+                    "nothing was applied: this build's operator manifest has no one place for its \
+                     image"
+                        .to_owned(),
+                )
+            })?;
+            let deployment = format!("deployment/{OPERATOR_DEPLOYMENT}");
+            let there = run(
+                "read the operator that is there",
                 &[
                     "--namespace",
                     SYSTEM_NAMESPACE,
-                    "set",
-                    "image",
-                    &format!("deployment/{OPERATOR_DEPLOYMENT}"),
-                    &set,
+                    "get",
+                    &deployment,
+                    "--ignore-not-found",
+                    "--show-managed-fields",
+                    "--output",
+                    "json",
                 ],
                 None,
             )?;
+            if let Some(patch) = serde_json::from_str::<serde_json::Value>(&there)
+                .ok()
+                .as_ref()
+                .and_then(give_up_set_image)
+            {
+                run(
+                    "take back the operator's image from kubectl set image",
+                    &[
+                        "--namespace",
+                        SYSTEM_NAMESPACE,
+                        "patch",
+                        &deployment,
+                        "--type=json",
+                        "--patch",
+                        &patch,
+                    ],
+                    None,
+                )?;
+            }
             run(
+                "apply the operator",
+                &["apply", "--server-side", "-f", "-"],
+                Some(&manifest),
+            )?;
+            run(
+                "see the operator start",
                 &[
                     "--namespace",
                     SYSTEM_NAMESPACE,
                     "rollout",
                     "status",
-                    &format!("deployment/{OPERATOR_DEPLOYMENT}"),
+                    &deployment,
                     ROLLOUT,
                 ],
                 None,

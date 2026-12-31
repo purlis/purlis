@@ -9,6 +9,7 @@ import {
   droppedAt,
   paneKindOf,
   paneLinesOf,
+  widthStep,
   stateButtonOf,
   type HeadPart,
 } from "./paneHead";
@@ -489,5 +490,29 @@ describe("the project's policy on a pane head (Q308a, instruction 45)", () => {
   it("goes first on a narrow pane", () => {
     expect(paneLinesOf("chat", 549, { policy: true }).head).not.toContain("policy");
     expect(paneLinesOf("chat", 549, { policy: true }).head).toContain("number");
+  });
+});
+
+describe("the step a pane keeps of its width (#11106)", () => {
+  const all = {
+    from: true,
+    skills: true,
+    studio: true,
+    workItem: true,
+    sandbox: true,
+    using: true,
+    policy: true,
+  };
+
+  it("draws the same two lines as the width itself, for every kind at every width", () => {
+    for (const kind of ["chat", "task", "ended", "endedTask", "shell", "oneJob"] as const)
+      for (let width = 1; width <= 1000; width += 0.5)
+        expect(paneLinesOf(kind, widthStep(width), all), `${kind} at ${width}`).toEqual(
+          paneLinesOf(kind, width, all),
+        );
+  });
+
+  it("is none for a pane that is not measured", () => {
+    expect(widthStep(undefined)).toBeUndefined();
   });
 });

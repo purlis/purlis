@@ -2400,6 +2400,42 @@ fn a_lock_slower_than_every_watch_still_has_merge_offered_once_the_required_chec
     assert!(reached > 0, "the press acts: {pressed:?}");
 }
 
+/// #11125: under a lock slower than the press's own waits too, the offer says the press may not go
+/// through, and the press that did nothing says why and that the yes stands. It never acts without
+/// the lock's read, by itself or not, and once a read is in time, one press acts.
+#[test]
+fn a_press_under_a_lock_slower_than_every_wait_says_why_and_acts_once_a_read_is_in_time() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::Required;
+    let project = Fake::new();
+    let mut read = at(HEAD);
+    read.facts.required = Required::Named(Vec::new());
+    *project.read.lock().unwrap() = Ok(read);
+    let slower = Some((Late::Lock, std::time::Duration::from_secs(31)));
+    *project.slow.lock().unwrap() = slower;
+    let within = mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN;
+    let answered = answer_within(&project, &project.ask(12), within, None);
+    assert!(matches!(answered, Answer::MergeHeld { .. }));
+    assert!(!row(&project).lock_late, "no press is offered yet");
+    assert!(super::watched_once(&project));
+    assert!(row(&project).lock_late, "offered, and the lock is late");
+
+    asked_once_more(&project);
+    let (pressed, reached) = pressed_as_shown(&project);
+    let said = pressed.expect_err("a lock not read is never taken as read");
+    assert!(said.contains("Your answer still stands"), "{said}");
+    assert_eq!(reached, 0, "the forge was asked for no merge");
+    assert!(!row(&project).lock_late, "no press is offered");
+
+    assert!(super::watched_once(&project));
+    assert!(row(&project).lock_late, "offered again, and as late");
+    assert!(project.holds.every()[0].asked, "the yes stands");
+
+    *project.slow.lock().unwrap() = None;
+    let (pressed, reached) = pressed_as_shown(&project);
+    assert!(reached > 0, "one press acts: {pressed:?}");
+}
+
 /// The forge `o/r` is on.
 fn github() -> OnForge {
     use purlis_core::forge::{Forge, Kind};

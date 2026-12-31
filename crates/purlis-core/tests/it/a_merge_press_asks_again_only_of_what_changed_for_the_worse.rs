@@ -416,13 +416,16 @@ fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
         read_at,
         ..shown()
     };
-    let refused = (Err(NotMerged::RequiredUnread { act: LandAs::Merge }), 0);
+    let refused = |stands| {
+        let act = LandAs::Merge;
+        (Err(NotMerged::RequiredUnread { act, stands }), 0)
+    };
     let holds = asked_of(&shown());
     holds
         .refresh(4, &key(), key(), unread(1_060), Reread::Presses)
         .unwrap();
     assert!(holds.every()[0].required_unread());
-    assert_eq!(press(&holds, Seen::Protects), refused);
+    assert_eq!(press(&holds, Seen::Protects), refused(true));
 
     let given = Facts {
         read_at: 1_090,
@@ -440,12 +443,14 @@ fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
         .refresh(4, &key(), key(), unread(1_060), Reread::AsksOnceMore)
         .unwrap();
     assert!(!holds.every()[0].asked);
-    assert_eq!(press(&holds, Seen::Protects), refused);
-    let said = NotMerged::RequiredUnread {
-        act: LandAs::Enqueue,
+    assert_eq!(press(&holds, Seen::Protects), refused(false));
+    // #11125: a yes that stands is said, and only then.
+    for stands in [true, false] {
+        let act = LandAs::Enqueue;
+        let said = NotMerged::RequiredUnread { act, stands }.to_string();
+        assert!(said.contains("asks the forge again by itself"), "{said}");
+        assert_eq!(said.contains("Your answer still stands"), stands, "{said}");
     }
-    .to_string();
-    assert!(said.contains("asks the forge again by itself"), "{said}");
 }
 
 /// Which checks the base requires can't be read as things stand: no press is offered or performed,

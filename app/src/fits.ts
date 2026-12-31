@@ -57,6 +57,7 @@
  * nobody had told it how wide it was would be a window with no tabs in it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Measured, measuredFrom } from "./madeOf";
 import { onDrawn } from "./theme/theme";
 
 /**
@@ -209,6 +210,27 @@ export function pinnedFirst<T>(
   return { shown: order.filter((one) => shown.has(one)), hidden: rest.hidden, pinsIconOnly };
 }
 
+/** Whether two answers of {@link pinnedFirst} draw a strip the same. */
+export function fitTheSame<T>(
+  one: ReturnType<typeof pinnedFirst<T>>,
+  other: ReturnType<typeof pinnedFirst<T>>,
+): boolean {
+  const alike = (a: readonly T[], b: readonly T[]) =>
+    a.length === b.length && a.every((tab, at) => tab === b[at]);
+  return (
+    one.pinsIconOnly === other.pinsIconOnly &&
+    alike(one.shown, other.shown) &&
+    alike(one.hidden, other.hidden)
+  );
+}
+
+/** The room a strip's tabs share. */
+export type StripRoom = {
+  width: number;
+  /** The room between two of its tabs, as its stylesheet draws it: each tab costs it too. */
+  gap: number;
+};
+
 /**
  * Watches how wide a strip is, and how much of it its own controls have taken.
  *
@@ -228,12 +250,10 @@ export function pinnedFirst<T>(
 export function useRoom(holds: number): {
   strip: Ref;
   controls: Ref;
-  width: number;
-  /** The room between two of its tabs, as its stylesheet draws it: each tab costs it too. */
-  gap: number;
+  /** Held outside React's state: a dragged side column changes it at each pixel (#11106). */
+  room: Measured<StripRoom>;
 } {
-  const [width, setWidth] = useState(0);
-  const [gap, setGap] = useState(0);
+  const [room] = useState(() => measuredFrom<StripRoom>({ width: 0, gap: 0 }));
   const strip = useRef<Watched>({ element: null });
   const controls = useRef<Watched>({ element: null });
 
@@ -254,10 +274,12 @@ export function useRoom(holds: number): {
     if (!strip.current.element?.isConnected) return;
     const whole = strip.current.element.clientWidth;
     const taken = controls.current.element?.offsetWidth ?? 0;
-    setWidth(Math.max(0, whole - taken));
-    // A theme may part the tabs (#2914): read as drawn, none where nothing lays it out.
-    setGap(parseFloat(getComputedStyle(strip.current.element).columnGap) || 0);
-  }, []);
+    room.is({
+      width: Math.max(0, whole - taken),
+      // A theme may part the tabs (#2914): read as drawn, none where nothing lays it out.
+      gap: parseFloat(getComputedStyle(strip.current.element).columnGap) || 0,
+    });
+  }, [room]);
 
   // **One observer per element, taken down by the ref that put it up.** React calls a
   // callback ref with `null` when the element goes, and again on a StrictMode remount, so
@@ -286,7 +308,7 @@ export function useRoom(holds: number): {
   // and a new theme changes it without changing the strip's width.
   useEffect(() => onDrawn(() => measure()), [measure]);
 
-  return { strip: stripRef, controls: controlsRef, width, gap };
+  return { strip: stripRef, controls: controlsRef, room };
 }
 
 /**
