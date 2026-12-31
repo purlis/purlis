@@ -3,9 +3,9 @@
 **Amends [ADR 0052](../0052-the-window-may-invoke-only-the-commands-an-allow-list-grants-it.md).**
 
 purlis asks the person before it runs the program a Kubernetes context signs in with, and shows what
-the program is handed. The value of an argument named for a token, password, secret or key, and of
-most variables, is left out of that question and said to be left out. A person who has to see one
-presses Show beside it.
+the program is handed. The value of an argument named for a credential, of most variables, and of any
+text whose address may hold a user name or password, is left out of that question and said to be
+left out. A person who has to see one presses Show beside it.
 
 - **`sign_in_program_value` joins `vault_values`.** It answers one such value, which may be a
   credential, to the window. `ipc.rs` pins the list.
@@ -13,5 +13,5 @@ presses Show beside it.
   the yes to it, so no chat and no other machine reads a value or says yes.
 - **It answers one value of the question on screen.** The caller names the question, and a
   kubeconfig that changed since is refused, so the value is of what the person is looking at.
-- **It is never logged or kept**, and a user name or password inside an address is left out of it
-  too.
+- **It is never logged or kept**. It is the whole value, but for a user name or password inside an
+  address, which the window says is left out.

@@ -298,7 +298,7 @@ fn fresh_kind(dir: &std::path::Path) -> Kubectl {
             r#"#!/bin/sh
 printf '%s\n' "$*" >> '{ran}'
 case "$*" in
-  *"config view --minify --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
+  *"config view --minify --output json" | *"config view --minify --raw --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
   *"config view --output json") printf '%s' '{{"contexts":[{{"name":"kind-team"}}],"current-context":"kind-team"}}' ;;
   *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
   *"auth can-i"*) echo yes ;;
@@ -1241,12 +1241,13 @@ fn no_step_runs_anything_on_a_context_before_the_person_said_yes_to_its_program(
 
     // The yes names the program by its whole path, and nothing else.
     let at = Named::kept(config.path(), None).unwrap();
-    let named = |path: &Path| {
+    let named = |program: &Path| {
+        let code = asks.code();
         signs_in_confirmed(
             config.path(),
             &kubectl,
             &at,
-            crate::poolsetup::signin::Yes::Named(path),
+            crate::poolsetup::signin::Yes::Named { program, code },
         )
     };
     assert!(named(Path::new("/usr/bin/oci")).is_err());
@@ -1262,6 +1263,79 @@ fn no_step_runs_anything_on_a_context_before_the_person_said_yes_to_its_program(
     assert!(
         runs.lines().any(|run| !run.contains("config view")),
         "the cluster is asked now: {runs}"
+    );
+}
+
+/// The certificate is one of the parts: its file's contents, under a name that stays the same.
+#[cfg(unix)]
+#[test]
+fn a_certificate_file_whose_contents_change_is_asked_about_again() {
+    let config = tempfile::tempdir().unwrap();
+    let (script, file) = (config.path().join("kubectl"), config.path().join("ca.pem"));
+    let view = serde_json::json!({
+        "clusters": [{"cluster": {
+            "server": "https://10.0.0.1", "certificate-authority": file.display().to_string()
+        }}],
+        "users": [{"user": {"token": "made-up", "exec": {"command": "/bin/sh"}}}],
+    });
+    runnable_at(&script, &format!("#!/bin/sh\nprintf '%s' '{view}'\n"));
+    let kubectl = Kubectl::at(script);
+    let now = || wanted_by(&kubectl, "team").map(|wanted| wanted.unwrap());
+    std::fs::write(&file, "ABC").unwrap();
+    let before = now().unwrap();
+    assert_eq!(
+        before.certificate.as_deref(),
+        Some("b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78")
+    );
+    std::fs::write(&file, "ABD").unwrap();
+    let after = now().unwrap();
+    assert_eq!(before.certificate_file, after.certificate_file);
+    assert_ne!(before.certificate, after.certificate);
+    // One that can't be read is no certificate the person could be shown.
+    std::fs::remove_file(&file).unwrap();
+    let why = now().unwrap_err().said();
+    assert!(why.contains("ca.pem can't be read"), "{why}");
+}
+
+/// kubectl prints a certificate's path as the kubeconfig has it, and reads it from the kubeconfig's
+/// own folder.
+#[cfg(unix)]
+#[test]
+fn a_certificate_named_from_the_kubeconfigs_folder_is_read_there() {
+    let config = tempfile::tempdir().unwrap();
+    let script = config.path().join("kubectl");
+    let view = serde_json::json!({
+        "clusters": [{"cluster": {"certificate-authority": "certs/ca.pem"}}],
+        "users": [{"user": {"exec": {"command": "/bin/sh"}}}],
+    });
+    runnable_at(&script, &format!("#!/bin/sh\nprintf '%s' '{view}'\n"));
+    let file = config.path().join("certs").join("ca.pem");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "ABC").unwrap();
+    let kubectl = Kubectl::at(&script).with_kubeconfig(config.path().join("team.yaml"));
+    let wanted = wanted_by(&kubectl, "team").map(Option::unwrap).unwrap();
+    assert_eq!(
+        wanted.certificate_file.as_deref(),
+        Some(&*file.display().to_string())
+    );
+    assert!(wanted.certificate.is_some());
+    // With no kubeconfig named, no folder is guessed.
+    assert!(wanted_by(&Kubectl::at(&script), "team").is_err());
+}
+
+/// A kubectl that never answers is ended: the question's own read has a time limit.
+#[cfg(unix)]
+#[test]
+fn a_kubectl_that_never_answers_is_ended_as_the_sign_in_is_read() {
+    let config = tempfile::tempdir().unwrap();
+    let script = config.path().join("kubectl");
+    runnable_at(&script, "#!/bin/sh\nexec sleep 600\n");
+    let started = std::time::Instant::now();
+    assert!(wanted_by(&Kubectl::at(script), "team").is_err());
+    assert!(
+        started.elapsed() < RUN_WITHIN * 4,
+        "{:?}",
+        started.elapsed()
     );
 }
 

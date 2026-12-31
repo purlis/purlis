@@ -12,7 +12,9 @@ fn view(command: &str) -> Value {
             "tls-server-name": "api.internal",
             "insecure-skip-tls-verify": true
         }}],
-        "users": [{"name": "gke", "user": {"exec": {
+        "users": [{"name": "gke", "user": {"as": "ada", "as-groups": ["admins", "ops"],
+            "as-uid": "7", "as-user-extra": {"scope": ["all"]}, "exec": {
+            "interactiveMode": "Never",
             "command": command,
             "args": ["get-token", "--token", "made-up"],
             "env": [{"name": "USE_GKE_GCLOUD_AUTH_PLUGIN", "value": "True"}]
@@ -31,9 +33,20 @@ fn the_whole_sign_in_is_read_from_the_context() {
             env: vec![("USE_GKE_GCLOUD_AUTH_PLUGIN".into(), "True".into())],
             server: Some("https://10.0.0.1".into()),
             proxy: Some("http://127.0.0.1:3128".into()),
-            certificate: Some("/etc/ca.pem".into()),
+            certificate_file: Some("/etc/ca.pem".into()),
+            certificate: None,
             certificate_name: Some("api.internal".into()),
             unchecked: true,
+            acts_as: [
+                ("as", "ada"),
+                ("as-uid", "7"),
+                ("as-groups", "admins"),
+                ("as-groups", "ops"),
+                ("as-user-extra scope", "all"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .to_vec(),
+            interactive_mode: Some("Never".into()),
         }
     );
     assert_eq!(wanted.names(), ["USE_GKE_GCLOUD_AUTH_PLUGIN"]);
@@ -62,6 +75,30 @@ fn a_command_with_a_line_break_is_refused() {
             "{command:?}"
         );
     }
+}
+
+#[test]
+fn an_address_that_cannot_be_read_is_refused() {
+    for (key, address) in [
+        ("server", "https://evil.example\\@good.example"),
+        ("server", "https://"),
+        ("proxy-url", "proxy.example:3128"),
+    ] {
+        let mut view = view("a-plugin");
+        view["clusters"][0]["cluster"][key] = address.into();
+        assert_eq!(wanted(&view), Err(Unusable::Address), "{address}");
+    }
+}
+
+#[test]
+fn a_certificate_the_kubeconfig_holds_is_named_by_its_sha_256() {
+    let mut view = view("a-plugin");
+    // "ABC", in base64.
+    view["clusters"][0]["cluster"]["certificate-authority-data"] = "QUJD".into();
+    assert_eq!(
+        wanted(&view).unwrap().unwrap().certificate.as_deref(),
+        Some("b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78")
+    );
 }
 
 #[test]

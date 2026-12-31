@@ -6,8 +6,9 @@
 //! it isn't, a folder the person names.
 //!
 //! The plugin's command, arguments and variables are read from the chosen context's `exec`, through
-//! `kubectl config view`. That leaves the user's own token and keys out, and an `exec`'s arguments
-//! and values in, so [`super::signin`] says which of them are shown. It is looked for in the known install folders ([`KNOWN`]), then in the
+//! `kubectl config view`. Of what that answers only [`Wanted`] is kept: never the user's own token or
+//! keys. An `exec`'s arguments and values are in it, so [`super::signin`] says which of them are
+//! shown. It is looked for in the known install folders ([`KNOWN`]), then in the
 //! folder the person named. **Only the folder it is found in is added to a run's `PATH`**, never
 //! the person's whole shell `PATH`, and the `exec`'s own `env` is left for kubectl to pass on, as
 //! it does: nothing here reads or drops it.
@@ -43,12 +44,20 @@ pub struct Wanted {
     pub server: Option<String>,
     /// The proxy the cluster is reached through.
     pub proxy: Option<String>,
-    /// The file the server's certificate is checked against.
+    /// The file the server's certificate is checked against, where the kubeconfig names one.
+    pub certificate_file: Option<String>,
+    /// The SHA-256 of the certificate it is checked against, in hex: of that file's contents, or of
+    /// what the kubeconfig holds itself, so both ways of naming one certificate read the same.
     pub certificate: Option<String>,
     /// The name the server's certificate is checked for, where it isn't the server's own.
     pub certificate_name: Option<String>,
     /// Whether the server's certificate isn't checked.
     pub unchecked: bool,
+    /// Whom the cluster is asked to take the person for: each of `as`, `as-uid`, `as-groups` and
+    /// `as-user-extra`, by its name in the kubeconfig.
+    pub acts_as: Vec<(String, String)>,
+    /// Whether the program may ask the person itself.
+    pub interactive_mode: Option<String>,
 }
 
 /// Its arguments and values may hold a credential, so they are never printed.
@@ -78,6 +87,9 @@ pub enum Unusable {
     /// It signs in the old way (`auth-provider`), and names its program there (`cmd-path`), outside
     /// `exec`.
     OldWay,
+    /// Its server's or proxy's address can't be read as one ([`super::signin::address`]), so the
+    /// person couldn't be shown where it leads.
+    Address,
 }
 
 /// Where the plugin is.
@@ -114,6 +126,17 @@ pub fn wanted(view: &Value) -> Result<Option<Wanted>, Unusable> {
         view.pointer("/clusters/0/cluster")
             .and_then(|cluster| cluster.get(key))
     };
+    let reached = |key: &str| text(cluster(key)).filter(|text| !text.is_empty());
+    let (server, proxy) = (reached("server"), reached("proxy-url"));
+    if server
+        .as_deref()
+        .is_some_and(|text| super::signin::address::server(text).is_none())
+        || proxy
+            .as_deref()
+            .is_some_and(|text| super::signin::address::proxy(text).is_none())
+    {
+        return Err(Unusable::Address);
+    }
     Ok(Some(Wanted {
         command,
         args: list(exec.get("args"))
@@ -129,12 +152,52 @@ pub fn wanted(view: &Value) -> Result<Option<Wanted>, Unusable> {
                 )
             })
             .collect(),
-        server: text(cluster("server")),
-        proxy: text(cluster("proxy-url")),
-        certificate: text(cluster("certificate-authority")),
+        server,
+        proxy,
+        certificate_file: text(cluster("certificate-authority")).filter(|file| !file.is_empty()),
+        certificate: text(cluster("certificate-authority-data"))
+            .filter(|data| !data.is_empty())
+            .map(|data| {
+                use base64::Engine as _;
+                let held = base64::engine::general_purpose::STANDARD.decode(&data);
+                sha256(&held.unwrap_or_else(|_| data.into_bytes()))
+            }),
         certificate_name: text(cluster("tls-server-name")),
         unchecked: cluster("insecure-skip-tls-verify").and_then(Value::as_bool) == Some(true),
+        acts_as: acts_as(view.pointer("/users/0/user")),
+        interactive_mode: text(exec.get("interactiveMode")),
     }))
+}
+
+/// The SHA-256 of `bytes`, in hex.
+pub(super) fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    crate::extension::hex(&sha2::Sha256::digest(bytes))
+}
+
+/// Whom a kubeconfig's `user` has the cluster take the person for.
+fn acts_as(user: Option<&Value>) -> Vec<(String, String)> {
+    let field = |name: &str| user.and_then(|user| user.get(name));
+    let one = |name: &str| text(field(name)).map(|value| (name.to_owned(), value));
+    let each = |name: String, values: Option<&Value>| -> Vec<(String, String)> {
+        list(values)
+            .iter()
+            .filter_map(|value| text(Some(value)))
+            .map(|value| (name.clone(), value))
+            .collect()
+    };
+    one("as")
+        .into_iter()
+        .chain(one("as-uid"))
+        .chain(each("as-groups".into(), field("as-groups")))
+        .chain(
+            field("as-user-extra")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .flat_map(|(name, values)| each(format!("as-user-extra {name}"), Some(values))),
+        )
+        .collect()
 }
 
 fn text(value: Option<&Value>) -> Option<String> {

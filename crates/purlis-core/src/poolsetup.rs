@@ -51,6 +51,9 @@ pub mod signins;
 pub mod timing;
 pub mod trying;
 
+/// The question about a context's program and the answers to it, for whoever asks the person.
+pub use signin::{Part, Question, Shown, Yes};
+
 /// The file a person's choices are kept in, in this machine's folder.
 const CHOICES_FILE: &str = "pool-setup.json";
 
@@ -2942,7 +2945,7 @@ pub fn signs_in_value(
     at: &Named,
     id: &str,
     which: signin::Which,
-) -> Result<String, Refused> {
+) -> Result<signin::Shown, Refused> {
     let signs_in = at
         .reaching(config, kubectl)
         .unasked(&at.context)

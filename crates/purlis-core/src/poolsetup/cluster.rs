@@ -691,9 +691,8 @@ impl Reaching {
 /// What a run on a context whose program the person hasn't said yes to is refused with.
 fn ask_first(signs_in: &super::signin::SignsIn) -> String {
     format!(
-        "context {} signs in with a program, {}, that you haven't said purlis may run. Look at it \
-         in Pool setup, on Where chats run, or in the pool's settings, and press Run this program \
-         if you expected it.",
+        "context {} signs in with a program, {}, that you haven't said purlis may run. Look at what \
+         it is, say yes to it if you expected it, then try again.",
         crate::shown::short(&signs_in.context),
         crate::shown::readable(&signs_in.program.to_string_lossy(), MOST_OF_A_REFUSAL),
     )
@@ -709,9 +708,13 @@ pub fn reaching(
     way: Way<'_>,
     home: Option<&std::path::Path>,
 ) -> Reaching {
-    let pointed = pointed(kubectl, way.kubeconfig);
+    let kubeconfig = way
+        .kubeconfig
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| Some(home?.join(".kube").join("config")));
     let wanted = match way.context {
-        Some(context) => wanted_by(&pointed, context),
+        // Named even where it is kubectl's own default: what it names is found from its folder.
+        Some(context) => wanted_by(&pointed(kubectl, kubeconfig.as_deref()), context),
         None => Ok(None),
     };
     let plugin = wanted.as_ref().map_err(Unread::said).map(|wanted| {
@@ -720,6 +723,7 @@ pub fn reaching(
             .map(|wanted| plugin_facts(wanted, way.plugin_dir, home))
     });
     let found = plugin.as_ref().ok().and_then(Option::as_ref);
+    let pointed = pointed(kubectl, way.kubeconfig);
     let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
         Some(folder) => pointed.with_plugin_folder(folder),
         None => pointed,
@@ -732,10 +736,7 @@ pub fn reaching(
             _ => None,
         },
         wanted: wanted.ok().flatten(),
-        kubeconfig: way
-            .kubeconfig
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| Some(home?.join(".kube").join("config"))),
+        kubeconfig,
         config: config.to_path_buf(),
     }
 }
@@ -796,7 +797,9 @@ impl Unread {
     }
 }
 
-/// **What `context` signs in with**, read through `kubectl config view`, which starts nothing:
+/// **What `context` signs in with**, read through `kubectl config view`, which starts nothing, for
+/// [`RUN_WITHIN`] at most. It is read raw, since the certificate is one of its parts, and only
+/// [`super::plugin::Wanted`] is kept of it:
 /// none where the context signs in without a program, and why, where how it signs in couldn't be
 /// read or is never run.
 pub fn wanted_by(
@@ -813,7 +816,11 @@ pub fn wanted_by(
     let view = kubectl
         .clone()
         .with_context(context)
-        .asked(&["config", "view", "--minify", "--output", "json"], None)
+        .within(RUN_WITHIN)
+        .asked(
+            &["config", "view", "--minify", "--raw", "--output", "json"],
+            None,
+        )
         .map_err(|why| unread(&why.to_string()))?;
     if !view.ok {
         return Err(unread(&view.said));
@@ -824,7 +831,44 @@ pub fn wanted_by(
     }
     let view: serde_json::Value = serde_json::from_str(&view.printed)
         .map_err(|_| unread("kubectl config view did not answer JSON"))?;
-    super::plugin::wanted(&view).map_err(Unread::Never)
+    let Some(mut wanted) = super::plugin::wanted(&view).map_err(Unread::Never)? else {
+        return Ok(None);
+    };
+    if wanted.certificate.is_none()
+        && let Some(file) = &wanted.certificate_file
+    {
+        let not_read = |why: &str| {
+            unread(&format!(
+                "its certificate file {file} can't be read ({why})"
+            ))
+        };
+        let at = kubectl
+            .beside_the_kubeconfig(std::path::Path::new(file))
+            .ok_or_else(|| not_read("it isn't named by its whole path"))?;
+        let held = certificate_in(&at).map_err(|why| not_read(&why.to_string()))?;
+        wanted.certificate = Some(super::plugin::sha256(&held));
+        wanted.certificate_file = Some(at.display().to_string());
+    }
+    Ok(Some(wanted))
+}
+
+/// The most of a certificate file that is read.
+const MOST_OF_A_CERTIFICATE: u64 = 1024 * 1024;
+
+/// What the certificate file `file` holds. Only a plain file is read: a pipe would never end.
+fn certificate_in(file: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    if !std::fs::metadata(file)?.is_file() {
+        return Err(std::io::Error::other("it isn't a file"));
+    }
+    let mut held = Vec::new();
+    std::fs::File::open(file)?
+        .take(MOST_OF_A_CERTIFICATE + 1)
+        .read_to_end(&mut held)?;
+    if held.len() as u64 > MOST_OF_A_CERTIFICATE {
+        return Err(std::io::Error::other("it is too large for a certificate"));
+    }
+    Ok(held)
 }
 
 /// What a sign-in that is never run is refused with.
@@ -837,6 +881,11 @@ fn never_run(why: super::plugin::Unusable) -> &'static str {
         super::plugin::Unusable::OldWay => {
             "purlis doesn't use this kubeconfig's old way to sign in. Ask whoever gave you the file \
              for a current one, or choose another context."
+        }
+        super::plugin::Unusable::Address => {
+            "purlis can't read the server's or the proxy's address in this kubeconfig, so it doesn't \
+             sign in there. Ask whoever gave you the file for a correct one, or choose another \
+             context."
         }
     }
 }
@@ -1062,7 +1111,7 @@ pub(super) fn where_reading(facts: &Facts, choices: &Choices) -> Reading {
                 format!("Context {} signs in with a program.", asks.context)
             } else {
                 format!("How context {} signs in changed.", asks.context)
-            } + " Nothing runs on the cluster until you say purlis may run it.",
+            } + " Setup asks nothing of the cluster until you say purlis may run it.",
             None,
         );
     }

@@ -3469,8 +3469,9 @@ fn package_holdable(real: &Path, home: Option<&Path>) -> Result<(), Refused> {
 
 /// **What the pool's own copy `kept` of a context signs in with**, once the person said yes to the
 /// program the context itself names ([`crate::poolsetup::signin`]), asked again here so no caller
-/// starts a program unasked. None where it signs in without one. `taken_from` is pointed at
-/// `context` of `kubeconfig`, and `copy` is where the pool keeps `kept`.
+/// starts a program unasked. None where it signs in without one, and refused where it signs in in a
+/// way purlis never runs. Asked before `kept` is written, so a refusal leaves no copy.
+/// `taken_from` is pointed at `context` of `kubeconfig`, and `copy` is where the pool keeps `kept`.
 fn said_yes_to(
     config_root: &Path,
     taken_from: &crate::clusterpool::Kubectl,
@@ -3478,20 +3479,30 @@ fn said_yes_to(
     kept: &str,
     copy: &Path,
 ) -> Result<Option<SaidYes>, Refused> {
-    use crate::poolsetup::{cluster::wanted_by, plugin, signin::SignsIn};
-    if crate::clusterpool::plugins_named(kept)
-        .map_err(|why| Refused::Other(why.to_string()))?
-        .is_empty()
-    {
-        return Ok(None);
-    }
+    use crate::poolsetup::{
+        cluster::{Unread, wanted_by},
+        plugin,
+        signin::SignsIn,
+    };
     let ask_first = || {
         Refused::Other(format!(
             "context {} signs in with a program you haven't said purlis may run, or that changed \
-             since, so nothing was changed; look at it in Pool setup or in the pool's settings, \
-             and try again",
+             since, so nothing was changed; look at what it is and say yes to it if you expected \
+             it, then try again",
             crate::shown::short(context)
         ))
+    };
+    let named =
+        crate::clusterpool::plugins_named(kept).map_err(|why| Refused::Other(why.to_string()))?;
+    let written: serde_json::Value = serde_json::from_str(kept).map_err(|_| ask_first())?;
+    let copied =
+        plugin::wanted(&written).map_err(|why| Refused::Other(Unread::Never(why).said()))?;
+    // More programs than the one asked about is a copy no yes was given to.
+    if named.len() != usize::from(copied.is_some()) {
+        return Err(ask_first());
+    }
+    let Some(copied) = copied else {
+        return Ok(None);
     };
     let wanted = wanted_by(taken_from, context)
         .map_err(|why| Refused::Other(why.said()))?
@@ -3499,15 +3510,12 @@ fn said_yes_to(
     let program = taken_from
         .plugin_at(&wanted.command)
         .ok_or_else(|| Refused::Other(plugin::needs(&wanted.command)))?;
-    let copied = serde_json::from_str(kept)
-        .ok()
-        .and_then(|kept| plugin::wanted(&kept).ok().flatten())
-        .ok_or_else(ask_first)?;
-    // The copy names the program by the path it was found at, and holds the certificate itself.
-    // All else is what the person was shown, or the file changed between the two reads.
-    let as_copied = plugin::Wanted {
-        command: copied.command.clone(),
-        certificate: copied.certificate.clone(),
+    // Every part as the copy has it written is the part the person said yes to, or the file changed
+    // between the two reads. A copy names the program by the path it was found at, and holds the
+    // certificate itself, never its file.
+    let agreed = plugin::Wanted {
+        command: program.display().to_string(),
+        certificate_file: None,
         ..wanted.clone()
     };
     let from = SignsIn {
@@ -3516,7 +3524,7 @@ fn said_yes_to(
         program: program.clone(),
         wanted,
     };
-    if as_copied != copied || !crate::poolsetup::signin::confirmed(config_root, &from) {
+    if copied != agreed || !crate::poolsetup::signin::confirmed(config_root, &from) {
         return Err(ask_first());
     }
     let copy = SignsIn {

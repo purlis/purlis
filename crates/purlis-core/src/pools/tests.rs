@@ -4050,10 +4050,14 @@ mod cluster {
 
     /// The person says yes to it.
     fn say_yes(config: &Path, cluster: &FakeCluster) {
+        say_yes_in(config, cluster, Path::new("/home/ada/.kube/config"));
+    }
+
+    fn say_yes_in(config: &Path, cluster: &FakeCluster, kubeconfig: &Path) {
         use crate::poolsetup::signin;
-        let signs_in = signs_in(cluster, Path::new("/home/ada/.kube/config"));
-        let yes = signin::Yes::Named(&signs_in.program);
-        signin::confirm(config, &signs_in, yes).unwrap();
+        let signs_in = signs_in(cluster, kubeconfig);
+        let id = signin::asked(config, &signs_in).unwrap().unwrap().id;
+        signin::confirm(config, &signs_in, signin::Yes::Shown(&id)).unwrap();
     }
 
     /// A context whose program the person hasn't said yes to starts nothing on the cluster, whoever
@@ -4065,10 +4069,12 @@ mod cluster {
         let plugin = cluster.dir.path().join("bin").join("auth-plugin");
         std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ca = config.path().join("ca.pem");
+        std::fs::write(&ca, "ABC").unwrap();
         let naming = |arg: &str| {
             serde_json::json!({"apiVersion": "v1", "kind": "Config",
                 "clusters": [{"name": "c", "cluster": {
-                    "server": "https://10.0.0.1", "certificate-authority": "/etc/ca.pem"
+                    "server": "https://10.0.0.1", "certificate-authority": ca.display().to_string()
                 }}],
                 "users": [{"name": "ada", "user": {"exec": {
                     "command": "auth-plugin", "args": [arg]
@@ -4112,20 +4118,113 @@ mod cluster {
 
         // A yes to what the file said before it changed is no yes to what would be kept.
         say_yes(config.path(), &cluster);
-        cluster.write("context.yaml", &flattened("another"));
-        assert!(add().is_err());
-        assert!(runners::pool_names(config.path()).unwrap().is_empty());
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        let refused = |kept: String, what: &str| {
+            cluster.write("context.yaml", &kept);
+            let why = add().unwrap_err().to_string();
+            assert!(why.contains("changed since"), "{what}: {why}");
+            assert!(runners::pool_names(config.path()).unwrap().is_empty());
+            assert!(!copy.exists(), "{what}");
+        };
+        refused(flattened("another"), "an argument");
+        let changed = |at: &str, to: &str| {
+            let mut kept: serde_json::Value = serde_json::from_str(&flattened("token")).unwrap();
+            *kept.pointer_mut(at).unwrap() = to.into();
+            kept.to_string()
+        };
+        // Another program, which is there and nobody else can change.
+        let other = cluster.kubectl().program().display().to_string();
+        refused(changed("/users/0/user/exec/command", &other), "the program");
+        let data = "/clusters/0/cluster/certificate-authority-data";
+        refused(changed(data, "QUJE"), "the certificate");
+        let server = "/clusters/0/cluster/server";
+        refused(changed(server, "https://10.0.0.2"), "the server");
 
         cluster.write("context.yaml", &flattened("token"));
         add().unwrap();
         // The copy, as kubectl shows it: its program by its whole path, and no certificate file.
-        let copy = runners::kubeconfig_kept_at(config.path(), "team");
         let kept = std::fs::read_to_string(&copy).unwrap();
         cluster.write("minify.json", &signing_in("ada", &kept));
         assert!(crate::poolsetup::signin::confirmed(
             config.path(),
             &signs_in(&cluster, &copy)
         ));
+    }
+
+    /// Another context of a pool already made is asked about too, before its cluster is reached.
+    #[test]
+    fn a_pool_is_given_a_context_only_once_the_person_said_yes_to_its_program() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        let was = file(config.path());
+        let plugin = cluster.kubectl().program().display().to_string();
+        let context = serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+            "command": plugin
+        }}}]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        let kubeconfig = Path::new("/home/ada/new.yaml");
+        let reach = || {
+            reach_cluster_by(
+                config.path(),
+                &cluster.kubectl(),
+                "team",
+                kubeconfig,
+                "team",
+            )
+        };
+        let before = cluster.calls().lines().count();
+
+        let why = reach().unwrap_err().to_string();
+        assert!(why.contains("haven't said purlis may run"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls
+                .lines()
+                .skip(before)
+                .all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert_eq!(file(config.path()), was);
+
+        say_yes_in(config.path(), &cluster, kubeconfig);
+        reach().unwrap();
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        assert!(crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+    }
+
+    /// The old way to sign in is refused by the add itself, whoever asks for it.
+    #[test]
+    fn a_context_that_signs_in_the_old_way_is_never_added() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        cluster.write(
+            "context.yaml",
+            &serde_json::json!({"users": [{"name": "ada", "user": {"auth-provider": {
+                "name": "gcp", "config": {"cmd-path": "/opt/gcloud"}
+            }}}]})
+            .to_string(),
+        );
+        let why = add_cluster(
+            config.path(),
+            &cluster.kubectl(),
+            &team(&cluster),
+            Some(&cluster.pin().key.spelled()),
+            &desktop(),
+            Duration::ZERO,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(why.contains("old way to sign in"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls.lines().all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert!(!runners::kubeconfig_kept_at(config.path(), "team").exists());
     }
 
     /// A pool made before the person was asked goes on linking: only its setup and settings ask.

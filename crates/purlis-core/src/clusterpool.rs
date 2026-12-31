@@ -1284,6 +1284,16 @@ impl Kubectl {
         &self.program
     }
 
+    /// **Where a path a kubeconfig names is**, as kubectl reads it: one that isn't whole is from the
+    /// kubeconfig's own folder. `None` where that folder isn't known.
+    #[must_use]
+    pub fn beside_the_kubeconfig(&self, named: &std::path::Path) -> Option<PathBuf> {
+        if named.is_absolute() {
+            return Some(named.to_path_buf());
+        }
+        Some(self.kubeconfig.as_ref()?.parent()?.join(named))
+    }
+
     /// The words before every command: the kubeconfig and the context.
     fn pointed(&self) -> Vec<String> {
         let mut args = Vec::new();
