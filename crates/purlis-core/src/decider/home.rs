@@ -171,6 +171,9 @@ pub(super) struct Holds {
     alone: Alone,
     /// Each link there that gave this home its masks: what it knows alone is given to no other.
     gave: BTreeSet<u64>,
+    /// Each chat whose program started since a window last told of it: what is held of that number,
+    /// if anything, may be of the run before.
+    not_told_since: BTreeSet<u32>,
 }
 
 /// **What a home that is purlis's app masks beside what its own process read** (#10619): what its
@@ -205,6 +208,8 @@ pub struct Home {
     /// Held while a report is settled here or a session record is begun, and while a window takes
     /// the project: so what is settled is settled by one of them.
     pub(super) settling: Mutex<()>,
+    /// Held while a dispatch is decided here: one at a time, by what stands then.
+    pub(super) deciding: Mutex<()>,
     /// The tickets this home minted, which it alone takes.
     pub(super) tickets: Tickets,
     /// How many session records each chat asked for here.
@@ -227,6 +232,7 @@ impl Home {
             running: Mutex::default(),
             drawing: Mutex::default(),
             settling: Mutex::default(),
+            deciding: Mutex::default(),
             tickets: Tickets::default(),
             records: Records::default(),
             told_settled: Mutex::default(),
@@ -432,6 +438,7 @@ impl Home {
                 one.attendance = Some(kept);
             }
             holds.aside.remove(&one.chat);
+            holds.not_told_since.remove(&one.chat);
             holds.chats.insert(one.chat, one);
         }
         if let Some(project) = telling.project {
@@ -657,6 +664,13 @@ impl Holds {
         !self.links.is_empty() && self.by.is_none_or(|by| !self.links.contains(&by))
     }
 
+    /// Whether every chat a dispatch counts is known here: none is still starting, none started since
+    /// its window last told of it, and none is known only by what a window that holds the project no
+    /// more told.
+    pub(super) fn tells_every_chat(&self) -> bool {
+        self.aside.is_empty() && self.project.starting.is_empty() && self.not_told_since.is_empty()
+    }
+
     /// Chat `chat`'s facts, where they are answered from.
     pub(super) fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
         self.chats
@@ -692,6 +706,7 @@ impl Holds {
         }
         // Known by its number alone, which the next chat may have. One with an id may be resumed.
         self.alone.closes(chat);
+        self.not_told_since.remove(&chat);
         self.forget(chat);
     }
 
@@ -947,6 +962,7 @@ impl purlis_host::Decider for Home {
         let mut telling: Telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
         let presses = std::mem::take(&mut telling.presses);
+        let named: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         // Read before what was settled is: a stop that ends meanwhile is still said to be under way,
         // so no window hears that one is over and not what it settled.
         let before = self.stops_under_way();
@@ -966,6 +982,8 @@ impl purlis_host::Decider for Home {
         };
         // After the facts told with them, which they are judged by.
         holds.stops = self.stops_here(link, &presses, before, &noted)?;
+        // Each the window knows of now, and names in what it presses from here on.
+        self.stops.are_known(&named);
         self.does_what_is_late();
         self.looks_at_what_was_put_off();
         serde_json::to_value(holds).map_err(|why| why.to_string())
@@ -973,6 +991,10 @@ impl purlis_host::Decider for Home {
 
     fn starts_nothing(&self, number: u32) -> Option<String> {
         self.refuses_a_start_by(number)
+    }
+
+    fn started_for(&self, asker: u32, number: u32, program: &str) -> Option<String> {
+        self.keeps_what_it_started(asker, number, program)
     }
 
     fn notes_presses(&self, link: u64, facts: &serde_json::Value) {
@@ -1030,6 +1052,7 @@ impl purlis_host::Decider for Home {
 
     fn starts(&self, number: u32) {
         self.stops.starts(number);
+        lock(&self.holds).not_told_since.insert(number);
         if let Some(relies) = &self.relies {
             relies.lines.a_chat_starts();
         }
@@ -1050,6 +1073,7 @@ impl purlis_host::Decider for Home {
     }
 
     fn ended(&self, number: u32) {
+        self.stops.are_known(&[number]);
         Home::ended(self, number);
         self.a_stopped_program_ended(number);
     }
@@ -1067,6 +1091,7 @@ impl purlis_host::Decider for Home {
     fn closed(&self, number: u32) {
         // First, as what is known of the chat goes with it.
         self.a_stopped_chat_closed(number);
+        self.stops.are_known(&[number]);
         Home::closed(self, number);
     }
 
