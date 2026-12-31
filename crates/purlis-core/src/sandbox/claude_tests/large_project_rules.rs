@@ -44,10 +44,13 @@ fn submodule_in(at: &Path, git: &Path) {
         .expect("the submodule's folder");
 }
 
-/// A branch folder at `at` of the repository whose git folder is `git`.
+/// A branch folder at `at` of the repository whose git folder is `git`. Its record names it back in
+/// `gitdir`, as git's own does: git takes one without that for left over, and deletes it.
 fn branch_folder_at(at: PathBuf, git: &Path) {
     let name = at.file_name().expect("its name");
     let record = folder(git.join("worktrees").join(name));
+    let dot_git = format!("{}\n", at.join(".git").display());
+    std::fs::write(record.join("gitdir"), dot_git).expect("its folder");
     std::fs::write(record.join("commondir"), "../..\n").expect("its clone");
     std::fs::write(record.join("HEAD"), "ref: refs/heads/p\n").expect("its head");
     let gitdir = format!("gitdir: {}\n", record.display());
@@ -55,7 +58,8 @@ fn branch_folder_at(at: PathBuf, git: &Path) {
 }
 
 /// The project at `root` as a repository with its manifest, `manifest`, committed: what a project that is
-/// a repository says of its sandbox is read there, and not from its folder.
+/// a repository says of its sandbox is read there, and not from its folder. The commit starts none of
+/// git's maintenance, which goes on after it and would tidy the project's git folder as it is laid out.
 fn committed(root: &Path, manifest: &str) {
     let name = crate::names::PLANE_MANIFEST.write;
     std::fs::write(root.join(name), manifest).expect("the manifest");
@@ -66,6 +70,10 @@ fn committed(root: &Path, manifest: &str) {
     git(&["init", "-q"]);
     git(&["add", name]);
     git(&[
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
         "-c",
         "user.name=t",
         "-c",
