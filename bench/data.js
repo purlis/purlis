@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798695750036,
+  "lastUpdate": 1798698710280,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94248,6 +94248,48 @@ window.BENCHMARK_DATA = {
             "value": 101.99036600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.479, 100.823, 101.990, 102.318, 102.723 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "be6d19833981b350cd9772933268a313754202a6",
+          "message": "A prompt is known over the session host's own restart (#10601) (#11137)\n\n* A prompt is known over the session host's own restart (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a prompt was handed on with is taken back before any later line is answered (#10601)\n\n- A line heard of a chat waits until what was handed on is taken back, whichever line told of it.\n- A prompt is not handed on where the next turn may be one that no line began.\n- A paste that has begun counts as words until it has ended.\n- The change note and the ADR say that only a restart of one version hands chats over, that a\n  session that starts anew ends a sandboxed chat's not known, and what a home with no window can't\n  tell yet (#11121).\n- Tests for work that is out now, a key that goes in as the host leaves its chats, and a prompt that\n  nothing says was let go of.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The server home's page says that an update is no restart that hands chats over (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T05:35:08Z",
+          "tree_id": "999bdb89314719dbb003f65e109c2b108f909a7c",
+          "url": "https://github.com/purlis/purlis/commit/be6d19833981b350cd9772933268a313754202a6"
+        },
+        "date": 1798698686228,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5756874999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.568, 0.569, 0.576, 0.577, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.343083999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.219, 16.343, 16.396, 16.458 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.69526300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.517, 100.050, 100.695, 100.949, 101.230 ms"
           }
         ]
       }
