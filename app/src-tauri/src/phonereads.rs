@@ -156,15 +156,17 @@ pub fn phone_chat_states(
 struct Waiting {
     chat: u32,
     said: String,
-    /// Whether what it said may hold a value the masks do not know.
-    unknown: bool,
+    /// Whether this process heard it say that.
+    heard_here: bool,
 }
 
 /// **What a phone's screens show of the project `held`**, at `now`, in seconds since 1970.
 pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSummary {
     let chats = held.chats();
     let open = chats.open_now();
-    let finished = finished(waiting_of(held, &open), first_seen, now);
+    let finished = finished(waiting_of(held, &open), first_seen, now, &|one| {
+        is_in_doubt(held, one.chat, one.heard_here)
+    });
     let about = told_about(held, &open);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
@@ -175,7 +177,8 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
         chats: named(
             open.iter()
-                .map(|one| (one.session, name_for_a_phone(chats, one.session))),
+                .map(|one| (one.session, chats.shown_name(one.session))),
+            &|chat| chats.may_repeat_one_not_masked(chat),
         ),
         finished,
         quiet: quiet.then(QuietUntil::default),
@@ -196,11 +199,11 @@ fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
             if glance.in_its_turn() || glance.asking {
                 return None;
             }
-            let (said, unknown) = said_last(held, one.session)?;
+            let (said, heard_here) = said_last(held, one.session)?;
             Some(Waiting {
                 chat: one.session,
                 said,
-                unknown,
+                heard_here,
             })
         })
         .collect()
@@ -239,10 +242,8 @@ fn about(
         .and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
         .and_then(|place| place.piece)
         .and_then(|piece| {
-            if chats.may_repeat_one_not_masked(one.session) {
-                return Some(forphone::MASK.to_owned());
-            }
-            forphone::masked_for_a_phone(&piece)
+            let in_doubt = || chats.may_repeat_one_not_masked(one.session);
+            masked_unless(&in_doubt, || forphone::masked_for_a_phone(&piece))
         });
     ChatAbout {
         chat: one.session,
@@ -262,7 +263,10 @@ fn about(
         // every chat, as its board's state is.
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
-        line: said.and_then(|(said, unknown)| first_line_shown(&said, unknown, until)),
+        line: said.and_then(|(said, heard_here)| {
+            let in_doubt = || is_in_doubt(held, one.session, heard_here);
+            first_line_shown(&said, &in_doubt, until)
+        }),
         persona: one
             .persona
             .as_deref()
@@ -448,13 +452,21 @@ fn mark_in(
     AskOutcome::Done {}
 }
 
-/// The name chat `chat` is shown under on a phone, before the masks: a mask for one that may repeat a
-/// value that is not masked, as a name may too.
-fn name_for_a_phone(chats: &crate::chats::Chats, chat: u32) -> Option<String> {
-    if chats.may_repeat_one_not_masked(chat) {
-        return Some(forphone::MASK.to_owned());
+/// **What `masked` makes of some words, or a mask alone where those are `in_doubt`.** That is asked once more
+/// after they are masked: a value makes room only once each chat it reached is marked, so where the masks did
+/// not know it any more, the second answer says so.
+fn masked_unless(
+    in_doubt: &dyn Fn() -> bool,
+    masked: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let a_mask = || Some(forphone::MASK.to_owned());
+    if in_doubt() {
+        return a_mask();
     }
-    chats.shown_name(chat)
+    let masked = masked();
+    #[cfg(test)]
+    tests::as_it_is_masked();
+    if in_doubt() { a_mask() } else { masked }
 }
 
 /// Who asks in an ask of chat `chat`, as a phone is shown it: a chat that may repeat a value that is not
@@ -469,28 +481,37 @@ pub(crate) fn chain(chats: &crate::chats::Chats, chat: u32) -> Vec<String> {
 
 /// **The names a phone is shown of the chats `open`**, each given as its number and the name the
 /// window shows it under: of every open chat, masked as a read is. A chat's name is the person's
-/// label or purlis's own default, never the chat's words.
-/// One that cannot be masked is left out.
-fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed> {
+/// label or purlis's own default, never the chat's words. It is a mask alone for one that is `in_doubt`, as it
+/// may repeat a value that is not masked. One that cannot be masked is left out.
+fn named(
+    open: impl IntoIterator<Item = (u32, Option<String>)>,
+    in_doubt: &dyn Fn(u32) -> bool,
+) -> Vec<ChatNamed> {
     open.into_iter()
         .filter_map(|(chat, name)| {
+            let masked = || forphone::masked_for_a_phone(&name?);
             Some(ChatNamed {
                 chat,
-                name: forphone::masked_for_a_phone(&name?)?,
+                name: masked_unless(&|| in_doubt(chat), masked)?,
             })
         })
         .collect()
 }
 
 /// **The finished chats of `waiting`, newest first**: each with the first line of what it said,
-/// masked.
-fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<ChatFinished> {
+/// masked, or a mask alone where it is `in_doubt`.
+fn finished(
+    waiting: Vec<Waiting>,
+    first_seen: &FirstSeen,
+    now: u64,
+    in_doubt: &dyn Fn(&Waiting) -> bool,
+) -> Vec<ChatFinished> {
     // Masked before anything is held.
     let until = Instant::now() + MOST_LIST_TIME;
     let waiting: Vec<(Waiting, Option<String>)> = waiting
         .into_iter()
         .map(|one| {
-            let says = first_line_shown(&one.said, one.unknown, until);
+            let says = first_line_shown(&one.said, &|| in_doubt(&one), until);
             (one, says)
         })
         .collect();
@@ -519,12 +540,13 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
     finished
 }
 
-/// [`first_line_masked`], or a mask alone where `said` may hold a value the masks do not know.
-fn first_line_shown(said: &str, unknown: bool, until: Instant) -> Option<String> {
-    if unknown {
-        return (!said.trim().is_empty()).then(|| forphone::MASK.to_owned());
+/// [`first_line_masked`], or a mask alone where it is `in_doubt` whether `said` holds a value the masks do
+/// not know ([`masked_unless`]).
+fn first_line_shown(said: &str, in_doubt: &dyn Fn() -> bool, until: Instant) -> Option<String> {
+    if said.trim().is_empty() {
+        return None;
     }
-    first_line_masked(said, until)
+    masked_unless(in_doubt, || first_line_masked(said, until))
 }
 
 /// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: a mask alone where that line is in
@@ -756,19 +778,20 @@ pub async fn show_chat_on_phones(
     .await
 }
 
-/// **What chat `chat` said last, and whether it may hold a value the masks do not know**, by the rule
-/// of its conversation: what purlis heard since it started is shown, masked by what is known now, so
-/// only words from before are in doubt, and all of a chat that may repeat a value that is not masked.
-/// The ledger is let go of before anything else is asked.
+/// **What chat `chat` said last, and whether this process heard it.** The ledger is let go of as this returns.
 fn said_last(held: &Held, chat: u32) -> Option<(String, bool)> {
-    let (said, heard_here) = held
-        .tasks()
+    held.tasks()
         .ledger()
         .last_said_and_heard_here(chat)
-        .map(|(said, here)| (said.to_owned(), here))?;
-    let unknown = held.chats().may_repeat_one_not_masked(chat)
-        || (!heard_here && may_have_drawn_what_is_not_known(held.chats(), chat));
-    Some((said, unknown))
+        .map(|(said, here)| (said.to_owned(), here))
+}
+
+/// **Whether what chat `chat` said last may hold a value the masks do not know**, by the rule of its
+/// conversation: what purlis heard since it started is shown, masked by what is known now, so only words from
+/// before are in doubt, and all of a chat that may repeat a value that is not masked.
+fn is_in_doubt(held: &Held, chat: u32, heard_here: bool) -> bool {
+    held.chats().may_repeat_one_not_masked(chat)
+        || (!heard_here && may_have_drawn_what_is_not_known(held.chats(), chat))
 }
 
 /// [`purlis_core::secrets::seen::unknown_before`], or what a test says it is.
@@ -1133,6 +1156,17 @@ mod tests {
         /// The time before which this test's chats may have drawn a value the masks do not know.
         pub(super) static UNKNOWN_BEFORE: std::cell::Cell<Option<u64>> =
             const { std::cell::Cell::new(None) };
+        /// What this test does once, as some words are masked and not judged yet.
+        static AS_IT_IS_MASKED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Some words are masked, and it is to be asked again whether they are in doubt.
+    pub(super) fn as_it_is_masked() {
+        let does = AS_IT_IS_MASKED.take();
+        if let Some(does) = does {
+            does();
+        }
     }
 
     /// A project's folder and the records of a data home of the test's own.
@@ -1584,7 +1618,7 @@ mod tests {
             );
         }
         // An earlier process heard what it said last.
-        assert!(said_last(&held, lead).is_some_and(|(_, unknown)| unknown));
+        assert!(said_last(&held, lead).is_some_and(|(_, here)| is_in_doubt(&held, lead, here)));
         assert_eq!(line().as_deref(), Some("***"));
         assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
     }
@@ -1611,7 +1645,7 @@ mod tests {
         let listed = about.iter().find(|one| one.chat == lead);
         assert_eq!(listed.expect("listed").line.as_deref(), Some(shown));
         // And so is the line of one that finished.
-        assert!(said_last(&held, lead).is_some_and(|(_, unknown)| !unknown));
+        assert!(said_last(&held, lead).is_some_and(|(_, here)| !is_in_doubt(&held, lead, here)));
     }
 
     #[test]
@@ -2206,6 +2240,188 @@ mod tests {
         matches!(answer, purlis_core::hookwire::Answer::Said { .. })
     }
 
+    /// #10619: what is let go of to make room says which chats it is of, and who had their words.
+    #[test]
+    fn a_value_let_go_of_keeps_from_a_phone_each_chat_that_had_its_readers_words_and_no_other() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let (_dir, held, lead, task) = two_chats();
+        let (other, brought) = (two_chats_in(&held), two_chats_in(&held));
+        let id_of = |chat| held.chats().id_of(chat).expect("it has an id");
+        for chat in [task, brought] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        assert!(tells(&held, lead, "Hn4told-by-the-lead-9w", None));
+        held.chats().hands_words_to(lead, task, None);
+        // A brief is given to a number that has no id yet.
+        held.chats().hands_words_to(task, 999, None);
+        let begun = purlis_core::reopen::mint();
+        held.chats().is_known_by(999, &begun);
+        held.chats().hands_words_to(other, brought, None);
+        held.values_told().closed(lead);
+        assert!(!seen::is_marked(&id_of(lead)), "it is still masked");
+        assert!(!is_kept_from_a_phone(&held, task));
+
+        takes_all_the_room();
+
+        for one in [&id_of(lead), &id_of(task), &begun] {
+            assert!(seen::is_marked(one));
+        }
+        for one in [other, brought] {
+            assert!(!seen::is_marked(&id_of(one)));
+        }
+        assert!(is_kept_from_a_phone(&held, task));
+        assert!(!is_kept_from_a_phone(&held, brought));
+    }
+
+    /// #10619: a list of which not every chat is known goes last and marks every chat, so the steps a chat takes
+    /// make none: it reads a value, gives its words to others, is resumed and closes.
+    #[test]
+    fn a_value_read_in_a_chat_leaves_no_list_of_which_not_every_chat_is_known() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let (_dir, held, lead, task) = two_chats();
+        for (chat, value) in [
+            (lead, "Hn4told-by-the-lead-9w"),
+            (task, "Jc7told-by-the-task-2p"),
+            (task, "Hn4told-by-the-lead-9w"),
+        ] {
+            assert!(tells(&held, chat, value, None));
+        }
+        held.chats().hands_words_to(lead, task, None);
+        held.chats().hands_words_to(task, 999, None);
+        held.chats().is_known_by(999, &purlis_core::reopen::mint());
+        held.chats().hands_words_to(task, lead, None);
+        let _ = held.close_chat(task);
+        assert_eq!(seen::lists_not_known_for_tests(), 0);
+
+        // One whose reader has no id does make one.
+        let told = seen::Teller::default().tell("told-by-no-known-chat-Rk3");
+        assert_eq!(told, Ok(()));
+        assert_eq!(seen::lists_not_known_for_tests(), 1);
+    }
+
+    /// Closed chats tell so much that what any other closed one told is let go of.
+    fn takes_all_the_room() {
+        use purlis_core::secrets::seen;
+        for at in 0..seen::TOLD_AT_MOST / seen::A_CHAT_TELLS_AT_MOST {
+            // One byte over and over, so there is no part of it to look for.
+            let much = "z".repeat(seen::A_CHAT_TELLS_AT_MOST - at);
+            assert_eq!(seen::Teller::default().tell(&much), Ok(()));
+        }
+    }
+
+    /// #10619: where it is not known which chats had a value's words, a phone reads nothing of any chat there
+    /// is, and all of one that begins after.
+    #[test]
+    fn a_value_let_go_of_that_reached_no_known_chat_keeps_each_chat_there_is_from_a_phone() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let remembered = tempfile::tempdir().expect("a folder");
+        seen::starts_again_for_tests(Some(remembered.path().to_path_buf()));
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let told = seen::Teller::default().tell("told-by-no-known-chat-Rk3");
+        assert_eq!(told, Ok(()));
+        assert!(!is_kept_from_a_phone(&held, lead) && !is_kept_from_a_phone(&held, task));
+
+        takes_all_the_room();
+
+        assert!(is_kept_from_a_phone(&held, lead) && is_kept_from_a_phone(&held, task));
+        let after = two_chats_in(&held);
+        answered(&held, after, "The build is fixed.");
+        assert!(!is_kept_from_a_phone(&held, after));
+    }
+
+    /// #10619: a chat's record goes while the list it is on is still kept, so it is on no list as that one goes.
+    #[test]
+    fn a_chat_resumed_from_one_with_no_record_is_kept_from_a_phone_once_a_list_that_had_it_goes() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let remembered = tempfile::tempdir().expect("a folder");
+        seen::starts_again_for_tests(Some(remembered.path().to_path_buf()));
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let gone = purlis_core::reopen::mint();
+        closed_in_an_earlier_run(&held, &gone, None);
+        held.chats().resumed_from_for_tests(lead, &gone);
+        let told = seen::Teller::default().tell_read_by("told-to-the-one-gone-Rk3", Some(&gone));
+        assert_eq!(told, Ok(()));
+        assert!(!is_kept_from_a_phone(&held, lead));
+
+        // As the app does once the last record is past what is kept.
+        std::fs::remove_file(purlis_core::chatrecords::path(held.root())).expect("it is there");
+        seen::have_no_record(&[gone].into());
+        assert!(!is_kept_from_a_phone(&held, lead), "its value is masked");
+
+        takes_all_the_room();
+
+        assert!(is_kept_from_a_phone(&held, lead));
+        assert!(!is_kept_from_a_phone(&held, task));
+    }
+
+    /// What a phone's list shows of chat `chat`.
+    fn the_list_has(held: &Held, chat: u32) -> Option<ChatAbout> {
+        let about = told_about(held, &held.chats().open_now());
+        about.into_iter().find(|one| one.chat == chat)
+    }
+
+    /// #10619: a value makes room as a phone's list is made, after it was asked whether the chat is in doubt.
+    #[test]
+    fn what_a_list_shows_of_a_chat_is_a_mask_where_a_value_is_let_go_of_as_it_is_made() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        // The line of each, its name, its branch, and the line of a finished one.
+        let every: [fn(&Held, u32) -> Option<String>; 4] = [
+            |held, chat| the_list_has(held, chat)?.line,
+            |held, chat| {
+                let name = [(chat, held.chats().shown_name(chat))];
+                let in_doubt = |chat| held.chats().may_repeat_one_not_masked(chat);
+                named(name, &in_doubt).pop().map(|one| one.name)
+            },
+            |held, chat| the_list_has(held, chat)?.branch,
+            |held, chat| {
+                let (said, heard_here) = said_last(held, chat)?;
+                let one = Waiting {
+                    chat,
+                    said,
+                    heard_here,
+                };
+                let in_doubt = |one: &Waiting| is_in_doubt(held, one.chat, one.heard_here);
+                finished(vec![one], &FirstSeen::default(), 1, &in_doubt)
+                    .pop()?
+                    .says
+            },
+        ];
+        for (at, shown) in every.into_iter().enumerate() {
+            let (_dir, held, _lead, task) = two_chats();
+            answered(&held, task, "The build is fixed.");
+            let id = held.chats().id_of(task).expect("it has an id");
+            let before = shown(&held, task).expect("it is shown");
+            assert_ne!(before, forphone::MASK, "{at}");
+
+            // Marked first, and then what it was told is masked no more.
+            AS_IT_IS_MASKED.set(Some(Box::new(move || seen::handed_one_not_masked(&id))));
+
+            assert_eq!(shown(&held, task).as_deref(), Some(forphone::MASK), "{at}");
+            assert!(AS_IT_IS_MASKED.take().is_none(), "{at}: it was let go of");
+        }
+    }
+
     /// Whether a phone reads nothing that chat `chat` may repeat: no read of it is answered, its line
     /// in a list is a mask, and its asks are masks.
     fn is_kept_from_a_phone(held: &Held, chat: u32) -> bool {
@@ -2339,7 +2555,11 @@ mod tests {
             let its = about.into_iter().find(|one| one.chat == task);
             its.and_then(|one| one.branch)
         };
-        let name = |chat| name_for_a_phone(held.chats(), chat);
+        let name = |chat| {
+            let one = [(chat, held.chats().shown_name(chat))];
+            let in_doubt = |chat| held.chats().may_repeat_one_not_masked(chat);
+            named(one, &in_doubt).pop().map(|one| one.name)
+        };
         let shown = [lead, task].map(|chat| held.chats().shown_name(chat).expect("it has one"));
         assert_eq!(branch().as_deref(), Some("fix-the-test"));
         assert_eq!([lead, task].map(name), shown.clone().map(Some));
@@ -2554,7 +2774,7 @@ mod tests {
         Waiting {
             chat,
             said: format!("Chat {chat} is done.\nThe rest."),
-            unknown: false,
+            heard_here: true,
         }
     }
 
@@ -2607,16 +2827,17 @@ mod tests {
         let in_doubt = Waiting {
             chat: 2,
             said: "done\u{1b}[0m".to_owned(),
-            unknown: false,
+            heard_here: true,
         };
         let from_before = Waiting {
-            unknown: true,
+            heard_here: false,
             ..waiting(3)
         };
         let shown = finished(
             vec![waiting(1), in_doubt, from_before],
             &FirstSeen::default(),
             100,
+            &|one| !one.heard_here,
         );
         let says: Vec<(u32, Option<&str>)> = shown
             .iter()
@@ -2636,7 +2857,7 @@ mod tests {
     fn a_phone_is_given_every_open_chats_name_masked_whether_or_not_it_may_read_the_chat() {
         // A made-up token of a documented shape, built in halves so no scanner takes it for one.
         let token = ["ghp_", &"Ab1".repeat(12)].concat();
-        let shown = named(vec![
+        let open = vec![
             (1, Some("steward 3".to_owned())),
             (2, Some("Fix the login page".to_owned())),
             (3, Some("claude 4".to_owned())),
@@ -2645,7 +2866,8 @@ mod tests {
             (6, None),
             (7, Some(format!("key {token}"))),
             (8, Some("red\u{1b}[0m".to_owned())),
-        ]);
+        ];
+        let shown = named(open, &|_| false);
         let names: Vec<(u32, &str)> = shown
             .iter()
             .map(|one| (one.chat, one.name.as_str()))

@@ -2226,7 +2226,7 @@ and its tab says so (#3787).
 - **Format:** `remembered/values` in purlis's data home on the machine (#10390, [ADR 0138 as amended
   2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)), one file for the app.
   Its first line is the seal of the rest: an HMAC-SHA256, in base64. The rest is one JSON object: `v`
-  (1); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
+  (2); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
   `unknown_before`, where there is one, the time in milliseconds since 1970 before which a chat may
   have drawn a value that is not here; `begun_since`, where there are any, the ids of the chats the app
   saw begin since that time, the newest 4,096; `shown_whole`, where there are any, the ids of the
@@ -2234,10 +2234,16 @@ and its tab says so (#3787).
   2026-12-28](adr/0138/2026-12-28-a-chat-from-before-is-shown-whole-once-the-person-says-so.md));
   `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
-  digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
-  tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
-  `runs` (of 16 bytes). Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
-  never holds a value or a part of one.**
+  digest) and `runs` (the digests of its runs of 8 bytes); `runs`, the digest of each run of 16 bytes of
+  what the chats told, once however many told it; and `chats`, in the order they began to
+  tell, each with `closed` (true where it was), `list` (a random id of this entry, by which
+  `remembered/marked-chats` names it), `bytes`, `whole`, `sizes` (the bytes of each of `whole`, in turn), `short` (a
+  length to digests) and `runs` (where each of its runs stands in the file's `runs`: 4 bytes each, the lowest
+  first, joined and written as base64). An app from before `list` writes none, and one with none is given a new id as it is
+  read, so which chats it reached is not known. Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
+  never holds a value or a part of one.** A file of `v` 1 is read too: it has no `runs` of its own and no
+  `sizes`, and each chat's `runs` are the digests themselves. An app that knows `v` 1 alone reads one of `v` 2 as
+  one of another `v`.
 - **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
   for the digests and one for the seal, so it is read on the machine that wrote it. Its `epoch` is
   named [in the keyring too](#the-epoch-of-what-the-masks-know--the-keyring-item-purlis-remembered),
@@ -2250,12 +2256,13 @@ and its tab says so (#3787).
   the data home, for every harness (`sandbox::kept_by_purlis`).
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone, as what it remembers
   changes, once a second at most and 256 KiB a second over time, and as it quits. At most 4,096
-  values the app read are written, and 131,072 digests of them, and as many again of what chats told
-  (each entry counts as four more). A full file has about 11 MiB.
+  values the app read are written, and 131,072 digests of them. Of what chats told, 1,056,768 digests are, each
+  entry's counted by itself and as four more: as many as all that the app keeps in memory may have. A full file
+  has about 53 MiB, and one of a month of tasks that each read a key file about 2.5 MiB.
 - **`remembered/unwritten`**, an empty file beside it, is there from when a value is learned until a
   write that holds it has landed, and is synced to the disk with its folder as it is made. A start that
   finds it reads the file, and takes what came before that start as unknown.
-- **Status:** **internal**. A file that is missing, past 16 MiB, of another `v` or another epoch, a
+- **Status:** **internal**. A file that is missing, past 64 MiB, of another `v` or another epoch, a
   link, or whose seal does not hold reads as empty, and every chat begun before that start as one that
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
@@ -2277,16 +2284,30 @@ and its tab says so (#3787).
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
   one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
-  begin since then, the newest 4,096; and `waiting`, the ids of the chats the next start marks: those it is
-  not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each.
-  It holds no value, and nothing of one.
+  begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
+  not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
+  `others`, true where some chat was marked that no id here names, which a chat that can't be told apart then
+  counts as (as an entry of `reached` with an `others` goes, this is set); and `reached`, one entry for the lists that reached the same chats: `lists`, the `list` of
+  entries of `chats` in `remembered/values`, or of ones the running app alone keeps, `chats`, the ids of the
+  chats each of them reached, 8,192 in all at most, `in_doubt`, those of the lists that reached some that
+  are not known, and `others`, true where they reached some whose last record is gone since ([as amended
+  2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). A list that is kept and is
+  not in `reached` has reached some that are not known. It holds no value, and nothing of one.
+- **Another version of the app:** a file with no `reached` is read with every mark it has, and with no list
+  known. An app that knows this file and not `reached` reads its marks, and writes them again with no
+  `reached`, so the next start of this one knows of no list. No mark is lost either way. **An app that knows
+  neither this file nor `remembered/values`, 0.5.1 and older, leaves no trace here**: what its chats were told
+  and gave each other while it ran is not known to a later start, which reads both files as they were.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
-  is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
-  chat begins. A chat is written into `waiting` before the words it waits with are given to it, and
-  taken out once it is judged, or where the words were not given after all. A chat is written there too,
-  and stays, where it may repeat a value that only the running app and its session host mask
+  is marked, before anything is given that rests on the mark, as an entry reaches one more chat, before
+  that one is given the words, and, while `some_missing` is true, as a chat begins. A list leaves
+  `reached` in the write that marks the chats it reached. A chat's id leaves `chats` and `reached` once its
+  last record is gone, a closed chat's or a task's, where it is not open. A chat is written into `waiting` before the
+  words it waits with are given to it, and taken out once it is judged, or where the words were not
+  given after all. A chat is written there too, and stays, where it may repeat a value that only the
+  running app and its session host mask
   ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
   The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain

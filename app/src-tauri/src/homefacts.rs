@@ -769,8 +769,14 @@ impl HomeTold {
         // neither.
         let project = project(held);
         let mut chats = every(held);
+        if let Some(since) = since {
+            held.values_told().home_is(since);
+        }
+        // Of no chat where a value one of them read is known to nobody: any may have had its words.
+        let kept_all = held.values_told().kept_all();
         for one in &mut chats {
-            one.masks_know = masks_know(held, since, unknown, one.chat, one.id.as_deref());
+            let is_so = masks_know(held, since, unknown, one.chat, one.id.as_deref());
+            one.masks_know = is_so && kept_all;
         }
         let asks = moved || held.stopping().asks_the_home_in().is_some();
         let presses = held.stopping().tells_the_home(stops_at.as_deref());
@@ -787,9 +793,6 @@ impl HomeTold {
             facts.project = Some(project.clone());
         }
         let is_whole = facts.whole;
-        if let Some(since) = since {
-            held.values_told().home_is(since);
-        }
         let known = OfAProject {
             kept_all: held.values_told().kept_all(),
         };
