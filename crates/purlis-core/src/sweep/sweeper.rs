@@ -908,12 +908,13 @@ impl Real {
             };
             let again = run(&clears, now).again;
             if let Some(data) = data.as_deref() {
-                let config = crate::machine::config_root();
                 // This project's chats are the app's to say; another's sweeper judges its own.
                 let nobody = |project: &Path| -> Result<super::caches::Closed, String> {
                     if std::fs::canonicalize(&self.plane).is_ok_and(|own| own == project) {
                         super::caches::nobody_is_open(&(with.who)())?;
                     } else {
+                        // Only here: most runs find no idle project, and need no config folder.
+                        let config = crate::machine::config_root();
                         super::caches::nobody_has_open(data, config.as_deref(), project)?;
                     }
                     Ok(Box::new(()))
