@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798759134623,
+  "lastUpdate": 1798759960630,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95172,6 +95172,48 @@ window.BENCHMARK_DATA = {
             "value": 101.72215249999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.515, 100.811, 101.722, 101.817, 102.127 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b36ba78fb35af0ae2a1c1d95703fcc2d5f0411db",
+          "message": "C3-03: a branch is not moved from the head of a request in a merge queue (#10670) (#11198)\n\n* C3-02: a chat's merge of a task's head waits where a GitLab project may have a merge train\n\nA merge by a chat above the one that pushed the head is held for the person when the GitLab project has a merge train, or when GitLab does not say. The project is read first, and the instance only where the project leaves the field out: a Community Edition has no trains. Neither answer is kept. A chat's merge of its own head is exempt and reads nothing.\n\nPart of #10500, #10669.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6DSNE0ABY5EG40ANM7PW7N\nPurlis-Persona: steward\n\n* C3-03: a branch is not moved from the head of a request in a merge queue (#10670)\n\nA chat's push, update-branch or rebase from a queued head is refused until the\nrequest has left the queue. A list of queued requests that does not read is no\nlonger an empty one, a carried enqueue lists the chats it is of, and a not ready\nsaid after a request was queued is told to the chat that queued it and the person.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6PPZYBTJ39B70BHGR311V3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T21:47:10Z",
+          "tree_id": "0f8983c75f58a220b02e6901a645348f2220b541",
+          "url": "https://github.com/purlis/purlis/commit/b36ba78fb35af0ae2a1c1d95703fcc2d5f0411db"
+        },
+        "date": 1798759931857,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6922174999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.675, 0.677, 0.692, 0.700, 0.703 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.599850500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.365, 16.441, 16.600, 16.651, 16.668 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.512717,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.688, 101.320, 101.513, 102.201, 102.752 ms"
           }
         ]
       }
