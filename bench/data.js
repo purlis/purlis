@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798726719285,
+  "lastUpdate": 1798727867983,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94500,6 +94500,48 @@ window.BENCHMARK_DATA = {
             "value": 101.600662,
             "unit": "ms",
             "extra": "median of 5 runs: 101.097, 101.596, 101.601, 101.959, 102.240 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d5b7737fa7140f7d4e8832e58dae665befe24fab",
+          "message": "A runner makes room before a send of code or a start, and names what holds its disk (#10752) (#11153)\n\nCarries #11044 (22c13dd68) onto main: session protocol 1.140, and the one clearing rule\n#11074 left, with no Whose and no Consent.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB44XNYX8VB5ZRTZ84KRF3YE\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T10:36:33Z",
+          "tree_id": "d6c110516e564fe88c00e326c25408a79edbac25",
+          "url": "https://github.com/purlis/purlis/commit/d5b7737fa7140f7d4e8832e58dae665befe24fab"
+        },
+        "date": 1798727849198,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5861535,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.579, 0.586, 0.586, 0.587, 0.604 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.541035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.467, 16.478, 16.541, 16.589, 16.609 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.024373,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.603, 101.663, 102.024, 102.046, 102.138 ms"
           }
         ]
       }
