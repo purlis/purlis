@@ -567,6 +567,10 @@ pub enum ClearedBecause {
 /// why, and the bytes that went.
 pub const CLEARED_KIND: &str = "build_outputs.cleared";
 
+/// The kind of the event log's line for an idle project's caches cleared while the disk stayed low
+/// (#10751): the project, when a chat of it last started, and the bytes that went.
+pub const CACHES_CLEARED_KIND: &str = "caches.cleared";
+
 /// The kind of the event log's line for a branch folder a runner removed once its desktop had
 /// fetched its work (#10328): its folder, its branch, and the commit that was at.
 pub const FOLDER_GONE_KIND: &str = "branch_folder.removed";
@@ -2655,6 +2659,8 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+#[cfg(unix)]
+pub mod caches;
 #[cfg(unix)]
 pub mod child;
 #[cfg(unix)]
