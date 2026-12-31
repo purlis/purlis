@@ -1386,13 +1386,18 @@ mod tests {
         let after = crate::reopen::mint();
         began_here(&after);
         assert!(!is_marked(&after));
-        // Nor does the next one of that kind mark it.
+        // Nor do the others of that kind that were there before it began mark it.
         takes_all_the_room();
+        assert!(!is_marked(&after));
+        // One told since does, as it may have read that.
         assert_eq!(
             Teller::default().tell(&"y".repeat(A_CHAT_TELLS_AT_MOST)),
             Ok(())
         );
-        assert!(!is_marked(&after));
+        assert!(is_marked(&after));
+        let last = crate::reopen::mint();
+        began_here(&last);
+        assert!(!is_marked(&last));
     }
 
     #[test]

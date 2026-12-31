@@ -330,7 +330,7 @@ fn a_file_that_cannot_be_used_is_taken_as_empty_and_as_unknown_until_this_start(
         }),
         ("of an older version", &|text| {
             let body = text.split_once('\n').unwrap().1;
-            resealed(&body.replacen("\"v\":1", "\"v\":0", 1))
+            resealed(&body.replacen("\"v\":2", "\"v\":0", 1))
         }),
         ("sealed and not ours", &|_| resealed("{\"v\":1}")),
     ];
@@ -1610,7 +1610,7 @@ fn what_the_person_said_of_a_chat_goes_as_more_becomes_unknown_and_needs_no_new_
 }
 
 #[test]
-fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
+fn a_file_with_no_room_for_all_the_app_read_says_that_more_was_known_and_has_all_the_chats_told() {
     let dir = tempfile::tempdir().unwrap();
     // Each is of text that never repeats, so it is a digest for each byte.
     let long = |at: usize, bytes: usize| -> String {
@@ -1631,10 +1631,11 @@ fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
     writes(&mut kept);
 
     let bytes = std::fs::metadata(dir.path().join(FILE)).unwrap().len();
-    assert!((9_000_000..11_500_000).contains(&bytes), "{bytes}");
-    assert!(kept.more_known, "the first made room");
+    assert!((11_500_000..13_500_000).contains(&bytes), "{bytes}");
+    assert!(kept.more_known, "the first it read made room");
     let next = read_at(dir.path(), STARTED + 3);
     assert_eq!(next.unknown_before, Some(STARTED + 3));
     assert!(finds(&next, &long(8, 16 * 1024)));
+    assert!(finds_told(&next, &long(16, 16 * 1024)));
     assert!(finds_told(&next, &long(24, 16 * 1024)));
 }

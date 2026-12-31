@@ -2258,7 +2258,7 @@ and its tab says so (#3787).
   changes, once a second at most and 256 KiB a second over time, and as it quits. At most 4,096
   values the app read are written, and 131,072 digests of them. Of what chats told, 1,056,768 digests are, each
   entry's counted by itself and as four more: as many as all that the app keeps in memory may have. A full file
-  has about 54 MiB, and one of a month of tasks that each read a key file about 2 MiB.
+  has about 53 MiB, and one of a month of tasks that each read a key file about 2.5 MiB.
 - **`remembered/unwritten`**, an empty file beside it, is there from when a value is learned until a
   write that holds it has landed, and is synced to the disk with its folder as it is made. A start that
   finds it reads the file, and takes what came before that start as unknown.

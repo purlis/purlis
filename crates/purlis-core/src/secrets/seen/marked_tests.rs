@@ -458,6 +458,7 @@ fn a_list_that_reached_a_chat_with_no_record_says_that_some_chat_is_marked_as_it
     assert!(!marks.has_any(), "it is still masked");
 
     // It is kept as another, and the app starts again.
+    marks.is_told(3, Some(3), true);
     marks.lets_go(&[(1, 3)], &[2]);
     marks.with(|marks| marks.file.chats.clear());
     let marks = started(dir.path());

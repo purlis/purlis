@@ -2341,6 +2341,37 @@ mod tests {
         assert!(!is_kept_from_a_phone(&held, after));
     }
 
+    /// #10619: a chat's record goes while the list it is on is still kept, so it is on no list as that one goes.
+    #[test]
+    fn a_chat_resumed_from_one_with_no_record_is_kept_from_a_phone_once_a_list_that_had_it_goes() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let remembered = tempfile::tempdir().expect("a folder");
+        seen::starts_again_for_tests(Some(remembered.path().to_path_buf()));
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let gone = purlis_core::reopen::mint();
+        closed_in_an_earlier_run(&held, &gone, None);
+        held.chats().resumed_from_for_tests(lead, &gone);
+        let told = seen::Teller::default().tell_read_by("told-to-the-one-gone-Rk3", Some(&gone));
+        assert_eq!(told, Ok(()));
+        assert!(!is_kept_from_a_phone(&held, lead));
+
+        // As the app does once the last record is past what is kept.
+        std::fs::remove_file(purlis_core::chatrecords::path(held.root())).expect("it is there");
+        seen::have_no_record(&[gone].into());
+        assert!(!is_kept_from_a_phone(&held, lead), "its value is masked");
+
+        takes_all_the_room();
+
+        assert!(is_kept_from_a_phone(&held, lead));
+        assert!(!is_kept_from_a_phone(&held, task));
+    }
+
     /// What a phone's list shows of chat `chat`.
     fn the_list_has(held: &Held, chat: u32) -> Option<ChatAbout> {
         let about = told_about(held, &held.chats().open_now());
