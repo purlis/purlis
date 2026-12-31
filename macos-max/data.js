@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798756194388,
+  "lastUpdate": 1798757735236,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -69016,6 +69016,126 @@ window.BENCHMARK_DATA = {
             "value": 123,
             "unit": "ms",
             "extra": "median of 10 switches: 132, 117, 123, 125, 115, 121, 123, 123, 124, 122 ms; worst 132 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4206c54afc1b5f5b010285585288d11c4cbae6bd",
+          "message": "A paired device reads a chat by whose words it was given (#11161)\n\n* WIP: masks a window gives its project's home (#10619)\n\nNot built yet on this runner: the tests were written against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP for part 2b, to be taken out before 2a's pull request: a window's view of its home's asks (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a home relies on its window's masks while they are all it needs (#10619)\n\nPart 1's diff (#10825) is laid in here until main has it. The rule itself\n(decider/word.rs) is still a stub, so its tests are to be seen failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a host test for an ask masked with no window, and the ADR names #10607 (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: 2b's view of the home's asks leaves this branch until 2b (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks while they are all it needs (#10619)\n\nThe rule itself, its tests seen failing against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An Allow refused as the home's trust ran out shows every client the mask (#10619)\n\nIts test was seen failing with the rule in and this left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The part of what a window masks is a recorded frame of the session protocol (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks in one telling, for one project (#10619)\n\nThe masks go before the facts and the word that they are all, which go\ntogether. A window's word is taken from a link that holds the project,\nstands while it is the only one, and ends as more of the masks comes.\nWhat ends the trust for good ends it for that project alone. A window\nsays of no chat it cannot be sure of that its home knows it, and to a\nhost that takes no masks it says so of none. The protocol is 1.131.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A line's trust runs from its hand-over, and what is lost stays so for the host's life (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that only waits as its window goes was handed nothing (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What one home alone kept is known to nobody once that home has gone (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone reads a chat only where this computer masks all it may show\n\nOf any other chat it says to open it on the computer. Such a chat's line and\nasks are a mask there. ADR 0138 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone keeps its sentence, and a refused read of an output gives nothing\n\nThe chat that asks is told of a task's words only once it may read them. The\nnew tests build.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The chats a phone does not read are kept in a file of their own\n\nOn every platform, and written before anything is given that rests on it.\nA phone is shown a mask for the name and the branch of such a chat too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test that closes a chat says that it closes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A marked task's name is a mask in the chat that started it, and the marks' file follows no link\n\nThe two docs say it in the tiers' own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A kept report says which chat it is of, and its reader is judged by that\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A report whose chat is not known yet waits for that, and a file purlis did not write says so\n\nA chat whose start the app did not answer in time asks for its place's reports again at its next turn, and is answered while it is still starting. A report the project's home handed over is judged once that home has answered the window.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat is answered of the reports of the place the app recorded for it\n\nWhere its hook takes it to be at another place, the reports kept there wait and the chat is told so as it starts. A dispatch's record with no id of the chat that asked counts only where the open task says itself who asked.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a chat had of the home is judged before the wait for the home ends\n\nThe chats that had a report from their home are judged once that home has\nanswered, and the wait ends after it. An answer of a home from before ends\nnothing and judges nothing.\n\nA chat's start is kept by the clock too, so what was left after it is told\nfrom what waited before it when the computer slept or its clock was set back.\n\nOnly the refusal that says a chat is at another place has it told so. What\npurlis says of a chat keeps that chat's id wherever it is kept, as the plane\nformat says. A prompt's hook asks once whether anyone is at the chat.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of which chat began here keeps its start as the app does\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A window is given what its project's home alone masks\n\nThe home offers what its chats learned with no window open as one list of\ndigests, and the window takes it whole or not at all. Until it has, and until\nthe home has answered once, no phone reads the chats it is of. Session\nprotocol 1.137 (#10619).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a window takes from its home is told apart by window, and asked for ever later\n\nEach window's taking is its own, and counts only what was kept from before. What cannot be handed over marks its chat for good, and the home hears of it. A window gives what it learns under its home's key. A home that does not answer is asked again after a growing gap, a minute at most, and a link that ends again does not begin the ten minutes anew. Marks are written outside the locks. The phone says only that it can't be shown there.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home keeps what each window took for the next one, and offers it to it\n\nA list stays with its home for as long as that holds the project, and each link that comes later takes it too. The oldest makes room, and its chats stay named. Where the next start of the app does not know a list, its chats are marked on the disk for then, and so is each chat given their words. A list taken as its link ends is taken all the same. The home's key is asked for until it is given.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A window that takes its home's list marks its chats for the next start first, everywhere\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Words judged under one home and given under the next mark their reader for good\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project that is closed leaves no chat in doubt, and a chat named again keeps what it was named for\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The phone's pictures of a conversation that is read on the computer\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A new stop is the window's own where no home holds the project, and the protocol number is 1.139\n\nA stop left to a home before that stays that home's.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a stop left to a home says what each next press does\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sandboxed chat's hook is handed its reports by the app\n\nThe folder where reports and messages between chats wait is read, listed and written by no sandboxed chat. A hook that runs inside its chat's sandbox asks the app for the reports, as it can for the messages. ADR 0067 as amended 2026-12-29.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sandboxed chat is told where reports are kept that it is not handed\n\nWhat waits for a chat's place is handed over once the app lists the chat,\nand by its own record of how and where the chat began. Where the hook\ntakes the chat to be elsewhere, the answer says whether reports are kept\nthere, so the chat is told so as it starts. A rename that cannot look at\nthe kept reports says so and leaves them to the app. A report too large\nfor any answer is said in the log.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The app ends a rename that only the kept reports were left of\n\nA rename run in a sandboxed chat may not look at the reports kept for the\nworkspace. Where everything else followed, its journal now says so, and\nthe app removes it as it opens the project, whether or not any was kept.\nWhere anything else is left the journal stays.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a rename the app ends covers a kept report and none\n\nThe project the test starts from keeps a report for the workspace, so the\ncase with none was not the one tested.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A paired device reads a chat by whose words it was given\n\nWhich chat's words went to which is kept by the chats' ids alone, before the words are given, and only while a value one of them may repeat is kept. As what a closed chat told is let go of, the chats it is of and those its words reached are marked, and no other. What the app does not know of a project's values stays not known as it is opened again.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a value let go of has its chats say something first\n\nSo a list has a line of each to show or to mask, before the value is let go of and after.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Each list of what a chat told keeps the chats it reached\n\nA list has an id of its own, and the chats that read it or were given words of one it had reached are kept by it. As lists are let go of, all of them in one step, those chats are marked. What is not known is of one list and ends with it. Words that were refused leave nothing.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The marked-chats file's lines are wrapped\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests give a slice of one without a clone\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A list goes only where there is no room, and a chat has the words of the conversation it moves to\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test's helper has a name of its own\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The file holds all that is kept in memory, a value many chats read takes the room of one, and a mark stays where records can't be read\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests go by the room there is, and a month of tasks has the time it needs\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T20:47:57Z",
+          "tree_id": "0a419c1d6fc16255319cc7d936c97786fc6161e0",
+          "url": "https://github.com/purlis/purlis/commit/4206c54afc1b5f5b010285585288d11c4cbae6bd"
+        },
+        "date": 1798757712568,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 42, 41, 46, 46, 39, 42, 38, 45 ms; worst 46 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 45, 45, 45, 44, 44, 44, 44, 44 ms; worst 55 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 58, 49, 53, 47, 51, 48, 51, 47, 53 ms; worst 58 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 54, 52, 49, 50, 49, 52, 48, 52, 49 ms; worst 54 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 41, 45, 41, 36, 46, 47, 38, 44 ms; worst 47 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 89,
+            "unit": "ms",
+            "extra": "median of 10 switches: 97, 86, 89, 88, 108, 89, 85, 94, 89, 109 ms; worst 109 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 36, 45, 41, 42, 50, 44, 46, 65, 43 ms; worst 65 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 137, 102, 131, 128, 124, 122, 126, 115, 130 ms; worst 137 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 42, 43, 41, 39, 39, 42, 41, 40 ms; worst 48 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 44, 37, 42, 39, 41, 38, 39, 40, 41 ms; worst 44 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 43, 40, 45, 38, 44, 44, 42, 43, 42 ms; worst 45 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 43, 41, 43, 42, 45, 41, 44, 40 ms; worst 45 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 44, 42, 53, 32, 41, 39, 42, 38 ms; worst 53 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 79.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 88, 78, 80, 79, 103, 79, 75, 80, 78, 92 ms; worst 103 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 46, 41, 46, 47, 41, 44, 45, 49, 45 ms; worst 49 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 117, 129, 130, 125, 123, 123, 125, 134, 122, 121 ms; worst 134 ms; commit 4206c54afc1b5f5b010285585288d11c4cbae6bd, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
