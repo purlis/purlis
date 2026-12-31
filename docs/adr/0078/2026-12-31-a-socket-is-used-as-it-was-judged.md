@@ -5,6 +5,6 @@ D-2752-6) and to *A Colima or Lima socket is found, and a dead one is passed ove
 **Decided in implementation, to be confirmed.**
 
 1. **A socket is used as it was judged.** The path a socket's trust is read on is the path docker is
-   given.
+   given. One longer than this system's sockets can be is refused, saying so.
 2. **A socket that isn't trusted gives way to the next trusted one that answers.** Where none does,
    the first refusal is what is said.

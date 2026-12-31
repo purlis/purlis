@@ -309,7 +309,7 @@ pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
     if let Some(judged) = &led
         && (only_root_writes(&folder) || held.iter().any(|place| judged.starts_with(place)))
     {
-        return Ok(judged.clone());
+        return fits(judged).map(|()| judged.clone());
     }
     Err(refused(format!(
         "purlis points docker only at an engine whose socket is in a folder only root writes or \
@@ -318,6 +318,26 @@ pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
          `docker context`)",
         socket.display(),
         folder.display()
+    )))
+}
+
+/// Refused where `socket` is longer than this system's sockets can be (`sun_path`, less its
+/// closing zero), which a shorter link to it hides.
+fn fits(socket: &Path) -> Result<(), Refused> {
+    let most = if cfg!(target_os = "linux") {
+        107
+    } else {
+        crate::sshroute::SOCKET_PATH_MOST
+    };
+    let long = socket.as_os_str().len();
+    if long <= most {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "the engine's socket is at {}, a path of {long} bytes, and a socket's path can have at most \
+         {most} on this system, so purlis ran no docker command; have the engine keep its socket \
+         at a shorter path",
+        socket.display()
     )))
 }
 

@@ -348,6 +348,26 @@ fn a_socket_whose_engine_is_gone_is_used_as_it_was_judged() {
     }
 }
 
+/// A socket whose path is longer than a socket's can be is refused, saying so, whatever the length
+/// of a link to it.
+#[test]
+fn a_socket_at_a_path_too_long_for_one_is_refused_saying_so() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let system = system_dir.path().join("docker.sock");
+    let folder = home.join(".docker/run").join("a".repeat(100));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink(folder.join("docker.sock"), &system).unwrap();
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    let why = trusted(&system, &places).unwrap_err();
+    assert!(why.0.contains("a socket's path can have at most"), "{why}");
+}
+
 /// **A socket purlis wouldn't use gives way to the next one it would**, where an engine listens
 /// at that one. Where none does, the first refusal is given.
 #[test]
