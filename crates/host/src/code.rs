@@ -1344,12 +1344,9 @@ impl Hosting {
     /// by kind and size alone. A host that keeps none, or measures nothing, knows neither.
     pub(crate) async fn disk_held(&self, measure: bool) -> Result<Answer, Refusal> {
         let (Some(clears), Some(projects)) = (self.clears(), self.projects_kept_in()) else {
-            return Ok(Answer::DiskHeld(session::DiskHeld {
-                free: Some(0),
-                ..session::DiskHeld::default()
-            }));
+            return Ok(Answer::DiskHeld(session::DiskHeld::default()));
         };
-        let said = blocking(move || Ok(clears.disk_held(&projects, measure || cfg!(test)))).await?;
+        let said = blocking(move || Ok(clears.disk_held(&projects, measure))).await?;
         Ok(Answer::DiskHeld(said))
     }
 

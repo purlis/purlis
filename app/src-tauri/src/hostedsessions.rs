@@ -1978,7 +1978,7 @@ impl HostLink {
     /// holds it in the background where that is due; without, it answers what is free alone.
     pub(crate) fn disk_held(&self, measure: bool) -> RunnersPart {
         if self.version() < session::KNOWS_DISK_HELD {
-            return RunnersPart::NotAnswered;
+            return RunnersPart::OlderVersion;
         }
         match self.call_refused_within(Command::DiskHeld { measure }, DISK_HELD_WITHIN) {
             Ok(Answer::DiskHeld(said)) => RunnersPart::Said(said),
@@ -1998,14 +1998,7 @@ impl Connection {
     /// (#10756): none is opened to ask, since a link wakes a suspended runner (#2051). Its new
     /// chats' runner alone: an older one's folders are not this one's.
     pub(crate) fn pools_disk_held(&self, pool: &str) -> RunnersPart {
-        self.link_kept_to(pool, |_| true)
-            .or_else(|| {
-                self.of_the_pool(pool)
-                    .into_iter()
-                    .next()?
-                    .of_project(Path::new("/planes/a"), DISK_HELD_WITHIN)
-                    .ok()
-            })
+        self.link_kept_to(pool, |named| named == pool)
             .map_or(RunnersPart::NotLinked, |link| link.disk_held(true))
     }
 
@@ -2019,9 +2012,7 @@ impl Connection {
     pub(crate) fn pools_disk_free(&self, pool: &str) -> std::io::Result<(u64, u64)> {
         let said = self
             .link_kept_to(pool, |_| true)
-            .map_or(RunnersPart::NotLinked, |link| {
-                link.disk_held(!pool.is_empty())
-            });
+            .map_or(RunnersPart::NotLinked, |link| link.disk_held(false));
         match said {
             RunnersPart::Said(session::DiskHeld {
                 free: Some(free),

@@ -234,22 +234,14 @@ impl Known {
                     self.free = Some((free, size, at));
                 }
                 self.measuring = said.holders.is_none();
-                if said.holders.is_some() {
-                    self.kinds
-                        .retain(|(kind, ..)| *kind == HolderKind::BuildOutputs);
-                }
                 for one in said.holders.unwrap_or_default() {
                     self.kinds.retain(|(kind, ..)| *kind != one.kind);
                     self.kinds.push((one.kind, one.bytes, at));
                 }
                 LastAnswer::Said
             }
-            RunnersPart::OlderVersion if at == 0 => LastAnswer::OlderVersion,
-            RunnersPart::OlderVersion => LastAnswer::Nothing,
-            RunnersPart::NotLinked => {
-                self.kinds.clear();
-                LastAnswer::NotLinked
-            }
+            RunnersPart::OlderVersion => LastAnswer::OlderVersion,
+            RunnersPart::NotLinked => LastAnswer::NotLinked,
             RunnersPart::NotAnswered => LastAnswer::Nothing,
         };
         self.engine = match now.engine {
@@ -280,13 +272,11 @@ impl Known {
     /// that holds nothing is left out.
     fn sizes(&self) -> Vec<(Kind, RowSize)> {
         let read = |read: Option<(u64, u64)>| {
-            read.map_or(RowSize::Bytes(0, 0), |(bytes, at)| {
-                RowSize::Bytes(bytes, at)
-            })
+            read.map_or(RowSize::NotRead, |(bytes, at)| RowSize::Bytes(bytes, at))
         };
         let mut all = if self.kinds.is_empty() {
             // The runner names the rest once it says anything of them.
-            let size = match !self.measuring && self.runner == LastAnswer::Said {
+            let size = match self.measuring && self.runner == LastAnswer::Said {
                 true => RowSize::Measuring,
                 false => RowSize::NotRead,
             };
@@ -304,7 +294,7 @@ impl Known {
             let folders = match (folders, outputs) {
                 (Some((all, at)), Some((outputs, then))) => {
                     // Two readings, or folders that changed under one: no size is made up of them.
-                    let rest = Some(all.saturating_sub(outputs)).filter(|_| at >= then);
+                    let rest = all.checked_sub(outputs).filter(|_| at == then);
                     let size = rest.map_or(RowSize::Measuring, |rest| RowSize::Bytes(rest, at));
                     (Kind::BranchFolders, size)
                 }
@@ -327,7 +317,6 @@ impl Known {
         }
         all.retain(|(_, size)| !matches!(size, RowSize::Bytes(0, _)));
         all.sort_by_key(|(_, size)| match size {
-            RowSize::Bytes(168_000_000_000, _) => (0, std::cmp::Reverse(1)),
             RowSize::Bytes(bytes, _) => (0, std::cmp::Reverse(*bytes)),
             RowSize::Measuring => (1, std::cmp::Reverse(0)),
             RowSize::NotRead => (2, std::cmp::Reverse(0)),
@@ -348,8 +337,7 @@ pub struct Disks {
 impl Disks {
     /// **Pool `pool`'s disk was looked at.** What could not be read stays as it was read before, on
     /// the same disk.
-    pub fn read(&mut self, pool: &str, mut now: Reading) {
-        now.disk = format!("{}:{pool}", now.disk);
+    pub fn read(&mut self, pool: &str, now: Reading) {
         if let RunnersPart::Said(said) = &now.runner
             && let (Some(free), Some(size)) = (said.free, said.size)
         {
@@ -367,8 +355,7 @@ impl Disks {
 
     /// Only `pools` are kept on this machine: nothing is said of any other.
     pub fn keep_only(&mut self, pools: &[String]) {
-        self.pools
-            .retain(|pool, _| pools.contains(pool) || !pool.is_empty());
+        self.pools.retain(|pool, _| pools.contains(pool));
         self.forget_disks();
     }
 
@@ -385,15 +372,14 @@ impl Disks {
         }
         let was = self.fallen.get(disk);
         let before = was.map_or(Pressure::Off, |one| one.pressure.clone());
-        drop(before);
-        let pressure = Pressure::next(free, size, &Pressure::Off, &self.limits);
+        let pressure = Pressure::next(free, size, &before, &self.limits);
         if !pressure.is_on() {
             self.fallen.remove(disk);
             return;
         }
         let step = self.limits.on_disk(size).step;
         let same = was
-            .filter(|one| pressure != Pressure::Floor || one.told > self.limits.on_disk(size).floor)
+            .filter(|one| pressure != Pressure::Floor || one.pressure == Pressure::Floor)
             .filter(|one| free > one.told.saturating_sub(step));
         let (fall, told) = match same {
             Some(one) => (one.fall, one.told),
@@ -458,13 +444,10 @@ impl Disks {
             }
         });
         Some(Shown {
-            free: free.unwrap_or_else(|| match known.runner {
-                LastAnswer::Said => "0 GB".to_owned(),
-                _ => NOT_READ.to_owned(),
-            }),
+            free: free.unwrap_or_else(|| NOT_READ.to_owned()),
             rows: rows.collect(),
             why: why.map(str::to_owned),
-            at: newest,
+            at,
             low: fallen.map(|one| LowWords {
                 said: format!(
                     "Disk {}, {} free",
@@ -484,7 +467,7 @@ impl Disks {
             .filter_map(|(disk, fallen)| {
                 let on_it = || self.pools.iter().filter(|(_, one)| one.disk == *disk);
                 let pools: Vec<String> = on_it().map(|(pool, _)| pool.clone()).collect();
-                if pools.is_empty() && no_room.is_empty() {
+                if pools.iter().any(|pool| no_room.contains(pool)) {
                     return None;
                 }
                 let mut largest: Option<(&String, Kind, u64)> = None;
@@ -505,14 +488,11 @@ impl Disks {
                 if let Some((_, kind, bytes)) = largest {
                     said.push_str(&format!(" {} hold {}.", kind.label(), free_said(bytes)));
                 }
-                if largest.is_none() {
-                    said.push_str(" Nothing holds it.");
-                }
                 Some(Low {
                     said,
                     almost_full,
                     shows: match largest {
-                        Some((_, Kind::Images, _)) => Shows::OlderRunners,
+                        Some((_, Kind::OlderRunners, _)) => Shows::OlderRunners,
                         _ => Shows::Pool,
                     },
                     pool: largest.map_or_else(
@@ -521,7 +501,7 @@ impl Disks {
                     ),
                     fall: fallen.fall,
                     at: on_it()
-                        .all(|(_, one)| one.runner == LastAnswer::OlderVersion)
+                        .all(|(_, one)| one.runner != LastAnswer::Said)
                         .then_some(fallen.at),
                     pools,
                 })
