@@ -38,9 +38,9 @@ use crate::reposmodel::Pressure;
 /// How long no chat of a project started before its caches may go.
 pub const IDLE_FOR: Duration = leftovers::HOME_IDLE;
 
-/// How far below a home its last write is looked for: sccache's folder of one persona, a tool's
-/// own folders and cargo's registry are each within it.
-const WRITES_WITHIN: usize = 3;
+/// How far below a home its last write is looked for: as deep as sccache keeps an entry, which is
+/// `sccache/<level>/<persona>/<a>/<b>/<c>/<entry>`. A write that adds one changes no folder above it.
+const WRITES_WITHIN: usize = 7;
 
 /// How far below a home its folders are deleted one at a time, so a stop is heard between them.
 const STOPS_WITHIN: usize = 3;

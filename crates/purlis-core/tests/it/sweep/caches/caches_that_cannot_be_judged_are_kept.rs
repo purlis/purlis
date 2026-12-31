@@ -129,8 +129,11 @@ fn caches_a_build_uses_now_are_kept() {
     let project = bench.idle("idle", 39);
     let home = bench.home(&project);
 
-    // A build writes a compiled crate in the persona's compile cache, half an hour before.
-    let written = home.join("sccache/full/steward/cached");
+    // A build adds a compiled crate where sccache keeps one, half an hour before.
+    let entries = home.join("sccache/full/steward/a/b/c");
+    std::fs::create_dir_all(&entries).unwrap();
+    let written = entries.join("abc123");
+    std::fs::write(&written, "1234").unwrap();
     let at = |ago: Duration| {
         let at = bench.now().checked_sub(ago).unwrap();
         std::fs::File::options()
