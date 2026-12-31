@@ -570,7 +570,7 @@ export function MakingLine({
       <span role="status">
         {step?.name === "image_pull" ? `${stepSaid(step.name, pool)}…` : says}
       </span>{" "}
-      <span>{seconds ?? 0} s</span>
+      <span className="pool-setup-seconds">{seconds ?? 0} s</span>
     </p>
   );
 }
