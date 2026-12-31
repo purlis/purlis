@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798751606839,
+  "lastUpdate": 1798751861879,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95004,6 +95004,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6298475,
             "unit": "ms",
             "extra": "median of 5 runs: 101.076, 101.299, 101.630, 101.932, 102.015 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b2ebced644f0410a9607e289a5bbc57cfffb2d51",
+          "message": "Usage data: where people get stuck in purlis's screens (#10805) (#11187)\n\n* Usage data: where people get stuck in purlis's screens (#10805)\n\nThe daily summary can say that a person got stuck on one of six screens: left unfinished, pressed again or refused, each as a range. Screens and kinds are closed types in the shared crate. The window sees them in one shared module, only inside a screen that is given its place on the list.\n\nADR 0083's 2026-12-27 amendment gains the fourth question and the fields. Getting stuck makes no day active.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB69SF4E5DC6RWSYEV5S3SEA\nPurlis-Persona: steward\n\n* Usage data: count only what the person did as getting stuck (#10805)\n\nFrom the review: an alert counts as a refusal only within 30 seconds of an act, an act in a part about a vault or the sandbox starts nothing, a question already sent is not left unfinished, a key let go of elsewhere hides no press, the git step's Not now is a way out, and the This machine page of Settings, which revokes approvals, is off the list.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB69SF4E5DC6RWSYEV5S3SEA\nPurlis-Persona: steward\n\n* Usage data: the shared parts reach no core to say where a person gets stuck (#10805)\n\nThe window's entry hands them the command, so the theme specimen, which may import nothing that asks the core, can draw them.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB69SF4E5DC6RWSYEV5S3SEA\nPurlis-Persona: steward\n\n* The privacy notice's pictures say where a person gets stuck: WebKit (#10805)\n\nDrawn by the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB69SF4E5DC6RWSYEV5S3SEA\nPurlis-Persona: steward\n\n* The privacy notice's pictures say where a person gets stuck: Chromium (#10805)\n\nDrawn by the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB69SF4E5DC6RWSYEV5S3SEA\nPurlis-Persona: steward",
+          "timestamp": "2026-12-31T20:21:21Z",
+          "tree_id": "fe9d07eaa3f24bbbae06c4ba796905643f769d98",
+          "url": "https://github.com/purlis/purlis/commit/b2ebced644f0410a9607e289a5bbc57cfffb2d51"
+        },
+        "date": 1798751842638,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7005735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.680, 0.698, 0.701, 0.707, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.376412000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.230, 16.255, 16.376, 16.477, 16.507 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3227415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.271, 101.051, 101.323, 101.433, 101.955 ms"
           }
         ]
       }
