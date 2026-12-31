@@ -188,12 +188,15 @@ export function CheckStep({
   plane,
   onNext,
   onRecheck,
+  checking = false,
 }: {
   step: PoolSetupStep;
   /** The project the tab is in: where the ready entry is listed. */
   plane: PlaneId;
   onNext: () => void;
   onRecheck: () => void;
+  /** The check asked for is running: a cluster far away can take a minute or more. */
+  checking?: boolean;
 }) {
   const [refused, setRefused] = useState<string>();
   const [folder, setFolder] = useState("");
@@ -277,6 +280,7 @@ export function CheckStep({
           does={also?.does ?? step.next.does}
           main={step.next.label}
           lacks={needsPlugin && folder.trim() === ""}
+          pressing={checking}
           onMain={needsPlugin ? keepFolder : onRecheck}
         >
           {also && (also.id === "send-to-admin" || also.id === "stop-waiting") && (
@@ -371,10 +375,15 @@ export function InstallStep({
   step,
   onNext,
   changed,
+  onRecheck = changed,
+  checking = false,
 }: {
   step: PoolSetupStep;
   onNext: () => void;
   changed: () => void;
+  onRecheck?: () => void;
+  /** The check asked for is running. */
+  checking?: boolean;
 }) {
   const [applying, setApplying] = useState<string>();
   const [failed, setFailed] = useState<{ part: PoolSetupPart; why: string }>();
@@ -443,7 +452,12 @@ export function InstallStep({
         </Disclosure>
       )}
       {step.next?.id === "check-again" ? (
-        <Action does={step.next.does} main={step.next.label} onMain={changed} />
+        <Action
+          does={step.next.does}
+          main={step.next.label}
+          onMain={onRecheck}
+          pressing={checking}
+        />
       ) : (
         step.state === "done" && <Action main="Continue" onMain={onNext} />
       )}

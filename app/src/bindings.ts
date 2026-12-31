@@ -14605,6 +14605,11 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge has not
+	 *  given it, so the press may do nothing yet, and the row says so.
+	 */
+	lock_late: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
@@ -14892,6 +14897,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */

@@ -14,6 +14,7 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
+import { questionSettles } from "./approvePlane.testkit";
 import { askOfDispatch } from "./test-asks";
 import { aTabForEachChat } from "./laidOut.testkit";
 import type { DispatchPending, OpenChat, PlaneContribution, RelaunchQuestion } from "./bindings";
@@ -184,6 +185,7 @@ async function relaunch(answer: "Reopen all sessions" | "Start fresh") {
   const trust = await screen.findByRole("dialog", {
     name: "This project has changed since you approved it",
   });
+  await questionSettles();
   await person.click(within(trust).getByRole("button", { name: "Open it anyway" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   return person;
@@ -318,6 +320,7 @@ describe("opening someone else's project (#1078)", () => {
     await person.type(await screen.findByLabelText("Or type a path"), TWO);
     await person.click(screen.getByRole("button", { name: "Open project" }));
     const trust = await screen.findByRole("dialog", { name: "Open this project?" });
+    await questionSettles();
     await person.click(within(trust).getByRole("button", { name: "Open project" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // Its start command is new to this machine, so the picker is shown even with one harness.

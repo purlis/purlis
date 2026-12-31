@@ -247,7 +247,15 @@ openssl genpkey -algorithm ed25519 |
 
 # 4. The operator, with its image named by digest: the `install/operator.yaml` of a run's
 #    `operator-image` artifact, which already names it, or this one with the image set.
-kubectl apply --server-side -f operator/deploy/operator.yaml
+sed 's|image: .*|image: ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>|' \
+  operator/deploy/operator.yaml |
+  kubectl apply --server-side -f -
+```
+
+If step 4 says `kubectl-set` holds the image, it was set with `kubectl set image` before. Run that
+once more with the image you are applying, then step 4 again:
+
+```bash
 kubectl -n purlis-system set image deployment/purlis-cluster-operator \
   operator=ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>
 ```

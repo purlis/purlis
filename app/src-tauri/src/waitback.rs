@@ -228,6 +228,7 @@ pub(crate) fn let_go_unopened(held: &Held, chat: &purlis_core::reopen::Chat) -> 
     {
         let _deciding = held.chats().deciding();
         let Some(record) = dispatchrecord::running_for(held.root(), closed.me()) else {
+            what_waited_for_it_goes(held, chat);
             return false;
         };
         if !end_unopened(held, chat, &record) {
@@ -241,6 +242,12 @@ pub(crate) fn let_go_unopened(held: &Held, chat: &purlis_core::reopen::Chat) -> 
     }
     crate::dispatched::waiting_task_closed(held, Some(closed));
     true
+}
+
+/// Whether the dispatch of `chat`, which a launch could not start, has a record that still runs.
+pub(crate) fn has_a_running_record(held: &Held, chat: &purlis_core::reopen::Chat) -> bool {
+    let id = chat.identity.id.as_deref();
+    id.is_some_and(|id| dispatchrecord::running_for(held.root(), &by_id(id)).is_some())
 }
 
 /// **`launch`'s waiting tasks are back, or are not** (#10653): called once every chat it brings
