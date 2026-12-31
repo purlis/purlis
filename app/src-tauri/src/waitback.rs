@@ -103,6 +103,14 @@ pub(crate) fn request_ended_unsaid(held: &Held, record: &Record, task: &str, pat
     }]);
 }
 
+/// How the request that dispatch `id` waited on ended is written on its record, which is about to
+/// end for it (#11059): a launch that finds nobody was told says it from there.
+pub(crate) fn ended_as(held: &Held, id: &str, path: &str, how: How) {
+    if let Err(why) = dispatchrecord::request_ended_as(held.root(), id, path, how) {
+        tracing::warn!("purlis: how a task's request ended was not written down ({why})");
+    }
+}
+
 /// **The wait of dispatch `record` ended**, `request_ended` where its request merged or closed:
 /// kept until [`write_told`]. Under the hold it ended under, by what ends its record, so nobody
 /// who ends a task has to remember it.
@@ -332,7 +340,11 @@ pub(crate) fn ended_unsaid(launch: &AtLaunch, records: &[Record]) -> Vec<Unsaid>
             } else {
                 Became::EndedUntold
             },
-            request_ended: None,
+            request_ended: record
+                .waits
+                .as_ref()
+                .and_then(|waits| waits.ended_as.as_ref())
+                .map(|ended| (ended.repo.clone(), ended.how)),
         })
         .collect()
 }
@@ -441,7 +453,9 @@ fn left_open<'a>(records: &'a [Record], asker: &str) -> Vec<&'a Record> {
         })
         .filter(|record| {
             record.waits.as_ref().is_some_and(|waits| {
-                !waits.request_ended && seen.insert((repo_of(record), waits.request))
+                !waits.request_ended
+                    && waits.ended_as.is_none()
+                    && seen.insert((repo_of(record), waits.request))
             })
         })
         .take(MOST_TOLD)

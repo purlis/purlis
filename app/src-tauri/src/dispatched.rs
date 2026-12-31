@@ -317,6 +317,15 @@ impl Tasks {
             .insert(id, (path.to_owned(), how));
     }
 
+    /// The request of the waiting task whose id is `id` is open: what was kept of an end of it
+    /// before is not so any more (#11059).
+    pub(crate) fn request_open_again(&self, id: &str) {
+        self.ended_in_a_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+
     /// What [`Self::request_ended_in_a_stop`] kept of the task whose id is `id`.
     pub(crate) fn ended_in_a_stop(
         &self,
@@ -963,8 +972,12 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             timed.close = Some(steps);
             answer
         }
-        What::Tell { to, text } => tell(held, asker, *to, text).unwrap_or_else(no),
-        What::TellAll { text } => tell_all(held, asker, text).unwrap_or_else(no),
+        What::Tell { to, text } => {
+            tell(held, asker, *to, text, &held.chats().deciding()).unwrap_or_else(no)
+        }
+        What::TellAll { text } => {
+            tell_all(held, asker, text, &held.chats().deciding()).unwrap_or_else(no)
+        }
         What::Note { text, ack, waiting } => {
             note(held, asker, text, *ack, waiting.as_ref()).unwrap_or_else(no)
         }
@@ -1335,14 +1348,22 @@ fn record_with(
 }
 
 /// A follow-up from chat `asker` to task `to`: refused unless `asker` dispatched it and it is
-/// still working and not being cancelled, then left for its next turn.
-fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> {
+/// still working and not being cancelled, then left for its next turn. Checked, left and recorded
+/// under one hold of `deciding`, which its request's end is taken under too (#11059): that end
+/// finds all of it or none.
+fn tell(
+    held: &Held,
+    asker: u32,
+    to: u32,
+    said: &str,
+    deciding: &crate::handoff::Deciding<'_>,
+) -> Result<Answer, String> {
     let Told {
         name,
         number,
         file,
         sleeps,
-    } = tell_numbered(held, asker, to, said, None)?;
+    } = tell_numbered(held, asker, to, said, None, deciding)?;
     // A hibernated task the tell could not wake: the parent is told why, not left to wait on
     // a task that sends nothing (SC-4j, #7639).
     let not_woken = held
@@ -1426,8 +1447,13 @@ pub(crate) fn tasks_working_here(held: &Held, asker: u32) -> usize {
 /// **One follow-up from chat `asker` to every task of its that is still working** (#3904):
 /// one instruction, numbered once, delivered to each as [`tell`] delivers it. A task it cannot
 /// reach (finished, being cancelled, at the pair's limit) is said with why, beside those it
-/// reached. Refused only where it reached none.
-fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
+/// reached. Refused only where it reached none. Under one hold of `deciding`, as [`tell`] is.
+fn tell_all(
+    held: &Held,
+    asker: u32,
+    said: &str,
+    deciding: &crate::handoff::Deciding<'_>,
+) -> Result<Answer, String> {
     let text = dispatchtalk::text(said)?;
     let tasks = live_tasks(held, asker);
     if tasks.is_empty() {
@@ -1438,7 +1464,7 @@ fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
     let to: Vec<SentOne> = tasks
         .into_iter()
         .map(
-            |(chat, name)| match tell_numbered(held, asker, chat, &text, Some(number)) {
+            |(chat, name)| match tell_numbered(held, asker, chat, &text, Some(number), deciding) {
                 Ok(told) => (chat, name, left(told.sleeps), Some(told.file)),
                 Err(why) => (
                     chat,
@@ -1526,6 +1552,8 @@ fn noted_or_acknowledged(
 ///
 /// **Lock order**: a drain's lock is taken before the ledger's and never while the ledger is
 /// held, and a drain never takes another chat's drain lock (nothing a delivery runs drains).
+/// `Chats::deciding()` is taken before it (#11059): a close holds that as it drains, and a tell is
+/// delivered under it.
 fn draining(chat: u32) -> Arc<Mutex<()>> {
     static DRAINS: Mutex<std::collections::BTreeMap<u32, Arc<Mutex<()>>>> =
         Mutex::new(std::collections::BTreeMap::new());
@@ -1558,15 +1586,17 @@ enum Drain {
 /// Answers `fresh`'s fate where this drain found it: `None` where it did not (another drain
 /// took it first), for [`what_became_of`] to answer.
 fn deliver_queued(held: &Held, sender: u32, fresh: Option<&str>) -> Option<Answer> {
-    drain(held, sender, fresh, Drain::Waits)
+    let socket = queue_of(held, sender)?;
+    waking_after(held, || {
+        let deciding = held.chats().deciding();
+        drain_locked(held, &socket, sender, fresh, Drain::Waits, &deciding)
+    })
 }
 
-fn drain(held: &Held, sender: u32, fresh: Option<&str>, how: Drain) -> Option<Answer> {
-    let socket = held.hooks().socket()?.to_path_buf();
-    if !purlis_core::dispatchqueue::holds(&socket, sender) {
-        return None;
-    }
-    waking_after(held, || drain_locked(held, &socket, sender, fresh, how))
+/// Where chat `sender`'s queue is, where it holds anything: no lock is taken for one that does not.
+fn queue_of(held: &Held, sender: u32) -> Option<std::path::PathBuf> {
+    let socket = held.hooks().socket()?;
+    purlis_core::dispatchqueue::holds(socket, sender).then(|| socket.to_path_buf())
 }
 
 /// **`deliver`, with the chats it wakes woken once it returns** (the rule at the top of this
@@ -1595,13 +1625,14 @@ fn waking_after<T>(held: &Held, deliver: impl FnOnce() -> T) -> T {
     answered
 }
 
-/// [`drain`], under chat `sender`'s drain lock ([`draining`]), which is let go as it returns.
+/// Drains chat `sender`'s queue under its drain lock ([`draining`]), which is let go as it returns.
 fn drain_locked(
     held: &Held,
     socket: &std::path::Path,
     sender: u32,
     fresh: Option<&str>,
     how: Drain,
+    deciding: &crate::handoff::Deciding<'_>,
 ) -> Option<Answer> {
     use purlis_core::dispatchqueue::{self, Found};
     let socket = socket.to_path_buf();
@@ -1658,7 +1689,7 @@ fn drain_locked(
         // **At most once**: the floor is raised and the file removed before the message is
         // delivered, so an app that stops in between never delivers it a second time.
         dispatchqueue::delivered(&socket, sender, &message);
-        let outcome = delivered_now(held, sender, &message.what);
+        let outcome = delivered_now(held, sender, &message.what, deciding);
         match outcome {
             Ok(answer) => {
                 let mut ledger = ledger(held);
@@ -1689,11 +1720,12 @@ fn delivered_now(
     held: &Held,
     sender: u32,
     what: &purlis_core::dispatchqueue::Queued,
+    deciding: &crate::handoff::Deciding<'_>,
 ) -> Result<Answer, String> {
     use purlis_core::dispatchqueue::Queued;
     match what {
-        Queued::Tell { to, text } => tell(held, sender, *to, text),
-        Queued::TellAll { text } => tell_all(held, sender, text),
+        Queued::Tell { to, text } => tell(held, sender, *to, text, deciding),
+        Queued::TellAll { text } => tell_all(held, sender, text, deciding),
         Queued::Note { text, ack, waiting } => note(
             held,
             sender,
@@ -1721,6 +1753,7 @@ fn carried(
     message: &purlis_core::dispatchqueue::Queued,
 ) -> Answer {
     waking_after(held, || {
+        let deciding = held.chats().deciding();
         let lock = draining(sender);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let sender_key = key(held, sender);
@@ -1739,7 +1772,7 @@ fn carried(
             });
         }
         let before = ledger(held).talk.recorded(&sender_key);
-        match delivered_now(held, sender, message) {
+        match delivered_now(held, sender, message, &deciding) {
             Ok(answer) => {
                 let mut ledger = ledger(held);
                 // Only where this delivery kept a record: an acknowledgement alone keeps none.
@@ -2112,9 +2145,11 @@ fn kept_on_its_dispatch(
 ///
 /// **Nothing is typed into a pane here**: a close runs under `Chats::deciding()`. Each chat a
 /// delivery would wake ([`woken`]) is woken by a thread of its own once that hold is let go.
-pub(crate) fn sender_ending(held: &Held, chat: u32) {
+pub(crate) fn sender_ending(held: &Held, chat: u32, deciding: &crate::handoff::Deciding<'_>) {
     WAKES.with(|wakes| *wakes.borrow_mut() = Some(Vec::new()));
-    drain(held, chat, None, Drain::Closing);
+    if let Some(socket) = queue_of(held, chat) {
+        drain_locked(held, &socket, chat, None, Drain::Closing, deciding);
+    }
     let wakes = WAKES
         .with(|wakes| wakes.borrow_mut().take())
         .unwrap_or_default();
@@ -2276,12 +2311,12 @@ enum Wake {
 
 thread_local! {
     /// Where a drain on this thread collects the chats it would wake, so none is typed into
-    /// under its drain lock ([`drain`]) or a close's `Chats::deciding()` ([`sender_ending`]);
+    /// under its drain lock ([`drain_locked`]) or a close's `Chats::deciding()` ([`sender_ending`]);
     /// `None` everywhere else.
     static WAKES: std::cell::RefCell<Option<Vec<Wake>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// **`wake`, now, or once the drain or the close it is under has let go** ([`drain`],
+/// **`wake`, now, or once the drain or the close it is under has let go** ([`drain_locked`],
 /// [`sender_ending`]): what every delivery wakes its reader by.
 fn woken(held: &Held, wake: Wake) {
     let wake = WAKES.with(|wakes| match wakes.borrow_mut().as_mut() {
@@ -2515,7 +2550,8 @@ fn let_through(held: &Held, _deciding: &crate::handoff::Deciding<'_>) -> Vec<u32
 }
 
 /// **`answer`, once it is known whether there is room to wake the sleeping tasks it told**
-/// (#10646): sent, or queued with the limit that holds it. Asked here, after the sender's queue
+/// (#10646): sent, queued with the limit that holds it, or refused where a task's request ended
+/// since it was left (#11059). Asked here, after the sender's queue
 /// has let go of its lock, since a close takes that lock under [`crate::chats::Chats::deciding`].
 fn room_said(held: &Held, answer: Answer) -> Answer {
     let Answer::Task(answered) = answer else {
@@ -2531,15 +2567,31 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
     if !asks {
         return Answer::Task(answered);
     }
-    let granted = {
+    #[cfg(test)]
+    crate::planes::tests_pause::before_a_tell_is_let_through(held.root());
+    let told: Vec<u32> = match &*answered {
+        Answered::WaitsForRoom { of, .. } => vec![*of],
+        Answered::SentAll { to, .. } => to.iter().map(|to| to.chat).collect(),
+        _ => Vec::new(),
+    };
+    let (granted, over) = {
         let deciding = held.chats().deciding();
-        let_through(held, &deciding)
+        let granted = let_through(held, &deciding);
+        let ledger = held.tasks().ledger();
+        let over: Vec<u32> = told
+            .into_iter()
+            .filter(|task| ledger.wait_is_over(*task))
+            .collect();
+        (granted, over)
     };
     for task in granted {
         woken(held, Wake::Tell(task));
     }
     let waits = |task: u32| held.tasks().waits_with(task);
     task(match *answered {
+        Answered::WaitsForRoom { of, name, .. } if over.contains(&of) => {
+            return no(ending_with_its_request(&name, of));
+        }
         Answered::WaitsForRoom {
             of,
             name,
@@ -2565,7 +2617,10 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
             mut to,
         } => {
             for to in &mut to {
-                if to.state == dispatchtalk::Delivered::Queued {
+                if to.state == dispatchtalk::Delivered::Queued && over.contains(&to.chat) {
+                    let why = ending_with_its_request(&to.name, to.chat);
+                    to.state = dispatchtalk::Delivered::Undeliverable { why };
+                } else if to.state == dispatchtalk::Delivered::Queued {
                     to.waits_for = waits(to.chat);
                     if to.waits_for.is_none() {
                         to.state = dispatchtalk::Delivered::Delivered;
@@ -2949,6 +3004,14 @@ fn told_from_above(held: &Held, asker: u32, to: u32) -> Option<(HandedFrom, Stri
     Some((from, held.chats().shown_name(to)?))
 }
 
+/// What the sender of a follow-up to task `to`, called `name`, is told where its request ended.
+fn ending_with_its_request(name: &str, to: u32) -> String {
+    format!(
+        "'{name}' (chat {to}) is ending: the request it waited on merged or closed. A message \
+         would reach no turn of its work. Dispatch a new task for more."
+    )
+}
+
 /// [`tell`], as instruction `number`, or one numbered here once every check has let it through.
 /// One from a chat above the asking chat has no number: a task acknowledges only what its asking
 /// chat sent it.
@@ -2958,6 +3021,7 @@ fn tell_numbered(
     to: u32,
     said: &str,
     number: Option<u32>,
+    _deciding: &crate::handoff::Deciding<'_>,
 ) -> Result<Told, String> {
     let mut kind = Kind::FollowUp;
     let (from, name) = owned(held, asker, to).or_else(|why| {
@@ -2976,14 +3040,13 @@ fn tell_numbered(
     }
     // One whose request ended is ending with it, though its turn may still report (#10659).
     if held.tasks().ledger().wait_is_over(to) {
-        return Err(format!(
-            "'{name}' (chat {to}) is ending: the request it waited on merged or closed. A message \
-             would reach no turn of its work. Dispatch a new task for more."
-        ));
+        return Err(ending_with_its_request(&name, to));
     }
     // A task that reported while its program still runs is told too (#3899).
     dispatchtalk::still_working(&name, to, &from, seen, &state.say())?;
     let text = dispatchtalk::text(said)?;
+    #[cfg(test)]
+    crate::planes::tests_pause::a_tell_is_checked(held.root());
     let from_name = shown_from(held, asker)?;
     let limits = limits_between(held, asker, to);
     let asker_key = key(held, asker);
