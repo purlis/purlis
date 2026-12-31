@@ -216,11 +216,12 @@ fn at_socket(socket: &Path) -> String {
 /// resolves, in a folder only root writes, or in one every chat's sandbox holds. One elsewhere,
 /// the window's own included, is refused, naming its folder.
 pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String>, Refused> {
-    let (engine, passed_over) = chosen(window, places)?;
-    if let (Some(engine), Some(first)) = (&engine, passed_over) {
-        log_passed_over(&first, engine);
-    }
-    Ok(engine)
+    let found = chosen(window, places);
+    log_passed_over(match &found {
+        Ok((Some(engine), Some(first))) => Some((first.clone(), engine.clone())),
+        _ => None,
+    });
+    found.map(|(engine, _)| engine)
 }
 
 /// **The socket a run would have used and doesn't**: the first there is, where it isn't trusted and
@@ -233,22 +234,32 @@ pub fn passed_over(window: Option<&str>, places: &Places<'_>, used: &Path) -> Op
     }
 }
 
-/// Logs that `first` was passed over for `engine`, once for as long as it stays so: every run of
-/// `docker` asks.
-fn log_passed_over(first: &Path, engine: &str) {
-    static LOGGED: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
-    let now = Some((first.to_path_buf(), engine.to_owned()));
+/// The socket passed over, and the engine used in its place.
+type PassedOver = Option<(PathBuf, String)>;
+
+/// Logs what was passed over `now`, once for as long as it stays so: every run of `docker` asks.
+fn log_passed_over(now: PassedOver) {
+    static LOGGED: std::sync::Mutex<PassedOver> = std::sync::Mutex::new(None);
     let mut logged = LOGGED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if *logged != now {
+    if let Some((first, engine)) = to_log(&mut logged, now) {
         tracing::warn!(
             passed_over = %first.display(),
             used = %engine,
             "purlis passed over a Docker socket it doesn't use for the next one it does"
         );
-        *logged = now;
     }
+}
+
+/// What of `now` is to be logged, where `logged` was last: nothing while it stays the same. Nothing
+/// passed over is kept too, so the same one is logged again when it comes back.
+fn to_log(logged: &mut PassedOver, now: PassedOver) -> PassedOver {
+    if *logged == now {
+        return None;
+    }
+    logged.clone_from(&now);
+    now
 }
 
 /// [`engine`], and the socket passed over for it.

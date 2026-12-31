@@ -411,6 +411,18 @@ fn a_socket_that_is_not_trusted_gives_way_to_a_trusted_one_that_answers() {
     assert_eq!(passed_over(None, &places, &colima), None);
 }
 
+/// **A socket passed over is logged once while it stays so, and again when it comes back.**
+#[test]
+fn a_socket_passed_over_is_logged_once_and_again_when_it_comes_back() {
+    let over = || Some((PathBuf::from("/a.sock"), "unix:///b.sock".to_owned()));
+    let mut logged = None;
+    assert_eq!(to_log(&mut logged, None), None);
+    assert_eq!(to_log(&mut logged, over()), over());
+    assert_eq!(to_log(&mut logged, over()), None);
+    assert_eq!(to_log(&mut logged, None), None);
+    assert_eq!(to_log(&mut logged, over()), over());
+}
+
 /// **A pool's engine is this machine's only on a local socket** (#2050): a browser login is
 /// filled only on such a pool's runner, so a network engine (`tcp://`, `ssh://`) is refused in
 /// words, as is no engine.
