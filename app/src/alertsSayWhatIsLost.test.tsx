@@ -6,7 +6,7 @@
  * its safe answer hears what goes with the act, not only what stands first in it.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type { Offer } from "./actions";
 import type { WorktreeLoss } from "./bindings";
 import { ClosingProject } from "./ClosingProject";
@@ -33,8 +33,12 @@ const described = (words: string) =>
   );
 
 describe("an alert's description", () => {
-  it("names the work a deleted workspace would discard", () => {
-    const said = "svc: 2 unpushed commits";
+  it("says how much work a deleted workspace would discard, and names the first few", () => {
+    const found = ["svc", "api", "web", "docs", "site"].map((what) => ({
+      what,
+      said: `${what}: 2 unpushed commits`,
+    }));
+    const said = "purlis would discard the work in 5 places: svc, api, web and 2 more.";
     const asked = (atRisk?: { what: string; said: string }[]) => (
       <DeleteWorkspace
         workspace="alpha"
@@ -48,9 +52,13 @@ describe("an alert's description", () => {
     const { rerender } = render(asked());
     const live = screen.getByRole("alertdialog").querySelector('[data-part="body"] [aria-live]');
     expect(live).toBeEmptyDOMElement();
-    rerender(asked([{ what: "svc", said }]));
-    expect(live).toHaveTextContent(`What purlis would discard: ${said}`);
+    rerender(asked(found));
+    expect(live).toHaveTextContent(said);
     described(said);
+    expect(screen.getByRole("alertdialog")).not.toHaveAccessibleDescription(/docs/);
+    expect(within(screen.getByTestId("at-risk")).getAllByRole("listitem")).toHaveLength(5);
+    rerender(asked(found.slice(0, 1)));
+    described("purlis would discard the work in svc.");
   });
 
   it("says what else closes with a chat", () => {

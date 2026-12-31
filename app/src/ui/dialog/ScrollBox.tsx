@@ -17,12 +17,24 @@ const ROUNDING = 1;
  * **Whether `box` scrolls now**: read as it is drawn, whenever what it holds changes, and whenever
  * its size or that of anything directly in it does (the window's height, a fold opened).
  */
-function useScrolls(box: RefObject<HTMLElement | null>): boolean {
+function useScrolls(
+  box: RefObject<HTMLElement | null>,
+  /** Called just before the answer is no, while the box is still a stop. */
+  fits: () => void,
+): boolean {
   const [scrolls, setScrolls] = useState(false);
+  const fitting = useRef(fits);
+  useLayoutEffect(() => {
+    fitting.current = fits;
+  });
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
-    const read = () => setScrolls(element.scrollHeight - element.clientHeight > ROUNDING);
+    const read = () => {
+      const now = element.scrollHeight - element.clientHeight > ROUNDING;
+      if (!now) fitting.current();
+      setScrolls(now);
+    };
     read();
     const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(read);
     sized?.observe(element);
@@ -47,21 +59,23 @@ function useScrolls(box: RefObject<HTMLElement | null>): boolean {
   return scrolls;
 }
 
+/** What an element is given to be such a stop. */
+const STOP = { tabIndex: 0, "data-scroll-stop": "" } as const;
+export type ScrollStop = typeof STOP;
+
 /**
  * **What makes `box` a stop while it scrolls**, for its element: nothing while it does not. If it
- * stops scrolling with the keyboard on it, the keyboard goes to the dialog itself, where a dialog
- * puts it when what had it can no longer take it, not to the page behind.
+ * comes to fit with the keyboard on it, the keyboard goes to the dialog itself, where a dialog
+ * puts it when what had it can no longer take it, not to the page behind. It goes before the box
+ * stops being a stop: an engine may take the keyboard off an element that no longer is one.
  */
-export function useScrollStop(
-  box: RefObject<HTMLElement | null>,
-): { tabIndex: 0; "data-scroll-stop": "" } | undefined {
-  const scrolls = useScrolls(box);
-  useLayoutEffect(() => {
+export function useScrollStop(box: RefObject<HTMLElement | null>): ScrollStop | undefined {
+  const scrolls = useScrolls(box, () => {
     const element = box.current;
-    if (scrolls || element === null || document.activeElement !== element) return;
+    if (element === null || document.activeElement !== element) return;
     element.closest<HTMLElement>('[data-scope="dialog"][data-part="root"]')?.focus();
-  }, [box, scrolls]);
-  return scrolls ? { tabIndex: 0, "data-scroll-stop": "" } : undefined;
+  });
+  return scrolls ? STOP : undefined;
 }
 
 type Named =
