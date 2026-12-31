@@ -1071,14 +1071,21 @@ fn a_rename_that_cannot_look_at_the_kept_reports_says_so_and_leaves_them_to_the_
     assert!(kept("beta").join(report).is_file() && !kept("alpha").exists());
 }
 
-/// #10619: the app ends such a rename where nothing was kept and nothing else is left, and no other.
+/// #10619: the app ends such a rename where nothing else is left, whether or not a report was kept, and
+/// no other.
 #[cfg(unix)]
 #[test]
 fn the_app_ends_a_rename_that_only_could_not_look_at_the_kept_reports() {
     use std::os::unix::fs::PermissionsExt as _;
-    for is_more_left in [false, true] {
+    for (is_any_kept, is_more_left) in [(false, false), (true, false), (false, true), (true, true)]
+    {
         let plane = a_plane();
         let handbacks = crate::handback::dir(&plane.root);
+        let kept = |ws: &str| handbacks.join(format!("workspace-{ws}/1.json"));
+        assert!(kept("alpha").is_file(), "the project is made with one");
+        if !is_any_kept {
+            std::fs::remove_dir_all(handbacks.join("workspace-alpha")).unwrap();
+        }
         let autosave = crate::names::state(&plane.root).join("ws-autosave");
         for dir in [&handbacks, &autosave] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1101,8 +1108,10 @@ fn the_app_ends_a_rename_that_only_could_not_look_at_the_kept_reports() {
         assert_eq!(code, 1, "{said:?}");
         assert!(read_journal(&plane.root).is_some());
 
-        assert_eq!(kept_reports_follow(&plane.root).ok(), Some(false));
+        assert_eq!(kept_reports_follow(&plane.root).ok(), Some(is_any_kept));
 
+        assert!(!kept("alpha").exists());
+        assert_eq!(kept("beta").is_file(), is_any_kept);
         assert_eq!(
             read_journal(&plane.root).is_some(),
             is_more_left,
