@@ -1263,7 +1263,7 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             }
             (_, StepId::Check) => cluster::check_reading(facts),
             (_, StepId::Install) => cluster::install_reading(facts, choices),
-            (Kind::Cluster, StepId::Pool) => cluster::pool_reading(facts),
+            (Kind::Cluster, StepId::Pool) => cluster::pool_reading(facts, choices),
             (_, StepId::Pool) => pool_reading(facts),
             (_, StepId::Signins) => sign_ins_reading(facts),
             (_, StepId::Identity) => identity_reading(facts),

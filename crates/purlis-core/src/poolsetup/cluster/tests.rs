@@ -65,6 +65,7 @@ fn empty_cluster() -> Installed {
         operator: Operator::Absent,
         claims: Some((0, 0)),
         claims_in_force_in: None,
+        found: None,
     }
 }
 
@@ -248,6 +249,7 @@ fn an_installed_operator_shows_check_and_install_done_with_what_was_found() {
             },
             claims: Some((3, 2)),
             claims_in_force_in: None,
+            found: None,
         })),
         ..contexts(&["kind-team"], Some("kind-team"))
     });
@@ -382,6 +384,7 @@ fn operator_runs(pools: &[&str]) -> ClusterFacts {
             },
             claims: Some((0, 0)),
             claims_in_force_in: None,
+            found: None,
         })),
         pools: Some(pools.iter().map(|pool| (*pool).to_owned()).collect()),
         ..contexts(&["kind-team"], Some("kind-team"))

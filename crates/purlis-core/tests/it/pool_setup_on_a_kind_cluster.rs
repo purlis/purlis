@@ -142,10 +142,6 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         made,
         "the signing key was replaced"
     );
-    // The operator's part may run again too: Try again after a slow cluster's wait ran out.
-    poolsetup::install_part(config.path(), &kubectl, PartId::Operator)
-        .unwrap_or_else(|why| panic!("the operator, pressed again: {why}"));
-
     // The operator is installed again over itself, then over one whose image was set by hand.
     poolsetup::install_part(config.path(), &kubectl, PartId::Operator).unwrap();
     let on = kubectl.clone().with_context(&context);
@@ -177,6 +173,7 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         "the image is held by kubectl set image: {refused:?}"
     );
     poolsetup::install_part(config.path(), &kubectl, PartId::Operator).unwrap();
+    another_operator_is_updated_and_a_newer_one_is_left_alone(config.path(), &here, &context);
 
     let installed = poolsetup::read(&here, None).unwrap();
     assert_eq!(
@@ -277,6 +274,48 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         &context,
         "setup-team",
     );
+}
+
+/// **An operator of another image is offered an update, and takes it** (#11087): here one whose
+/// image can't be pulled, as an attempt that never came up leaves it. One a newer purlis installed
+/// is left as it is.
+fn another_operator_is_updated_and_a_newer_one_is_left_alone(
+    config: &std::path::Path,
+    here: &Here<'_>,
+    context: &str,
+) {
+    let kubectl = here.kubectl.unwrap();
+    let on = kubectl.clone().with_context(context);
+    let ran = |words: &[&str]| {
+        let args = [&["--namespace", "purlis-system"], words].concat();
+        let answer = on.asked(&args, None).unwrap();
+        assert!(answer.ok, "kubectl {args:?}: {}", answer.said);
+    };
+    let deployment = "deployment/purlis-cluster-operator";
+    let part = || {
+        let setup = poolsetup::read(here, None).unwrap();
+        let parts = &setup.step(StepId::Install).unwrap().parts;
+        let operator = parts.iter().find(|part| part.id == PartId::Operator);
+        operator.unwrap().clone()
+    };
+    let other = format!(
+        "operator=ghcr.io/purlis/purlis-cluster-operator@sha256:{}",
+        "1".repeat(64)
+    );
+    ran(&["set", "image", deployment, &other]);
+    let offered = part().next.expect("the operator's part has a button");
+    assert_eq!(offered.label, "Update the operator");
+    poolsetup::install_part(config, kubectl, PartId::Operator)
+        .unwrap_or_else(|why| panic!("the update: {why}"));
+    let updated = part();
+    assert!(updated.done && updated.next.is_none(), "{updated:#?}");
+
+    let version = "runners.purlis.dev/purlis-version";
+    let newer = format!("{version}=999.0.0");
+    ran(&["annotate", "--overwrite", deployment, &newer]);
+    let why = poolsetup::install_part(config, kubectl, PartId::Operator).unwrap_err();
+    assert!(why.to_string().contains("Update purlis"), "{why}");
+    ran(&["annotate", deployment, &format!("{version}-")]);
 }
 
 /// **A teammate joins** (#4495), on the cluster the admin just installed: a sign-in holding the

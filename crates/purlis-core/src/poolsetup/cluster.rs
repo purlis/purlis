@@ -61,6 +61,8 @@ pub struct Installed {
     pub definitions: bool,
     pub key: bool,
     pub operator: Operator,
+    /// The operator that is there, running or not: its image, and what installed it.
+    pub found: Option<super::install::operator::Found>,
     /// How many Claims there are, and how many people made them, where they could be counted:
     /// what an uninstall would end.
     pub claims: Option<(usize, usize)>,
@@ -459,14 +461,17 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         "--namespace",
         SYSTEM_NAMESPACE,
         "--ignore-not-found",
+        "--show-managed-fields",
         "--output",
         "json",
     ])?;
+    let mut found = None;
     let operator = if deployment.trim().is_empty() {
         Operator::Absent
     } else {
         let deployment: serde_json::Value = serde_json::from_str(&deployment)
             .map_err(|_| "kubectl get deployments did not answer JSON".to_owned())?;
+        found = super::install::operator::Found::of(&deployment);
         match (
             ready_of(&deployment),
             images_of(&deployment).into_iter().next(),
@@ -529,6 +534,7 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         definitions,
         key,
         operator,
+        found,
         claims,
         claims_in_force_in,
     })
@@ -1124,7 +1130,13 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         Some(Ok(_)) => {
             let parts = parts_of(facts, choices);
             if parts.iter().all(|part| part.done) {
-                return Reading::done("Installed");
+                return match an_update(&parts) {
+                    Some(says) => Reading {
+                        findings: vec![says.to_owned()],
+                        ..Reading::done("Installed. The operator can be updated")
+                    },
+                    None => Reading::done("Installed"),
+                };
             }
             Reading::to_do(
                 "Install puts purlis's cluster operator on the cluster with your own sign-in, a \
@@ -1139,6 +1151,25 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         ),
         None => Reading::to_do("", None),
     }
+}
+
+/// What is said where the operator that runs isn't the one this purlis installs, and may be
+/// updated from Install: never by itself, and nothing waits for it.
+fn an_update(parts: &[super::install::Part]) -> Option<&'static str> {
+    parts
+        .iter()
+        .any(|part| {
+            part.done
+                && part
+                    .next
+                    .as_ref()
+                    .is_some_and(|next| next.id == ActionId::InstallOperator)
+        })
+        .then_some(
+            "The operator that runs on this cluster isn't the one this purlis installs. An older \
+             one can refuse a new runner's pod. Update the operator, on Install, puts this one in \
+             its place.",
+        )
 }
 
 /// The words that point a command by hand at the kubeconfig file the setup reads
@@ -1390,12 +1421,15 @@ pub(crate) fn pool_kept(
 /// **The Pool step on a cluster** (#4494): with no pool here yet, a Pool of the cluster's to
 /// claim a runner of, or one to make there first, and whether its nodes can run one; with one,
 /// what it is.
-pub(super) fn pool_reading(facts: &Facts) -> Reading {
+pub(super) fn pool_reading(facts: &Facts, choices: &Choices) -> Reading {
     let mut reading = pool_itself(facts);
     if facts.pool.is_none() {
         nodes::say(&mut reading, facts.cluster.kernels.as_ref());
     }
-    reading
+    if facts.cluster.joining {
+        return reading;
+    }
+    reading.ending_with(an_update(&parts_of(facts, choices)).map(str::to_owned))
 }
 
 fn pool_itself(facts: &Facts) -> Reading {

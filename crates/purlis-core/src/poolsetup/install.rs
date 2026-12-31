@@ -220,11 +220,13 @@ pub fn parts(upstream: bool, installed: &Installed, image: Option<&str>, on: &st
                      once, and never leaves it."
                         .to_owned()
                 }
-                (PartId::Operator, true, Operator::Running { image }) => {
-                    format!("Running, from {}", crate::shown::short(image))
+                (PartId::Operator, true, Operator::Running { image: from }) => {
+                    format!("Running, from {}", crate::shown::short(from))
+                        + &left_alone(installed, image)
                 }
                 (PartId::Operator, _, Operator::Starting) => {
-                    "Installed, and starting: no replica is ready yet.".to_owned()
+                    "Installed, and starting: no replica is ready yet".to_owned()
+                        + &left_alone(installed, image)
                 }
                 (PartId::Operator, _, _) => {
                     "The controller that makes each person's runners. Its image is public, so the \
@@ -232,10 +234,11 @@ pub fn parts(upstream: bool, installed: &Installed, image: Option<&str>, on: &st
                         .to_owned()
                 }
             };
-            let next = if done || !before {
-                None
-            } else {
-                next_of(id, image, on)
+            let next = match (id, &installed.found) {
+                _ if !before => None,
+                (PartId::Operator, Some(found)) => over(found, done, image, on),
+                _ if done => None,
+                _ => next_of(id, image, on),
             };
             before &= done;
             Part {
@@ -251,6 +254,44 @@ pub fn parts(upstream: bool, installed: &Installed, image: Option<&str>, on: &st
 
 fn doctor_version() -> &'static str {
     purlis_cluster_doctor::VERSION
+}
+
+/// Whether the operator `found` is `image` already.
+fn is_this(found: &operator::Found, image: Option<&str>) -> bool {
+    image.is_some_and(|image| operator::same_image(image, &found.image))
+}
+
+/// Why the operator there isn't offered for an update, said after how it stands: nothing where it
+/// is this image already, or may be updated.
+fn left_alone(installed: &Installed, image: Option<&str>) -> String {
+    installed
+        .found
+        .as_ref()
+        .filter(|found| !is_this(found, image))
+        .and_then(|found| found.left_alone(image))
+        .map_or_else(String::new, |why| format!(". {why}."))
+}
+
+/// **What the operator's part offers where one is there**: to update it to this image, which is
+/// the person's own choice, seeing what is there, how old it is and who shares it. Nothing where
+/// it runs this image, or isn't purlis's to change. One that never came up is installed again.
+fn over(found: &operator::Found, done: bool, image: Option<&str>, on: &str) -> Option<Action> {
+    let same = is_this(found, image);
+    if (done && same) || found.left_alone(image).is_some() {
+        return None;
+    }
+    let mut next = next_of(PartId::Operator, image, on)?;
+    if let Some(image) = image.filter(|_| !same && next.id == ActionId::InstallOperator) {
+        "Update the operator".clone_into(&mut next.label);
+        next.does = format!(
+            "The cluster has the operator from {}, and {}. This puts {image} in its place, with \
+             this purlis's policies and definitions, and waits until it runs. The running pools \
+             of this cluster share this operator.",
+            crate::shown::short(&found.image),
+            found.age()
+        );
+    }
+    Some(next)
 }
 
 fn next_of(id: PartId, image: Option<&str>, on: &str) -> Option<Action> {
@@ -297,8 +338,9 @@ fn next_of(id: PartId, image: Option<&str>, on: &str) -> Option<Action> {
                 id: ActionId::ChooseOperatorImage,
                 label: "Name the operator's image".to_owned(),
                 does: format!(
-                    "Give the operator's image by its digest under Options, {OPERATOR_REPOSITORY}@sha256:… \
-                     See what this does says how to find and check it."
+                    "This build of purlis names no operator image. Give one by its digest under \
+                     Options, {OPERATOR_REPOSITORY}@sha256:… See what this does says how to find \
+                     and check it."
                 ),
                 command: None,
                 url: None,
@@ -458,16 +500,8 @@ pub fn apply(
             )?;
         }
         PartId::Definitions => {
-            run(
-                "apply purlis's policies",
-                &["apply", "--server-side", "-f", "-"],
-                Some(POLICY),
-            )?;
-            run(
-                "apply purlis's definitions",
-                &["apply", "--server-side", "-f", "-"],
-                Some(CRDS),
-            )?;
+            operator::may_change(operator::there(&run)?.as_ref(), image)?;
+            define(&run)?;
         }
         PartId::SigningKey => {
             let namespace = run(
@@ -541,33 +575,20 @@ pub fn apply(
                      {OPERATOR_REPOSITORY}@sha256:…"
                 )));
             };
-            let manifest = operator_from(image).ok_or_else(|| {
-                Refused::Other(
+            let manifest = operator_from(image)
+                .as_deref()
+                .and_then(operator::with_version)
+                .ok_or_else(|| {
+                    Refused::Other(
                     "nothing was applied: this build's operator manifest has no one place for its \
                      image"
                         .to_owned(),
                 )
-            })?;
+                })?;
             let deployment = format!("deployment/{OPERATOR_DEPLOYMENT}");
-            let there = run(
-                "read the operator that is there",
-                &[
-                    "--namespace",
-                    SYSTEM_NAMESPACE,
-                    "get",
-                    &deployment,
-                    "--ignore-not-found",
-                    "--show-managed-fields",
-                    "--output",
-                    "json",
-                ],
-                None,
-            )?;
-            if let Some(patch) = serde_json::from_str::<serde_json::Value>(&there)
-                .ok()
-                .as_ref()
-                .and_then(give_up_set_image)
-            {
+            let there = operator::there(&run)?;
+            operator::may_change(there.as_ref(), Some(image))?;
+            if let Some(patch) = there.as_ref().and_then(give_up_set_image) {
                 run(
                     "take back the operator's image from kubectl set image",
                     &[
@@ -582,26 +603,32 @@ pub fn apply(
                     None,
                 )?;
             }
+            if there.is_some() {
+                // Tried first, so a field somebody else holds stops it before the policies change
+                // under the operator that runs. Then those: it acts only under what it ships with.
+                run(
+                    "apply the operator",
+                    &["apply", "--server-side", "--dry-run=server", "-f", "-"],
+                    Some(&manifest),
+                )?;
+                define(&run)?;
+            }
             run(
                 "apply the operator",
                 &["apply", "--server-side", "-f", "-"],
                 Some(&manifest),
             )?;
-            run(
-                "see the operator start",
-                &[
-                    "--namespace",
-                    SYSTEM_NAMESPACE,
-                    "rollout",
-                    "status",
-                    &deployment,
-                    ROLLOUT,
-                ],
-                None,
-            )?;
+            operator::until_it_runs(&run)?;
         }
     }
     Ok(())
+}
+
+/// Applies purlis's policies, then its definitions.
+fn define(run: &operator::Run<'_>) -> Result<(), Refused> {
+    let apply = ["apply", "--server-side", "-f", "-"];
+    run("apply purlis's policies", &apply, Some(POLICY))?;
+    run("apply purlis's definitions", &apply, Some(CRDS)).map(|_| ())
 }
 
 /// **A new Ed25519 key in PKCS#8 PEM**, the form the operator reads (`vouch.rs`): held in memory

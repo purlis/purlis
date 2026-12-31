@@ -441,7 +441,7 @@ export function InstallStep({
           {failed.why}
         </Say>
       )}
-      {step.state !== "done" && <OperatorImage open={naming} changed={changed} />}
+      {(naming || step.state !== "done") && <OperatorImage open={naming} changed={changed} />}
       {step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
       {step.undo && (
         <Disclosure label="Uninstalling" level={5} className="pool-setup-fold">

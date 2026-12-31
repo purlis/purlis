@@ -12,6 +12,7 @@ fn nothing() -> Installed {
         operator: Operator::Absent,
         claims: Some((0, 0)),
         claims_in_force_in: None,
+        found: None,
     }
 }
 
@@ -86,6 +87,75 @@ fn the_operator_waits_for_its_image_by_digest() {
             "{image:?}"
         );
     }
+}
+
+/// The operator's part where one from `image` runs, or is starting, applied by purlis `version`.
+fn the_part_over(image: &str, version: Option<&str>, runs: bool, this: Option<&str>) -> Part {
+    let there = operator::tests::a_deployment(image, &[("kubectl", "Apply")], version);
+    let installed = Installed {
+        definitions: true,
+        key: true,
+        operator: if runs {
+            Operator::Running {
+                image: image.to_owned(),
+            }
+        } else {
+            Operator::Starting
+        },
+        found: operator::Found::of(&there),
+        ..nothing()
+    };
+    parts(true, &installed, this, "").remove(3)
+}
+
+fn another_image() -> String {
+    format!("{OPERATOR_REPOSITORY}@sha256:{}", "1".repeat(64))
+}
+
+#[test]
+fn an_operator_of_another_image_is_offered_an_update_that_says_who_shares_it() {
+    for (version, says) in [
+        (None, "its age can't be told"),
+        (Some("0.0.1"), "purlis 0.0.1 installed it"),
+    ] {
+        for runs in [true, false] {
+            let part = the_part_over(&another_image(), version, runs, Some(IMAGE));
+            assert_eq!(part.done, runs);
+            let next = part.next.unwrap();
+            assert_eq!(next.id, ActionId::InstallOperator);
+            assert_eq!(next.label, "Update the operator");
+            for said in [says, IMAGE, "running pools of this cluster share"] {
+                assert!(next.does.contains(said), "{}", next.does);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_operator_that_is_newer_or_somebody_elses_is_left_alone_and_the_part_says_why() {
+    let elsewhere = format!("registry.example.com/own@sha256:{}", "1".repeat(64));
+    for (image, version, says) in [
+        (
+            another_image(),
+            Some("999.0.0"),
+            "Update purlis to change it",
+        ),
+        (elsewhere, None, "whoever installed it updates it"),
+    ] {
+        let part = the_part_over(&image, version, true, Some(IMAGE));
+        assert!(part.done && part.next.is_none(), "{part:?}");
+        assert!(part.line.contains(says), "{}", part.line);
+    }
+}
+
+#[test]
+fn this_builds_own_operator_is_offered_again_only_while_it_isnt_running() {
+    let ran = the_part_over(IMAGE, None, true, Some(IMAGE));
+    assert!(ran.done && ran.next.is_none(), "{ran:?}");
+    let next = |runs, this| the_part_over(IMAGE, None, runs, this).next.unwrap();
+    assert_eq!(next(false, Some(IMAGE)).label, "Install the operator");
+    // A build that names no image takes the one the person names.
+    assert_eq!(next(true, None).id, ActionId::ChooseOperatorImage);
 }
 
 #[test]
@@ -387,10 +457,10 @@ fn only_set_images_hold_on_the_image_alone_is_given_up() {
     }
 }
 
-/// The runs of installing the operator on a cluster that answers `deployment` for the one there,
-/// and the manifest it was handed.
+/// The runs of applying `part` on a cluster that answers `deployment` for the operator there and
+/// a ready pod for it, all that was handed over, and the answer.
 #[cfg(unix)]
-fn installing_over(deployment: &str) -> (Vec<String>, String) {
+fn applying_over(part: PartId, deployment: &str) -> (Vec<String>, String, Result<(), Refused>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
@@ -402,6 +472,7 @@ fn installing_over(deployment: &str) -> (Vec<String>, String) {
 printf '%s\n' "$*" >> '{ran}'
 case "$*" in
   *" get deployment/"*) cat '{there}' ;;
+  *" get pods "*) printf '%s' '{{"items":[{{"metadata":{{"name":"o"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true}}]}}}}]}}' ;;
   *"-f -"*) cat >> '{handed}' ;;
 esac
 "#,
@@ -412,25 +483,23 @@ esac
     )
     .unwrap();
     std::fs::set_permissions(at("kubectl"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    apply(
-        &Kubectl::at(at("kubectl")).with_context("kind-team"),
-        PartId::Operator,
-        Some(IMAGE),
-        NO_KEY,
-    )
-    .unwrap();
+    let kubectl = Kubectl::at(at("kubectl")).with_context("kind-team");
+    let answer = apply(&kubectl, part, Some(IMAGE), NO_KEY);
     let ran = std::fs::read_to_string(at("ran")).unwrap();
     (
         ran.lines().map(str::to_owned).collect(),
-        std::fs::read_to_string(at("handed")).unwrap(),
+        std::fs::read_to_string(at("handed")).unwrap_or_default(),
+        answer,
     )
 }
 
 #[cfg(unix)]
 #[test]
 fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
-    let (ran, manifest) = installing_over("");
-    assert_eq!(ran.len(), 3, "{ran:?}");
+    let (ran, manifest, answer) = applying_over(PartId::Operator, "");
+    answer.unwrap();
+    // The look before, the apply, the rollout, and two looks at its pod.
+    assert_eq!(ran.len(), 5, "{ran:?}");
     assert!(ran[1].ends_with("apply --server-side -f -"), "{ran:?}");
     assert!(ran[2].contains("rollout status"), "{ran:?}");
     assert_eq!(
@@ -439,19 +508,52 @@ fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
         "{manifest}"
     );
     assert!(!manifest.contains(&"0".repeat(64)), "{manifest}");
+    let version = format!(
+        "kind: Deployment\nmetadata:\n  annotations:\n    {}: \"{}\"\n  name: {OPERATOR_DEPLOYMENT}\n",
+        operator::VERSION_ANNOTATION,
+        operator::ours()
+    );
+    assert!(manifest.contains(&version), "{manifest}");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_applied_over_an_operator_that_is_left_alone() {
+    let own = [("kubectl", "Apply")];
+    let newer = operator::tests::a_deployment(&another_image(), &own, Some("999.0.0"));
+    let charts = operator::tests::a_deployment(&another_image(), &[("helm", "Update")], None);
+    for (there, says) in [
+        (newer, "purlis 999.0.0 installed it. Update purlis"),
+        (charts, "whoever installed it updates it"),
+    ] {
+        for part in [PartId::Operator, PartId::Definitions] {
+            let (ran, handed, answer) = applying_over(part, &there.to_string());
+            let why = answer.unwrap_err().to_string();
+            assert!(why.contains("nothing was applied"), "{why}");
+            assert!(why.contains(says), "{why}");
+            assert_eq!((ran.len(), handed.as_str()), (1, ""), "{ran:?}");
+        }
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn an_operator_whose_image_was_set_by_hand_is_installed_again() {
-    let there = held_by(serde_json::json!([set_image_holds()])).to_string();
-    let (ran, _) = installing_over(&there);
-    assert_eq!(ran.len(), 4, "{ran:?}");
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let (ran, handed, answer) = applying_over(PartId::Operator, &there);
+    answer.unwrap();
+    // The look, the patch, the try, the policies, the definitions, the operator, then the wait.
+    assert_eq!(ran.len(), 9, "{ran:?}");
     assert!(
         ran[1].contains("patch deployment/purlis-cluster-operator --type=json"),
         "{ran:?}"
     );
-    assert!(ran[2].ends_with("apply --server-side -f -"), "{ran:?}");
+    assert!(ran[2].contains("--dry-run=server"), "{ran:?}");
+    for applied in &ran[3..6] {
+        assert!(applied.ends_with("apply --server-side -f -"), "{ran:?}");
+    }
+    assert!(handed.contains(&format!("{POLICY}{CRDS}")), "the order");
     assert!(
         ran.iter().all(|line| !line.contains("force")),
         "nobody's field is forced: {ran:?}"
