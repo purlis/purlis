@@ -1085,8 +1085,32 @@ fn a_kept_pools_setup_reads_the_kubeconfig_the_pool_keeps() {
         },
     )
     .unwrap();
-    runners::record_cluster_pool_locked(config.path(), &pool, &runners::lock(config.path()))
-        .unwrap();
+    let locked = runners::lock(config.path());
+    runners::record_cluster_pool_locked(config.path(), &pool, &locked).unwrap();
+    // A pool is kept with its runner: one without is refused before its cluster is read.
+    let device = |id: &str| purlis_session_protocol::hostlink::Pinned {
+        device: id.into(),
+        key: purlis_session_protocol::hostlink::LinkKey::generate()
+            .unwrap()
+            .public(),
+    };
+    let kept = runners::ClusterKept {
+        name: "kept".into(),
+        claimed: crate::clusterpool::Claimed {
+            namespace: "purlis-ada".into(),
+            name: "kept-1".into(),
+            uid: "6f1c2b8e-0f43-4c2e-9d7a-1b2c3d4e5f60".into(),
+            requester: "ada@example.com".into(),
+        },
+        pod: "kept-1".into(),
+        pinned: device("01JB0RUNNER0000000000000000"),
+        paired: 1_800_000_000,
+        chat: None,
+        of: None,
+    };
+    let ours = device("01JA0DESKT0P00000000000000");
+    runners::keep_cluster_runner_locked(config.path(), &kept, &ours, &locked).unwrap();
+    drop(locked);
     let kubectl = only_in(config.path(), &copy);
     let setup = read_through(config.path(), &kubectl, Some("kept"));
     assert_eq!(setup.contexts.names, ["team"]);
