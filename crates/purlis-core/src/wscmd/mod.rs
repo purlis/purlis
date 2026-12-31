@@ -63,6 +63,7 @@ pub mod drop;
 pub mod ensure;
 pub mod fork;
 pub mod live;
+pub(crate) mod lost;
 pub mod memory;
 pub mod reinit;
 pub mod remove;

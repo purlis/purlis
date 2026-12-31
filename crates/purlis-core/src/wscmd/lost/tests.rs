@@ -1,0 +1,569 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Every way of removing a clone against every kind of work** (#11201), with real git: each
+//! pair refuses and names the work, and each harmless clone goes without a word.
+
+use std::path::{Path, PathBuf};
+
+use crate::repocmd::Say;
+use crate::wscmd::{self, remove::Removal};
+
+/// A project with one workspace `beta`, and the remote its clone `svc` was made from: all of it
+/// in one temporary folder, which every path below is checked to be in.
+struct World {
+    dir: tempfile::TempDir,
+}
+
+impl World {
+    /// `svc` cloned from a remote whose `main` holds one commit.
+    fn new() -> Self {
+        let world = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir_all(world.at("project/workspaces/beta")).unwrap();
+        std::fs::write(world.at("project/charter.toml"), "").unwrap();
+        world.remote("remote.git", "seed");
+        world.cloned("remote.git", "project/workspaces/beta/svc");
+        world
+    }
+
+    fn at(&self, below: &str) -> PathBuf {
+        let path = self.dir.path().join(below);
+        assert!(
+            path.starts_with(self.dir.path()) && !below.contains(".."),
+            "{below} is not in the test's own folder"
+        );
+        path
+    }
+
+    fn root(&self) -> PathBuf {
+        self.at("project")
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.at("project/workspaces/beta/svc")
+    }
+
+    /// A bare repository `name` holding one commit on `main`, pushed from a folder `seed`.
+    fn remote(&self, name: &str, seed: &str) {
+        let (bare, seed) = (self.at(name), self.at(seed));
+        for folder in [&bare, &seed] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        git(&seed, &["init", "-q", "-b", "main"]);
+        identity(&seed);
+        commit(&seed, "README.md");
+        git(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&seed, &["push", "-q", "origin", "main"]);
+    }
+
+    fn cloned(&self, remote: &str, to: &str) {
+        let (remote, to) = (self.at(remote), self.at(to));
+        git(
+            self.dir.path(),
+            &[
+                "clone",
+                "-q",
+                remote.to_str().unwrap(),
+                to.to_str().unwrap(),
+            ],
+        );
+        identity(&to);
+    }
+
+    /// What the remote's `main` gains: `file`, committed in `seed` and pushed.
+    fn lands(&self, file: &str) {
+        let seed = self.at("seed");
+        commit(&seed, file);
+        git(&seed, &["push", "-q", "origin", "main"]);
+    }
+}
+
+fn git(at: &Path, argv: &[&str]) -> String {
+    let run = crate::testgit::run(at, argv);
+    assert!(run.ok(), "git {argv:?} failed: {}", run.err);
+    run.out.trim().to_owned()
+}
+
+fn identity(at: &Path) {
+    git(at, &["config", "user.email", "t@example.com"]);
+    git(at, &["config", "user.name", "T"]);
+}
+
+/// One commit in `at`, adding `file`.
+fn commit(at: &Path, file: &str) {
+    std::fs::write(at.join(file), format!("{file}\n")).unwrap();
+    git(at, &["add", "-A"]);
+    git(at, &["commit", "-qm", file]);
+}
+
+fn commits(at: &Path, files: &[&str]) {
+    for file in files {
+        commit(at, file);
+    }
+}
+
+/// An act that deletes a clone.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    /// `purlis workspace remove`, and Delete workspace in the window.
+    Workspace,
+    /// A repo taken out of a workspace, in the window.
+    Repo,
+}
+
+const WAYS: [Way; 2] = [Way::Workspace, Way::Repo];
+
+impl Way {
+    fn run(self, root: &Path) -> (Removal, Vec<String>) {
+        let mut said = Vec::new();
+        let mut say = |line: Say| said.push(line.to_string());
+        let done = match self {
+            Way::Workspace => wscmd::remove::remove(root, "beta", false, &mut say),
+            Way::Repo => wscmd::drop::drop_repo(root, "beta", "svc", &mut say),
+        };
+        (done, said)
+    }
+}
+
+/// A case: what it is, how the world comes to it, and what is said of it.
+type Case = (&'static str, fn(&World), &'static [&'static str]);
+
+/// Every pair of a way and a case, and each that did not refuse naming exactly the work.
+fn unnamed(cases: &[Case]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (case, made, names) in cases {
+        for way in WAYS {
+            let world = World::new();
+            made(&world);
+            let (done, said) = way.run(&world.root());
+            let named: Vec<&str> = done.refused_over.iter().map(|r| r.said.as_str()).collect();
+            let as_expected = named.len() == names.len()
+                && names.iter().all(|name| {
+                    named.iter().any(|said| said.starts_with(name))
+                        && said.iter().any(|line| line.contains(name))
+                });
+            if done.code != 2 || !as_expected || !world.clone().exists() {
+                wrong.push(format!(
+                    "{way:?}, {case}: exit {}, named {named:?}, the clone {}",
+                    done.code,
+                    if world.clone().exists() {
+                        "kept"
+                    } else {
+                        "DELETED"
+                    }
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+/// Every pair of a way and a case that was refused, or not removed.
+fn cried_wolf(cases: &[Case]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (case, made, _) in cases {
+        for way in WAYS {
+            let world = World::new();
+            made(&world);
+            let (done, said) = way.run(&world.root());
+            if done.code != 0 || world.clone().exists() {
+                wrong.push(format!("{way:?}, {case}: exit {}, {said:?}", done.code));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
+fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() {
+    let cases: &[Case] = &[
+        (
+            "a changed file",
+            |w| std::fs::write(w.clone().join("README.md"), "changed\n").unwrap(),
+            &["svc: uncommitted changes"],
+        ),
+        (
+            "a new file",
+            |w| std::fs::write(w.clone().join("new.txt"), "new\n").unwrap(),
+            &["svc: uncommitted changes"],
+        ),
+        (
+            "ahead of its upstream",
+            |w| commit(&w.clone(), "a"),
+            &["svc: 1 commit on main that was never pushed"],
+        ),
+        (
+            "a branch with no upstream",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix-login"]);
+                commits(&w.clone(), &["a", "b", "c"]);
+            },
+            &["svc: 3 commits on fix-login that were never pushed"],
+        ),
+        (
+            "another branch than the one checked out",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix-login"]);
+                commits(&w.clone(), &["a", "b", "c"]);
+                git(&w.clone(), &["switch", "-q", "main"]);
+            },
+            &["svc: 3 commits on fix-login that were never pushed"],
+        ),
+        (
+            "two stashes",
+            |w| {
+                for text in ["one\n", "two\n"] {
+                    std::fs::write(w.clone().join("README.md"), text).unwrap();
+                    git(&w.clone(), &["stash", "-q"]);
+                }
+            },
+            &["svc: 2 stashes"],
+        ),
+        (
+            "a detached HEAD",
+            |w| {
+                git(&w.clone(), &["switch", "-q", "--detach"]);
+                commit(&w.clone(), "a");
+            },
+            &["svc: 1 commit on no branch that was never pushed"],
+        ),
+        (
+            "uncommitted work and a branch, both",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix-login"]);
+                commit(&w.clone(), "a");
+                std::fs::write(w.clone().join("new.txt"), "new\n").unwrap();
+            },
+            &[
+                "svc: uncommitted changes",
+                "svc: 1 commit on fix-login that was never pushed",
+            ],
+        ),
+        (
+            // The way there by safe steps: a chat's folder is discarded, and its branch kept
+            // because it holds work.
+            "a branch kept when its folder went",
+            |w| {
+                let folder = w.at("project/workspaces/beta/.worktrees/svc/task");
+                let named = folder.to_str().unwrap();
+                git(&w.clone(), &["worktree", "add", "-q", "-b", "task", named]);
+                commit(&folder, "a");
+                git(&w.clone(), &["worktree", "remove", named]);
+            },
+            &["svc: 1 commit on task that was never pushed"],
+        ),
+    ];
+    let wrong = unnamed(cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_clone_git_cannot_read_is_kept_by_every_way_of_removing_it() {
+    // charter#917: what could not be read is never "nothing". A repo's own removal stops as it
+    // lists the branch folders, before the guard, so what the two share is asked here.
+    for way in WAYS {
+        let world = World::new();
+        std::fs::write(world.clone().join(".git/HEAD"), "not a head\n").unwrap();
+        let (done, said) = way.run(&world.root());
+        assert_ne!(done.code, 0, "{way:?}: {said:?}");
+        assert!(said[0].contains("svc"), "{way:?}: {said:?}");
+        assert!(world.clone().exists(), "{way:?}");
+    }
+}
+
+#[test]
+fn a_clone_that_loses_nothing_goes_without_a_word() {
+    // charter#104: a guard that fires on the harmless common case teaches people to force.
+    let cases: &[Case] = &[
+        ("as it was cloned", |_| {}, &[]),
+        (
+            "a branch with no commit of its own",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fresh"]);
+            },
+            &[],
+        ),
+        (
+            "a branch pushed with no upstream set",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "sent"]);
+                commit(&w.clone(), "a");
+                git(&w.clone(), &["push", "-q", "origin", "sent"]);
+                git(&w.clone(), &["switch", "-q", "main"]);
+            },
+            &[],
+        ),
+        (
+            "a detached HEAD on a pushed commit",
+            |w| {
+                git(&w.clone(), &["switch", "-q", "--detach"]);
+            },
+            &[],
+        ),
+        (
+            "a fresh repository without commits",
+            |w| {
+                std::fs::remove_dir_all(w.clone()).unwrap();
+                std::fs::create_dir_all(w.clone()).unwrap();
+                git(&w.clone(), &["init", "-q", "-b", "main"]);
+            },
+            &[],
+        ),
+    ];
+    let wrong = cried_wolf(cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A branch `fix-login` in the clone with one commit for each of `files`, pushed, and `main`
+/// checked out again.
+fn a_sent_branch(w: &World, files: &[&str]) {
+    git(&w.clone(), &["switch", "-qc", "fix-login"]);
+    commits(&w.clone(), files);
+    git(&w.clone(), &["push", "-q", "-u", "origin", "fix-login"]);
+    git(&w.clone(), &["switch", "-q", "main"]);
+}
+
+/// The remote's branch gone, and the clone told: what a forge does as it merges.
+fn gone_from_the_remote(w: &World, branch: &str) {
+    git(&w.at("remote.git"), &["branch", "-qD", branch]);
+    git(&w.clone(), &["fetch", "-q", "--prune", "origin"]);
+}
+
+/// The clone's `sub`, a submodule of another remote, sent to the clone's own remote.
+fn with_a_submodule(w: &World) -> PathBuf {
+    w.remote("sub.git", "sub-seed");
+    w.cloned("sub.git", "project/workspaces/beta/svc/sub");
+    let (clone, sub) = (w.clone(), w.clone().join("sub"));
+    let module = clone.join(".git/modules/sub");
+    std::fs::create_dir_all(clone.join(".git/modules")).unwrap();
+    std::fs::rename(sub.join(".git"), &module).unwrap();
+    std::fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+    git(&sub, &["config", "core.worktree", "../../../sub"]);
+    std::fs::write(
+        clone.join(".gitmodules"),
+        "[submodule \"sub\"]\n\tpath = sub\n\turl = ../sub.git\n",
+    )
+    .unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-qm", "a submodule"]);
+    git(&clone, &["push", "-q", "origin", "main"]);
+    sub
+}
+
+#[test]
+fn work_that_is_harder_to_see_is_named_too() {
+    let cases: &[Case] = &[
+        (
+            "a repository with no remote: its commits exist only here",
+            |w| {
+                git(&w.clone(), &["remote", "remove", "origin"]);
+            },
+            &["svc: 1 commit on main that was never pushed"],
+        ),
+        (
+            "a branch whose remote branch was deleted unmerged",
+            |w| {
+                a_sent_branch(w, &["a", "b"]);
+                gone_from_the_remote(w, "fix-login");
+            },
+            &["svc: 2 commits on fix-login that were never pushed"],
+        ),
+        (
+            "a squash-merged branch with a commit made since",
+            |w| {
+                a_sent_branch(w, &["a"]);
+                w.lands("a");
+                gone_from_the_remote(w, "fix-login");
+                git(&w.clone(), &["switch", "-q", "fix-login"]);
+                commit(&w.clone(), "since");
+            },
+            &["svc: 2 commits on fix-login that were never pushed"],
+        ),
+        (
+            "work made and then reverted, which changes nothing now",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix-login"]);
+                commit(&w.clone(), "a");
+                git(&w.clone(), &["revert", "--no-edit", "HEAD"]);
+            },
+            &["svc: 2 commits on fix-login that were never pushed"],
+        ),
+        (
+            "a commit in a submodule",
+            |w| {
+                let sub = with_a_submodule(w);
+                commit(&sub, "a");
+                git(&w.clone(), &["add", "-A"]);
+                git(&w.clone(), &["commit", "-qm", "the submodule moved"]);
+                git(&w.clone(), &["push", "-q", "origin", "main"]);
+            },
+            &["svc/sub: 1 commit on main that was never pushed"],
+        ),
+        (
+            "a changed file in a submodule",
+            |w| {
+                let sub = with_a_submodule(w);
+                std::fs::write(sub.join("README.md"), "changed\n").unwrap();
+            },
+            &["svc/sub: uncommitted changes"],
+        ),
+        (
+            "a branch git cannot read",
+            |w| std::fs::write(w.clone().join(".git/refs/heads/torn"), "garbage\n").unwrap(),
+            &["svc: could not be read"],
+        ),
+        (
+            "a branch whose commit is not there",
+            |w| {
+                let nowhere = format!("{}\n", "1".repeat(40));
+                std::fs::write(w.clone().join(".git/refs/heads/torn"), nowhere).unwrap();
+            },
+            &["svc: could not be read"],
+        ),
+        (
+            // Said once, by the branch that holds them all.
+            "a branch stacked on another",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "below"]);
+                commit(&w.clone(), "a");
+                git(&w.clone(), &["switch", "-qc", "above"]);
+                commit(&w.clone(), "b");
+            },
+            &["svc: 2 commits on above that were never pushed"],
+        ),
+        (
+            "more branches than a list is read through",
+            |w| {
+                for nth in 1..=9 {
+                    let branch = format!("lane-{nth}");
+                    git(&w.clone(), &["switch", "-qc", &branch, "main"]);
+                    commits(&w.clone(), &[&format!("{nth}a"), &format!("{nth}b")]);
+                }
+                git(&w.clone(), &["switch", "-q", "main"]);
+            },
+            &[
+                "svc: 2 commits on lane-1 that were never pushed",
+                "svc: 2 commits on lane-2 that were never pushed",
+                "svc: 2 commits on lane-3 that were never pushed",
+                "svc: 2 commits on lane-4 that were never pushed",
+                "svc: 2 commits on lane-5 that were never pushed",
+                "svc: 8 commits on 4 more branches that were never pushed",
+            ],
+        ),
+    ];
+    let wrong = unnamed(cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn work_the_remote_has_under_other_commits_is_not_cried_over() {
+    let cases: &[Case] = &[
+        (
+            "a squash-merged branch, deleted there and pruned here",
+            |w| {
+                a_sent_branch(w, &["a", "b"]);
+                let seed = w.at("seed");
+                for file in ["a", "b"] {
+                    std::fs::write(seed.join(file), format!("{file}\n")).unwrap();
+                }
+                git(&seed, &["add", "-A"]);
+                git(&seed, &["commit", "-qm", "both (#1)"]);
+                git(&seed, &["push", "-q", "origin", "main"]);
+                gone_from_the_remote(w, "fix-login");
+                git(&w.clone(), &["remote", "set-head", "origin", "main"]);
+            },
+            &[],
+        ),
+        (
+            "the same, and its file changed there again since",
+            |w| {
+                a_sent_branch(w, &["a"]);
+                w.lands("a");
+                let seed = w.at("seed");
+                std::fs::write(seed.join("a"), "changed since\n").unwrap();
+                git(&seed, &["commit", "-qam", "later"]);
+                git(&seed, &["push", "-q", "origin", "main"]);
+                gone_from_the_remote(w, "fix-login");
+                git(&w.clone(), &["remote", "set-head", "origin", "main"]);
+            },
+            &[],
+        ),
+        (
+            "a branch sent as one commit",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix-login"]);
+                commits(&w.clone(), &["a", "b"]);
+                let one = git(
+                    &w.clone(),
+                    &["commit-tree", "HEAD^{tree}", "-p", "main", "-m", "one"],
+                );
+                let to = format!("{one}:refs/heads/fix-login");
+                git(&w.clone(), &["push", "-q", "origin", &to]);
+            },
+            &[],
+        ),
+        (
+            "a submodule whose commit is pushed",
+            |w| {
+                with_a_submodule(w);
+            },
+            &[],
+        ),
+        (
+            "a shallow clone, fetched again as shallow",
+            |w| {
+                let remote = format!("file://{}", w.at("remote.git").display());
+                std::fs::remove_dir_all(w.clone()).unwrap();
+                let clone = w.clone();
+                let to = clone.to_str().unwrap();
+                git(&w.root(), &["clone", "-q", "--depth", "1", &remote, to]);
+                w.lands("a");
+                w.lands("b");
+                git(&w.clone(), &["fetch", "-q", "--depth", "1", "origin"]);
+            },
+            &[],
+        ),
+    ];
+    let wrong = cried_wolf(cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn named(done: &Removal) -> Vec<String> {
+    done.refused_over.iter().map(|r| r.said.clone()).collect()
+}
+
+/// A git that does as the real one, but for `verb`, where it runs `instead`.
+fn a_git_that_fails(world: &World, verb: &str, instead: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let at = world.at("a-git");
+    let real = crate::worktree::git::real_binary();
+    std::fs::write(
+        &at,
+        format!(
+            "#!/bin/sh\nfor word in \"$@\"; do\n  [ \"$word\" = {verb} ] && {{ {instead}; }}\n\
+             done\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    at
+}
+
+#[test]
+fn a_git_that_fails_part_way_is_said_and_never_read_as_nothing() {
+    for verb in ["for-each-ref", "rev-list"] {
+        for way in WAYS {
+            let world = World::new();
+            let failing = a_git_that_fails(&world, verb, "echo 'fatal: torn' >&2; exit 128");
+            let (done, said) =
+                crate::worktree::git::with_stand_in(&failing, || way.run(&world.root()));
+            assert_eq!(done.code, 2, "{verb}, {way:?}: {said:?}");
+            assert_eq!(named(&done), ["svc: could not be read — fatal: torn"]);
+            assert!(world.clone().exists());
+        }
+    }
+}
