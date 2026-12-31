@@ -80,6 +80,15 @@ A host older than this passes over the value. One that finds none reads *not kno
 
 **A paste that has begun counts as words until it has ended.** Then it is followed as usual.
 
+**It ends only by its end marker, by a key that could not be delivered, or by a new run of the chat's
+program** (#11139). A turn that begins or ends does not end it. The end marker of a later paste does.
+
+**A Ctrl+S inside a paste counts as words put aside too.**
+
+**Not measured:** what Claude Code and Codex do with a paste whose end marker never comes, or comes much
+later. What was measured of them is whole pastes alone
+([ADR 0061](../0061/2026-09-27-02-a-prompt-is-read-whole-and-the-operator-s-input.md)).
+
 ## A home with no window
 
 With no window there is nobody at the pane, so the host's word alone decides. Whatever comes to type a

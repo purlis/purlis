@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "./here";
 import { commands, type ForgeAccountRow } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { ForgeDeviceSignIn } from "./ForgeDeviceSignIn";
 import { ForgeGitLabSignIn } from "./ForgeGitLabSignIn";
 import { Notice } from "./Notice";
@@ -215,24 +216,26 @@ export function ForgeSignInEnded() {
           )}
         </Notice>
       ))}
-      {again === "gitlab" && (
-        <ForgeGitLabSignIn
-          onCancel={() => setAgain(undefined)}
-          onSignedIn={() => {
-            setAgain(undefined);
-            forgeAccountsChanged();
-          }}
-        />
-      )}
-      {again !== undefined && again !== "gitlab" && (
-        <ForgeDeviceSignIn
-          onCancel={() => setAgain(undefined)}
-          onSignedIn={() => {
-            setAgain(undefined);
-            forgeAccountsChanged();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {again === "gitlab" && (
+          <ForgeGitLabSignIn
+            onCancel={() => setAgain(undefined)}
+            onSignedIn={() => {
+              setAgain(undefined);
+              forgeAccountsChanged();
+            }}
+          />
+        )}
+        {again !== undefined && again !== "gitlab" && (
+          <ForgeDeviceSignIn
+            onCancel={() => setAgain(undefined)}
+            onSignedIn={() => {
+              setAgain(undefined);
+              forgeAccountsChanged();
+            }}
+          />
+        )}
+      </DialogEdges>
     </>
   );
 }

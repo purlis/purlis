@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
+  fireEvent,
   render as renderBare,
   screen,
   waitFor,
@@ -27,6 +28,7 @@ import { stripNamed } from "./test-strips";
 const faults = vi.hoisted(() => ({
   drawing: undefined as string | undefined,
   effect: undefined as string | undefined,
+  closing: undefined as string | undefined,
   split: undefined as string | undefined,
   nested: undefined as string | undefined,
   /** Draws chat 2's pane again, as an event of its own would. */
@@ -44,6 +46,12 @@ vi.mock("./SessionPane", async (original) => {
     useLayoutEffect(() => {
       if (session === 2 && faults.effect !== undefined) throw new Error(faults.effect);
     });
+    useLayoutEffect(
+      () => () => {
+        if (session === 2 && faults.closing !== undefined) throw new Error(faults.closing);
+      },
+      [session],
+    );
     return (
       <div
         className={focused ? "pane focused" : "pane"}
@@ -163,6 +171,7 @@ beforeEach(() => {
   Object.assign(faults, {
     drawing: undefined,
     effect: undefined,
+    closing: undefined,
     split: undefined,
     nested: undefined,
   });
@@ -242,6 +251,28 @@ describe("an error in one pane of a split (#10944)", () => {
 
     await waitFor(() => expect(screen.queryByText("This pane hit an error")).toBeNull());
     expect(sessions()).toEqual(["1"]);
+  });
+
+  it("thrown as it closes leaves what is typed in the pane beside its split (#11035)", async () => {
+    laidOut = NESTED;
+    draw();
+    await waitFor(() => expect(sessions()).toEqual(["1", "2", "3"]));
+    // Set, not typed: a pane takes the keys itself.
+    fireEvent.change(screen.getByRole("textbox", { name: "Terminal 1" }), {
+      target: { value: "half a line" },
+    });
+    faults.closing = "chat 2 broke as it closed";
+    const second = screen.getByRole("textbox", { name: "Terminal 2" });
+    await userEvent.click(
+      within(second.closest<HTMLElement>(".pane-frame") as HTMLElement).getByRole("button", {
+        name: "Close this pane",
+      }),
+    );
+
+    await waitFor(() => expect(sessions()).toEqual(["1", "3"]));
+    expect(JSON.stringify(reported)).toContain(faults.closing);
+    expect(screen.getByRole("textbox", { name: "Terminal 1" })).toHaveValue("half a line");
+    expect(screen.queryByTestId("drawing-broke")).toBeNull();
   });
 
   it("is handed to the core once, as an error the window did not catch is", async () => {

@@ -38,6 +38,7 @@ use purlis_session_protocol::session::CodeRef;
 
 use crate::hostedsessions::{HostLink, NotSent, ThisTry};
 
+pub(crate) mod fetchedfolders;
 mod forge;
 mod resume;
 mod slots;

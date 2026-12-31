@@ -145,7 +145,10 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   alone, and never waits for caches to be deleted. A stopped runner keeps its caches: the one look
   over its home cannot tell how long they were idle. A chat its host does not know to have ended
   keeps them.
-- **Nothing removes an ended chat's folder** (#10328).
+- An ended chat's folder leaves a runner once its work is fetched (`sweep/runner/fetched.rs`,
+  `sweep/fetched.rs`, #10328): the desktop names the commit it has, as a chat ends, at each fetch
+  that settles and before a task starts on the branch, and the runner's host decides. What keeps a
+  folder is listed in ADR 0078's amendment of 2026-12-30.
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
 nothing looked for it.

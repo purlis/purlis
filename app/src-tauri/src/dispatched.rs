@@ -122,7 +122,6 @@ use purlis_core::dispatched::{
 use purlis_core::dispatchtalk::{self, Kind, Message};
 use purlis_core::hookwire::{Answer, Report};
 use purlis_core::reopen::{HandedFrom, Mode, Owed};
-use purlis_core::rested::NotRested;
 use purlis_core::state::{Event, State};
 use purlis_core::waitingwords;
 
@@ -2868,10 +2867,11 @@ fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
 /// a person's Hibernate does ([`Held::hibernate_chat`]): its program ends, its conversation is
 /// kept, and a tell wakes it as the same chat. Refused for a passing reason (work of its own out,
 /// a task of its own open, a line about to start a turn of it), it waits awake, and is looked at
-/// again at its next rest. **One whose harness does not say what work it leaves running is never
-/// put to sleep** (#11136): it ends with its report ([`crate::waitstarts::could_not_sleep`]). Once
-/// it sleeps, the chat that asked, which may be waiting on a request too with this task open, is
-/// looked at in turn.
+/// again at its next rest. **One that can never be put to sleep** (its harness does not say what
+/// work it leaves running, #11136, or cannot pick its conversation up again, or it is on a runner,
+/// #11132) ends with its report ([`crate::waitstarts::could_not_sleep`]). Once it sleeps,
+/// the chat that asked, which may be waiting on a request too with this task open, is looked at in
+/// turn.
 fn rests(held: &Held, task: u32) {
     let mut at = Some(task);
     while let Some(one) = at.take() {
@@ -2898,19 +2898,17 @@ fn hibernates_at_rest(held: &Held, task: u32) -> bool {
     {
         return false;
     }
-    // The act by hand allows this, as the person is warned of it; nobody is here. Every reason
-    // that may pass is said before it, so it is at rest.
-    let facts = crate::hibernation::facts_of(held, task, false);
-    if let Err(why @ NotRested::CannotSeeItsOwnWork) = purlis_core::rested::rested(&facts) {
-        let why = waitingwords::never_sleeps(why).to_owned();
-        crate::waitstarts::could_not_sleep(held, task, why);
-        return false;
-    }
-    match held.hibernate_chat(task) {
+    match held.hibernate_waiting_at_rest(task) {
         Ok(()) => {
             held.tell_hibernated(task);
             held.tasks().changed();
             true
+        }
+        // Every reason that may pass is said before one that lasts, so it is at rest.
+        Err(crate::hibernation::Refused::Not(why)) if why.lasts() => {
+            let why = waitingwords::never_sleeps(why).to_owned();
+            crate::waitstarts::could_not_sleep(held, task, why);
+            false
         }
         // It waits awake.
         Err(crate::hibernation::Refused::Not(_)) => false,

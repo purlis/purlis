@@ -121,6 +121,12 @@ fn a_runner_keeps_the_caches_of_a_project_a_chat_is_or_may_be_open_in() {
     assert!(home.exists(), "a chat is open");
     bench.host.open.borrow_mut().clear();
 
+    let leaving = bench.open_in(&bench.plane);
+    bench.host.leaving.borrow_mut().push(leaving);
+    later(&bench, 1);
+    assert!(home.exists(), "a chat closed there has not gone yet");
+    bench.host.leaving.borrow_mut().clear();
+
     bench.knows(CHAT, &bench.plane, false);
     later(&bench, 1);
     assert!(home.exists(), "a chat is not known to have ended");

@@ -1057,9 +1057,17 @@ impl Followed {
             .find(|&long| bytes.ends_with(&PASTE_ENDS[..long]))
             .filter(|_| end.is_none())
             .unwrap_or(0);
-        for &byte in &bytes[..end.unwrap_or(bytes.len() - begun)] {
+        let pasted = &bytes[..end.unwrap_or(bytes.len() - begun)];
+        for (at, &byte) in pasted.iter().enumerate() {
             // A newline in a paste is a newline in the prompt, never an Enter.
             if byte < 0x20 {
+                let rest = &pasted[at + 1..];
+                let key = &rest[..rest.len() - past_escape(rest).len()];
+                // A Ctrl+S inside a paste counts as words put aside too.
+                if byte == PUTS_ASIDE || (byte == 0x1b && spells_ctrl_s(key)) {
+                    self.puts_aside();
+                    self.not_whole = self.proof.is_some();
+                }
                 self.lose(Unsure::NotFollowed);
                 self.line = Line::Unknown;
             } else {
@@ -1327,6 +1335,33 @@ mod tests {
     }
 
     #[test]
+    fn a_ctrl_s_inside_a_paste_counts_as_words_put_aside_too() {
+        let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+        for pasted in [
+            &b"one\x13two"[..],
+            b"\x13",
+            b"one\x1b[115;5u",
+            b"\x1b[27;5;115~two",
+        ] {
+            for start in [
+                Followed::default(),
+                Followed::default().proving(key.clone()),
+            ] {
+                let mut line = start;
+                line.session_started();
+                line.follow(PASTE_STARTS);
+                line.follow(pasted);
+                assert_eq!(line.left(), InPrompt::Words, "{pasted:?}: it has not ended");
+                line.follow(PASTE_ENDS);
+                line.follow(b"\r");
+                line.own_turn_began();
+                line.own_turn_ended();
+                assert_eq!(line.left(), InPrompt::NotKnown, "{pasted:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_paste_is_followed_the_same_wherever_its_bytes_are_cut() {
         for pasted in [
             &b"\x1b[200~/purlis-smart-close\x1b[201~\r"[..],
@@ -1533,7 +1568,7 @@ mod tests {
     }
 
     /// What a chat hears, for [`after`].
-    #[derive(Clone, Copy)]
+    #[derive(Debug, Clone, Copy)]
     enum Hears {
         /// The person's keys, typed where it reads as at rest.
         Keys(&'static [u8]),
@@ -1549,6 +1584,8 @@ mod tests {
         Idle,
         /// The time a line is taken within passes.
         Quiet,
+        /// The window makes up the prompt of a turn that a tool began, just before it hears the tool.
+        MadeUp,
     }
     use Hears::{AnotherEnd, End, Idle, Keys, LatePrompt, Prompt, PurlisSends, Quiet, Tool};
 
@@ -1579,6 +1616,10 @@ mod tests {
                 PurlisSends => line.purlis_sent(),
                 Prompt => line.own_turn_began(),
                 Tool => line.own_tool_began(),
+                Hears::MadeUp => {
+                    line.next_prompt_is_made_up();
+                    line.own_turn_began();
+                }
                 LatePrompt => line.prompt_heard_late(),
                 AnotherEnd => {
                     line.next_end_is_another();
@@ -1595,6 +1636,27 @@ mod tests {
 
     const HALF: Hears = Keys(b"half a thought\x03");
     const GO: Hears = Keys(b"go on\r");
+
+    /// #11120: the window makes up the prompt of a turn that a tool began, and the session host does
+    /// not. Whatever came before that turn and comes after its tool, they say the same of the prompt.
+    #[test]
+    fn a_turn_a_tool_began_reads_the_same_with_its_prompt_made_up_and_without() {
+        let all = [GO, HALF, Prompt, Tool, End, LatePrompt, Quiet];
+        let says = |heard: &[Hears]| {
+            let line = after(heard);
+            (line.left(), line.is_empty_for_another())
+        };
+        let mut known = 0;
+        for before in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+            for then in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+                let host = [&before[..], &[Tool], &then[..]].concat();
+                let window = [&before[..], &[Hears::MadeUp, Tool], &then[..]].concat();
+                assert_eq!(says(&host), says(&window), "{before:?}, {then:?}");
+                known += usize::from(says(&host).1);
+            }
+        }
+        assert!(known > 0, "some of them are known to be empty");
+    }
 
     #[test]
     fn ctrl_c_empties_the_prompt_only_once_the_last_turn_can_no_longer_go_on() {

@@ -313,6 +313,32 @@ fn a_chat_above_merges_its_tasks_head_only_once_it_is_vouched_for() {
     assert_eq!(world.merges(STEWARD), Came::Carried);
 }
 
+/// #10668: the record names the chat below that pushed the head, and none for its own pusher.
+#[test]
+fn a_chat_above_is_told_whose_head_it_merges_and_the_pusher_is_not() {
+    let world = tasks_head().titled(TASK, "the builder");
+    let below = |chat: &str| {
+        let sha = head_sha();
+        let head = HeadToMerge {
+            host: HOST,
+            repo_id: REPO_ID,
+            branch: BRANCH,
+            sha: &sha,
+            request: Some(REQUEST),
+            base_ref: Some("main"),
+        };
+        ConfirmedRecorded::new(world.config.path().to_owned())
+            .standing(&world.project, chat, &head, &world.open)
+            .below
+    };
+    assert_eq!(
+        below(STEWARD).map(|by| by.owner),
+        Some(Some("the builder".to_owned()))
+    );
+    assert_eq!(below(TASK), None);
+    assert_eq!(below(ANOTHER), None);
+}
+
 /// The steward's task gave a task of its own, which pushed the head: the steward is two steps above
 /// it.
 fn two_steps_below() -> World {

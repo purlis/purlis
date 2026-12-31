@@ -20,12 +20,14 @@ use purlis_core::dispatchrecord::{self, Asker, ChatRef, Mode, Opening, Place, Wo
 use purlis_core::hookwire::{Conversation, Report};
 use purlis_core::machine;
 use purlis_core::netlog::{self, Feature, Party};
+use purlis_core::projectgate;
 use purlis_core::reopen;
 use purlis_core::state::Event;
 use purlis_core::usagedata::recording::Recording;
 use purlis_core::usagedata::{
     About, Build, Carried, Carrier, Channel, DIR, Device, Event as UsageEvent, Fact, Milestone, Os,
-    Recipient, Request, Sends, Terms, UsageData, answer, answered, follow, open, passed, send_due,
+    Recipient, Request, Sends, Terms, UsageData, answer, answered, follow, not_followed, open,
+    passed, send_due,
 };
 use support::forge_cli::{in_a_child, in_child};
 
@@ -447,6 +449,287 @@ fn a_first_answer_under_do_not_track_is_never_told_later_as_the_first() {
     assert_eq!(standing.waiting, None);
 }
 
+/// A device that said yes three days ago, as it was made, to `recording`. Answers when that was.
+fn said_yes_three_days_ago(root: &Path, recording: &Arc<Recording>) -> Timestamp {
+    let then = Timestamp::now() - SignedDuration::from_hours(3 * 24);
+    machine::update(root, |store| {
+        store.device = Some(machine::Device {
+            id: "01MB3CC8K47Q7S7Y5M8K0G3VFT".to_owned(),
+            created: then.as_second().try_into().unwrap(),
+            rest: Default::default(),
+        });
+    })
+    .expect("a device");
+    answer(&data(root, recording), root, true, then).expect("kept");
+    then
+}
+
+/// purlis opens again, follows, and is told `milestones`, then that a phone was paired, which is
+/// never in doubt. Answers what waits to be sent once that was heard.
+fn waits_after_a_reopening(
+    root: &Path,
+    recording: &Arc<Recording>,
+    milestones: &[Milestone],
+) -> String {
+    let (reached, _) = channel();
+    let (_, let_go) = channel::<()>();
+    let carrier = Box::new(Stuck { reached, let_go });
+    let device = data(root, recording);
+    let tell = follow(device, root, carrier, Duration::from_secs(3600));
+    for milestone in milestones {
+        tell(Fact::milestone(*milestone));
+    }
+    tell(Fact::milestone(Milestone::PhonePaired));
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let standing = data(root, recording).standing(Timestamp::now()).unwrap();
+        let waits = standing.waiting.unwrap_or_default();
+        if waits.contains("phone_paired") {
+            return waits;
+        }
+        assert!(Instant::now() < until, "it was never kept: {waits}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #10957: "never got there" and "got there on day two" do not look the same.
+#[test]
+fn a_milestone_first_reached_on_a_later_day_is_told() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    let first = [Milestone::FirstChatAnswered, Milestone::FirstTaskDispatched];
+    let waits = waits_after_a_reopening(root.path(), &recording, &first);
+    assert!(waits.contains("first_chat_answered"), "{waits}");
+    assert!(waits.contains("first_task_dispatched"), "{waits}");
+}
+
+/// Each milestone but a pairing, which this machine can always tell.
+const DOUBTED: [Milestone; 4] = [
+    Milestone::FirstProjectOpened,
+    Milestone::FirstChatStarted,
+    Milestone::FirstChatAnswered,
+    Milestone::FirstTaskDispatched,
+];
+
+/// What a build from before #10957 leaves, which can neither end the watch nor say that it ran: it
+/// opened a project. Written here as another process would, for this one knows what it writes itself.
+fn an_older_purlis_opens(root: &Path, plane: &Path) {
+    let file = machine::file(root);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut store: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let recent = serde_json::json!({ "plane": plane, "opened": 1_798_000_000 });
+    store["recents"] = serde_json::Value::Array(vec![recent]);
+    std::fs::write(&file, store.to_string()).unwrap();
+    assert_eq!(machine::read(root).store.recents.len(), 1, "it reads");
+}
+
+#[test]
+fn after_an_older_purlis_opened_a_project_what_may_have_happened_is_passed() {
+    purlis_core::unsteered!();
+    // Alone, or with its time replaced as this one opens the same project before it first looks.
+    for opened_again in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let recording = Arc::new(Recording::new(TERMS));
+        said_yes_three_days_ago(root.path(), &recording);
+        let plane = tempfile::tempdir().unwrap();
+        an_older_purlis_opens(root.path(), plane.path());
+        if opened_again {
+            machine::update(root.path(), |store| {
+                store.remember(plane.path(), 1_798_000_100);
+            })
+            .expect("opened");
+        }
+        let waits = waits_after_a_reopening(root.path(), &recording, &DOUBTED);
+        assert!(!waits.contains("first_"), "{opened_again}: {waits}");
+    }
+}
+
+/// The same, where this purlis then wrote a new list over one that does not read.
+#[test]
+fn a_list_of_projects_written_anew_does_not_hide_that_it_did_not_read() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    std::fs::write(machine::file(root.path()), "not a store").unwrap();
+    machine::device_id(root.path()).expect("a device");
+    assert_eq!(machine::read(root.path()).dropped, []);
+    let waits = waits_after_a_reopening(root.path(), &recording, &DOUBTED);
+    assert!(!waits.contains("first_"), "{waits}");
+}
+
+/// A purlis whose list of projects does not read cannot tell whether an older one ran.
+#[test]
+fn where_the_list_of_projects_does_not_read_what_may_have_happened_is_passed() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    std::fs::write(machine::file(root.path()), "not a store").unwrap();
+    let waits = waits_after_a_reopening(root.path(), &recording, &DOUBTED);
+    assert!(!waits.contains("first_"), "{waits}");
+}
+
+/// An older purlis that paired a phone and opened no project left nothing else.
+#[test]
+fn after_an_older_purlis_paired_a_phone_the_next_one_is_not_the_first() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    std::fs::write(
+        machine::dir(root.path()).join(machine::PHONES_FILE),
+        r#"{"version":2,"phones":[]}"#,
+    )
+    .unwrap();
+    let (reached, _) = channel();
+    let (_, let_go) = channel::<()>();
+    let carrier = Box::new(Stuck { reached, let_go });
+    let device = data(root.path(), &recording);
+    let tell = follow(device, root.path(), carrier, Duration::from_secs(3600));
+    tell(Fact::milestone(Milestone::PhonePaired));
+    tell(Fact::milestone(Milestone::FirstChatAnswered));
+    let until = Instant::now() + Duration::from_secs(30);
+    let waits = loop {
+        let standing = data(root.path(), &recording).standing(Timestamp::now());
+        if let Some(waits) = standing.unwrap().waiting {
+            break waits;
+        }
+        assert!(Instant::now() < until, "nothing was kept");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(waits.contains("first_chat_answered"), "{waits}");
+    assert!(!waits.contains("phone_paired"), "{waits}");
+}
+
+/// One that opened its projects before may still pair a phone beside a newer purlis.
+#[test]
+fn a_phone_an_older_purlis_paired_beside_this_one_is_noticed_by_a_later_look() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    let (reached, _) = channel();
+    let (_, let_go) = channel::<()>();
+    let carrier = Box::new(Stuck { reached, let_go });
+    let device = data(root.path(), &recording);
+    let _tell = follow(device, root.path(), carrier, Duration::from_millis(20));
+    std::thread::sleep(Duration::from_millis(200));
+    std::fs::write(
+        machine::dir(root.path()).join(machine::PHONES_FILE),
+        r#"{"version":2,"phones":[]}"#,
+    )
+    .unwrap();
+    let kept = machine::dir(root.path())
+        .join(DIR)
+        .join(purlis_usage_data::FILE);
+    let until = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&kept)
+        .unwrap()
+        .contains("phone_paired")
+    {
+        assert!(Instant::now() < until, "it was never noted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let standing = data(root.path(), &recording).standing(Timestamp::now());
+    assert_eq!(standing.unwrap().waiting, None);
+}
+
+/// Every build there is today has no recipient: it runs, and records nothing.
+#[test]
+fn after_a_purlis_with_no_recipient_what_may_have_happened_is_passed() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    let watch = machine::dir(root.path())
+        .join(DIR)
+        .join(purlis_usage_data::WATCH_FILE);
+    let is_ended = || {
+        let until = Instant::now() + Duration::from_secs(30);
+        while watch.exists() {
+            assert!(Instant::now() < until, "it was never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let tell = not_followed(root.path());
+    is_ended();
+    // One that records beside it watches again, and is told of the next milestone's gap too.
+    std::fs::write(&watch, "{}").unwrap();
+    tell(Fact::milestone(Milestone::FirstChatAnswered));
+    is_ended();
+    let waits = waits_after_a_reopening(root.path(), &recording, &DOUBTED);
+    assert!(!waits.contains("first_"), "{waits}");
+}
+
+#[test]
+fn a_purlis_with_no_recipient_makes_no_folder_for_usage_data() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let tell = not_followed(root.path());
+    tell(Fact::milestone(Milestone::FirstChatAnswered));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!machine::dir(root.path()).join(DIR).exists());
+}
+
+/// A project this purlis opens is noted at once, so one that is quit straight after leaves no gap.
+#[test]
+fn a_project_opened_while_recording_is_noted_before_the_next_look() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    let then = said_yes_three_days_ago(root.path(), &recording);
+    let (reached, _) = channel();
+    let (_, let_go) = channel::<()>();
+    let carrier = Box::new(Stuck { reached, let_go });
+    let device = data(root.path(), &recording);
+    let _tell = follow(device, root.path(), carrier, Duration::from_secs(3600));
+    let plane = tempfile::tempdir().unwrap();
+    let when = then.as_second().try_into().unwrap();
+    machine::update(root.path(), |store| store.remember(plane.path(), when)).expect("opened");
+    let watch = machine::dir(root.path())
+        .join(DIR)
+        .join(purlis_usage_data::WATCH_FILE);
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let kept = std::fs::read_to_string(&watch).unwrap_or_default();
+        if kept.contains(&when.to_string()) {
+            assert!(kept.contains("first_chat_answered"), "no gap: {kept}");
+            return;
+        }
+        assert!(Instant::now() < until, "it was never noted: {kept}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Opening, approving and forgetting a project are each this purlis's own, and no gap.
+#[test]
+fn what_this_purlis_does_to_the_list_of_projects_is_no_gap() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    let recording = Arc::new(Recording::new(TERMS));
+    said_yes_three_days_ago(root.path(), &recording);
+    let plane = tempfile::tempdir().unwrap();
+    machine::update(root.path(), |store| {
+        store.remember(plane.path(), 1_798_000_000)
+    })
+    .expect("opened");
+    let shown = machine::Contribution::of(plane.path());
+    projectgate::approve_with(Some(root.path()), plane.path(), &shown, || {}).expect("approved");
+    machine::forget_project(root.path(), plane.path()).expect("forgotten");
+    let waits = waits_after_a_reopening(root.path(), &recording, &DOUBTED);
+    for milestone in [
+        "project_opened",
+        "chat_started",
+        "chat_answered",
+        "task_dispatched",
+    ] {
+        assert!(waits.contains(&format!("first_{milestone}")), "{waits}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn its_folder_is_its_own_and_the_persons_alone() {
@@ -639,6 +922,61 @@ mod unanswered {
             read = std::fs::read_to_string(&kept).unwrap();
         }
         assert!(!read.contains("phone_paired"), "{read}");
+    }
+
+    /// A milestone told before the last answer is kept by neither, so whether the next one is the
+    /// first is judged: here by a list of projects that says one may have had it.
+    #[test]
+    fn a_milestone_dropped_for_an_answer_given_since_is_not_told_later_as_the_first() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let recording = Arc::new(Recording::new(TERMS));
+        let now = Timestamp::now();
+        // Two looks, the first of them stuck in a send: what is told meanwhile waits.
+        let soon = data(root.path(), &recording);
+        answer(&soon, root.path(), true, now).unwrap();
+        let paired = Fact::milestone(Milestone::PhonePaired);
+        assert!(soon.record(paired, now).unwrap());
+        let kept = machine::dir(root.path())
+            .join(DIR)
+            .join(purlis_usage_data::FILE);
+        let due = std::fs::read_to_string(&kept).unwrap();
+        let mut due: serde_json::Value = serde_json::from_str(&due).unwrap();
+        due["send_at"] = serde_json::json!((now - SignedDuration::from_secs(1)).to_string());
+        std::fs::write(&kept, due.to_string()).unwrap();
+        let (reached, at_the_service) = channel();
+        let (let_go, held) = channel::<()>();
+        let carrier = Box::new(Stuck {
+            reached,
+            let_go: held,
+        });
+        let tell = follow(soon, root.path(), carrier, Duration::from_secs(3600));
+        at_the_service
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the send was made");
+
+        // A no and a new yes, and the first answer told between them: after the yes had looked.
+        let person = data(root.path(), &recording);
+        answer(&person, root.path(), false, now).unwrap();
+        tell(Fact::milestone(Milestone::FirstChatAnswered));
+        answer(&person, root.path(), true, now).unwrap();
+        std::fs::write(machine::file(root.path()), "not a store").unwrap();
+        tell(Fact::milestone(Milestone::FirstChatAnswered));
+        drop(let_go);
+
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut read = String::new();
+        while !read.contains("first_chat_answered") {
+            assert!(Instant::now() < until, "it was never noted: {read}");
+            std::thread::sleep(Duration::from_millis(20));
+            read = std::fs::read_to_string(&kept).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let standing = person.standing(now).unwrap();
+        assert_eq!(standing.waiting, None);
     }
 }
 

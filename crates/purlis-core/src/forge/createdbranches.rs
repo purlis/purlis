@@ -725,6 +725,23 @@ impl Pushes {
         }
     }
 
+    /// **The chat below `chat` that pushed `head`** (#10668), of a head `chat` may merge: `None`
+    /// where the line that stands is its own, and a chat with no name where that can't be told.
+    /// `name_of` says what a chat of this project is called.
+    pub fn pushed_below(
+        &self,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        name_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<PushedBelow> {
+        let owner = match self.newest_owner(head.host, head.repo_id, head.branch) {
+            Ok(Some(owner)) if owner.chat == chat => return None,
+            Ok(Some(owner)) => name_of(&owner.chat),
+            Ok(None) | Err(NewestUnread) => None,
+        };
+        Some(PushedBelow { owner })
+    }
+
     /// **Who pushed `branch` of the repo `repo_id` on `host`, ever**: for a vouch, which no chat
     /// that pushed the branch may give (#10645). A line that ended a record, or one another chat's
     /// push came after, takes no chat off it.
@@ -997,6 +1014,17 @@ pub struct AtMerge {
     pub not_ready_by: Option<String>,
     /// What holds the branch the request merges into from this chat, whatever protects it.
     pub base: Option<BaseHeld>,
+    /// The chat below this one that pushed the head, where this chat did not ([`PushedBelow`]).
+    pub below: Option<PushedBelow>,
+}
+
+/// **The head is the merging chat's to merge, and a chat below it pushed it** (#10668): a task that
+/// runs, or one that has ended, whose head [`Standing::Own`] answers too. Such a merge does not ask
+/// the forge to delete the head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedBelow {
+    /// What that chat is called, and `None` where purlis has no name for it.
+    pub owner: Option<String>,
 }
 
 /// **Why the record holds a merge's base from the merging chat** (#10663).
@@ -1010,9 +1038,12 @@ pub enum BaseHeld {
 }
 
 impl AtMerge {
-    /// `standing`, where no vouch counts and nothing is known of who can give one.
+    /// `standing`, where no vouch counts and nothing is known of who can give one. A running task's
+    /// head is one a chat below pushed, whose name is not known.
     pub fn unvouched(standing: Standing) -> Self {
         Self {
+            below: matches!(standing, Standing::RunningTask(_))
+                .then_some(PushedBelow { owner: None }),
             standing,
             vouched: super::requestvouch::Vouched::Nobody,
             who_can: super::requestvouch::WhoCan::Others,

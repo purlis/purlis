@@ -35,6 +35,13 @@ pub struct Asked {
     pub project: Option<std::path::PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<u64>,
+    /// The kubeconfig file the context was read from, and the folder named for its credential
+    /// plugin (#11086): the recheck reaches the cluster asked about by these, whatever setup is
+    /// under way by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubeconfig: Option<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_dir: Option<std::path::PathBuf>,
 }
 
 /// **`text`, with every line that looks like a secret left out** (#4496, #4497): what a person
@@ -206,6 +213,8 @@ pub fn asked(
         since: now,
         project: project.map(std::path::Path::to_path_buf),
         ready: None,
+        kubeconfig: choices.kubeconfig.clone(),
+        plugin_dir: choices.plugin_dir.clone(),
     });
     write_choices(config, choices)
 }
@@ -235,7 +244,27 @@ pub fn recheck(
     let Some(asked) = choices.admin.as_ref().filter(|asked| asked.ready.is_none()) else {
         return Ok(false);
     };
-    let cluster = super::cluster::read(kubectl, Some(&asked.context), true);
+    let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
+    let way = super::cluster::Way {
+        kubeconfig: asked.kubeconfig.as_deref(),
+        context: Some(&asked.context),
+        plugin_dir: asked.plugin_dir.as_deref(),
+    };
+    let reaching = kubectl.map(|kubectl| super::cluster::reaching(kubectl, way, home.as_deref()));
+    let cluster = super::cluster::read(
+        reaching
+            .as_ref()
+            .map(|reaching| &reaching.kubectl)
+            .map_err(Clone::clone),
+        Some(&asked.context),
+        // Nothing is asked of the cluster through a program someone else can change (#11088).
+        reaching
+            .as_ref()
+            .is_ok_and(|reaching| reaching.on(&asked.context).is_ok()),
+        reaching
+            .as_ref()
+            .map_or(super::cluster::RUN_WITHIN, super::cluster::Reaching::within),
+    );
     // Ready is only what was read: the operator runs, the person joins their team's install, or
     // doctor finds nothing the install can't add. A context gone or a cluster that didn't answer
     // says nothing either way.

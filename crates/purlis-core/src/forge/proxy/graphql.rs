@@ -102,7 +102,7 @@ enum Val {
     /// `null`, given or written.
     Null,
     /// `true` or `false`, given or written.
-    Bool,
+    Bool(bool),
     /// An enum value written in the document (`CLOSED`); given in variables, an enum is a string.
     Enum(String),
     Other,
@@ -114,7 +114,7 @@ fn from_json(json: &Json) -> Val {
         Json::Array(items) => Val::List(items.iter().map(from_json).collect()),
         Json::Object(map) => Val::Obj(map.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
         Json::Null => Val::Null,
-        Json::Bool(_) => Val::Bool,
+        Json::Bool(b) => Val::Bool(*b),
         _ => Val::Other,
     }
 }
@@ -149,7 +149,7 @@ impl Vars<'_> {
                     .collect::<Result<_, ()>>()?,
             ),
             Value::Null => Val::Null,
-            Value::Boolean(_) => Val::Bool,
+            Value::Boolean(b) => Val::Bool(*b),
             Value::Enum(name) => Val::Enum(name.clone()),
             _ => Val::Other,
         })
@@ -469,7 +469,7 @@ fn check_pull_request_edit(
                 Val::Str(s) | Val::Enum(s) => s == "OPEN" || s == "CLOSED",
                 v => matches!(v, Val::Null),
             },
-            "maintainerCanModify" => matches!(val, Val::Bool | Val::Null),
+            "maintainerCanModify" => matches!(val, Val::Bool(_) | Val::Null),
             "labelIds" => true,
             "assigneeIds" | "projectIds" => names_nothing(val),
             _ => false,
@@ -581,6 +581,26 @@ fn has_key(val: &Val, keys: &[&str]) -> bool {
         Val::List(items) => items.iter().any(|v| has_key(v, keys)),
         _ => false,
     }
+}
+
+/// Whether `is` says so of any field of `val`, at any depth.
+fn any_field(val: &Val, is: &dyn Fn(&str, &Val) -> bool) -> bool {
+    match val {
+        Val::Obj(fields) => fields.iter().any(|(k, v)| is(k, v) || any_field(v, is)),
+        Val::List(items) => items.iter().any(|v| any_field(v, is)),
+        _ => false,
+    }
+}
+
+/// **What of an enqueue asks for the front of the merge queue** (#10668): its `jump`, at any depth,
+/// where that is anything but `false` or `null`, which is a nullable argument left out. GitLab's
+/// GraphQL merge has no such argument.
+fn jumps_the_queue(arguments: &Val) -> Option<&'static str> {
+    const JUMP: &str = "jump";
+    any_field(arguments, &|key, val| {
+        key == JUMP && !matches!(val, Val::Bool(false) | Val::Null)
+    })
+    .then_some(JUMP)
 }
 
 /// The first string `key` holds in `val`, at any depth.
@@ -728,9 +748,9 @@ fn mutation_fields(body: &[u8]) -> Option<Vec<String>> {
 /// **What a carried merge document merges** (#7848), for whether it may delete a head: nothing,
 /// where none of its mutations merges or enqueues ([`merge_act`]); else the one pull request it is
 /// exactly one mutation of (an aliased repeat of the same call counts as one), in one of `repos`,
-/// with its head as the forge says it, and whether the document asks GitLab to delete it
-/// ([`GQL_DELETE_KEYS`], whatever the value). Anything that cannot be read so is
-/// [`MergedHead::Unread`].
+/// with its head as the forge says it, whether the document asks GitLab to delete it
+/// ([`GQL_DELETE_KEYS`], with any value but `false`, as REST's is read), and whether it asks to
+/// jump the queue ([`jumps_the_queue`]). Anything that cannot be read so is [`MergedHead::Unread`].
 pub(super) fn merged_head<'r>(
     kind: Kind,
     repos: &[&'r AllowedRepo],
@@ -748,7 +768,10 @@ pub(super) fn merged_head<'r>(
     if merge_act(kind, &name).is_none() {
         return MergedHead::Unread;
     }
-    let asks_delete = has_key(&arguments, GQL_DELETE_KEYS);
+    let asks_delete = any_field(&arguments, &|key, val| {
+        GQL_DELETE_KEYS.contains(&key) && !matches!(val, Val::Bool(false))
+    });
+    let jumps = jumps_the_queue(&arguments);
     let pin = top_level_pin(kind, &arguments);
     let found = match kind {
         Kind::GitHub => find_str(&arguments, "pullRequestId").and_then(|id| {
@@ -788,6 +811,7 @@ pub(super) fn merged_head<'r>(
             repo,
             head,
             asks_delete,
+            jumps,
             pin,
         },
         None => MergedHead::Unread,
@@ -2551,7 +2575,7 @@ fn strings(val: &Val) -> Vec<String> {
         Val::Str(s) => vec![s.clone()],
         Val::List(items) => items.iter().flat_map(strings).collect(),
         Val::Obj(fields) => fields.iter().flat_map(|(_, v)| strings(v)).collect(),
-        Val::Null | Val::Bool | Val::Enum(_) | Val::Other => Vec::new(),
+        Val::Null | Val::Bool(_) | Val::Enum(_) | Val::Other => Vec::new(),
     }
 }
 
@@ -2666,6 +2690,60 @@ mod tests {
         };
         assert!(matches!(head("PR_1"), MergedHead::Head { .. }), "PR_1");
         assert!(matches!(head("I_2"), MergedHead::Unread), "I_2");
+    }
+
+    /// #10668: an enqueue jumps the queue where its `jump` is given as anything but `false` or
+    /// `null`, in the document, in its variables or as a variable's default, and one whose `jump`
+    /// does not resolve is no head that was read.
+    #[test]
+    fn an_enqueue_jumps_the_queue_unless_its_jump_is_false_null_or_left_out() {
+        let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+        let repos = [&app];
+        let jumps = |declared: &str, jump: &str, variables: Json| {
+            let query = format!(
+                "mutation{declared}{{ enqueuePullRequest(input:{{pullRequestId:\"PR_1\", \
+                 expectedHeadOid:\"{}\"{jump}}}){{ clientMutationId }} }}",
+                "1".repeat(40)
+            );
+            let body =
+                serde_json::to_vec(&serde_json::json!({ "query": query, "variables": variables }))
+                    .expect("json");
+            match merged_head(Kind::GitHub, &repos, &body, &TypedWithHeads) {
+                MergedHead::Head { jumps, .. } => Some(jumps.is_some()),
+                MergedHead::Unread => None,
+                MergedHead::Nothing => panic!("an enqueue merges: {query}"),
+            }
+        };
+        let none = || serde_json::json!({});
+        let given = |jump: Json| serde_json::json!({ "jump": jump });
+        const ASKED: &str = ", jump: $jump";
+        for (declared, jump, variables, said) in [
+            ("", "", none(), Some(false)),
+            ("", ", jump: false", none(), Some(false)),
+            ("", ", jump: null", none(), Some(false)),
+            ("", ", jump: true", none(), Some(true)),
+            ("", ", jump: \"true\"", none(), Some(true)),
+            ("", ", jump: 1", none(), Some(true)),
+            ("($jump: Boolean)", ASKED, none(), Some(false)),
+            ("($jump: Boolean)", ASKED, given(false.into()), Some(false)),
+            ("($jump: Boolean)", ASKED, given(true.into()), Some(true)),
+            ("($jump: Boolean)", ASKED, given("yes".into()), Some(true)),
+            ("($jump: Boolean = true)", ASKED, none(), Some(true)),
+            (
+                "($jump: Boolean = true)",
+                ASKED,
+                given(false.into()),
+                Some(false),
+            ),
+            ("($jump: Boolean!)", ASKED, none(), None),
+            ("", ASKED, none(), None),
+        ] {
+            assert_eq!(
+                jumps(declared, jump, variables.clone()),
+                said,
+                "{declared} {jump} {variables}"
+            );
+        }
     }
 
     #[test]

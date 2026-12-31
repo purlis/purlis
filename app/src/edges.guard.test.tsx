@@ -227,19 +227,6 @@ function bareDialogs(file: string, node: ts.Node, through: readonly string[] = [
   return found;
 }
 
-/** Every dialog among the window's notices with no boundary, and how often it is drawn (#11035): an
- *  error in one still takes the window. One given a `DialogEdge` leaves this list; none is added. */
-const STILL_BARE = {
-  "SessionBusNotice > MidTurn": 1,
-  "PoolPinChangedNotice > RemovePool": 2,
-  "ForgeSignInEnded > ForgeGitLabSignIn": 1,
-  "ForgeSignInEnded > ForgeDeviceSignIn": 1,
-  "Onboarding > Welcome > GetProject > YourRepos > ForgeTokenSignIn": 2,
-  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeDeviceSignIn": 2,
-  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeGitLabSignIn": 2,
-  "Onboarding > Welcome > ForgeSignIn > ForgeTokenSignIn": 2,
-};
-
 /** How often each of `places` is there. */
 const counted = (places: readonly string[]) => {
   const count: Record<string, number> = {};
@@ -273,7 +260,8 @@ describe("the source", () => {
     look(app);
 
     expect(lists).toHaveLength(1);
-    expect(counted(bareDialogs("App.tsx", lists[0]))).toEqual(STILL_BARE);
+    // None (#11035): an error in one would take the window. Give a new one a `DialogEdges`.
+    expect(counted(bareDialogs("App.tsx", lists[0]))).toEqual({});
   });
 
   it("names each place a dialog is drawn bare, one already found elsewhere too", () => {

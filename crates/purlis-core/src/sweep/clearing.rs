@@ -747,6 +747,22 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
     }
 }
 
+/// **Whether no build holds Cargo's locks in the output of `kind` at `path`** in `folder`, which
+/// is at `root`: each is taken and let go of at once. What cannot be read is in use.
+pub(super) fn nobody_builds(
+    plane: &Path,
+    folder: &Folder,
+    root: &Path,
+    (path, kind): (&Path, Kind),
+) -> Result<(), NotCleared> {
+    let below = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(NotCleared::Outside)?;
+    quiet(&reach(plane, folder, below)?, kind, i128::MAX).map(drop)
+}
+
 /// **How many folders below an output what a build of its writes is looked for.** A build that
 /// has built before writes in `target/debug/deps`, `.fingerprint` and `incremental`, and touches
 /// neither `target/` nor `target/debug/`. Of another output only what is directly in it is read.

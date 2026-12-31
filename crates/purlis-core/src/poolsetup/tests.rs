@@ -8,6 +8,7 @@ fn facts(engine: Engine) -> Facts {
     Facts {
         engine,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -687,6 +688,47 @@ fn read_says_why_docker_is_not_used() {
         refused.findings
     );
     assert_eq!(refused.next.unwrap().id, ActionId::CheckAgain);
+}
+
+/// **A Docker used in place of the first one there is said, naming both sockets**, before a pool is
+/// made on it: on Where, and on Pool where the kind is chosen already. A pool that is made has its
+/// own engine, and is told nothing of it.
+#[test]
+fn a_docker_used_in_place_of_the_first_is_said_before_a_pool_is_made_on_it() {
+    let (first, used) = (
+        "/var/run/docker.sock",
+        "/home/me/.colima/default/docker.sock",
+    );
+    let facts = Facts {
+        passed_over: Some((first.into(), used.into())),
+        ..facts(Engine::Ready)
+    };
+    let chose = Choices {
+        kind: Some(Kind::Docker),
+        ..Choices::default()
+    };
+    for (id, choices) in [(StepId::Where, Choices::default()), (StepId::Pool, chose)] {
+        let setup = of(Kind::Docker, &facts, &choices);
+        let findings = &setup.step(id).unwrap().findings;
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings[1].contains(first) && findings[1].contains(used),
+            "{findings:?}"
+        );
+        // Its path is the one listed, not where it leads, so nothing is said of its folder.
+        assert!(!findings[1].contains("folder"), "{findings:?}");
+    }
+    let made = Facts {
+        passed_over: facts.passed_over.clone(),
+        ..on_a_pool(Runner::None, SignIns::NotAsked)
+    };
+    let setup = answer(&made);
+    for step in &setup.steps {
+        assert!(
+            !step.findings.iter().any(|one| one.contains(used)),
+            "{step:?}"
+        );
+    }
 }
 
 #[test]

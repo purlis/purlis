@@ -33,17 +33,20 @@ pub const FILE: &str = "usage-data.json";
 /// Everything that was sent, with its bytes.
 pub const SENT_FILE: &str = "usage-data-sent.json";
 
-/// Held for one read-modify-write of either file. Empty.
+/// Which milestones this device watches ([`Watch`]). It is there only while nothing goes unrecorded.
+pub const WATCH_FILE: &str = "usage-data-watch.json";
+
+/// Held for one read-modify-write of any of the files. Empty.
 pub const LOCK_FILE: &str = "usage-data.lock";
 
 /// What a file being written is named, until it is renamed into place: this, and random letters.
 /// One that is there while the lock is held was left by a write that was interrupted.
 const UNFINISHED: &str = ".unfinished-";
 
-/// The version of both files. Another one reads as nothing kept.
+/// The version of each file. Another one reads as nothing kept.
 const VERSION: u32 = 1;
 
-/// The most either file may hold. A larger one is not read.
+/// The most a file may hold. A larger one is not read.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// What the person said, when, and to what.
@@ -196,8 +199,9 @@ pub(crate) struct Kept {
     pub id: Option<DeviceId>,
     /// Never sent.
     pub previous: Vec<Previous>,
-    /// What is told once per device and was recorded, or had already happened at the yes or when
-    /// purlis next followed under it: words of [`crate::Fact`]'s own. It outlasts the ID and a no, so nothing is told a second time.
+    /// What is told once per device and was recorded, or may have happened before it was: at the
+    /// yes, in a time purlis was not recording, or while it was not watched ([`Watch`]). Words of
+    /// [`crate::Fact`]'s own. It outlasts the ID and a no, so nothing is told a second time.
     pub once: BTreeSet<String>,
     pub waiting: Vec<Entry<Event>>,
     /// When the next send is due, once something waits.
@@ -259,6 +263,45 @@ pub(crate) struct SentList {
     pub other: Map<String, Value>,
 }
 
+/// **What is told whenever it first happens** (#10957): [`WATCH_FILE`], as it is held.
+///
+/// It says that purlis has recorded without a gap since the milestones it names were last judged. So
+/// it says nothing by being gone: what does not record deletes it, which needs neither a state it can
+/// read nor room on the disk, and an older purlis never made one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Watch {
+    /// By their words. A build writes those it knows and no other, so one that a newer build knows is
+    /// not watched once an older one has recorded.
+    pub milestones: BTreeSet<String>,
+    /// The marks of use that were found while recording ([`crate::Marks`]).
+    pub seen: BTreeSet<u64>,
+}
+
+/// What is watched, or none where the file is missing or cannot be read.
+pub(crate) fn read_watch(dir: &Path) -> Option<Watch> {
+    read_file(&dir.join(WATCH_FILE)).ok().flatten()
+}
+
+pub(crate) fn write_watch(dir: &Path, watch: &Watch) -> io::Result<()> {
+    write_file(dir, WATCH_FILE, watch)
+}
+
+/// Whether there is a file by which something may be watched, now or in a moment.
+pub(crate) fn may_watch(dir: &Path) -> bool {
+    [WATCH_FILE, FILE]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(dir.join(name)).is_ok())
+}
+
+/// Ends the watch. Where the folder lets nothing be deleted the file is emptied, which reads as none.
+pub(crate) fn delete_watch(dir: &Path) -> io::Result<()> {
+    delete(dir, WATCH_FILE).or_else(|why| {
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).truncate(true);
+        open.open(dir.join(WATCH_FILE)).map(|_| ()).map_err(|_| why)
+    })
+}
+
 /// What is kept: nothing, where the file is missing or is not one of purlis's. An error is the
 /// disk's, and says nothing of what the file holds.
 pub(crate) fn read(dir: &Path) -> io::Result<Kept> {
@@ -283,13 +326,17 @@ pub(crate) fn has_sent(dir: &Path) -> bool {
 }
 
 pub(crate) fn delete_sent(dir: &Path) -> io::Result<()> {
-    match std::fs::remove_file(dir.join(SENT_FILE)) {
+    delete(dir, SENT_FILE)
+}
+
+fn delete(dir: &Path, name: &str) -> io::Result<()> {
+    match std::fs::remove_file(dir.join(name)) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
         _ => Ok(()),
     }
 }
 
-/// The lock on both files, held until it is dropped. Another process's writer waits for it too.
+/// The lock on the files, held until it is dropped. Another process's writer waits for it too.
 /// Taking it removes what an interrupted write left.
 pub(crate) fn lock(dir: &Path) -> io::Result<std::fs::File> {
     let mut open = std::fs::OpenOptions::new();
