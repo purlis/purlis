@@ -1,0 +1,80 @@
+// PROTOTYPE (#10909), throwaway: never merged. Finished work by real presses: five pieces, comments, "Done, next", Undo, a refused merge, and
+// a chat that finishes in front of the person. node one/done.mjs [theme] [width]
+import { mkdirSync } from "node:fs";
+import { open } from "./look.mjs";
+const theme = process.argv[2] ?? "dark", width = Number(process.argv[3] ?? 1440), dir = `shots/done/${theme}-${width}`;
+mkdirSync(dir, { recursive: true });
+let bad = 0;
+const check = (says, ok, more) => { if (!ok) bad += 1; console.log(ok ? "ok " : "BAD", says, ok ? "" : (JSON.stringify(more) ?? "").slice(0, 500)); };
+const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}`, width, height: width < 1100 ? 700 : 900, scale: 2 });
+page.setDefaultTimeout(9000);
+const wait = (ms) => page.waitForTimeout(ms), shot = (says) => page.screenshot({ path: `${dir}/${says}.png` });
+const front = () => page.evaluate(() => document.querySelector(".w-pane[data-front]")?.dataset.pane ?? document.querySelector("[data-pane]")?.dataset.pane);
+const fw = page.locator(".fw:visible").first(), main = fw.locator("[data-main]"), under = fw.locator(".fw-foot > p"), proof = fw.locator(".fw-proof");
+const state = async () => ({ front: await front(), proof: (await proof.innerText()).trim(), warn: await proof.getAttribute("data-warn") !== null, main: (await main.innerText()).trim(), under: (await under.innerText()).trim() });
+const mainAt = () => main.evaluate((el) => { const at = el.getBoundingClientRect(); return [Math.round(at.right), Math.round(at.top)].join(); });
+const step = async (says, act) => { try { await act(); } catch (error) { check(says, false, String(error).split("\n").slice(0, 3).join(" ")); await shot(`bad-${bad}`); } };
+await wait(900);
+await step("opens", async () => {
+  await page.locator('[data-view="chats"] [role="row"]').filter({ hasText: "Add a dark mode switch" }).first().click(); await wait(700); await shot("1-passed");
+  const now = await state(); check("1 from the list it shows its change, one honest sentence, no triangle", now.front === "0:9101" && now.proof === "npm test passed after the last edit" && !now.warn && now.main === "Done, next", now);
+  check("the next one is named", now.under.startsWith("Next: Round tax"), now.under);
+});
+const spot = await mainAt().catch(() => "");
+await step("done, next", async () => {
+  await main.dblclick(); await wait(700); const now = await state(); await shot("2-edits");
+  check("a double press goes on by one piece only, in the same tab", now.front === "0:9102" && now.proof === "3 edits came after npm test passed" && now.warn, now);
+  check("the main button did not move", await mainAt() === spot, [spot, await mainAt()]);
+  check("edited after the tests and tests that lost lines come first", (await fw.locator(".pg-file > h3 em").allInnerTexts()).join() === "Edited after the tests,Edited after the tests,Edited after the tests,A test lost 4 lines", await fw.locator(".pg-file > h3 em").allInnerTexts());
+});
+await step("comments", async () => {
+  await wait(600);
+  const lines = fw.locator("[data-line]"), tops = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)).join()), was = await tops();
+  await lines.nth(3).click(); await wait(250); await shot("3-writing"); check("a comment field opens and no line moves", await fw.locator(".fw-write textarea").count() === 1 && await tops() === was, null);
+  await page.keyboard.type("Keep the name sum here"); await page.keyboard.press("Enter"); await wait(250);
+  check("Return keeps it; the button says Send 1 comment", (await main.innerText()) === "Send 1 comment" && await tops() === was, await state());
+  const a = await lines.nth(6).boundingBox(), b = await lines.nth(5).boundingBox();
+  await page.mouse.move(b.x + 200, b.y + 6); await page.mouse.down(); await page.mouse.move(a.x + 200, a.y + 6, { steps: 4 }); await page.mouse.up(); await wait(250);
+  check("over several lines", (await fw.locator(".fw-write textarea").getAttribute("aria-label")) === "Comment on 2 lines", null);
+  await page.keyboard.type("Say from which day"); await page.keyboard.press("Escape"); await wait(250);
+  check("Escape closes and keeps", (await main.innerText()) === "Send 2 comments", await state()); await shot("4-two-comments");
+  await page.keyboard.press("Meta+Shift+D"); await wait(300); const no = await state(); check("⌘⇧D with words unsent marks nothing", no.front === "0:9102" && no.under === "Send or remove your 2 comments first.", no);
+  await fw.locator(".fw-foot textarea").click(); await page.keyboard.type("Two small things"); await page.keyboard.press("Meta+Enter"); await wait(500); const at = await state();
+  check("sent as one message; one stays; it works again", at.front === "0:9102" && at.proof.startsWith("It works again. You see") && at.main === "Next", at); await shot("5-works-again");
+  await wait(6600); const back = await state(), chips = await fw.locator(".fw-chip b").allInnerTexts(); await shot("6-came-back");
+  check("it comes back: Since you looked, and each comment says what became of it", chips.length > 0 && chips.every((one) => /hanged since/.test(one)) && await fw.getByText("Since you looked", { exact: true }).count() === 1, { back, chips });
+  check("where a line stayed as it was, that is said", /1 of 2 commented lines not changed/.test(await fw.locator(".fw-where").innerText()), await fw.locator(".fw-where").innerText());
+});
+await step("failed", async () => {
+  await main.click(); await wait(800); const now = await state(); await shot("7-failed");
+  check("failed tests: Show what failed first", now.front === "0:9103" && now.proof === "npm test failed" && now.main === "Show what failed", now);
+  await page.keyboard.press("Meta+Shift+D"); await wait(400); const key = await state(); await shot("8-what-failed");
+  check("⌘⇧D opens the failure and stops", key.front === "0:9103" && await fw.locator(".fw-out").count() === 1 && key.main === "Done, next", key);
+  await wait(300); await main.click(); await wait(800);
+});
+await step("41 files", async () => {
+  const now = await state(); await shot("9-41-files");
+  check("41 files, 31 of them folded in one line", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("31 generated and lock files").count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
+  await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
+  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); await box.getByRole("button", { name: /^Merge/ }).last().click(); await wait(900); const no = await state(); await shot("11-not-merged");
+  check("main changed the same lines: said, and Ask it to fix", no.proof === "Not merged: main changed the same lines" && no.main === "Ask it to fix", no);
+  await main.click(); await wait(400); check("it fills the field and sends nothing", /Merge main into/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
+  await fw.locator(".fw-foot textarea").fill(""); await wait(600);
+  await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false } } }))); await main.click(); await wait(800);
+});
+await step("no repo", async () => {
+  const now = await state(); await shot("12-no-repo");
+  check("no repo: No tests ran, without a triangle, Keep versions", now.front === "0:9105" && now.proof === "No tests ran" && !now.warn && await fw.getByRole("button", { name: "Keep versions" }).count() === 1 && await fw.getByText("No earlier version to compare with").count() === 1, now);
+  await page.keyboard.press("Meta+Shift+D"); await wait(800); const on = await state();
+  await page.keyboard.press("Meta+z"); await wait(700); const undone = await state(); check("⌘Z brings it back to read, in its place", undone.front === "0:9105" && /^Done/.test(undone.main), { on, undone });
+  const text = await fw.innerText(); check("never Accept, Approve, Done at or a score", !/Accept|Approve|Done at|score/i.test(text), text.slice(0, 200));
+});
+await step("in front", async () => {
+  const id = await page.evaluate(() => { const s = window.whole.get(); return s.order.find((one) => s.chats[one].state === "working" && s.chats[one].project === s.project && s.chats[one].ws === "checkout-flow" && !s.chats[one].from); });
+  await page.evaluate((one) => window.whole.open(one), id); await wait(700); const box = page.locator(`[data-pane="${id}"]`), was = await box.locator(".n-term-box").evaluate((el) => JSON.stringify(el.getBoundingClientRect()));
+  await page.evaluate((one) => window.whole.set((s) => ({ chats: { ...s.chats, [one]: { ...s.chats[one], state: "ended", news: true } } })), id); await wait(700); await shot("13-finished-in-front");
+  check("a chat that finishes in front stays on its terminal, and nothing moves", await box.locator(".fw").count() === 0 && await box.locator(".n-term-box").evaluate((el) => JSON.stringify(el.getBoundingClientRect())) === was, id);
+});
+check("no error in the console", errors.length === 0, errors.slice(0, 3));
+console.log(bad ? `FAIL ${bad}` : "PASS");
+await browser.close();
