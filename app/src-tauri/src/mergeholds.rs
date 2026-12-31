@@ -1634,9 +1634,10 @@ fn watched_once(project: &dyn Project) -> bool {
             .into_iter()
             .find(|one| one.session == session && one.key == *key);
         let lock = match &shown {
-            Some(one) if !one.facts.ruleset.still_to_read() && !one.required_unread() => {
-                TheLock::Skipped
-            }
+            // The last read left them unread: asked for on their own, they do not wait for a lock
+            // that is slow each time (#11078).
+            Some(one) if one.required_unread() => TheLock::ReadApart,
+            Some(one) if !one.facts.ruleset.still_to_read() => TheLock::Skipped,
             _ => TheLock::Read,
         };
         let read = project
