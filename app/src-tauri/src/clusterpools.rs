@@ -730,8 +730,8 @@ pub struct SignInProgram {
     /// Whether the server's certificate isn't checked.
     pub unchecked: bool,
     /// What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
-    /// `variables`, `server`, `proxy`, `certificate` or `certificate-check`. Empty where there was
-    /// none.
+    /// `variables`, `server`, `proxy`, `certificate`, `certificate-name` or `certificate-check`.
+    /// Empty where there was none.
     pub changed: Vec<String>,
 }
 

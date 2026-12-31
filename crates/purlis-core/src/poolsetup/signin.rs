@@ -57,10 +57,11 @@ pub enum Part {
     Server,
     Proxy,
     Certificate,
+    CertificateName,
     CertificateCheck,
 }
 
-const PARTS: [Part; 9] = [
+const PARTS: [Part; 10] = [
     Part::Kubeconfig,
     Part::Context,
     Part::Program,
@@ -69,6 +70,7 @@ const PARTS: [Part; 9] = [
     Part::Server,
     Part::Proxy,
     Part::Certificate,
+    Part::CertificateName,
     Part::CertificateCheck,
 ];
 
@@ -414,11 +416,8 @@ fn digests(key: &[u8], signs_in: &SignsIn) -> Kept {
                     Part::Server => one(&wanted.server),
                     Part::Proxy => one(&wanted.proxy),
                     Part::Certificate => one(&wanted.certificate),
-                    Part::CertificateCheck => {
-                        let mut holds = vec![vec![u8::from(wanted.unchecked)]];
-                        holds.extend(one(&wanted.certificate_name));
-                        holds
-                    }
+                    Part::CertificateName => one(&wanted.certificate_name),
+                    Part::CertificateCheck => vec![vec![u8::from(wanted.unchecked)]],
                 };
                 digest(key, &format!("{part:?}"), &holds)
             })

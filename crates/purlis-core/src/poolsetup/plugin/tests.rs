@@ -65,15 +65,15 @@ fn a_command_with_a_line_break_is_refused() {
 }
 
 #[test]
-fn kubectls_old_google_sign_in_is_refused() {
+fn an_old_sign_in_that_names_a_program_is_refused_and_one_that_names_none_is_not() {
     for provider in [
-        serde_json::json!({"name": "gcp"}),
+        serde_json::json!({"name": "gcp", "config": {"cmd-path": "/opt/gcloud"}}),
         serde_json::json!({"name": "other", "config": {"cmd-path": "/opt/x"}}),
     ] {
         let view = serde_json::json!({"users": [{"name": "u", "user": {
             "auth-provider": provider
         }}]});
-        assert_eq!(wanted(&view), Err(Unusable::OldGoogle));
+        assert_eq!(wanted(&view), Err(Unusable::OldWay));
     }
     let oidc = serde_json::json!({"users": [{"name": "u", "user": {
         "auth-provider": {"name": "oidc", "config": {}}

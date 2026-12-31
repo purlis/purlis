@@ -834,10 +834,9 @@ fn never_run(why: super::plugin::Unusable) -> &'static str {
             "purlis doesn't run the sign-in program in this kubeconfig: its name has a line break \
              in it. Ask whoever gave you the file for a correct one, or choose another context."
         }
-        super::plugin::Unusable::OldGoogle => {
-            "purlis doesn't use this context: it signs in with kubectl's old Google sign-in, which \
-             newer versions of kubectl removed. Ask whoever gave you the file for one that signs \
-             in with gke-gcloud-auth-plugin, or choose another context."
+        super::plugin::Unusable::OldWay => {
+            "purlis doesn't use this kubeconfig's old way to sign in. Ask whoever gave you the file \
+             for a current one, or choose another context."
         }
     }
 }

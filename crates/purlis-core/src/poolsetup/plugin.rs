@@ -75,9 +75,9 @@ impl Wanted {
 pub enum Unusable {
     /// The command's name has a line break in it.
     LineBreak,
-    /// It signs in with kubectl's old Google sign-in (`auth-provider`), which names its program
-    /// outside `exec`.
-    OldGoogle,
+    /// It signs in the old way (`auth-provider`), and names its program there (`cmd-path`), outside
+    /// `exec`.
+    OldWay,
 }
 
 /// Where the plugin is.
@@ -93,12 +93,11 @@ pub enum Where {
 /// the context signs in with something else. Refused where its command could not be shown for what
 /// it is.
 pub fn wanted(view: &Value) -> Result<Option<Wanted>, Unusable> {
-    let old = view.pointer("/users/0/user/auth-provider");
-    if old.is_some_and(|old| {
-        old.get("name").and_then(Value::as_str) == Some("gcp")
-            || old.pointer("/config/cmd-path").is_some()
-    }) {
-        return Err(Unusable::OldGoogle);
+    if view
+        .pointer("/users/0/user/auth-provider/config/cmd-path")
+        .is_some()
+    {
+        return Err(Unusable::OldWay);
     }
     let Some(exec) = view.pointer("/users/0/user/exec") else {
         return Ok(None);

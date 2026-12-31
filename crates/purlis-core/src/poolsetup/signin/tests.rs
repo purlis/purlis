@@ -66,7 +66,7 @@ fn each_part_that_changes_is_asked_about_again_and_named() {
         (Part::Proxy, |one| one.wanted.proxy = None),
         (Part::Certificate, |one| one.wanted.certificate = None),
         (Part::CertificateCheck, |one| one.wanted.unchecked = true),
-        (Part::CertificateCheck, |one| {
+        (Part::CertificateName, |one| {
             one.wanted.certificate_name = Some("other".into());
         }),
     ];
