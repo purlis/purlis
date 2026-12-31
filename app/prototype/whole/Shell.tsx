@@ -22,6 +22,7 @@ import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
 import { Workspaces } from "./workspaces";
 import { useStops, useWindowKeys } from "../one/keys";
+import { groupsOf } from "../one/ways";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
 
 /** Under this height a column shows one view at a time. */
@@ -163,6 +164,14 @@ function menuOf(on: EventTarget | null) {
   const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
   const icon = (on as Element | null)?.closest?.<HTMLElement>(".w-view-icon");
   const chip = (on as Element | null)?.closest?.<HTMLElement>(".w-ws-slot");
+  // A tab has its pane's menu: it comes to the front, and the menu opens.
+  const tab = (on as Element | null)?.closest?.<HTMLElement>(".w-tab");
+  if (tab) {
+    if (!tab.hasAttribute("data-on")) tab.querySelector("button")?.click();
+    const says = tab.querySelector(".w-tab-name")?.textContent;
+    setTimeout(() => [...document.querySelectorAll<HTMLElement>('button[aria-label^="More for "]')].find((one) => !one.closest(".w-ws-menu") && one.ariaLabel === `More for ${says}`)?.click(), 80);
+    return true;
+  }
   const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
   button?.click();
   // Closed again, the keyboard is back on the row it came from, not on its button.
@@ -194,7 +203,7 @@ function TitleBar() {
   const elsewhere = s.asks.length - n;
   return (
     <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
-      <Icon aria-label={`${PROJECTS[s.project]}: overview`} icon={<House aria-hidden="true" />} onPress={() => say("The project's overview is not drawn here")} />
+      <More label={`More for ${PROJECTS[s.project]}`} icon={<House aria-hidden="true" />} groups={groupsOf("project", { name: PROJECTS[s.project] })} />
       <span className="w-project">{PROJECTS[s.project]}</span>
       <Workspaces />
       <span className="w-space" />

@@ -9,6 +9,8 @@ import { RowLabel, RowTrail } from "../../src/ui/list/Row";
 import { get, say, set } from "./store";
 import { useAll } from "./ui";
 import { Placed } from "../one/placed";
+import { More } from "./ui";
+import { groupsOf, way } from "../one/ways";
 
 type Item = { id: string; name: string; says: string; needs?: boolean };
 const BOTH = 640;
@@ -105,7 +107,7 @@ export const Studio = () => {
           <h3>Starts when</h3><p>{one.when}</p>
           <h3>Its last test</h3>
           <dl className="pg-sheet">{one.facts.map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}</dl>
-          <div className="lp-acts"><Button size="sm" onPress={() => say(`Testing: ${id}`)}>Test again</Button><Button size="sm" variant="ghost" onPress={() => say("A chat would open with the skill")}>Improve it in a chat</Button></div>
+          <div className="lp-acts"><Button size="sm" onPress={() => say(`Testing: ${id}`)}>Test again</Button><Button size="sm" variant="ghost" onPress={() => way.go(24)}>Improve it in a chat</Button><More label={`More for ${id}`} groups={groupsOf("skill", { name: id })} /></div>
           <h3>Who looks after it</h3><Placed key={id} row={130} lines said="Saved. People see it here." />
         </>
       );

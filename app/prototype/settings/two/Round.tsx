@@ -19,6 +19,7 @@ import { find, otherOf, type Other } from "./find";
 import { drawnOf, pageOfRow, SheetIn, type Place, type Sheet } from "./pages";
 import { nameNew, needOf, poolOf, POOLS, poolSheets, tabsOf } from "./pools";
 import { Row } from "./rows";
+import { groupsOf, IN_SETTINGS, way } from "../../one/ways";
 
 const media = (query: string) => {
   const seen = matchMedia(query);
@@ -113,16 +114,17 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
   const pools = s.page === "you.machine.pools" && !finding;
   const pool = pools && s.pool !== "" && (!one || s.inPool) ? poolOf(s.pool) : undefined;
   const says = `${LEVEL_SAYS[listed.level].whose}. ${s.page === "you.allowed" ? "On this machine" : SCOPE[listed.level]}.`;
-  const head = (title: string, under: string, more: { back?: boolean; to?: () => void; menu?: boolean; children?: React.ReactNode } = {}) => (
+  const head = (title: string, under: string, more: { back?: boolean; to?: () => void; menu?: boolean; pool?: boolean; children?: React.ReactNode } = {}) => (
     <header className="sf-head r2-head">
       <div className="r2-title">
         <span className="sf-list-button"><IconButton variant="ghost" aria-label="Pages of Settings" icon={<PanelLeft aria-hidden="true" />} onPress={onList} /></span>
         {more.back && <IconButton variant="ghost" aria-label="All pools" icon={<ChevronLeft aria-hidden="true" />} onPress={() => { put({ inPool: false }); setTimeout(() => [...document.querySelectorAll<HTMLElement>('.r2-pools [role="row"]')].find((row) => row.textContent?.startsWith(s.pool))?.focus(), 60); }} />}
         {more.to && <IconButton variant="ghost" aria-label="Back to the pools" icon={<ChevronLeft aria-hidden="true" />} onPress={more.to} />}
         <div><h1 className="calm-title" tabIndex={-1}>{title}</h1><p>{under}</p></div>
+        {more.pool && <More label={`More for pool ${title}`} groups={groupsOf("pool", { name: title })} />}
         {more.menu && <More label={`More for ${title}`} groups={[{ rows: [
-          { id: "toml", says: "Edit as TOML", act: () => put({ said: "Editing as TOML is not drawn here" }) },
-          { id: "vault", says: "Open vault…", act: () => put({ said: "The vault is not drawn here" }) },
+          { id: "toml", says: "Edit as TOML", act: () => way.page("file", ".purlis/settings.toml") },
+          { id: "vault", says: "Open vault…", act: () => way.go(90) },
         ] }]} />}
         <IconButton variant="ghost" aria-label="Close Settings" icon={<X aria-hidden="true" />} onPress={() => put({ open: false })} />
       </div>
@@ -138,7 +140,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
       <div className="r2-in" data-beside={!one || undefined}>
         {!one && <div className="r2-beside"><p className="calm-heading">Pools</p><PoolList /><AddPool /></div>}
         <div className="r2-main">
-          {head(pool.name, pool.where, { back: one })}
+          {head(pool.name, pool.where, { back: one, pool: true })}
           <PageTabs label={`Pool ${pool.name}`} tabs={tabs} selected={tab} onSelect={(to) => put({ tab: to })}>{() => <Sheets sheets={poolSheets(s, pool.name, tab)} />}</PageTabs>
         </div>
       </div>
@@ -149,6 +151,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
       <div className="r2-main">
         {head(listed.label, says, { menu: page !== undefined && !pools })}
         {pools ? <div className="r2-first"><div className="sf-rows"><PoolList /></div><AddPool /></div> : page ? <Sheets sheets={page.sheets(s)} /> : <Undrawn id={s.page} />}
+        {IN_SETTINGS[s.page] && <section className="sf-group" aria-label="What can be done here"><div className="sf-group-head"><h2 className="calm-heading">What can be done here</h2></div><div className="sf-rows">{IN_SETTINGS[s.page].map(([row, name, says]) => <Row key={row} id={`way:${row}`} name={name}><Button aria-label={`${says} ${name}`} onPress={() => way.go(row)}>{says}</Button></Row>)}</div></section>}
       </div>
     </div>
   );
@@ -164,7 +167,7 @@ function Undrawn({ id }: { id: string }) {
   const other = otherOf(id);
   return (
     <section className="sf-group" aria-label="What is on this page">
-      <div className="sf-group-head"><p className="sf-help">Names alone: the controls of this page are not drawn in the prototype. General, Dispatch, Sandbox, Theme and Pools are.</p></div>
+      <div className="sf-group-head"><p className="sf-help">What this page holds, by name.</p></div>
       {other && other.rows.length > 0 ? <Names other={other} /> : <div className="sf-rows"><Row id={`other:${id}`} name={other?.label ?? "Nothing to list"} help={other?.help} /></div>}
     </section>
   );

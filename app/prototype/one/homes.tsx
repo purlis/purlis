@@ -4,10 +4,12 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
 import { wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
-import { frontOf, get, openChat, say, set, showEnd, type Place } from "../whole/store";
+import { frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
 import { goTo, put as putSettings } from "../settings/state";
 import { naming } from "../whole/things";
 import { MODALS } from "./mends";
+import { LINKS, way } from "./ways";
+import { askFor } from "../whole/dialogs";
 
 // ---- A name typed where it stands -----------------------------------------------------------------------------
 type Typed = { css: string; label: string; value: string; taken?: string[]; done: (value: string) => void };
@@ -118,6 +120,8 @@ export const SECOND: Record<number, { ask: string; done: (picked: string) => str
 export const second = (row: number) => set({ palette: true, among: row });
 export function choicesOf(row: number): [string, string, () => void][] {
   const how = SECOND[row];
+  // A link that asks, asks where it was chosen; the others open.
+  if (row === 60) return LINKS.map(([text, says, asks]) => [text, says, () => (asks ? way.go(asks) : say(`Opened ${text}`))]);
   return MODALS.find((one) => one.row === row)!.lists.flatMap((one) => one.rows).map((one) => [one.text, one.says ?? "", () => { if (row === 90) openPage("vault", "Lantern staging"); else say(how.done(one.text)); }]);
 }
 
@@ -179,3 +183,23 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
 };
 /** The window has to be free of Settings and of a dialog first. */
 export const goHome = (row: number) => { putSettings({ open: false }); set({ dialog: null }); setTimeout(HOMES[row].go, 200); };
+
+/** A row of the list from its real place: what it is on is known there. Settings stays open for what belongs in it. */
+way.go = (row, on = {}) => {
+  const { name, chat, id } = on, s = get(), front = frontOf(s), it = chat ?? (front && !front.startsWith("page:") ? front : undefined);
+  if (row === 28 && chat) { showEnd("left", "chats"); return void setTimeout(() => renameChat(chat), 350); }
+  if (row === 29 && id) { openChat(id); return void setTimeout(() => renameChat(id, true), 350); }
+  if (row === 49 && id) return void setTimeout(() => renameFile(id, id.split("/").at(-1)!, ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx"]), 200);
+  if (row === 94 && name) return naming.secret(id ?? name, name, []);
+  if (row === 68 && name) return undone(`${name} is removed from ${wsOf(s)}. Nothing is deleted`, undefined, "repos", name)();
+  if (row === 72 && name) return undone(`The branch ${name} is deleted. No commit is lost`, undefined, "repos", name)();
+  if (row === 128 && name) return undone(`${name} is archived`, undefined, "skills", name)();
+  if (row === 129 && name) return undone(`${name} is deprecated`, undefined, "skills", `deprecated:${name}`)();
+  if (row === 26 && chat) openChat(chat);
+  const home = HOMES[row];
+  if (!home) return askFor({ is: "modal", row, name, chat: it });
+  if (home.where.startsWith("Settings") || [30, 31, 32, 60, 90].includes(row)) { if (!home.where.startsWith("Settings")) putSettings({ open: false }); return home.go(); }
+  putSettings({ open: false });
+  return home.go();
+};
+way.page = (kind, key) => { putSettings({ open: false }); openPage(kind, key); };

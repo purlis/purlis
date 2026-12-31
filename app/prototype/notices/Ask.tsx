@@ -14,7 +14,7 @@ import { TextField } from "../../src/ui/field/Field";
 import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
-import { AfterStop, NotYet, Answers, Breaks, Command, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
+import { AfterStop, NotYet, Answers, Breaks, Command, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
 import { faceOf, isSmall, liesIn } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
@@ -44,15 +44,15 @@ function Asker({ ask }: { ask: Ask }) {
     seen.observe(el);
     return () => seen.disconnect();
   }, [chat?.name]);
-  const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)} dir="auto">{plain(chat.name) || "No name"}</button>;
+  const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}`} aria-description="Opens the chat" onClick={() => openChat(chat.id)} dir="auto">{plain(chat.name) || "No name"}</button>;
   const by = chat && askerOf(s, chat);
   return (
     <>
-    <p className="n-asker">
+    <p className="n-asker" data-heard="">
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{[holds(ask) > 0 && holdsSays(holds(ask)), waited(ask.since)].filter(Boolean).join(", ")}</span>}
     </p>
-    {chat && (by || placeOf(s, chat)) && <p className="n-asker-place"><Dot ws={chat.ws} /><span>in {chat.ws}{by && `, for ${plain(by.name)}`}</span></p>}
+    {chat && (by || placeOf(s, chat)) && <p className="n-asker-place" data-heard=""><Dot ws={chat.ws} /><span>in {chat.ws}{by && `, for ${plain(by.name)}`}</span></p>}
     </>
   );
 }
@@ -122,6 +122,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const [sure, setSure] = useState(false);
   const [open, setOpen] = useState(false);
   useKept(box);
+  useHeard(box, "h3");
   const face = faceOf(ask);
   const small = isSmall(ask);
   const { yes, no } = ask;
@@ -176,7 +177,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const some = ask.more?.some((one) => /^Allow for this task/.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
   return (
-    <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1} aria-label={ask.short}>
+    <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1}>
       {look === "c" && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
@@ -184,12 +185,12 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : <Breaks text={face.what} />}</p>}
-      {face.grave && <p className="n-grave"><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
+      {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : <Breaks text={face.what} />}</p>}
+      {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
       {look !== "c" && who}
-      {four && face.why && <p className="n-why">“{face.why}”</p>}
+      {four && face.why && <p className="n-why" data-heard="">“{face.why}”</p>}
       <New ask={ask} />
       {four && read && folded}
       {/* There from the start, so its second words move nothing. */}

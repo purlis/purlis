@@ -19,6 +19,8 @@ import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped } from "../one/shapes";
+import { groupsOf, nextOf, way } from "../one/ways";
+import type { Group } from "./ui";
 
 export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills" | "vault" | "browser" | "shell" | "modal" | "empty";
 /** `page:file:src/basket/keep.ts` */
@@ -126,7 +128,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad, dialog } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); const next = nextOf(Number(key), answer); if (next) return way.go(next); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }
@@ -217,4 +219,11 @@ export function factOf(id: string, s: ReturnType<typeof get>): string {
   if (kind !== "table") return s.chats[id].doing;
   const tasks = Object.values(s.chats).filter((one) => one.project === s.project && one.from !== undefined);
   return `${tasks.length} tasks, ${tasks.filter((one) => one.state === "working").length} at work`;
+}
+
+/** The acts of a page, in its own menu (154). */
+export function actsOf(id: string): Group[] {
+  const kind = kindOf(id), name = keyOf(id);
+  return kind === "diff" ? groupsOf("diff", { name }) : kind === "saving" ? groupsOf("saving") : kind === "vault" ? groupsOf("vault", { name }) : kind === "persona" ? groupsOf("persona", { name })
+    : kind === "skills" ? groupsOf("studio") : id.endsWith("modal:142") ? groupsOf("report") : [];
 }

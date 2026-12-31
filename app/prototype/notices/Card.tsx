@@ -38,7 +38,8 @@ export function Left({ until }: { until: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
   const s = Math.max(0, Math.ceil((until - now) / 1000));
-  return <span className="n-left" data-soon={s < 300 || undefined}>{s >= 3600 ? `${Math.floor(s / 3600)} h left` : s >= 120 ? `${Math.round(s / 60)} min left` : `${s} s left`}</span>;
+  const full = s >= 3600 ? `${Math.floor(s / 3600)} hours left` : s >= 120 ? `${Math.round(s / 60)} minutes left` : `${s} seconds left`;
+  return <span className="n-left" data-heard="" data-soon={s < 300 || undefined}><span aria-hidden="true">{s >= 3600 ? `${Math.floor(s / 3600)} h left` : s >= 120 ? `${Math.round(s / 60)} min left` : `${s} s left`}</span><span className="sr-only">{full}</span></span>;
 }
 /** Look at this: a mark of its own, so a warning never reads as the doubt of "Stuck?". */
 export const Warn = () => <span className="calm-shape n-warn" data-alone="" aria-hidden="true"><svg viewBox="0 0 13 13"><path d="M6.5.9 12.6 11.9H.4z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" /><path className="cut" d="M6.5 4.6v3.2M6.5 9.9v.05" fill="none" strokeWidth="1.5" strokeLinecap="round" /></svg></span>;
@@ -57,7 +58,7 @@ export function useWhy(box: React.RefObject<HTMLElement | null>, why: string | u
   useLayoutEffect(() => { if (why !== undefined && byKey && (box.current?.contains(document.activeElement) || document.activeElement === document.body)) keyTo(() => box.current?.querySelector<HTMLElement>(".n-trouble")); }, [box, why]);
 }
 export function Trouble({ says }: { says: string }) {
-  return <p className="n-trouble" role="alert" data-rest="" tabIndex={-1}><Shape state="failed" alone /><span><Rich text={says} /></span></p>;
+  return <p className="n-trouble" data-heard="" role="alert" data-rest="" tabIndex={-1}><Shape state="failed" alone /><span><Rich text={says} /></span></p>;
 }
 
 /** The answers of one row. While a slow yes works, how far it is and Stop take the others' place, so
@@ -96,13 +97,34 @@ export function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
   const yes = ask.yes!;
   return (
     <div ref={box} className="n-once">
-      <p className="n-again" role="status"><Rich text={yes.again ?? `${ask.q} There is no undo.`} /></p>
+      <p className="n-again" data-heard="" role="status"><Rich text={yes.again ?? `${ask.q} There is no undo.`} /></p>
       <Answers ask={ask}>
         <AskAct ask={ask} name="yes" variant={yes.variant === "grants" ? "secondary" : yes.variant} says={yes.says} working={yes.working} press={() => answerYes(ask)} />
         <Button data-cancel="" onPress={cancel}>Cancel</Button>
       </Answers>
     </div>
   );
+}
+/** Whatever the eye sees on a card is in its name or its description, and each yes is described by all of it (162 M1). It is
+ *  read from what is drawn, so a line that is drawn later cannot be forgotten: a part says `data-heard`. */
+let heardAt = 0;
+export function useHeard(box: React.RefObject<HTMLElement | null>, title: string) {
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const tie = () => {
+      const ids = (css: string) => [...el.querySelectorAll<HTMLElement>(css)].filter((one) => !one.parentElement?.closest("[data-heard]")).map((one) => (one.id ||= `heard-${(heardAt += 1)}`));
+      const [name] = ids(title), parts = ids("[data-heard]").filter((id) => id !== name);
+      const read = ids(".n-folded [data-read-part]");
+      const put = (one: Element, key: string, list: (string | undefined)[]) => { const to = list.filter(Boolean).join(" "); if (to && one.getAttribute(key) !== to) one.setAttribute(key, to); };
+      if (el.matches("[data-ask]")) { put(el, "aria-labelledby", [name]); put(el, "aria-describedby", parts); }
+      for (const yes of el.querySelectorAll(".w-answers :is([data-grants], [data-yes], [data-typed])")) put(yes, "aria-describedby", [name, ...parts, ...read]);
+    };
+    tie();
+    const seen = new MutationObserver(tie);
+    seen.observe(el, { childList: true, subtree: true });
+    return () => seen.disconnect();
+  });
 }
 /** The keyboard is never on nothing: what had it went, so the text or the card takes it, never an answer. */
 export function useKept(box: React.RefObject<HTMLElement | null>) {
@@ -277,7 +299,7 @@ export function Files({ files, press }: { files: readonly FileChange[]; press: (
 }
 export function Lines({ lines, fresh = [] }: { lines: readonly string[]; /** Those that are new since they were read. */ fresh?: readonly string[] }) {
   return (
-    <div className="n-lines" role="group" aria-label="Changed lines">
+    <div className="n-lines"><span className="sr-only">Changed lines: </span>
       {lines.map((one, at) => <div key={at} data-is={one[0] === "+" ? "new" : one[0] === "-" ? "gone" : undefined} data-fresh={fresh.includes(one) || undefined}><i>{one[0] === " " ? "\u00a0" : one[0] === "-" ? "−" : "+"}</i><span>{one.slice(1) || "\u00a0"}</span>{fresh.includes(one) && <b>New since you read it</b>}</div>)}
     </div>
   );
@@ -311,6 +333,7 @@ export function Changes({ ask }: { ask: Ask }) {
   const opened = all.opened[ask.id];
   const why = all.troubles[ask.id];
   const missing = useSeen(ask, scroll, opened !== undefined);
+  useHeard(box, "h2");
   useFresh(ask, scroll, opened !== undefined);
   const halted = all.stops[ask.id] !== undefined;
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
@@ -356,11 +379,11 @@ export function Changes({ ask }: { ask: Ask }) {
         <AfterStop ask={ask} />
         {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
           <>
-            {ask.brief ? <><p className="n-again">Starts a task as reviewer, with reviewer's tools and access.</p><NotYet says={yes.says} waits={waits} missing={missing} /></> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
+            {ask.brief ? <><p className="n-again" data-heard="">Starts a task as reviewer, with reviewer's tools and access.</p><NotYet says={yes.says} waits={waits} missing={missing} /></> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
               <p className="n-again n-unseen">{fresh.lines.length === 1 ? "1 line is" : `${fresh.lines.length} lines are`} new since you read <button type="button" className="n-link" onClick={() => show(fresh.path)}>{fresh.path.split("/").at(-1)}</button>. Push comes once {fresh.lines.length === 1 ? "it was" : "they were"} in view for 2 s.</p>
             ) : left.length > 0 ? (
               <p className="n-again n-unseen">Push comes once every CI file was in view for a second. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>
-            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. {others.length > open.length && `${others.length - open.length} of those were not opened${runs.length > 0 ? `, ${runs.map((one) => one.path.split("/").at(-1)).join(" and ")} among them, which can run code` : ""}. `}There is no undo.</p>)}
+            ) : <p className="n-again" data-heard="">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. {others.length > open.length && `${others.length - open.length} of those were not opened${runs.length > 0 ? `, ${runs.map((one) => one.path.split("/").at(-1)).join(" and ")} among them, which can run code` : ""}. `}There is no undo.</p>)}
             <Answers ask={ask}>
               {opened === undefined
                 ? <AskAct ask={ask} name="view" says="Read the new lines" working="Reading" press={() => void openView(ask, all.shows?.from ?? "asks").then(() => { show(".github/workflows/ci.yml"); scroll.current?.focus(); })} />

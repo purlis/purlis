@@ -3,7 +3,7 @@
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
 import { askFor } from "./dialogs";
-import { Goes, modalOf } from "../one/shapes";
+import { Goes, modalOf, TO_END } from "../one/shapes";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CloudDownload, Folder, FolderGit2, FolderOpen, FolderPlus } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
@@ -35,7 +35,7 @@ export const harness = { is: "ready" as First["harness"] };
 const [PROJECT, WORKSPACE] = [PROJECTS[0], WORKSPACES[0]];
 export const nameThem = (project = PROJECT, workspace = WORKSPACE) => { PROJECTS[0] = project; WORKSPACES[0] = workspace; };
 
-function Step({ title, says, children, back, main }: { title: string; says?: string; children?: ReactNode; back?: [string, () => void]; main?: ReactNode }) {
+function Step({ title, says, children, back, main, note }: { /** The answers stay at the foot of a long one, with why they wait. */ note?: ReactNode; title: string; says?: string; children?: ReactNode; back?: [string, () => void]; main?: ReactNode }) {
   const head = useRef<HTMLHeadingElement>(null);
   // A step with a field has the keyboard in it; any other on its title, never on an answer that lets something run.
   useLayoutEffect(() => {
@@ -48,7 +48,7 @@ function Step({ title, says, children, back, main }: { title: string; says?: str
       <h1 ref={head} tabIndex={-1}>{title}</h1>
       {says && <p>{says}</p>}
       {children}
-      {(back || main) && <footer>{back && <Button variant="ghost" onPress={back[1]}>{back[0]}</Button>}{main}</footer>}
+      {(back || main) && <footer data-long={note !== undefined || undefined}>{note}{back && <Button variant="ghost" onPress={back[1]}>{back[0]}</Button>}{main}</footer>}
     </section>
   );
 }
@@ -169,12 +169,21 @@ function Trust({ enter }: { enter: In }) {
     ] as [string, ReactNode][]),
   ];
   const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "none", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos }, { project: name, workspace: isRepo ? name : LATER }, false);
-  // It starts on the answer that grants nothing.
-  useLayoutEffect(() => { document.querySelector<HTMLElement>(".wi-step > footer button")?.focus(); }, []);
+  // It opens at its top, on its title. Its yes waits until the end was in sight, and what is below is said beside it (161.4).
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const box = document.querySelector<HTMLElement>(".wi-main")!;
+    const look = () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 12) setSeen(true); };
+    look();
+    const size = new ResizeObserver(look);
+    size.observe(box);
+    box.addEventListener("scroll", look);
+    return () => { size.disconnect(); box.removeEventListener("scroll", look); };
+  }, []);
   return (
     <Step
       title={`Open ${name}?`} says={own ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
-      back={["Don't open", () => wayTo("welcome")]} main={<Button variant="grants" onPress={yes}>Open project</Button>}
+      back={["Don't open", () => wayTo("welcome")]} note={<span id="wi-more" className="wi-quiet" role="status">{seen ? "" : TO_END}</span>} main={<Button variant="grants" unavailable={!seen} aria-describedby={seen ? undefined : "wi-more"} onPress={yes}>Open project</Button>}
     >
       <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
       {!own && <details className="wi-none"><summary>What was looked for</summary><p>Programs it starts, sites it reaches, plugins, settings for every chat, what its personas may run, and fonts. It has none.</p></details>}

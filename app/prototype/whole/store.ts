@@ -209,7 +209,8 @@ export const wentWrong = (s: S, chat: Chat) => WRONG.includes(chat.state) && !s.
 export function handled(id: string) {
   const chat = state.chats[id];
   if (!chat?.news) return;
-  set(change(id, { news: false }));
+  // Read, and its program is there: it is idle.
+  set(change(id, { news: false, ...(chat.state === "ended" ? { state: "idle" as const, doing: "Idle" } : {}) }));
   say(`Done: ${chat.name}`, { chats: { ...state.chats, [id]: { ...state.chats[id], news: true } } });
 }
 /** What the person wrote to it last. A task was given its words by a chat, so it has none of theirs. */
@@ -220,7 +221,7 @@ export const askedOf = (chat: Chat | undefined): { says: string; when: string } 
 export function wrote(id: string, says: string, own = false) {
   const chat = state.chats[id];
   if (!chat || says.trim() === "" || state.stopped?.includes(id)) return;
-  const goes = ["idle", "ended", "hibernated"].includes(chat.state);
+  const goes = ["idle", "ended", "hibernated", "failed"].includes(chat.state);
   set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(chat.name === "New chat" ? { name: says.trim().slice(0, 60) } : {}), ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
   if (goes && !own) setTimeout(() => state.chats[id]?.state === "working" && set({ ...change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined }), sawFiles: state.sawFiles.filter((one) => one !== id) }), 4000);
 }

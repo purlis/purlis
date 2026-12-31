@@ -13,12 +13,15 @@ import { Button } from "../../src/ui/button/Button";
 import { tell } from "../notices/place";
 import { put as putAsks, q, withdraw } from "../notices/queue";
 import { terms } from "../notices/Term";
+import { sendTo, typeTo } from "../notices/told";
 import { askFor } from "./dialogs";
 import { CASES, type Act, type Case, type How } from "./cases";
 import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad } from "./store";
 import { useAll } from "./ui";
 
 const later = new Map<string, number>();
+/** Its program is gone: what is typed stands in a field on its card. A hibernated one wakes by typing. */
+const CAN_SEND = (how: How) => how !== "hibernated" && CASES[how].acts.some((one) => one.to === "back" || one.to === "new");
 /** A chat comes to rest, or goes on: its head, its tab and its row say one thing. */
 export function rest(id: string, how: How | null) {
   clearTimeout(later.get(id));
@@ -30,8 +33,12 @@ export function rest(id: string, how: How | null) {
     return { rest: how === null ? others : { ...others, [id]: how }, chats: { ...s.chats, [id]: { ...chat, ...to, held: [] } } };
   });
 }
+/** What goes to it as soon as it is back. */
+const outbox = new Map<string, string>();
 /** Back to work: the same press for Resume, Reopen, Wake and Try again. What was typed meanwhile stands in its prompt. */
 function goOn(id: string, how: How, ms = 2200) {
+  const says = CAN_SEND(how) ? get().words[id] : undefined;
+  if (says?.trim()) { outbox.set(id, says.trim()); set((s) => { const words = { ...s.words }; delete words[id]; return { words }; }); }
   // A last screen that stands stays until the terminal goes on.
   rest(id, how === "hibernated" ? "waking" : CASES[how].screen ? "resuming" : "restoring");
   later.set(id, window.setTimeout(() => {
@@ -39,7 +46,10 @@ function goOn(id: string, how: How, ms = 2200) {
     const typed = get().words[id];
     rest(id, null);
     set((s) => { const words = { ...s.words }; delete words[id]; return { words }; });
-    if (typed) setTimeout(() => terms.get(id)?.input(typed), 50);
+    const send = outbox.get(id);
+    outbox.delete(id);
+    if (send) sendTo(id, send);
+    if (typed) typeTo(id, typed);
     if (here && frontOf(get()) === id) toTerminal();
   }, ms));
 }
@@ -81,7 +91,16 @@ function useSettled() {
   return { box, settled };
 }
 /** What happened, what became of the work, and what to press. Without a press it is plain words, with no box. */
-function Line({ of, typed, onAct }: { of: Pick<Case, "says" | "then" | "acts" | "grave"> & { state?: Case["state"] }; typed?: string; onAct: (act: Act) => void }) {
+function Line({ of, typed, sends, write, onAct }: { of: Pick<Case, "says" | "then" | "acts" | "grave"> & { state?: Case["state"] }; typed?: string; /** What goes to it when it is back. */ sends?: string; /** Its words can be sent from here. */ write?: (words: string | undefined) => void; onAct: (act: Act) => void }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const writes = write !== undefined && typed !== undefined;
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el || !el.closest(".w-prompt")?.parentElement?.contains(document.activeElement)) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [writes]);
+  const goes = of.acts.find((one) => one.to === "back" || one.to === "new");
   const { box, settled } = useSettled();
   const [busy, setBusy] = useState(false);
   const press = (act: Act, on: Element) => settled(on, () => {
@@ -95,9 +114,16 @@ function Line({ of, typed, onAct }: { of: Pick<Case, "says" | "then" | "acts" | 
       <div className="w-rests-says" role="status">
         <b>{of.grave && of.state && <Shape state={of.state} alone />}{of.says}</b>
         <span>{of.then}</span>
-        {typed && <span>Kept until it wakes: <q>{typed}</q></span>}
+        {typed && !writes && <span>Kept for its prompt: <q>{typed}</q></span>}
+        {sends && <span>Goes to it when it is back: <q>{sends}</q></span>}
       </div>
-      {of.acts.length > 0 && <div className="w-rests-acts">{of.acts.map((act, at) => <Button key={act.to} size="sm" variant={at === 0 ? "secondary" : "ghost"} aria-busy={busy && act.to === "try"} onPress={(event) => press(act, event.target)}>{busy && act.to === "try" ? "Trying…" : act.says}</Button>)}</div>}
+      {writes && <div className="n-reply w-rests-reply"><textarea ref={field} aria-label="Your words to this chat" rows={2} value={typed} onChange={(event) => write(event.target.value)}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (typed.trim() && goes) onAct(goes); }
+          if (event.key === "Escape") { event.preventDefault(); if (!typed.trim()) write(undefined); toTerminal(); }
+        }} /></div>}
+      {of.acts.length > 0 && <div className="w-rests-acts">{of.acts.map((act, at) => <Button key={act.to} size="sm" variant={at === 0 ? (writes && typed.trim() ? "primary" : "secondary") : "ghost"} aria-busy={busy && act.to === "try"} onPress={(event) => press(act, event.target)}>{busy && act.to === "try" ? "Trying…" : act === goes && writes && typed.trim() ? `${act.says} and send` : act.says}</Button>)}</div>}
     </div>
   );
 }
@@ -109,7 +135,8 @@ function promptRow(term: Terminal) {
   for (let up = 1; up <= 5; up += 1) if (/^\s*[─╭]{8,}|^\s*╭─/.test(now.getLine(row - up)?.translateToString(true) ?? "")) { row -= up; break; }
   return row - now.viewportY;
 }
-export const howOf = (s: ReturnType<typeof get>, id: string): How | undefined => s.rest[id] ?? (s.chats[id].state === "ended" ? "ended" : s.chats[id].state === "hibernated" ? "hibernated" : undefined);
+/** A finished turn is no ended chat: its program is there and takes words. Only `rest` says that a program is gone (157a). */
+export const howOf = (s: ReturnType<typeof get>, id: string): How | undefined => s.rest[id] ?? (s.chats[id].state === "hibernated" ? "hibernated" : undefined);
 /** It lies on the prompt's rows and on those below, or on the whole box where the app has no last screen. */
 export function Resting({ id }: { id: string }) {
   const s = useAll();
@@ -152,27 +179,44 @@ export function Resting({ id }: { id: string }) {
     if (!box || !how) return undefined;
     const key = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || !(event.target as Element).closest(".n-term")) return;
-      if (event.key !== "Tab" && event.key.length !== 1 && !["Enter", "Backspace"].includes(event.key)) return;
+      const composes = event.key === "Dead" || event.key === "Process";
+      if (event.key !== "Tab" && event.key.length !== 1 && !composes && !["Enter", "Backspace"].includes(event.key)) return;
       event.stopPropagation();
       if (event.key === "Tab") return;
       event.preventDefault();
-      if ((how !== "hibernated" && how !== "waking") || event.key.length !== 1) return;
-      set((was) => ({ words: { ...was.words, [id]: (was.words[id] ?? "") + event.key } }));
+      const has = get().words[id] ?? "";
+      if (event.key === "Enter") { if (has.trim() && CAN_SEND(how)) goOn(id, how); return; }
+      if (event.key === "Backspace") { if (has) keep(has.slice(0, -1)); return; }
+      keep(has + (composes ? "" : event.key));
+      if (how === "hibernated") goOn(id, how);
+    };
+    /** Typed or pasted, in any state: it is kept, and it is in sight. */
+    const keep = (words: string) => set((was) => ({ words: { ...was.words, [id]: words } }));
+    const paste = (event: ClipboardEvent) => {
+      if (!(event.target as Element).closest(".n-term")) return;
+      event.stopPropagation(); event.preventDefault();
+      keep((get().words[id] ?? "") + (event.clipboardData?.getData("text/plain") ?? ""));
       if (how === "hibernated") goOn(id, how);
     };
     box.addEventListener("keydown", key, true);
-    return () => box.removeEventListener("keydown", key, true);
+    box.addEventListener("paste", paste, true);
+    return () => { box.removeEventListener("keydown", key, true); box.removeEventListener("paste", paste, true); };
   }, [id, how]);
   if (!it) return null;
   const act = ({ to }: Act) => {
     if (to === "back") { withdraw(q().asks.filter((one) => one.kind === "stopped" && one.chat === id).map((one) => one.id), "elsewhere"); goOn(id, how); toTerminal(); }
     else if (to === "clear") { if (s.rest[id]) rest(id, "ended"); closePane(id); }
-    else if (to === "new") startChat();
+    else if (to === "new") {
+      const says = get().words[id]?.trim();
+      startChat();
+      const made = frontOf(get());
+      if (says && made && made !== id) { set((was) => { const words = { ...was.words }; delete words[id]; return { words }; }); sendTo(made, says); }
+    }
     else if (to === "try") say("build-box did not answer. purlis goes on trying");
     else if (to === "show") { rest(id, null); toTerminal(); }
     else putAsks({ settings: "page" });
   };
-  return <div ref={cover} className="w-prompt" data-screen={it.screen || undefined}>{up && <Line key={how} of={it} typed={s.words[id]} onAct={act} />}</div>;
+  return <div ref={cover} className="w-prompt" data-screen={it.screen || undefined}>{up && <Line key={how} of={it} typed={s.words[id]} sends={outbox.get(id)} write={CAN_SEND(how!) ? (words) => set((was) => { const { [id]: _, ...others } = was.words; return { words: words === undefined ? others : { ...others, [id]: words } }; }) : undefined} onAct={act} />}</div>;
 }
 /** The same line one step up: the split, or the whole window, could not be drawn. */
 export function Broke({ what }: { what: "split" | "window" }) {

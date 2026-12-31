@@ -817,3 +817,18 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .wi-facts dd > span { display: block; } .wi-facts dd small { display: block; color: var(--text-muted); font-size: inherit; overflow-wrap: anywhere; }
 .wi-none summary { cursor: pointer; color: var(--text-muted); } .wi-none p { margin: 8px 0 0; }
 .dg-two { align-items: start; }
+
+/* ---- Look 109 ------------------------------------------------------------------------------------------------- */
+/* A long step: its answers stand still at the foot of the box, over a line, and what is above scrolls under it. */
+.wi-step > footer[data-long] { position: sticky; inset-block-end: calc(-1 * var(--d24)); align-items: center; margin-block-end: calc(-1 * var(--d24)); padding-block: var(--d12) var(--d24); border-block-start: 1px solid var(--frame-line); background: var(--surface-raised); }
+[data-calm="light"] .wi-step > footer[data-long] { background: var(--window-background); }
+.wi-step > footer > .wi-quiet { flex: 1; font-size: var(--t12); line-height: var(--l16); color: var(--text-muted); }
+/* A notice's second line is a sentence: it wraps, and only from the third line on it ends in dots. */
+[data-view="notices"] .w-row .w-two { flex: 1 1 0; min-inline-size: 0; }
+.w-window [data-view="notices"] .w-row.w-row { block-size: auto; min-block-size: 52px; padding-block: var(--d8) !important; }
+[data-view="notices"] .w-row .w-second { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; block-size: auto; white-space: normal; }
+/* Bare words end in dots everywhere; only a line with parts in it is a row of parts. */
+.w-second:not(:has(> *)) { display: block; }
+/* The words for a chat whose program is gone, on its card. */
+.w-rests-reply { display: block; inline-size: 100%; margin-block: var(--d8); }
+.w-rests-reply textarea { display: block; inline-size: 100%; box-sizing: border-box; }

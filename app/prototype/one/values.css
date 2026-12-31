@@ -11,12 +11,14 @@
   /* Times, all ease-out; the hop is 900 */ --ms100: 100ms; --ms150: 150ms; --ms200: 200ms; --ms2400: 2400ms;
 }
 /* Three greys, three grounds. A theme of one's own keeps what it names. */
-:root[data-calm]:not([data-own-theme]) { --text-quiet: var(--text-muted) !important; --frame-line: var(--border-strong); --chosen-line: #74727f; }
+:root[data-calm]:not([data-own-theme]) { --text-quiet: var(--text-muted) !important; --frame-line: var(--border-strong); --chosen-line: #83818d; }
 :root[data-calm="dark"]:not([data-own-theme]):not([data-contrast]) {
   --surface-base: #141417 !important; --surface-sunken: #141417 !important; --surface-raised: #202026 !important; --surface-overlay: #2d2d33 !important;
-  --frame-line: #55535f;
+  --frame-line: #55535f; --text-muted: #a4a2ae !important; --border-input: #83818d !important;
 }
-:root[data-calm="light"]:not([data-own-theme]) { --chosen-line: #868492; }
-:root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --needs-you-base: #b23c32 !important; --needs-you-text: #ffffff !important; --needs-you-count: #b23c32 !important; --needs-you-count-text: #ffffff !important; }
+/* On a dialog's lighter ground the window's inside line is not seen (1.03 to 1). */
+:root[data-calm="dark"]:not([data-own-theme]):not([data-contrast]) :is([data-scope="dialog"], [role="dialog"], [role="alertdialog"]) { --border-subtle: #46464e; --separator-color: #46464e; }
+:root[data-calm="light"]:not([data-own-theme]) { --chosen-line: #7e7d89; }
+:root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --border-input: #7e7d89 !important; --needs-you-base: #b23c32 !important; --needs-you-text: #ffffff !important; --needs-you-count: #b23c32 !important; --needs-you-count-text: #ffffff !important; }
 :root[data-own-theme] { --frame-line: var(--tree-guide); --chosen-line: color-mix(in srgb, var(--tree-guide) 55%, var(--text-muted)); }
 :root[data-calm][data-contrast="more"] { --frame-line: var(--edge-front); --chosen-line: var(--edge-front) !important; }

@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. The page's one bar: what is decided with the
 // way to each, things to try, and which build this is. No question is open.
+import { EVENTS, leftBy } from "./ways";
 import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
@@ -100,6 +101,8 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         ["5. Reports, a quiet card in Notices", () => { comeByItself({ is: "modal", row: 18 }); showEnd("right", "notices"); }],
         ["Two come at once, and you quit", () => { comeByItself({ is: "modal", row: 14, name: "lantern" }); comeByItself({ is: "modal", row: 18 }); setTimeout(() => askFor({ is: "modal", row: 2 }), 3500); }],
       ] as [string, () => void][]).map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
+      <h2>Something came by itself</h2>
+      <div>{EVENTS.map((one) => <button key={one.row} type="button" onClick={after(() => { if (!one.subject) return comeByItself({ is: "modal", row: one.row }); leftBy.put([one.row, ...leftBy.get().filter((row) => row !== one.row)]); showEnd("right", "notices"); })}>{one.says}</button>)}</div>
       <h2>A list with a page</h2>
       <div><button type="button" onClick={after(() => openPage("saving", "all"))}>Saving, with a conflict</button><button type="button" onClick={after(() => openPage("skills", "all"))}>Skill studio</button></div>
       <h2>A dialog</h2>

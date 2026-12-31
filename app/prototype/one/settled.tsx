@@ -12,7 +12,7 @@ import { JUST, watchPlaces } from "../notices/place";
  *  `danger` or `data-grants` (an ask's answer, what leaves this Mac), wherever it stands. No place is named, so none is left out. */
 export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
-  '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", '[data-variant="danger"]',
+  '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", '[data-variant="danger"]:not([data-asks])',
 ].join(", ");
 const SCROLLED = 300;
 /** Nobody looked for this long (the timers slept, the machine was asleep): what stood there counts as not seen. */

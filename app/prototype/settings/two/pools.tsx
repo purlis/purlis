@@ -12,6 +12,7 @@ import { Why } from "../parts";
 import { isSet, now, put, save, SET_LATER, useSettings, valueOf, type S } from "../state";
 import type { RowDef, Sheet } from "./pages";
 import { forget, Row, SettingRow, stand, Stays } from "./rows";
+import { way } from "../../one/ways";
 
 export type PoolTab = { id: string; label: string; count?: number; countSaid?: string };
 export type Pool = { name: string; where: string; machine?: string; cluster?: boolean; tabs: PoolTab[]; profiles: { name: string; harness: string; signed: boolean }[]; newer?: boolean; older?: { runner: string; holds: string[] } };
@@ -187,6 +188,8 @@ function Remove({ pool }: { pool: Pool }) {
   const says = pool.cluster ? "Removing the pool releases its claim in the cluster, and deletes its runner with everything chats left there. There is no undo."
     : `Removing the pool deletes its runner${pool.machine ? ` on ${pool.machine}` : ""}, with everything chats left there. There is no undo.`;
   const gone = () => {
+    // It held conversations: what becomes of them is asked next.
+    if (pool.name === "harbour") setTimeout(() => way.go(103), 500);
     const left = POOLS.filter((one) => one.name !== pool.name && !now().removed.includes(one.name));
     put((was) => ({ removed: [...was.removed, pool.name], pool: left[0]?.name ?? "", tab: "overview", inPool: false, said: `Pool ${pool.name} is removed` }));
     setTimeout(() => (document.querySelector<HTMLElement>('.r2-pools [role="row"][aria-current]') ?? document.querySelector<HTMLElement>(".sf-page h1"))?.focus(), 250);
@@ -198,7 +201,7 @@ function Older({ pool }: { pool: Pool }) {
   const { runner, holds } = pool.older!;
   return (
     <Row id={id} name={runner} help={`purlis can't bring ${holds.length} items back on its own, so the runner stays. To keep the work, copy it out of the runner's container with Docker.`} across={<ul className="sf-list">{holds.map((one) => <li key={one}><code>{one}</code></li>)}</ul>}>
-      <Asks name={`runner ${runner}`} of={id} title={`Remove runner ${runner}?`} says={`It holds ${holds.length} items of work that are only there, and they are deleted with it. Pool ${pool.name} and its runner now stay as they are. There is no undo.`} main="Remove runner" danger act={() => { put((was) => ({ removed: [...was.removed, id], tab: "overview" })); show("overview"); }}>Remove…</Asks>
+      <Asks name={`runner ${runner}`} of={id} title={`Remove runner ${runner}?`} says={`It holds ${holds.length} items of work that are only there, and they are deleted with it. Pool ${pool.name} and its runner now stay as they are. There is no undo.`} main="Remove runner" danger act={() => { put((was) => ({ removed: [...was.removed, id], tab: "overview" })); show("overview"); setTimeout(() => way.go(106), 500); }}>Remove…</Asks>
     </Row>
   );
 }

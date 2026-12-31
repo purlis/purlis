@@ -17,6 +17,7 @@ import { Row, SettingRow, stand, Stays } from "./rows";
 import { THEME_PAGES } from "./theme";
 import { Placed } from "../../one/placed";
 import { askFor } from "../../whole/dialogs";
+import { way } from "../../one/ways";
 import { say } from "../../whole/store";
 
 export type RowDef = {
@@ -98,7 +99,7 @@ const PLACED: readonly Page2[] = [
   ALLOWED_PAGE, ALLOWED_HERE,
   { id: "you.accounts", label: "Accounts", level: "you", sheets: () => [{ title: "An application of your organization's own", says: "Made by an owner of your organization or group, pinned on this machine. No application yet? An owner makes it once for everyone.", rows: [{ id: "application", words: "application forge host client id owner github gitlab", draw: () => <Row id="application" name="Its forge, and who owns it" across={<Placed row={82} more said="Pinned on this machine. Your next sign-in uses it." />}>{null}</Row> }] }] },
   { id: "project.extensions", label: "Extensions", level: "project", sheets: () => [
-    { title: "Installed", rows: [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => put({ said: "Your Mac's own window opens, to choose its directory" })}>Add an extension…</Button></div> },
+    { title: "Installed", rows: [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => way.go(120)}>Add an extension…</Button></div> },
     { title: "purlis's own themes", rows: ["Purlis Dark", "Purlis Light"].map((one) => ({ id: `own:${one}`, words: `${one} theme`, draw: () => <Row id={`own:${one}`} name={one}><span className="sf-said">Comes with purlis</span></Row> })) },
   ] },
   { id: "workspace.about", label: "About", level: "workspace", sheets: () => [{ title: "What it is for", says: "Its chats read it, and a fork inherits it.", rows: [{ id: "vision", words: "vision what it is for workspace.md charter", draw: () => <Row id="vision" name="The vision of checkout-flow" across={<Placed row={65} said="Saved in workspace.md. New chats read it." />}>{null}</Row> }] }] },
@@ -109,7 +110,7 @@ function Extension() {
     <Row id="extension:harbour" name="Harbour theme" help="Drawing: Harbour" across={<p className="sf-target"><code>/work/extensions/harbour</code></p>}>
       <Stays of="extension:harbour">{gone
         ? <div className="r2-pair"><span className="sf-said">Removed</span><Button size="sm" variant="ghost" onPress={() => setGone(false)}>Undo</Button></div>
-        : <div className="r2-pair"><Button onPress={() => put({ said: "What it may do opens beside it" })}>Review</Button><Button onPress={() => setGone(true)}>Remove</Button></div>}</Stays>
+        : <div className="r2-pair"><Button onPress={() => way.go(120)}>Review</Button><Button onPress={() => setGone(true)}>Remove</Button></div>}</Stays>
     </Row>
   );
 }

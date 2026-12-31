@@ -23,6 +23,7 @@ import { add, finish, q } from "../notices/queue";
 import type { Ask } from "../notices/cards";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
+import { nextOf, way } from "../one/ways";
 
 export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
@@ -322,6 +323,8 @@ export function Dialogs() {
     return of ? <Shaped key={`${row}${ask ?? ""}`} of={of} onDone={(answer) => {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
+      const next = nextOf(row, answer);
+      if (next) { setTimeout(() => way.go(next), 250); return; }
       if (row === 2) return set({ way: "reopen" });
       if (row === 14 && ask && answer === "Loosen 3 rules") {
         finish(ask, "3 rules are loosened");

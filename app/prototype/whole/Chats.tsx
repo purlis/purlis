@@ -14,6 +14,8 @@ import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
 import { q, waited } from "../notices/queue";
 import { detailsOfRow } from "./quiet";
+import { openPage } from "./pages";
+import { way } from "../one/ways";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
 type Only = "needs" | "working" | "news" | "wrong" | null;
@@ -133,11 +135,13 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (id.startsWith("for:")) return what.startsWith("Go to") ? openChat(id.slice(4)) : turn(id);
     if (what.startsWith("Open in ")) return takeHome(id);
     if (two && id === "finished") return clearFinished();
-    if (two && id.startsWith("finished/")) return say("A finished chat would open again");
+    if (two && id.startsWith("finished/")) return openPage("note", id.split("/").at(-1)!, "Finished chat, its session record");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
     if (what === "Done") return handled(id);
     if (what === "Details") return detailsOfRow(id);
+    if (what === "Rename") return way.go(28, { chat: id });
+    if (what === "Ask a persona…") return way.go(25, { chat: id });
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
     if (what === "Stop with everything under it") return stopAsks(id);
@@ -322,15 +326,15 @@ export function Chats({ groups }: { groups: Group[] }) {
             onOpen={(id) => {
               if (chats[id] !== undefined) return openChat(id);
               if (id.startsWith("for:") && order.includes(id.slice(4))) return openChat(id.slice(4));
-              return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
+              return id.startsWith("finished/") ? openPage("note", id.split("/").at(-1)!, "Finished chat, its session record") : turn(id);
             }}
             hand={two} inPart={inPart} key={place}
             waitsFor={(ids) => {
               const first = q().asks.filter((one) => one.chat !== null && ids.includes(one.chat)).sort((a, b) => a.since - b.since)[0];
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
-            acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
+            acts={[...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
           />
         )}
       </div>

@@ -9,6 +9,7 @@ import { TextField } from "../../src/ui/field/Field";
 import { Mark } from "../calm/parts";
 import { get, say, set, startAs, type S } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
+import { groupsOf, way } from "../one/ways";
 
 /** Typed in its row: `one/homes.tsx` puts itself here, as it reads this window's state and not the other way round. */
 export const naming = { secret: (_id: string, _name: string, _beside: string[]) => {} };
@@ -60,7 +61,7 @@ export function PersonaIn({ who }: { who: string }) {
   return (
     <div className="pg-text">
       <p>Looks after the project: what is asked for, what is decided, and what a new chat has to know.</p>
-      <div className="pg-acts"><Button onPress={() => startAs(who)}>Start a chat as {who}</Button><Button variant="ghost" onPress={() => say("Its definition opens in the editor")}>Edit</Button></div>
+      <div className="pg-acts"><Button onPress={() => startAs(who)}>Start a chat as {who}</Button><Button variant="ghost" onPress={() => way.page("file", `personas/${who}/persona.md`)}>Edit</Button></div>
       {chats.length > 0 && <section aria-label="Chats that run as it"><h3>Chats that run as it</h3><ul className="pg-chats">{chats.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span></li>)}</ul></section>}
       <section aria-label="Its own"><h3>Its own</h3><dl className="pg-sheet"><Fact name="Memory">14 notes</Fact><Fact name="Skills">Review a pull request, Tidy the memory</Fact><Fact name="Vault">None</Fact><Fact name="May reach">docs.example.com</Fact></dl></section>
       <section aria-label="Starts with"><h3>Starts with</h3><dl className="pg-sheet"><Fact name="Harness">Claude Code</Fact><Fact name="Model">Claude Code's default</Fact><Fact name="Sandbox">On, with the project's hosts</Fact></dl><Placed row={117} said={`Saved. The next chat of ${who} starts on it.`} /></section>
@@ -84,7 +85,7 @@ export function VaultIn() {
   const rows = SECRETS.map(([name, size, when]) => [it.names?.[name] ?? name, size, when, name] as const).filter(([name]) => name.toLowerCase().includes(asked.trim().toLowerCase()));
   return (
     <div className="pg-vault">
-      <div className="pg-acts"><TextField type="search" size="md" icon={<Search aria-hidden="true" />} aria-label="Search secrets in Lantern staging" placeholder="Search 5 secrets" value={asked} onChange={setAsked} /><Button icon={<Plus aria-hidden="true" />} onPress={() => say("Adding a secret opens its form")}>Add</Button></div>
+      <div className="pg-acts"><TextField type="search" size="md" icon={<Search aria-hidden="true" />} aria-label="Search secrets in Lantern staging" placeholder="Search 5 secrets" value={asked} onChange={setAsked} /><Button icon={<Plus aria-hidden="true" />} onPress={() => way.go(92)}>Add</Button></div>
       {rows.length === 0 ? <p className="pg-none">Nothing in Lantern staging matches “{asked.trim()}”.</p> : (
         <table className="pg-secrets">
           <thead><tr><th>Name</th><th>Value</th><th>Updated</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -92,7 +93,7 @@ export function VaultIn() {
             <tr key={was}>
               <th scope="row"><span className="pg-secret" data-secret={was}>{name}</span></th><td>{shown === name ? <code>example-value-{size}</code> : `${size} characters`}</td><td>{when}</td>
               <td><Icon size="sm" aria-label={shown === name ? `Hide ${name}` : `Show ${name} for 30 seconds`} icon={shown === name ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />} onPress={() => setShown(shown === name ? null : name)} />
-                <More label={`More for ${name}`} groups={[{ rows: ["Copy", "Edit value", "Rename"].map((says) => ({ id: says, says, act: () => (says === "Rename" ? naming.secret(was, name, rows.map(([one]) => one)) : say(`${says}: ${name}`)) })) }, { rows: [{ id: "delete", says: "Delete…", danger: true, act: () => say("Deleting asks first: there is no undo") }] }]} /></td>
+                <More label={`More for ${name}`} groups={[{ rows: [{ id: "copy", says: "Copy", act: () => say(`Copied the value of ${name}. It leaves the clipboard in 30 s`) }] }, ...groupsOf("secret", { name, id: was })]} /></td>
             </tr>
           ))}</tbody>
         </table>

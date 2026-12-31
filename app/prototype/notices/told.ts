@@ -2,7 +2,7 @@
 // going to another workspace and back loses nothing (152 S2). And the one scripted answer of a new chat (152 M5): it reads, edits
 // one file, asks to run the tests, and ends. Interrupted it stops where it is, and the next words go on from there.
 import type { Terminal } from "@xterm/xterm";
-import { get, set, wrote } from "../whole/store";
+import { get, say, set, wrote } from "../whole/store";
 import { add, listen, make, q } from "./queue";
 
 const E = "\x1b[", dim = (text: string) => `${E}2m${text}${E}0m`, dot = `${E}32m●${E}0m`;
@@ -38,7 +38,13 @@ const STEPS: [number, (id: string) => void][] = [
   }],
   [2200, (id) => { answer(id, `${dot} 12 passed. The change is on this chat's branch. Read it, or tell me what to do next.`); ends(id); }],
 ];
-const ends = (id: string) => { at.set(id, { step: STEPS.length }); change(id, { state: "ended", doing: "Finished just now", news: true }); };
+/** Its turn is over, and its program is not: it is to read, whoever began it, and its prompt takes the next words (157a, 160 M2). */
+const ends = (id: string) => {
+  at.set(id, { step: STEPS.length });
+  change(id, { state: "ended", doing: "Finished just now", news: true });
+  const { chats, wrote: last } = get(), chat = chats[id];
+  if (chat) set((s) => ({ sawFiles: s.sawFiles.filter((one) => one !== id), past: [{ says: `${chat.name} finished`, second: last[id] ? `You had written: “${last[id].says}”` : undefined, at: Date.now(), project: chat.project, chat: id }, ...s.past].slice(0, 60) }));
+};
 function goes(id: string) {
   const now = at.get(id);
   if (!now || now.step >= STEPS.length) return;
@@ -68,13 +74,21 @@ export function sent(id: string): boolean {
     if (first.harness === "out") signIn(id);
     return false;
   }
+  // Nothing that was typed is dropped: what cannot go now stays in the prompt, and that is said.
+  if (says.trim() !== "" && get().stopped?.includes(id)) { say("This chat is stopped, so your words wait in its prompt. Start again at the foot of the window"); return false; }
   lines.delete(id);
   tell(id, "\r\n");
   if (says.trim() === "") { tell(id, "> "); return true; }
-  wrote(id, says, isNew(id));
-  if (!isNew(id)) return true;
+  const was = get().chats[id]?.state;
+  wrote(id, says, true);
   tell(id, "\r\n> ");
-  if (!hasCode()) { setTimeout(() => { if (get().chats[id]?.state === "working") { answer(id, `${dot} I can talk it through, but there is no code here to change yet. Add a repo, and I'll begin.`); change(id, { state: "ended", doing: "Finished just now", news: true }); } }, 1800); return true; }
+  if (!isNew(id)) {
+    if (was === "needs") answer(id, dim("It reads this once you have answered what it asks."));
+    else if (["working", "stuck", "waiting", "cant-tell"].includes(was)) setTimeout(() => answer(id, dim("It reads this at its next step.")), 600);
+    else setTimeout(() => { if (get().chats[id]?.state !== "working") return; answer(id, `${dot} Done, as you asked. Tell me what to do next.`); ends(id); }, 3000);
+    return true;
+  }
+  if (!hasCode()) { setTimeout(() => { if (get().chats[id]?.state === "working") { answer(id, `${dot} I can talk it through, but there is no code here to change yet. Add a repo, and I'll begin.`); ends(id); } }, 1800); return true; }
   if (/\bcommit\b/i.test(says) && get().chats[id]?.edited) { setTimeout(() => { if (get().chats[id]?.state !== "working") return; answer(id, `${dot} Committed 1 file on this chat's branch. Nothing is pushed.`); change(id, { committed: true }); ends(id); }, 1600); return true; }
   const now = at.get(id);
   if (!now || now.step >= STEPS.length) at.set(id, { step: 0 });
@@ -82,7 +96,16 @@ export function sent(id: string): boolean {
   return true;
 }
 /** Words written elsewhere (the form, an empty tab's line) and sent. */
-export function sendTo(id: string, says: string) { lines.set(id, says); tell(id, says); sent(id); }
+export function sendTo(id: string, says: string) {
+  // What stood in the prompt and was not sent stands there again.
+  const kept = lines.get(id);
+  if (kept) tell(id, `\r${E}K> `);
+  lines.set(id, says);
+  tell(id, says.replaceAll("\n", "\r\n  "));
+  if (sent(id) && kept) typeTo(id, kept);
+}
+/** Words that came while it could not take them: they stand in its prompt, in sight or not. */
+export function typeTo(id: string, text: string) { lines.set(id, (lines.get(id) ?? "") + text); tell(id, text); }
 /** Its own sign-in, begun by Return as its line says. */
 export function signIn(id: string) {
   if (at.get(id)?.next !== undefined) return;

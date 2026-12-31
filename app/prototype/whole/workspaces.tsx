@@ -12,6 +12,8 @@ import { COLOURS, WORKSPACES } from "../world";
 import { askFor } from "./dialogs";
 import { goWs, movePin, pinWs, pinsOf, set, waitingIn, workspacesOf, wsOf, type S } from "./store";
 import { More, useAll, useLook } from "./ui";
+import { goTo } from "../settings/state";
+import { groupsOf } from "../one/ways";
 
 const Colour = ({ of }: { of: string }) => {
   const { theme } = useLook();
@@ -20,7 +22,6 @@ const Colour = ({ of }: { of: string }) => {
 };
 const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
 const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
-const nothing = () => undefined;
 
 export function Workspaces() {
   const s = useAll();
@@ -63,9 +64,8 @@ export function Workspaces() {
               label={`More for ${one}`} className="w-ws-menu" tab={false}
               groups={[
                 { rows: [{ id: "pin", says: dashed ? "Pin" : "Unpin", act: () => pinWs(one) }, ...(at > 0 ? [{ id: "left", says: "Move left", act: () => movePin(one, -1) }] : []), ...(at >= 0 && at < pins.length - 1 ? [{ id: "right", says: "Move right", act: () => movePin(one, 1) }] : [])] },
-                { rows: [{ id: "rename", says: "Rename… (not drawn)", act: nothing }, { id: "colour", says: "Colour… (not drawn)", act: nothing }, { id: "fork", says: "Fork… (not drawn)", act: nothing }] },
-                { rows: [{ id: "live", says: "Publish…", act: () => askFor({ is: "modal", row: 66, name: one }) }] },
-                { rows: [{ id: "delete", says: "Delete…", act: () => askFor({ is: "modal", row: 67, name: one }) }] },
+                { rows: [{ id: "colour", says: "Its look, in Settings", act: () => goTo("workspace.appearance") }, { id: "fork", says: "Fork…", act: () => askFor({ is: "workspace" }) }] },
+                ...groupsOf("workspace", { name: one }),
               ]}
             />
           </span>

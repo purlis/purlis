@@ -69,16 +69,25 @@ if (part === "early") {
   }
   await page.keyboard.press("Escape"); await wait(300);
   for (const kind of ["permission", "ci6", "merge", "tag", "release", "reach", "run", "policy", "dispatch", "question", "delete", "secret"]) {
+    for (let go = 0; go < 4; go += 1) {
     await put([[kind]]).catch(() => {});
-    if (!(await page.locator(`${LIST} [data-ask]`).count())) { console.log(`     no card ${kind}`); continue; }
+    if (!(await page.locator(`${LIST} [data-ask]`).count())) { console.log(`     no card ${kind}`); break; }
     const from = Date.now(), all = await page.locator(`${LIST} .w-answers button:not([data-no], [data-reads], [data-write], [aria-disabled="true"])`).all();
-    if (all.length === 0) { console.log(`     ${kind}: its yes is off until it is read`); continue; }
+    if (all.length === 0) { console.log(`     ${kind}: its yes is off until it is read`); break; }
     const box = await all[0].boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); const took = Date.now() - from; await wait(300);
+    // After 1.5 s in sight a press may count: such a press says nothing about an early one, so it is tried again.
+    if (took >= 1400 && go < 3) continue;
+    if (took >= 1400) { check(`ask ${kind}`, false, "the Mac was too slow to try it, four times"); break; }
     check(`ask ${kind}, pressed ${took} ms after it stood`, !(await done()) && !(await page.locator(`${LIST} [data-cancel]`).count()), await done());
+    break; }
   }
   await put([]);
   for (const [way, says] of [["trust", "Open this project?"], ["reopen", "Reopen"]]) await first(says, () => run((way) => window.whole.set({ way }), way), `.wi-step > footer :is(${YES})`, () => run((way) => window.whole.get().way !== way, way));
-  await run(() => window.whole.set({ way: "trust" })); await wait(1900); await page.locator('.wi-step [data-variant="grants"]').click(); await wait(500);
+  await run(() => window.whole.set({ way: "trust" })); await wait(1900);
+  const open1 = page.locator('.wi-step [data-variant="grants"]'), toEnd = () => run(() => { const one = document.querySelector(".wi-main"); one.scrollTop = one.scrollHeight; });
+  check("Open this project is off until its end was in sight", (await open1.getAttribute("aria-disabled")) === "true");
+  await toEnd(); { const box = await open1.boundingBox(), from = Date.now(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await wait(300); check(`Open this project, pressed at once at its end (${Date.now() - from - 300} ms)`, await run(() => window.whole.get().way === "trust")); }
+  await wait(1900); await open1.click(); await wait(500);
   check("Open this project, read for 1.9 s, counts", await run(() => window.whole.get().way !== "trust"));
 }
 

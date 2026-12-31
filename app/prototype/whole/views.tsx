@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
 import { askFor } from "./dialogs";
 import { Shape } from "../calm/Shape";
-import { Component, useMemo, useState, type ReactNode } from "react";
+import { Component, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
@@ -24,6 +24,7 @@ import { Chats } from "./Chats";
 import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
 import { changedIn, openPage } from "./pages";
 import { Nothing } from "./rests";
+import { byWords, EVENTS, leftBy, way, wordsOf } from "../one/ways";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -110,7 +111,6 @@ function Head({ name, groups, count, children }: { name: string; groups: Group[]
 const Two = ({ first, second }: { first: ReactNode; second: ReactNode }) => (
   <RowLabel><span className="w-first">{first}</span><span className="w-second">{second}</span></RowLabel>
 );
-const notDrawn = (what: string) => say(`${what} would open in a tab. Not drawn here.`);
 
 // ---- Asks -------------------------------------------------------------------------------------
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
@@ -187,7 +187,7 @@ function ChatAskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
       <p>{ask.more}</p>
       <div className="w-answers">
         <Button onPress={saveAgain}>Save again</Button>
-        <Button variant="ghost" onPress={() => say("What the forge said is not drawn here")}>What it said</Button>
+        <Button variant="ghost" onPress={() => say("The forge said: main takes only pull requests")}>What it said</Button>
       </div>
     </article>
   );
@@ -330,6 +330,8 @@ function Notices({ groups }: Props) {
   const [open, setOpen] = useState<string | null>(two ? "doctor" : "n1");
   // The refused save is an ask in the second round, so it is not said here too.
   const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
+  const came = useSyncExternalStore(leftBy.listen, leftBy.get).map((row) => EVENTS.find((one) => one.row === row)!);
+  const drop = (row: number) => leftBy.put(leftBy.get().filter((one) => one !== row));
   const away = (id: string) => {
     setGone([...gone, id]);
     setOpen(rows.find((one) => one.id !== id)?.id ?? null);
@@ -339,14 +341,21 @@ function Notices({ groups }: Props) {
       <Head name="Notices" groups={groups} />
       <div className="w-scroll w-cards">
         {s.reports && <Reports />}
-        {rows.length === 0 && !s.reports && <div className="w-empty"><p>Your setup is in order.</p></div>}
+        {came.map((one) => (
+          <article className="w-ask" key={one.row} data-came={one.row}>
+            <h3>{one.subject}</h3>
+            <p>{one.detail}</p>
+            <div className="w-answers"><Button {...(one.act === "Fix" ? {} : { "data-reads": "" })} onPress={() => way.go(one.row)}>{one.act}</Button><Button data-no="" variant="ghost" onPress={() => drop(one.row)}>Dismiss</Button></div>
+          </article>
+        ))}
+        {rows.length === 0 && came.length === 0 && !s.reports && <div className="w-empty"><p>Your setup is in order.</p></div>}
         {rows.map((one) => open === one.id ? (
           <article className="w-ask" key={one.id}>
             <h3>{one.subject}</h3>
             <p>{one.detail}</p>
             <div className="w-answers">
-              <Button onPress={() => { if (one.id === "doctor") return openPage("modal", "8"); if (one.id === "pin") return openPage("modal", "5"); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
-              <Button variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
+              <Button {...(["doctor", "pin"].includes(one.id) ? { "data-reads": "" } : {})} onPress={() => { if (one.id === "doctor") return openPage("modal", "8"); if (one.id === "pin") return openPage("modal", "5"); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
+              <Button data-no="" variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
             </div>
           </article>
         ) : (
@@ -393,23 +402,26 @@ function Plain({ name, groups, rows, act, find, add }: { name: string; groups: G
 }
 function Memory({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={(id) => openPage("note", memoriesIn(s.size).find((one) => one.id === id)!.text)} add={() => notDrawn("A new note")} />;
+  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={(id) => openPage("note", memoriesIn(s.size).find((one) => one.id === id)!.text)} add={() => openPage("note", "New note", "Memory, not saved yet")} />;
 }
 function Sessions({ groups }: Props) {
   const s = useAll();
   return <Plain name="Sessions" groups={groups} rows={sessionsIn(s.size)} find act={(id) => { const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
 }
-const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => notDrawn("A new persona")} />;
-const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={SKILLS.map((one) => ({ id: one, text: one }))} act={() => notDrawn("The skill")} />;
-const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={vaults.map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => notDrawn("The vault")} />;
+const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} />;
+const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={SKILLS.map((one) => ({ id: one, text: one }))} act={() => openPage("skills", "all")} add={() => way.go(122)} />;
+const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={vaults.map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => openPage("vault", "Lantern staging")} add={() => way.go(88)} />;
 function Todos({ groups }: Props) {
   const s = useAll();
   const [done, setDone] = useState<string[]>([]);
+  const [typed, setTyped] = useState<string | null>(null), [mine, setMine] = useState<{ id: string; text: string }[]>([]);
+  const add = () => { if (typed?.trim()) setMine([{ id: `own${mine.length}`, text: typed.trim() }, ...mine]); setTyped(null); };
   return (
     <>
-      <Head name="Todos" groups={groups}><Icon aria-label="Add a todo" icon={<Plus aria-hidden="true" />} onPress={() => notDrawn("A new todo")} /></Head>
+      <Head name="Todos" groups={groups}><Icon aria-label="Add a todo" icon={<Plus aria-hidden="true" />} onPress={() => setTyped("")} /></Head>
+      {typed !== null && <div className="w-line" onKeyDown={(event) => { if (event.key === "Enter") add(); if (event.key === "Escape") { event.stopPropagation(); setTyped(null); } }}><TextField autoFocus aria-label="New todo" placeholder="What is to be done" value={typed} onChange={setTyped} /></div>}
       <div className="w-scroll w-todos">
-        {todosIn(s.size).map((one) => (
+        {[...mine, ...todosIn(s.size)].map((one) => (
           <Checkbox key={one.id} isSelected={done.includes(one.id)} onChange={(on) => setDone(on ? [...done, one.id] : done.filter((id) => id !== one.id))}>{one.text}</Checkbox>
         ))}
       </div>
@@ -453,6 +465,8 @@ function Explorer({ groups }: Props) {
       <div className="w-scroll">
         <CalmTree
           files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={shown ?? chosen}
+          acts={wordsOf("file")} actsFor={(id) => (id === "src/basket/keep.ts" ? wordsOf("busyFile") : id.includes(".") ? undefined : ["New file"])}
+          onAct={(says, id) => { byWords(id === "src/basket/keep.ts" ? "busyFile" : "file", says, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes(".")) return setOpen(turned(open, id));
             setChosen(id);
@@ -478,6 +492,8 @@ function Repos({ groups, low }: Props) {
       <div className="w-scroll">
         <CalmTree
           files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
+          acts={wordsOf("repo")} actsFor={(id) => (id.includes("/") ? wordsOf("branch") : undefined)}
+          onAct={(says, id) => { byWords(id.includes("/") ? "branch" : "repo", says, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes("/")) return setOpen(turned(open, id));
             return set((s) => ({ branch: id.split("/")[1], left: low ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));

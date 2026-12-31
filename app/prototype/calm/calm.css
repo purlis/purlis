@@ -10,8 +10,9 @@
   --step-1: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
   --step-2: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --step-3: color-mix(in srgb, var(--text-primary) 20%, transparent);
-  --main-hover: #7764c0;
-  --main-pressed: #5f4ca6;
+  /* The fill, darker, in whatever colour the workspace gives it: 6.8 and 8.3 to 1 under white. */
+  --main-hover: color-mix(in srgb, var(--accent-fill) 87%, #000);
+  --main-pressed: color-mix(in srgb, var(--accent-fill) 75%, #000);
   --calm-grey: var(--text-muted);
   --calm-edge: transparent;
   --calm-line: var(--tree-guide);

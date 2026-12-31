@@ -25,7 +25,8 @@ import { useWide } from "./Shell";
 import { Working } from "../calm/Working";
 import { details } from "./quiet";
 import { Joined, Lead, useTabs } from "./Tabs";
-import {NewFiles, Page, PageAct, kindOf} from "./pages";
+import { actsOf, NewFiles, Page, PageAct, kindOf } from "./pages";
+import { groupsOf } from "../one/ways";
 import { Broke, rest } from "./rests";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook, useSlot } from "./ui";
@@ -200,12 +201,18 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={kindOf(id) ? [
+          ...actsOf(id),
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: [{ id: "close", says: "Close the pane", act: () => closePane(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ] : [
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: placeRows(id) },
-          { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
+          { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "m28", says: "Rename", act: () => groupsOf("tab", { id })[0].rows[0].act() }] },
+          { rows: [
+            { id: "give", says: "Give it", act: () => undefined, under: groupsOf("give", { chat: id, name: chat.name }) },
+            ...(chat.from !== undefined ? [{ id: "task", says: "Its task", act: () => undefined, under: groupsOf("task", { chat: id, name: chat.name }) }] : []),
+            { id: "stops", says: "Stop", act: () => undefined, under: groupsOf("stop", { chat: id, name: chat.name }) },
+          ] },
           { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, ...(chat.open ? [] : [{ id: "bare", says: "Restart without the sandbox…", act: () => askFor({ is: "modal", row: 42, name: chat.name, chat: id }) }]), { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ]}
       />

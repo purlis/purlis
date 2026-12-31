@@ -56,7 +56,8 @@ if (which === "start") {
     await button(/^Open a folder/).click(); await wait(300); await page.locator(".wi").getByRole("button", { name: /^lantern/ }).click(); await wait(400);
     const says = await run(() => document.querySelector(".wi-step").innerText);
     check("the trust page says it in plain words", /One Claude chat, on your account/.test(says) && /Its own programs come before yours/.test(says) && /Asks for looser rules/.test(says), says);
-    await shot("trust"); await wait(1800); await button("Open project").click(); await wait(900);
+    check("the trust page opens at its top, on its title", await run(() => document.querySelector(".wi-main").scrollTop === 0 && document.activeElement?.tagName === "H1"));
+    await shot("trust"); await page.mouse.move(Number(w) / 2, Number(h) / 2); await page.mouse.wheel(0, 2000); await wait(1800); await button("Open project").click(); await wait(900);
     check("the first chat says where it works", /on a new branch from main. Your folder stays as it is/.test(await run(() => document.querySelector(".w-at-prompt")?.textContent ?? "")));
   });
   await step("first words", async () => {
