@@ -180,7 +180,10 @@ pub fn text(facts: &Facts, choices: &Choices) -> Option<String> {
          \n\
          Sent from purlis {version}. It holds no password, token, key or credential.",
         check = super::cluster::doctor_by_hand(""),
-        install = super::install::all_by_hand(choices.operator_image.as_deref(), ""),
+        install = super::install::all_by_hand(
+            super::install::image_for(choices.operator_image.as_deref()),
+            ""
+        ),
     );
     Some(held_free_of_secrets(&words))
 }

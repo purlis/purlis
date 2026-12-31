@@ -24,6 +24,10 @@ use super::{Action, ActionId, See};
 use crate::clusterpool::{Kubectl, OperatorKey};
 use crate::runners::Refused;
 
+pub mod operator;
+
+pub use operator::image_for;
+
 /// The vendored upstream release, byte for byte, and the kustomization that names its
 /// controller by digest: what `kubectl apply -k operator/vendor/agent-sandbox/<version>` applies.
 const RELEASE_MANIFEST: &str =

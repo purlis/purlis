@@ -2832,7 +2832,8 @@ pub fn install_part(
         });
         write_choices(config, choices)
     };
-    install::apply(&on, part, choices.operator_image.as_deref(), &keep)
+    let image = install::image_for(choices.operator_image.as_deref());
+    install::apply(&on, part, image, &keep)
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
@@ -2938,6 +2939,14 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
         return Err(Refused::Other(format!(
             "name the operator's image by its digest, {}@sha256: and 64 hex digits",
             install::OPERATOR_REPOSITORY
+        )));
+    }
+    if let (Some(_), Some(own)) = (image, install::image_for(None))
+        && install::image_for(image) != image
+    {
+        return Err(Refused::Other(format!(
+            "this purlis installs its own operator, {own}. Name a mirror that holds the same \
+             digest, or leave this empty."
         )));
     }
     let _locked = runners::lock(config);

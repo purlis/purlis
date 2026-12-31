@@ -1171,7 +1171,7 @@ pub(super) fn parts_of(facts: &Facts, choices: &Choices) -> Vec<super::install::
         Some(Ok(installed)) => super::install::parts(
             facts.cluster.upstream_installed(),
             installed,
-            choices.operator_image.as_deref(),
+            super::install::image_for(choices.operator_image.as_deref()),
             &on_of(facts),
         ),
         _ => Vec::new(),
@@ -1243,7 +1243,10 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
                    them, from a checkout of purlis at this version. Run them yourself if you \
                    prefer, and purlis marks each part done."
                 .to_owned(),
-            text: super::install::all_by_hand(choices.operator_image.as_deref(), &on),
+            text: super::install::all_by_hand(
+                super::install::image_for(choices.operator_image.as_deref()),
+                &on,
+            ),
         }),
         _ => None,
     }
