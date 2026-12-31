@@ -5238,6 +5238,11 @@ export const commands = {
 	 */
 	poolsNoRoom: () => typedError<PoolNoRoom[], string>(__TAURI_INVOKE("pools_no_room")),
 	/**
+	 *  **Each pool's disk as it was looked at last** (#10756, [`crate::pooldisks`]). No runner and no
+	 *  engine is asked. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	poolsDisk: () => typedError<PoolsDisk, string>(__TAURI_INVOKE("pools_disk")),
+	/**
 	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
 	 *  (#10174), as this machine keeps them, or since a sign-in there ended
 	 *  ([`crate::signinsended`], #10438). No runner is asked. The window's alone
@@ -7026,6 +7031,8 @@ export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: bui
 export const PERSONA_SCOPE_KEY = "persona/" as const;
 
 export const PHONES_CHANGED = "phones-changed" as const;
+
+export const POOL_DISK = "pool-disk" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
@@ -17281,6 +17288,50 @@ export type PoolDisk = {
 	size_not_known: number,
 };
 
+/**
+ *  **A low disk, as its one Notice says it** (#10756): one for each disk, whatever number of pools
+ *  are on it.
+ */
+export type PoolDiskLow = {
+	/**  Every pool on it. */
+	pools: string[],
+	said: string,
+	almost_full: boolean,
+	/**  Its older runners hold the most, so its way out is where each can be removed. */
+	older: boolean,
+	/**  The pool its way out leads to. */
+	pool: string,
+	/**  Which fall it is: one put away is drawn again only for a later one. */
+	fall: number,
+	/**  When what is free was read, where no runner on that disk says it now. */
+	at: string | null,
+};
+
+/**  One kind of what holds a pool's disk. */
+export type PoolDiskRow = {
+	label: string,
+	/**  Its size, or that it is being measured or was not read. */
+	said: string,
+	/**  When that was read, where the page's other numbers are newer. */
+	at: string | null,
+};
+
+/**  **A pool's disk, as its page says it** (#10756), in the core's words. */
+export type PoolDiskShown = {
+	pool: string,
+	/**  What is free of how much, and whether that is low, or that it was not read. */
+	free: string,
+	/**  What holds the rest: the largest first, then what is not known. */
+	rows: PoolDiskRow[],
+	/**  Why its runner's half is missing, or is from before. */
+	why: string | null,
+	/**  When its runner last said its half, where it did. */
+	at: string | null,
+	/**  A few words for the pool's line in the list, while its disk is low. */
+	low: string | null,
+	almost_full: boolean,
+};
+
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
 export type PoolImageKind = 
 /**  purlis's runner image: it runs chats. */
@@ -18273,6 +18324,17 @@ export type PoolVersion = {
 	 *  engine could not be asked.
 	 */
 	other_desktops?: string | null,
+};
+
+/**  **The disks of this machine's pools** (#10756). */
+export type PoolsDisk = {
+	/**  Every pool that was looked at. */
+	pools: PoolDiskShown[],
+	/**
+	 *  Each low disk to give a Notice of: none where a pool on it had no room, whose own Notice
+	 *  ([`pools_no_room`]) says so.
+	 */
+	low: PoolDiskLow[],
 };
 
 /**  What the Pools group draws: the pools, and the limits a new pool gets by default. */

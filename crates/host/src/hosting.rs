@@ -6228,6 +6228,7 @@ impl session::Host for Hosting {
                 self.clones_of(&project, workspace, peer).await
             }
             Command::ReposHeld => self.repos_held().await,
+            Command::DiskHeld { measure } => self.disk_held(measure).await,
             Command::HeadsHeld {
                 project,
                 repo,

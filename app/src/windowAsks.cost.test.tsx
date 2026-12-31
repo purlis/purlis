@@ -226,6 +226,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "phones-changed": 1,
     "plane-changed": 1,
     "plane-closed": 1,
+    "pool-disk": 1,
     "pool-mints-without-asking": 1,
     "pool-no-room": 1,
     "pool-pin-changed": 1,

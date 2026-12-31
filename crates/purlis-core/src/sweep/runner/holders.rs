@@ -7,7 +7,11 @@
 //!   [`Limits::measure_closed_every`]**: a walk of a full disk takes minutes, and who asks is told
 //!   at once that it is not known yet.
 //! - **A kind whose size could not be read is left out**, never said to be 0, and so is one that
-//!   is a mount of its own: it is not this disk's.
+//!   is a mount of its own: it is not this disk's. A kind with no folder here holds nothing, and
+//!   says so.
+//! - **Build outputs are said beside the branch folders they are in** (#10756), where they are asked
+//!   for: which they are is git's to say, folder by folder, and a send that waits for room does not
+//!   wait for that.
 //! - Kinds and sizes only: no path, folder, branch or project is named.
 //! - What a clearing took is not said to be there: a measurement it overtook is thrown away.
 //!
@@ -19,8 +23,12 @@ use std::time::Duration;
 
 use purlis_session_protocol::session::{Holder, HolderKind};
 
+use super::clearing;
+use crate::finished;
 use crate::forge::budget::Time;
 use crate::measure::{Measure, Volume};
+use crate::sweep::Folder;
+use crate::worktree::git;
 
 /// What holds the disk, as it was measured last.
 #[derive(Default)]
@@ -28,11 +36,19 @@ pub(super) struct Holders(Arc<Mutex<Known>>);
 
 #[derive(Default)]
 struct Known {
-    /// When it was measured, on the clock that never goes back, and what was found.
-    last: Option<(u64, Vec<Holder>)>,
+    last: Option<Found>,
     measuring: bool,
     /// Moves with each clearing, so a measurement begun before one is known for old.
     clearings: u64,
+}
+
+/// One measurement.
+struct Found {
+    /// When, on the clock that never goes back.
+    at: u64,
+    /// Whether the build outputs were asked for.
+    outputs: bool,
+    holders: Vec<Holder>,
 }
 
 fn locked(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
@@ -47,21 +63,23 @@ pub(super) struct Through {
 }
 
 impl Holders {
-    /// **What holds the disk of `projects`**, measured at most `keep` ago; else `None`, and it is
-    /// being measured.
+    /// **What holds the disk of `projects`**, measured at most `keep` ago, its build outputs too
+    /// where `outputs` asks for them; else `None`, and it is being measured.
     pub(super) fn of(
         &self,
         projects: &Path,
         keep: Duration,
+        outputs: bool,
         through: impl FnOnce() -> Through,
     ) -> Option<Vec<Holder>> {
         let through = through();
         let keep = u64::try_from(keep.as_millis()).unwrap_or(u64::MAX);
         let mut known = locked(&self.0);
-        if let Some((at, holders)) = &known.last
-            && through.time.monotonic().saturating_sub(*at) < keep
+        if let Some(last) = &known.last
+            && (last.outputs || !outputs)
+            && through.time.monotonic().saturating_sub(last.at) < keep
         {
-            return Some(holders.clone());
+            return Some(last.holders.clone());
         }
         if known.measuring {
             return None;
@@ -75,16 +93,27 @@ impl Holders {
             .name("purlis-holders".to_owned())
             .spawn(move || {
                 let measuring = measuring;
-                let found = measured(&projects, &through);
+                let found = measured(&projects, outputs, &through);
                 let mut known = locked(&measuring.0);
                 if known.clearings == begun_after {
-                    known.last = Some((through.time.monotonic(), found));
+                    known.last = Some(Found {
+                        at: through.time.monotonic(),
+                        outputs,
+                        holders: found,
+                    });
                 }
             });
         if let Err(why) = started {
             tracing::warn!("purlis: what holds this runner's disk is not measured: {why}");
         }
         None
+    }
+
+    /// What was measured last, its build outputs among it, however long ago: this measures nothing.
+    pub(super) fn last(&self) -> Option<Vec<Holder>> {
+        let known = locked(&self.0);
+        let last = known.last.as_ref().filter(|last| last.outputs)?;
+        Some(last.holders.clone())
     }
 
     /// Something was cleared: what was measured before it is not so any more.
@@ -105,7 +134,7 @@ impl Drop for Measuring {
 }
 
 /// Each kind that could be measured, in bytes.
-fn measured(projects: &Path, through: &Through) -> Vec<Holder> {
+fn measured(projects: &Path, outputs: bool, through: &Through) -> Vec<Holder> {
     let device = |at: &Path| through.volume.mount(at).ok().map(|mount| mount.device);
     let disk = device(projects);
     let on_this_disk = |at: &Path| disk.is_some() && at.is_dir() && device(at) == disk;
@@ -116,12 +145,21 @@ fn measured(projects: &Path, through: &Through) -> Vec<Holder> {
         found.extend(bytes.map(|bytes| Holder { kind, bytes }));
     };
     if let Some(folders) = branch_folders(projects) {
-        let asked: Vec<PathBuf> = [projects.to_owned()].into_iter().chain(folders).collect();
+        let outputs = outputs.then(|| build_outputs(projects)).flatten();
+        let many = folders.len();
+        let asked: Vec<PathBuf> = [projects.to_owned()]
+            .into_iter()
+            .chain(folders)
+            .chain(outputs.clone().unwrap_or_default())
+            .collect();
         let mut sizes = through.measure.kb(&asked).into_iter().map(bytes);
         let all = sizes.next().flatten();
         // One that is not known would make the others' sum too small, and what is left too large.
-        let theirs: Option<u64> = sizes.sum();
+        let theirs: Option<u64> = sizes.by_ref().take(many).sum();
         says(HolderKind::BranchFolders, theirs);
+        if outputs.is_some() {
+            says(HolderKind::BuildOutputs, sizes.sum());
+        }
         says(
             HolderKind::Repositories,
             all.zip(theirs)
@@ -136,11 +174,12 @@ fn measured(projects: &Path, through: &Through) -> Vec<Holder> {
         (HolderKind::Caches, &["cache-homes"][..]),
         (HolderKind::Profiles, &["profiles", "codex-homes"]),
     ] {
-        let there: Vec<PathBuf> = dirs
-            .iter()
-            .map(|dir| data.join(dir))
-            .filter(|dir| on_this_disk(dir))
-            .collect();
+        let kept: Vec<PathBuf> = dirs.iter().map(|dir| data.join(dir)).collect();
+        if kept.iter().all(|dir| is_absent(dir)) {
+            says(kind, Some(0));
+            continue;
+        }
+        let there: Vec<PathBuf> = kept.into_iter().filter(|dir| on_this_disk(dir)).collect();
         if !there.is_empty() {
             let sum = there
                 .iter()
@@ -175,6 +214,40 @@ fn branch_folders(projects: &Path) -> Option<Vec<PathBuf>> {
                     Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
                     Err(_) => return None,
                 }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// Whether nothing is at `at`: one that cannot be looked at may be.
+fn is_absent(at: &Path) -> bool {
+    matches!(at.symlink_metadata(), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// **Every build output in the branch folders of `projects`** a clearing could take; `None` where one
+/// folder's could not be read, for what is known would be said to be all of it.
+fn build_outputs(projects: &Path) -> Option<Vec<PathBuf>> {
+    let isolation = git::Isolated::default();
+    let mut found = Vec::new();
+    for plane in super::project_copies(projects) {
+        for ws in super::workspaces_of(&plane) {
+            for (folder, gone) in finished::folders(&plane, &ws).ok()?.folders {
+                if gone {
+                    continue;
+                }
+                let folder = Folder {
+                    ws: ws.clone(),
+                    repo: folder.repo,
+                    piece: folder.piece,
+                };
+                let listed = clearing::listed(&plane, &folder, &isolation).ok()?;
+                found.extend(
+                    listed
+                        .into_iter()
+                        .filter(|(_, kind)| kind.clears())
+                        .map(|(path, _)| path),
+                );
             }
         }
     }

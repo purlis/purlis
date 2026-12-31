@@ -58,7 +58,18 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
   with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
 - A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
-  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
+  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). A task on a pool is told of the
+  same way (#10756): the pool's runner says what is free over the link the app already keeps, so the
+  task's chat need not start a command.
+- **A pool's disk shows on its page, and one Notice says when it is low** (#10756, D-DISK-13,
+  `purlis_core::pooldisk`, `app/src-tauri/src/pooldisks.rs`): what is free, then what holds the rest
+  by kind, the largest first. The runner's host measures its own folders (`disk_held`, protocol
+  1.142); the desktop reads older runners' homes and runner images from the engine, whose sizes count
+  a layer two images share in each. It looks at most every ten minutes, never while every window is
+  hidden, and only over a link it already keeps, since a link wakes a suspended runner. A part never
+  read says "not read". One read before keeps its number and says when it was read, for as long as
+  the app runs. Low and almost full go by D-DISK-7's limits. Pools on one engine share one Notice, and
+  a pool that had no room for a send or a start has that Notice alone.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - A chat's new task with a branch folder of its own waits while its disk is below the floor, and

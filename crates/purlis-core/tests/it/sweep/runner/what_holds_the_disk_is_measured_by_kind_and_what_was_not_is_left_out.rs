@@ -3,10 +3,11 @@
 
 //! A refusal for want of room says what holds the runner's disk (#10752): branch folders,
 //! repositories, caches and profiles, each with its size. One that could not be measured is left
-//! out, and what a clearing took is not said to be there.
+//! out, and what a clearing took is not said to be there. A window that asks is told the build
+//! outputs beside the branch folders they are in (#10756).
 
 use purlis_host::Clears as _;
-use purlis_session_protocol::session::{Holder, HolderKind};
+use purlis_session_protocol::session::{DiskHeld, Holder, HolderKind};
 
 use super::{Bench, GB, WS};
 
@@ -87,4 +88,94 @@ fn it_is_measured_once_until_a_clearing_took_some_of_it() {
     bench.makes_room(0, 5);
     held(&bench);
     assert_eq!(times(), 2, "what went is not said to be there");
+}
+
+/// What the runner answers a window that asks what holds its disk, once it is measured.
+fn answered(bench: &Bench) -> DiskHeld {
+    let projects = bench.root.join("data/projects");
+    loop {
+        let said = bench.runner.disk_held(&projects, true);
+        if said.holders.is_some() {
+            return said;
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn in_gb(said: &DiskHeld) -> Vec<(HolderKind, u64)> {
+    let all = said.holders.iter().flatten();
+    all.map(|one| (one.kind, one.bytes.div_ceil(GB))).collect()
+}
+
+#[test]
+fn a_window_that_asks_is_told_what_is_free_and_the_build_outputs_beside_the_branch_folders() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(21, 387);
+    bench.built("one", 5);
+    let two = bench.built("two", 7);
+    bench.output(&two.join("node_modules"), 2);
+    std::fs::write(two.join("package.json"), "{}").unwrap();
+    holds(&bench, "projects", 330);
+    holds(&bench, &worktrees(), 310);
+    let said = answered(&bench);
+    assert_eq!((said.free, said.size), (Some(21 * GB), Some(387 * GB)));
+    assert_eq!(
+        in_gb(&said),
+        [
+            (HolderKind::BranchFolders, 310),
+            (HolderKind::BuildOutputs, 14),
+            (HolderKind::Repositories, 20),
+            // No folder of theirs is here: that is known, and is not "not read".
+            (HolderKind::Caches, 0),
+            (HolderKind::Profiles, 0),
+        ]
+    );
+}
+
+#[test]
+fn build_outputs_one_of_which_was_not_measured_are_left_out() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(21, 387);
+    let one = bench.built("one", 5);
+    // `du` has no line for it.
+    std::fs::create_dir_all(one.join("node_modules/x")).unwrap();
+    std::fs::write(one.join("node_modules/x/made.txt"), "1").unwrap();
+    std::fs::write(one.join("package.json"), "{}").unwrap();
+    holds(&bench, "projects", 330);
+    holds(&bench, &worktrees(), 310);
+    let said = answered(&bench);
+    let kinds: Vec<_> = in_gb(&said).into_iter().map(|(kind, _)| kind).collect();
+    assert!(kinds.contains(&HolderKind::BranchFolders), "{kinds:?}");
+    assert!(!kinds.contains(&HolderKind::BuildOutputs), "{kinds:?}");
+}
+
+#[test]
+fn asked_not_to_measure_it_says_what_is_free_and_starts_no_walk() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(21, 387);
+    bench.built("one", 5);
+    let projects = bench.root.join("data/projects");
+    let said = bench.runner.disk_held(&projects, false);
+    assert_eq!((said.free, said.holders), (Some(21 * GB), None));
+    let measured = answered(&bench);
+    let walks = || bench.disk.measured.lock().unwrap().len();
+    let so_far = walks();
+    let again = bench.runner.disk_held(&projects, false);
+    assert_eq!(again, measured, "what was measured before is said again");
+    assert_eq!(walks(), so_far);
+}
+
+#[test]
+fn free_space_that_cannot_be_read_is_left_out() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(21, 387);
+    bench
+        .disk
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let projects = bench.root.join("data/projects");
+    assert_eq!(
+        bench.runner.disk_held(&projects, false),
+        DiskHeld::default()
+    );
 }

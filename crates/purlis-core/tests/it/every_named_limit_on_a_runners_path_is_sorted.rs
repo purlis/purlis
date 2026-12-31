@@ -339,6 +339,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "DISK_HELD_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long its background look at a pool's disk waits for the runner to say what it knows of it (#10756)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "A_BUSY_RUNNER_HAS",
         Internal,
         "derived: outlasts the 3 minutes a runner gives a program to start, whatever its size; \

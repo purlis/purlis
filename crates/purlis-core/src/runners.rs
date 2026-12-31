@@ -1804,6 +1804,8 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     crate::poolsetup::pinchange::holds(name);
     // So does what was said of its full disk (#10752).
     crate::poolroom::had_room(name);
+    // And of how full it is (#10756).
+    crate::pooldisk::forget(name);
     // A choice left behind must never stop a removal, which has already changed the record.
     if let Err(why) = crate::poolsetup::forget_pool_locked(config_root, name) {
         tracing::warn!("purlis: pool {name}'s Pool setup choices are kept: {why}");

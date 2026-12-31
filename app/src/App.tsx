@@ -47,6 +47,7 @@ type RepoTried = { refused?: string; asksForge?: string };
 import { SessionBusNotice } from "./SessionBusNotice";
 import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
+import { PoolDiskNotice } from "./PoolDiskNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolNoRoomNotice } from "./PoolNoRoomNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
@@ -3997,6 +3998,9 @@ function App() {
 
                 {/* A pool whose runner had no room for a send of code or a chat's start (#10752). */}
                 <PoolNoRoomNotice onOpenPool={(pool) => showPool(pool)} />
+
+                {/* A pool's disk that is low, before a send or a start fails there (#10756). */}
+                <PoolDiskNotice onOpenPool={(pool, tab) => showPool(pool, tab)} />
 
                 {/* The session host stopped unexpectedly three times in five minutes, and the window's
             supervisor stopped starting it again: Try again (#2007). */}

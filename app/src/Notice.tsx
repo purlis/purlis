@@ -249,7 +249,9 @@ type LineProps = WayOut &
      *  terminal. */
     mark?: "prompt";
     title?: never;
-    quiet?: never;
+    /** **Not a live region**: a copy, on a page, of a Notice that stands in the window's Notices
+     *  too, which said it already (#10756). */
+    quiet?: boolean;
     from?: never;
   };
 
@@ -510,7 +512,7 @@ export function Notice(props: NoticeProps) {
   const line = (
     <ButtonRow
       size="sm"
-      role="status"
+      role={quiet === true ? "group" : "status"}
       aria-label={of === null || label === undefined ? label : `${of.whose}: ${label}`}
       data-cause={cause}
     >

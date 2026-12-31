@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use purlis_session_protocol::session::Holder;
+use purlis_session_protocol::session::{DiskHeld, Holder};
 
 use crate::makingroom::Short;
 
@@ -54,6 +54,14 @@ pub trait Clears: Send + Sync + 'static {
     fn holders(&self, projects: &Path) -> Option<Vec<Holder>> {
         let _ = projects;
         Some(Vec::new())
+    }
+
+    /// **How full the disk of `projects` is, and what holds it** (#10756), its build outputs beside
+    /// the branch folders they are in. It answers at once, whatever is not known left out, and
+    /// starts measuring what holds it only where `measure` says so and it was not measured lately.
+    fn disk_held(&self, projects: &Path, measure: bool) -> DiskHeld {
+        let _ = (projects, measure);
+        DiskHeld::default()
     }
 }
 

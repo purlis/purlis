@@ -558,6 +558,8 @@ fn every_command() -> Vec<Command> {
         },
         // Every repository a host holds (1.69, #4569): the window's, and relayed.
         Command::ReposHeld,
+        // How full its disk is, and what holds it (1.142, #10756): the window's, and relayed.
+        Command::DiskHeld { measure: true },
         Command::UndoTurn {
             project: "01J9PRJCT00000000000000000".into(),
             workspace: "app".into(),
@@ -790,6 +792,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "disk_held",
             "undo_turn",
             "log_end",
             "hold_asks",
@@ -908,6 +911,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "disk_held",
             // A turn of a runner chat undone by the window (1.78, #5427).
             "undo_turn",
             // The runner's own event log, read by its desktop's window (1.41, #3393).

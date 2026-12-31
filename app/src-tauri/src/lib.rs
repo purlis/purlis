@@ -258,6 +258,8 @@ mod planes;
 mod planewatch;
 mod poolchange;
 mod poolconnection;
+#[cfg(unix)]
+mod pooldisks;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
@@ -4231,6 +4233,8 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event a pool's runner found with no room moves its Notice on (#10752).
         .constant("POOL_NO_ROOM", dockerpools::POOL_NO_ROOM)
+        // A pool's disk, looked at anew (#10756).
+        .constant("POOL_DISK", dockerpools::POOL_DISK)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
         // The event something of the paired phones changed on.
@@ -5183,6 +5187,16 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::poolroom::telling(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_NO_ROOM, ());
+                    // A low disk has no Notice beside this one (#10756).
+                    let _ = window.emit(dockerpools::POOL_DISK, ());
+                }));
+            }
+            // A pool's disk looked at anew moves its page, its row and a low disk's Notice (#10756).
+            #[cfg(unix)]
+            {
+                let window = app.handle().clone();
+                purlis_core::pooldisk::telling(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_DISK, ());
                 }));
             }
             // A runner that took another's place names the profiles to sign in again, and a sign-in
@@ -6091,6 +6105,9 @@ pub fn run() {
             overlimit::keep_looking(app.handle().clone());
             // The disks its running tasks work on, told of when almost full (#9010).
             taskdisk::keep_looking(app.handle().clone());
+            // Each pool's disk, for its page and the Notice of a low one (#10756).
+            #[cfg(unix)]
+            pooldisks::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

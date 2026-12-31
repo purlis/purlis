@@ -67,12 +67,15 @@ impl OnARunner {
         );
     }
 
-    pub(super) fn held_by(&self, root: &Path) -> Option<Vec<Holder>> {
+    /// What holds the disk of `root`, its build outputs too where `outputs` asks for them.
+    pub(super) fn held_by(&self, root: &Path, outputs: bool) -> Option<Vec<Holder>> {
         self.holders
-            .of(root, self.limits.measure_closed_every, || Through {
-                time: self.with.time.clone(),
-                volume: self.with.volume.clone(),
-                measure: self.with.measure.clone(),
+            .of(root, self.limits.measure_closed_every, outputs, || {
+                Through {
+                    time: self.with.time.clone(),
+                    volume: self.with.volume.clone(),
+                    measure: self.with.measure.clone(),
+                }
             })
     }
 }

@@ -434,6 +434,145 @@ pub async fn pools_no_room() -> Result<Vec<PoolNoRoom>, String> {
     .await
 }
 
+/// The event a pool's disk, looked at anew, moves its page, its row and the low disk's Notice on
+/// (#10756).
+pub const POOL_DISK: &str = "pool-disk";
+
+/// **A pool's disk, as its page says it** (#10756), in the core's words.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolDiskShown {
+    pub pool: String,
+    /// What is free of how much, and whether that is low, or that it was not read.
+    pub free: String,
+    /// What holds the rest: the largest first, then what is not known.
+    pub rows: Vec<PoolDiskRow>,
+    /// Why its runner's half is missing, or is from before.
+    pub why: Option<String>,
+    /// When its runner last said its half, where it did.
+    pub at: Option<String>,
+    /// A few words for the pool's line in the list, while its disk is low.
+    pub low: Option<String>,
+    pub almost_full: bool,
+}
+
+/// One kind of what holds a pool's disk.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolDiskRow {
+    pub label: String,
+    /// Its size, or that it is being measured or was not read.
+    pub said: String,
+    /// When that was read, where the page's other numbers are newer.
+    pub at: Option<String>,
+}
+
+/// **A low disk, as its one Notice says it** (#10756): one for each disk, whatever number of pools
+/// are on it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolDiskLow {
+    /// Every pool on it.
+    pub pools: Vec<String>,
+    pub said: String,
+    pub almost_full: bool,
+    /// Its older runners hold the most, so its way out is where each can be removed.
+    pub older: bool,
+    /// The pool its way out leads to.
+    pub pool: String,
+    /// Which fall it is: one put away is drawn again only for a later one.
+    pub fall: u32,
+    /// When what is free was read, where no runner on that disk says it now.
+    pub at: Option<String>,
+}
+
+/// **The disks of this machine's pools** (#10756).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolsDisk {
+    /// Every pool that was looked at.
+    pub pools: Vec<PoolDiskShown>,
+    /// Each low disk to give a Notice of: none where a pool on it had no room, whose own Notice
+    /// ([`pools_no_room`]) says so.
+    pub low: Vec<PoolDiskLow>,
+}
+
+/// **Each pool's disk as it was looked at last** (#10756, [`crate::pooldisks`]). No runner and no
+/// engine is asked. The window's alone (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_disk() -> Result<PoolsDisk, String> {
+    #[cfg(unix)]
+    {
+        crate::answer("pools_disk", "reading the pools' disks", || {
+            Ok(pools_disk_now())
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(PoolsDisk {
+            pools: Vec::new(),
+            low: Vec::new(),
+        })
+    }
+}
+
+/// [`pools_disk`], read.
+#[cfg(unix)]
+fn pools_disk_now() -> PoolsDisk {
+    use purlis_core::pooldisk::{self, Low, Row, Shown, Shows};
+    let when = |at: Option<u64>| {
+        at.and_then(|at| jiff::Timestamp::from_second(i64::try_from(at).ok()?).ok())
+            .map(|at| at.to_string())
+    };
+    let pools = pooldisk::every().into_iter().map(|(pool, shown)| {
+        let Shown {
+            free,
+            rows,
+            why,
+            at,
+            low,
+        } = shown;
+        PoolDiskShown {
+            pool,
+            free,
+            rows: rows
+                .into_iter()
+                .map(|Row { label, said, at }| PoolDiskRow {
+                    label,
+                    said,
+                    at: when(at),
+                })
+                .collect(),
+            why,
+            at: when(at),
+            almost_full: low.as_ref().is_some_and(|low| low.almost_full),
+            low: low.map(|low| low.said),
+        }
+    });
+    let low = pooldisk::low_now().into_iter().map(|low| {
+        let Low {
+            pools,
+            said,
+            almost_full,
+            shows,
+            pool,
+            fall,
+            at,
+        } = low;
+        PoolDiskLow {
+            pools,
+            said,
+            almost_full,
+            older: shows == Shows::OlderRunners,
+            pool,
+            fall,
+            at: when(at),
+        }
+    });
+    PoolsDisk {
+        pools: pools.collect(),
+        low: low.collect(),
+    }
+}
+
 /// The event [`pools_sign_in_again`] may answer otherwise on (#10174).
 pub const POOL_SIGN_INS_WANTED: &str = "pool-sign-ins-wanted";
 
