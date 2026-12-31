@@ -139,6 +139,9 @@ export const urgent = (ask: Ask, now = Date.now()) => ask.until !== undefined &&
 export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy" || ask.kind === "loosen" || harmOf(ask) !== undefined;
 /** What is grave, then what runs out first, then what holds the most, then the longest wait. */
 const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
+/** Another chat's ask here is called the same: then the chat's name comes first. */
+const titleOf = (ask: Ask) => { const face = faceOf(ask); return `${face.code && face.what ? face.title : face.line}`; };
+export const twin = (ask: Ask) => { const own = titleOf(ask); return ask.chat !== null && state.asks.some((one) => one.id !== ask.id && one.project === ask.project && one.chat !== ask.chat && titleOf(one) === own); };
 export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 /** The heading an ask stands under when many wait: the order, said. */
 export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
@@ -326,6 +329,21 @@ function call(ask: Ask) {
     if (state.asks.some((one) => one.id === ask.id)) hop();
   }, 200);
 }
+/** Nobody answered: it hops again when the oldest ask here has waited 5, 10, 20 and 40 minutes, then each hour. */
+export const STEPS = [5, 10, 20, 40];
+const stepOf = (since: number) => { const m = (Date.now() - since) / min; return m < 40 ? STEPS.filter((one) => m >= one).length : 4 + Math.floor((m - 40) / 60); };
+let oldest: { id: string; step: number } | null = null;
+export function remind() {
+  const first = state.asks.filter((one) => one.project === get().project && !state.works[one.id]).sort((a, b) => a.since - b.since)[0];
+  if (!first) { oldest = null; return; }
+  const step = stepOf(first.since);
+  // Another one is the oldest now: it is counted from where it stands, and does not hop for that.
+  if (oldest?.id !== first.id) { oldest = { id: first.id, step }; return; }
+  if (step <= oldest.step || !still()) return;
+  oldest.step = step;
+  hop();
+}
+setInterval(remind, 5000);
 /** Its chat's mark says so in every list. */
 export function marked(id: string | null) {
   if (id !== null && get().chats[id]) setWindow({ chats: agreed([id]) });

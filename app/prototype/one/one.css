@@ -775,7 +775,13 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-project-now > .w-elsewhere { inset: auto -5px -5px auto; inline-size: 14px; block-size: 14px; }
 .w-window .w-project-now > .w-elsewhere .calm-shape { inline-size: 10px !important; block-size: 10px !important; }
 /* Log: one grid and one height, whoever did it. */
-[data-view="updates"] [data-past] svg.lucide-check { flex: none; box-sizing: content-box; margin-inline: 1px 6px !important; }
+/* What no chat did has a tick in the box a square has. */
+[data-view="updates"] .w-log-tick { flex: none; display: grid; place-items: center; inline-size: 20px; block-size: 20px; border-radius: var(--r4); background: var(--step-1); }
+/* A row's sign has the colour of its words. */
+.w-window :is(.w-icon, .n-row-mark, .n-kind), .w-window[data-two] .w-icon[data-wrong], .w-window [data-files] [data-part="lead"] > svg { color: inherit; }
+/* Finished has a sign of 16 px in the box a chat's square has, so its name stands under theirs. */
+.w-view[data-view="chats"] [data-part="lead"]:has(> svg.lucide-archive) { inline-size: 20px; block-size: 20px; margin-inline-end: 4px; display: grid; place-items: center; }
+.w-view[data-view="chats"] [data-part="lead"] > svg.lucide-archive { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 /* Answers stand beside each other, or both take the whole width. */
 .w-answers:has(> [data-leads]) { flex-direction: column; align-items: stretch; }
 [data-view="asks"] { container: asks / inline-size; }
@@ -883,6 +889,14 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .n-over .n-asks[data-many] { padding-block-end: 36px; scroll-padding-block-end: 36px; }
 /* Undo, Changed and Not saved have their room from the start. */
 .sf-settings[data-v="c"] .r2-state { inline-size: 120px; }
+/* No room for three in a line: the control stands at the edge, and Undo under it. */
+@container r2-main (width < 560px) {
+  .sf-settings[data-v="c"] .sf-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .sf-settings[data-v="c"] .sf-control { grid-area: 1 / 2; justify-self: end; inline-size: var(--column); max-inline-size: 100%; }
+  .sf-settings[data-v="c"] .r2-help { grid-area: 2 / 1; }
+  .sf-settings[data-v="c"] .r2-state { grid-area: 2 / 2; }
+  .sf-settings[data-v="c"] .r2-across { grid-area: 3 / 1 / 4 / 3; }
+}
 /* Seen while the button is down, in its first frame. */
 .w-window .w-side [data-part="root"]:is([data-scope="tree"], [data-scope="list"]):active:not(:has(button:active)) { background: var(--step-3) !important; }
 .w-window :is(.n-asker-name, .w-doing, .w-for-whom, .w-second button):active { color: var(--text-primary); background: var(--step-3); border-radius: var(--r4); }
@@ -1079,4 +1093,4 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .n-ghost > span { min-inline-size: 0; overflow: hidden; }
 .w-window .n-ghost > span > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A hover text never takes the pointer (200 A2). */
-[data-scope="tooltip"][data-part="root"] { pointer-events: none; }
+[data-scope="tooltip"][data-part="root"] { pointer-events: none !important; }

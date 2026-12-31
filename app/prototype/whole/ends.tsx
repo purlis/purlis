@@ -2,7 +2,7 @@
 // opens: the icons at the top of the rail are the upper part's, those at its foot the lower part's. They hang on the
 // foot and never move as the lower part is dragged or folded; its one line runs through the rail behind them.
 import { useRef, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
+import { ChevronDown, ChevronUp, Ellipsis, Inbox } from "lucide-react";
 import { firstLow, get, keepLow, LOW_LEAST, lowOpen, lowShare, pullLow, UP_LEAST, lowsOf, pressEnd, showEnd, moveEnd, toggleEnd, type Side } from "./store";
 import { awayWaits } from "../one/leaders";
 import { VIEWS, viewOf, type View } from "./views";
@@ -76,7 +76,7 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
         const key = KEYS[one.id]?.[0];
         return (
           <span key={one.id} className="w-view-icon" data-lit={lit} data-view-icon={one.id} onPointerDownCapture={(event) => may && drag(event, side, one.id, part)}>
-            <Icon aria-label={one.name} tooltip={key} aria-pressed={lit === "open"} aria-description={one.id === "notices" && s.size.noise && lit !== "open" ? "Something went wrong" : one.id === "updates" && lit !== "open" && awayWaits(s) ? "It says what happened while you were away" : lit === "away" ? "Put away. A press brings it back" : undefined} icon={one.icon} onPress={() => pressEnd(side, one.id)} />
+            <Icon aria-label={one.name} tooltip={key} aria-pressed={lit === "open"} aria-description={one.id === "notices" && s.size.noise && lit !== "open" ? "Something went wrong" : one.id === "updates" && lit !== "open" && awayWaits(s) ? "It says what happened while you were away" : lit === "away" ? "Put away. A press brings it back" : undefined} icon={one.id === "asks" && lit === "open" ? <Inbox aria-hidden="true" /> : one.icon} onPress={() => pressEnd(side, one.id)} />
             {one.id === "notices" && s.size.noise && lit !== "open" && <b className="w-dot" />}
             {one.id === "notices" && !s.size.noise && s.reports && lit !== "open" && <b className="w-dot" data-calm="" />}
             {/* Quiet: it says that something is there, not that something is wrong. */}

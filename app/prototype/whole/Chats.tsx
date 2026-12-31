@@ -2,7 +2,7 @@
 import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./finished";
 import { doneByKey } from "./Brought";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
+import { Archive, ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
@@ -84,7 +84,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       const all = under.get(one.id) ?? [];
       const done = all.filter(over);
       if (!two || done.length < 2) return all.map(made);
-      return [...all.filter((two) => !done.includes(two)).map(made), { id: `finished:${one.id}`, name: "Finished", over: true, under: done.map(made) }];
+      return [...all.filter((two) => !done.includes(two)).map(made), { id: `finished:${one.id}`, name: "Finished", icon: <Archive aria-hidden="true" />, over: true, under: done.map(made) }];
     };
     const home = (one: Chat): string => (one.from !== undefined && here.has(one.from) ? home(chats[one.from]) : one.ws);
     const made = (one: Chat): Node => ({
@@ -105,9 +105,9 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
     if (finished.length === 0) return [...roots.map(made), ...headed];
     return [...roots.map(made), ...headed, {
-      id: "finished", name: "Finished", over: true,
+      id: "finished", name: "Finished", icon: <Archive aria-hidden="true" />, over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
-    }];
+    } as Node];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chats, order, project, size, ws, asked, only, these, all, longest, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, s.fin, beside]);
 
@@ -239,6 +239,17 @@ export function Chats({ groups }: { groups: Group[] }) {
     setOnly(null);
     setAll(false);
   };
+  const chief = frontOf(s);
+  useEffect(() => {
+    const at = setTimeout(() => {
+      const box = scroller.current, row = chief && box?.querySelector<HTMLElement>(`[data-row="${CSS.escape(chief)}"]`);
+      if (!box || !row) return;
+      const own = row.getBoundingClientRect(), its = box.getBoundingClientRect(), to = scrolls()!;
+      if (own.bottom > its.bottom - BAR) to.scrollTop += own.bottom - its.bottom + BAR; else if (own.top < its.top) to.scrollTop -= its.top - own.top;
+    }, 60);
+    return () => clearTimeout(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chief, place]);
   const chosen = [all && "every workspace", only && ONLY[only].toLowerCase()].filter(Boolean).join(", ");
   const [near, setNear] = useState(false);
   // While a press is under way nothing under the pointer moves: what it stands on is what it does.

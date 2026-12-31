@@ -11,7 +11,7 @@ import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { saidIn, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
-import { Held, HeldLines, NoSandbox } from "../whole/two";
+import { NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
@@ -68,9 +68,6 @@ const PLANT = new URLSearchParams(location.search).get("plant");
 export function Pane({ id, program }: { id: string; program: Program }) {
   const s = useAll();
   const { theme, choices } = useLook();
-  // In the store, since a pane whose tab is its head has its bell up there.
-  const holding = s.bell === id;
-  const setHolding = (to: boolean) => set({ bell: to ? id : null });
   const { head: says } = useTabs(tabOf(s));
   const page = kindOf(id);
   const [words, setWords] = useState(false);
@@ -184,7 +181,6 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
         ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-title">{!page && <AskedBy id={id} />}<span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span></span>{choices.says === "doing" && second}</span>}
-        {!head && !page && choices.card === "ask" && <span className="w-keeps"><Held id={id} open={front && holding} turn={() => setHolding(!holding)} /></span>}
         {!head && !page && <NewFiles id={id} front={front} />}
         {!head && !page && says !== "none" && <Ring id={id} tab={front} />}
         {!head && <span className="w-space" />}
@@ -198,7 +194,6 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
       <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : brought ? <FinishedWork key={id} id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Both id={id} />}{!page && !brought && <Resting id={id} />}{!page && !brought && (s.first?.chat === id || /:new\d+$/.test(id) || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
-      {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (
         <div

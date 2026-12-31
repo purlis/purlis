@@ -23,7 +23,7 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { lines, sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
+import { frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q, receipt } from "../notices/queue";
@@ -71,8 +71,11 @@ const putAway = () => { if (own && get().dialog === own) { waits = [own, ...wait
 export const askFor = (dialog: Asked) => { putAway(); came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
 const close = () => {
   set({ dialog: null });
-  setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toTerminal(); }, 60);
+  setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toRow(); }, 60);
 };
+/** After a question the keyboard is never put into an agent's terminal: the row of the chat in front has it, else its tab. */
+const toRow = () => { const id = frontOf(get()); (document.querySelector<HTMLElement>(`[data-view="chats"] [data-row="${id}"]`) ?? document.querySelector<HTMLElement>('.w-tabs [role="tab"][aria-selected="true"]'))?.focus(); };
+const rowSoon = () => { setTimeout(toRow, 60); };
 
 /** One thing to choose: its label over it, as the field family draws its own. */
 const Choose = ({ label, children }: { label: string; children: ReactNode }) => <div className="dg-field"><span aria-hidden="true">{label}</span>{children}</div>;
@@ -194,9 +197,9 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
   const { name, from } = s.chats[id], one = ids.length === 1, only = s.chats[ids[0]];
   const title = more ? `Stop ${chats(ids.length)} more?` : one ? `Stop chat ${only.name}?` : `Stop chat ${name} and everything below it?`;
   const below = ids.filter((each) => each !== id).length;
-  const line = more ? "Started while you read the list. There is no undo."
-    : !one ? `${ids.includes(id) ? `${name} and the ${below} ${below === 1 ? "chat" : "chats"} below it end` : `The ${below} chats below ${name} end`}, deepest first. A chat that another chat started gets one short turn first, to write what it did, and the chat that asked is told you stopped it. Nothing outside them is touched. There is no undo.`
-      : only.from !== undefined || (only.id !== id && from !== undefined) ? `${only.name} gets one short turn to write what it did, then it ends. The chat that asked is told you stopped it. There is no undo.` : `${only.name} ends. There is no undo.`;
+  const line = more ? "Started while you read the list."
+    : !one ? `${ids.includes(id) ? `${name} and the ${below} ${below === 1 ? "chat" : "chats"} below it stop` : `The ${below} chats below ${name} stop`}, deepest first. A chat that another chat started gets one short turn first, to write what it did, and the chat that asked is told you stopped it. Nothing outside them is touched.`
+      : only.from !== undefined || (only.id !== id && from !== undefined) ? `${only.name} gets one short turn to write what it did, then it stops. The chat that asked is told you stopped it.` : `${only.name} stops. The chat stays.`;
   return (
     <AlertDialog title={title} onClose={close} description={<p>{line}</p>} summary={seen ? undefined : `${chats(ids.length)}. ${TO_END}`} main={{ children: one && !more ? "Stop chat" : `Stop ${chats(ids.length)}`, variant: "danger", unavailable: !seen, onPress: () => { if (seen) stop(); } }}>
       <div ref={inside} hidden />
@@ -211,7 +214,7 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
-    <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: "Stop everything", onPress: () => { close(); stopAll(false); } }}>
+    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: "Stop everything", onPress: () => { close(); stopAll(false); } }}>
       <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
@@ -219,7 +222,7 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
 export function pressStop(here: boolean | "ws" = false) {
   const s = get(), ids = s.stopped === null ? wouldStop(s, here) : [];
   // Always asked, as for one project: a press at the foot of the window stops many at once (160 S4, 170).
-  if (ids.length > 1 || ids.some((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); })) askFor({ is: "stopping", ids, here });
+  if (ids.length > 0) askFor({ is: "stopping", ids, here });
   else stopAll(here);
 }
 /** A workspace is not deleted while a chat runs in it, as today: who works there is named, those that work for others first. */
@@ -247,7 +250,7 @@ export function closeNow(id: string) {
 }
 function Leave({ id }: { id: string }) {
   const s = useAll(), t = truthOf(s, id);
-  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{looseSays(t, "stays in its folder")} Repos still shows its branch, {t.branch}.</p>} main={{ children: "Close", onPress: () => { close(); closeNow(id); toTerminal(); } }} />;
+  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{looseSays(t, "stays in its folder")} Repos still shows its branch, {t.branch}.</p>} main={{ children: "Close", onPress: () => { close(); closeNow(id); rowSoon(); } }} />;
 }
 function End({ id }: { id: string }) {
   const s = useAll();
@@ -263,10 +266,10 @@ function End({ id }: { id: string }) {
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
     say(smart ? `${chat.name} wrote its record and ended` : `Ended: ${chat.name}`);
-    toTerminal();
+    rowSoon();
   };
   return (
-    <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus="main"
+    <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus={chat.state === "working" ? undefined : "main"}
       description={<>
         {open.length > 0 && <p className="dg-open">It asks: {open[0].q.replaceAll("`", "")}{open.length > 1 ? ` And ${open.length - 1} more.` : ""} {half ? "Your answer is not sent." : "Nobody has answered."}</p>}
         {(typed || notes > 0) && <p className="dg-open">{[typed && "Words you wrote to it", notes > 0 && `${notes} ${notes === 1 ? "comment" : "comments"}`].filter(Boolean).join(" and ")} {typed || notes > 1 ? "are" : "is"} not sent.</p>}

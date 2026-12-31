@@ -18,7 +18,7 @@ import { AskCard } from "./Ask";
 import { Breaks, Command, holdsSays, Left, raw, Rich } from "./Card";
 import { harmOf, onOneLine, isSmall, riskOf } from "./face";
 import { byKey, goBack, hold, keyTo, pointerAt } from "./place";
-import { dismiss, groupOf, holds, put, q, soonAway, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
+import { dismiss, groupOf, holds, put, q, soonAway, takeBack, twin, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
 import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
 
@@ -279,13 +279,13 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
   const phase = usePhase(work?.since);
   const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
-  const who = here ? "" : chat?.name ?? "This project";
+  const alike = !here && twin(ask), who = here || alike ? "" : chat?.name ?? "This project";
   const held = holds(ask), harm = harmOf(ask)?.replace(": ", " ");
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
-        <span className="w-first">{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
+        <span className="w-first">{alike && `${chat!.name}: `}{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
         {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
         {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>

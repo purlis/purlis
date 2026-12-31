@@ -33,7 +33,7 @@ export const DEFS = {
 export type Key = keyof typeof DEFS;
 const asked = new URLSearchParams(location.search);
 /** Keys that are numbers come in their own order, so these are named. */
-const FIRST: Record<string, string> = { card: "ci6", waiting: "5", width: "280", after: "300" };
+const FIRST: Record<string, string> = { card: "ci6", waiting: "5", width: "280", after: "300", again: "rule" };
 export const switches = Object.fromEntries(
   Object.entries(DEFS).map(([key, def]) => [key, asked.get(key) ?? (FIRST[key] ?? Object.keys(def.options)[0])]),
 ) as Record<Key, string>;

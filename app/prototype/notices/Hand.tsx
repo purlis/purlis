@@ -25,13 +25,6 @@ export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: Compone
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const was = useRef(beat);
-  const had = useRef(n);
-  // One fewer: the hand lowers for a moment.
-  useEffect(() => {
-    const fell = n < had.current;
-    had.current = n;
-    if (fell && !quiet && !reduced() && !document.hidden) button.current!.querySelector("svg")!.animate([{ translate: "0 0" }, { translate: "0 3px" }, { translate: "0 0" }], { duration: 200, easing: "ease-out" });
-  }, [n, quiet]);
   useEffect(() => {
     if (was.current === beat) return;
     was.current = beat;

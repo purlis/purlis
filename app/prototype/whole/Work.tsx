@@ -4,7 +4,7 @@ import { askFor } from "./dialogs";
 import { Ring } from "./gauge";
 import { placeRows } from "./place";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, Columns2, Pin, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
+import { ChevronDown, Pin, Plus, ShieldOff, Square, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { reduced } from "../notices/Act";
 import { Shape } from "../calm/Shape";
@@ -15,12 +15,12 @@ import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
+  emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, get, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
-import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
+import { FoldRail, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { Working } from "../calm/Working";
 import { details } from "./quiet";
@@ -62,7 +62,7 @@ export function Work() {
   return (
     <main className="w-work" aria-label="Editor">
       <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
-        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><OneAct id={tab.focus} /><BellOf id={tab.focus} />{!kindOf(tab.focus) && <Ring id={tab.focus} />}<PaneButtons id={tab.focus} always /></> : undefined} />}
+        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><OneAct id={tab.focus} />{!kindOf(tab.focus) && <Ring id={tab.focus} />}<PaneButtons id={tab.focus} always /></> : undefined} />}
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
@@ -158,23 +158,12 @@ function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean
   );
 }
 
-/** A split says first what goes beside: the chats that are open, then a new one. No room: a press says why. */
-function SplitTo({ id, dir, tab }: { id: string; dir: "row" | "column"; tab?: false }) {
-  const s = useAll();
-  const says = dir === "row" ? "Split to the right" : "Split below";
-  const icon = dir === "row" ? <Columns2 aria-hidden="true" /> : <Rows2 aria-hidden="true" />;
-  const no = splitRefused(s, id, dir);
-  if (no) return <Icon aria-label={says} tooltip={no.why} data-no-room="" excludeFromTabOrder={tab === false} icon={icon} onPress={() => split(id, dir)} />;
-  const here = panesOf(tabOf(s)!.tree);
-  const open = [...new Set(tabsOf(s).flatMap((one) => panesOf(one.tree)))].filter((one) => !here.includes(one)).slice(0, 9);
-  return (
-    <More label={says} tab={tab} icon={icon} groups={[
-      { title: "Open chats", rows: open.map((one) => ({ id: one, says: s.chats[one].name, act: () => split(id, dir, one) })) },
-      { rows: [{ id: "new", says: "New chat", act: () => split(id, dir) }] },
-    ]} />
-  );
-}
-/** Stop, the splits, ⋯ and close, for one pane. */
+/** What goes beside: the chats that are open, then a new one. No room: the press says why, and what has. */
+const splitRow = (id: string, dir: "row" | "column") => {
+  const s = get(), says = dir === "row" ? "Split to the right" : "Split below", tab = tabOf(s), here = tab ? panesOf(tab.tree) : [];
+  const open = tab && !splitRefused(s, id, dir) ? [...new Set(tabsOf(s).flatMap((one) => panesOf(one.tree)))].filter((one) => !here.includes(one)).slice(0, 9) : [];
+  return { id: dir === "row" ? "right" : "below", says, act: () => split(id, dir), ...(open.length ? { under: [{ rows: [{ id: "new", says: "New chat", act: () => split(id, dir) }] }, { title: "Open chats", rows: open.map((one) => ({ id: one, says: s.chats[one].name, act: () => split(id, dir, one) })) }] } : {}) };
+};
 /** The act of a pane that is alone in its tab: Undo of what was just done, else the page's own, else the chat's new files. */
 function OneAct({ id }: { id: string }) {
   const { result, toMove } = useAll();
@@ -194,18 +183,16 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   return (
     <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
       {chat.state === "working"
-        ? <Icon aria-label="Interrupt" tooltip={two ? "Ends its turn, keeps the chat" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
+        ? <Icon aria-label="Stop" tooltip={two ? "Ends its turn, keeps the chat" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
         : !kindOf(id) && <span className="w-no-stop" aria-hidden="true" />}
-      <SplitTo id={id} dir="row" tab={tab} />
-      <SplitTo id={id} dir="column" tab={tab} />
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={kindOf(id) ? [
           ...actsOf(id),
-          { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
+          { rows: [splitRow(id, "row"), splitRow(id, "column")] },
           { rows: [{ id: "close", says: "Close the pane", act: () => closePane(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ] : [
-          { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
+          { rows: [splitRow(id, "row"), splitRow(id, "column")] },
           { rows: placeRows(id) },
           { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "m28", says: "Rename", act: () => groupsOf("tab", { id })[0].rows[0].act() }] },
           { rows: [
@@ -236,16 +223,12 @@ export function RefusedSplit({ refused }: { refused: Refused }) {
   );
 }
 
-const BellOf = ({ id }: { id: string }) => { const s = useAll(); return <Held id={id} open={s.bell === id} turn={() => set({ bell: s.bell === id ? null : id })} />; };
 
 function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const s = useAll();
   const { theme, choices, two } = useLook();
   const inHead = choices.buttons === "head";
   const asking = two && choices.card === "ask";
-  // In the store, since a pane whose tab is its head has its bell up there.
-  const holding = s.bell === id;
-  const setHolding = (to: boolean) => set({ bell: to ? id : null });
   const { head } = useTabs(tab);
   const chat = s.chats[id];
   const front = frontOf(s) === id;
@@ -270,7 +253,6 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
           {head === "doing" || (choices.says === "tab" && single)
             ? <span className="w-pane-words w-now">{head === "doing" && chat.state === "working" && <Working alone />}{chat.doing}</span>
             : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Lead chat={chat} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
-          {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
           <span className="w-space" />
           <PaneButtons id={id} always={front} />
         </header>
@@ -283,9 +265,8 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
         </header>
       )}
       {kindOf(id) ? <Page id={id} /> : <Terminal id={id} front={front} />}
-      {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
-      {peek && !(holding && front) && s.refused?.id !== id && (
+      {peek && s.refused?.id !== id && (
         <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); if (two) toTerminal(); } }}>
           {answering ? <AskCard ask={ask} inPane /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
           {!answering && <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => set({ peeked: [...s.peeked, ask.id] })} />}

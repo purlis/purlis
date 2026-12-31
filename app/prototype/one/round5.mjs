@@ -26,9 +26,10 @@ const terminal = async () => { await page.locator(".w-pane[data-front] .n-term t
 await step("F6", async () => {
   await terminal();
   const seen = [await at()];
-  for (let n = 0; n < 16; n++) { await key("F6"); const now = await at(); if (now === seen[0]) break; seen.push(now); }
+  await key("F6"); said((await at()) === seen[0], "F6 belongs to the program in the terminal");
+  for (let n = 0; n < 16; n++) { await key("Control+Tab"); const now = await at(); if (now === seen[0]) break; seen.push(now); }
   const panes = await run(() => document.querySelectorAll(".w-pane").length);
-  said(new Set(seen.filter((one) => one.startsWith("terminal"))).size === panes, `F6 goes to all ${panes} panes and back`, seen.join(" > "));
+  said(new Set(seen.filter((one) => one.startsWith("terminal"))).size === panes, `⌃Tab goes to all ${panes} panes and back`, seen.join(" > "));
   said(seen.some((one) => one.startsWith("ask ")) && !seen.some((one) => one.startsWith("ANSWER")) && !seen.includes("nothing"), "and to the ask itself, never to an answer");
 });
 await step("F6, Enter", async () => {

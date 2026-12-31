@@ -35,7 +35,11 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
 /** The second round's: narrower as the window is, down to today's own widths at 1024, and wider
  *  from 1600, where the names of chats take what the panes do not need. */
 // By a slope, never by a step: two pixels less of the window are never 40 less of a column (attack 29).
-const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? Math.min(280, Math.max(200, Math.round(wide / 6))) : Math.min(280, Math.max(260, Math.round(wide / 5)));
+// The left one takes what the pane has beyond 100 columns of code, so that names of chats stand whole.
+const CODE = 788;
+const rightOf = (wide: number) => (wide >= 2200 ? 360 : Math.min(280, Math.max(260, Math.round(wide / 5))));
+const firstOf = (side: Side, wide: number) => side === "right" ? rightOf(wide)
+  : Math.min(360, Math.max(330, Math.round(wide / 6.5)), Math.max(200, Math.min(280, Math.round(wide / 6)), wide - 108 - rightOf(wide) - CODE));
 /** The work keeps this much; the bars and the gaps beside it take the rest of what no side has. */
 /** Below 1400 a right side without asks gives way further, so that both sides stand at 1024. */
 const leastSide = (s: S, side: Side, wide: number) => side === "right" && wide < 1400 && s.right.top !== "asks" ? 200 : firstOf(side, wide);
@@ -90,7 +94,7 @@ export function Shell() {
   const own = COLOURS[WORKSPACES.indexOf(wsOf(s))];
   // The accent's rule: no workspace, no colour, or one that could be read as a state's: the theme's own.
   const colour = own && !likeAState(theme, own) ? own : null;
-  const tint = choices.accent === "workspace" && s.project === 0 && colour
+  const tint = choices.accent === "workspace" && colour
     ? tinted(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
     <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints="true" data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)}>

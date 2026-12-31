@@ -64,7 +64,7 @@ for (const [w, h] of sizes) {
       const [first, second] = await page.evaluate(() => { const s = window.whole.get(); const all = [...new Set(Object.values(s.chats).filter((one) => one.project === s.project).map((one) => one.ws))]; const now = s.ws[s.project] ?? all[0]; return [now, all.find((one) => one !== now)]; });
       const go = (ws) => page.evaluate((to) => window.whole.set((s) => ({ ws: { ...s.ws, [s.project]: to } })), ws);
       await go(second); await wait(250); const there = await height(); await go(first); await wait(250);
-      check(`${w} ${side}: each workspace keeps its height`, Math.abs((await height()) - kept) < 1 && Math.abs(there - kept) > 1, `${kept}, there ${there}, back ${await height()}`);
+      check(`${w} ${side}: every workspace of a project has its height`, Math.abs((await height()) - kept) < 1 && Math.abs(there - kept) < 1, `${kept}, there ${there}, back ${await height()}`);
       await page.keyboard.press("Escape");
       await edge.dblclick({ force: true }).catch(() => undefined);
     }

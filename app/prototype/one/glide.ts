@@ -1,9 +1,9 @@
 // PROTOTYPE (#10909), throwaway: never merged. The one way a choice moves (136): the plate goes from what was chosen to what is,
-// and what that opens fades in. Only what is painted moves, and only by transform and opacity: the choice itself is made at the
+// and what that opens stands there at once. Only what is painted moves, and only by transform and opacity: the choice itself is made at the
 // press, so nothing waits for it. A press on the way goes on from where the plate is; a held key moves it at once.
 import { useEffect } from "react";
 
-export const EASE = "cubic-bezier(0.2, 0, 0, 1)", MOVES = 150, FADES = 100;
+export const EASE = "cubic-bezier(0.2, 0, 0, 1)", MOVES = 150;
 type Part = "::before" | "::after";
 type Kind = {
   /** What holds the choices, the chosen one in it, and what of that one carries the plate in its `::before`. */

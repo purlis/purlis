@@ -87,6 +87,8 @@ export function useWindowKeys() {
       const done = (act: () => void) => { event.preventDefault(); event.stopImmediatePropagation(); act(); };
       const view = (id: string, which: Side) => done(() => { showEnd(which, id); into(id); });
       if (key === "Tab" && event.ctrlKey && !event.metaKey) return done(() => step(up ? -1 : 1));
+      // In a terminal F6 is the program's. ⌃Tab leaves it.
+      if (key === "F6" && (event.target as Element).closest(".n-term")) return undefined;
       if (key === "F6" && !dialog) return done(() => step(up ? -1 : 1));
       if (key === "F2" && !(event.target as Element).closest('[role="row"], [role="tab"], .n-term, input, textarea')) return done(() => set({ palette: !s.palette }));
       if (event.ctrlKey && !event.metaKey && up && low === "g" && !dialog) return view("repos", "left");

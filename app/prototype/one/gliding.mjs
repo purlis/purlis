@@ -24,7 +24,7 @@ const glides = async (says, press, clip) => {
   const on = await run(() => document.querySelectorAll("[data-glides]").length), all = await told();
   await run(() => { window.slow = 0; document.getAnimations().forEach((one) => one.effect?.getTiming().iterations !== Infinity && one.finish()); }); await wait(120);
   const plate = all.filter((one) => /transform/.test(one.says)), fade = all.filter((one) => one.says === "opacity");
-  check(`1: ${says} glides, 160 ms, and what it opens fades, 120 ms`, on > 0 && plate.length > 0 && plate.every((one) => one.ms === 160) && fade.length > 0 && fade.every((one) => one.ms === 120), `${plate.length} plates, ${fade.length} fades`);
+  check(`1: ${says} glides, 150 ms, and what it opens is there at once`, on > 0 && plate.length > 0 && plate.every((one) => one.ms === 150) && fade.length === 0, `${plate.length} plates, ${fade.length} fades`);
   check(`1: ${says}: only transform and opacity`, all.every((one) => /^(transform|opacity)$/.test(one.says)), all.map((one) => one.says).join());
   check(`1: ${says}: nothing is left`, await run(() => document.querySelector("[data-glides], [data-gliding]") === null));
 };
@@ -39,7 +39,7 @@ check("4: and in its own workspace, under its heading", await run(() => /for Mak
 await ws("checkout-flow").click(); await wait(400);
 await glides("Chats", () => row("chats", "Move the search index").click(), [0, 36, 300, 420]);
 await glides("Tabs", () => page.locator('.w-tab:not([data-on]) [role="tab"]').first().click(), [290, 36, 700, 60]);
-await glides("Whose asks", () => page.locator(".w-seg", { hasText: "Project" }).click(), [1110, 36, 290, 130]);
+await glides("Whose asks", () => page.locator(".w-seg", { hasText: "Workspace" }).click(), [1110, 36, 290, 130]);
 await glides("Right rail", () => page.locator('[data-view-icon="updates"] button').first().click(), [1110, 36, 330, 260]);
 await page.locator('[data-view-icon="asks"] button').first().click(); await wait(300);
 await glides("Left rail", () => page.locator('[data-view-icon="explorer"] button').first().click(), [0, 36, 300, 420]);

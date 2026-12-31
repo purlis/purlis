@@ -4,14 +4,12 @@
 import { turnOf, usedSays } from "./moves";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID } from "../calm/Shape";
-import { Button } from "../../src/ui/button/Button";
 import { gaugeOf, isCold, startedAt, worksOn } from "./data";
-import { asksOf, focusPane, get, set, waitingIn } from "./store";
+import { asksOf, focusPane, get, waitingIn } from "./store";
 import type { Laid } from "./fold";
-import { Icon, useAll, useLook } from "./ui";
+import { useAll, useLook } from "./ui";
 
 /** Stop: a full disc with a square cut out of it. Nothing that lays out panes is round or full. */
 export const StopShape = () => (
@@ -50,25 +48,6 @@ export const handSays = () => {
   // Its name begins with what it shows, so that a person who speaks to the window can say what they see.
   return `${here.length > 9 ? "9+: " : ""}${here.length} need you, open Asks. ${waitingIn(s).map(([ws, n]) => `${ws} ${n}`).join(", ")}${here.some((one) => one.kind === "save") ? ", and the project could not be saved" : ""}`;
 };
-
-/** The bell of the pane in front, there only while it holds something. */
-export function Held({ id, open, turn }: { id: string; open: boolean; turn: () => void }) {
-  const s = useAll();
-  const held = s.heard.includes(id) ? [] : (s.chats[id].held ?? []);
-  if (held.length === 0) return null;
-  return <Icon aria-label={held.length === 1 ? "1 thing to know" : `${held.length} things to know`} aria-expanded={open} icon={<Bell aria-hidden="true" />} onPress={turn} />;
-}
-export function HeldLines({ id, close }: { id: string; close: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.querySelector("button")?.focus(), []);
-  return (
-    <div ref={box} className="w-peek w-held" role="group" aria-label="To know about this chat" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
-      <div>{(get().chats[id].held ?? []).map((one) => <p key={one}>{one}</p>)}</div>
-      <Button size="sm" onPress={() => { set((s) => ({ heard: [...s.heard, id] })); close(); }}>Got it</Button>
-      <Icon size="sm" aria-label="Close" icon={<X aria-hidden="true" />} onPress={close} />
-    </div>
-  );
-}
 
 /** The panes a narrow window has no room for, as today: icons that bring them to the front. */
 export function FoldRail({ laid }: { laid: Laid & { kind: "fold" } }) {
@@ -204,6 +183,7 @@ export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; a
         <Mark who={chat.who} state={chat.state} theme={theme} />
         <div><b>{chat.name}</b><span>{chat.doing}</span></div>
       </div>
+      {(chat.held?.length ?? 0) > 0 && <section><h3>To know</h3>{chat.held!.map((one) => <p key={one}>{one}</p>)}</section>}
       {groups.map(([title, facts]) => <section key={title}><h3>{title}</h3><dl>{facts.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl></section>)}
     </div>
   );

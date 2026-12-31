@@ -307,7 +307,7 @@ addEventListener("keydown", (event) => {
   if (event.key.length === 1 && event.key !== " " && !on.matches("textarea, input")) tellAt("The keyboard is in this ask. Escape goes back", on);
 }, true);
 /** Nobody takes the keyboard out of the terminal but the person: these stay the window's there. */
-export const ours = (event: KeyboardEvent) => event.key === "F6" || (/Mac/.test(navigator.platform) ? event.metaKey : event.ctrlKey && event.shiftKey);
+export const ours = (event: KeyboardEvent) => (/Mac/.test(navigator.platform) ? event.metaKey : event.ctrlKey && event.shiftKey);
 /** An Enter that opened a menu of answers does not also choose its first one. */
 let before = { enter: false, at: 0 };
 addEventListener("keydown", (event) => {

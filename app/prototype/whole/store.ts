@@ -426,8 +426,8 @@ export const stopSays = (chat: Chat) => {
 };
 export function stopChat(id: string) {
   const before = { chats: state.chats };
-  set(change(id, { state: "idle", doing: "Interrupted by you" }));
-  say(id === frontOf(state) ? "Interrupted" : `Interrupted: ${state.chats[id].name}`, before);
+  set(change(id, { state: "idle", doing: "Stopped by you" }));
+  say(id === frontOf(state) ? "Stopped" : `Stopped: ${state.chats[id].name}`, before);
   back();
 }
 /** Every chat under this one, however deep. */
@@ -538,8 +538,8 @@ export const lowsOf = (s: S, side: Side) => s.lows[side];
 /** Open while there is room, unless the person said otherwise. */
 export const lowOpen = (s: S, side: Side, tall = ends.tall) => s.byHand[side] ?? tall;
 const setHand = (side: Side, open: boolean) => ({ byHand: { ...state.byHand, [side]: open === ends.tall ? null : open } });
-const lowKey = (s: S, side: Side) => `${s.project}/${wsOf(s)}/${side}`;
-/** The lower part's share of its column: this workspace's own, else the first one. */
+const lowKey = (s: S, side: Side) => `${s.project}/${side}`;
+/** The lower part's share of its column: this project's own, in every workspace, else the first one. */
 export const lowShare = (s: S, side: Side) => s.lowAt[lowKey(s, side)] ?? s.low[side];
 /** Its title and two rows; above it a title and three rows. Pulled well under the least, it folds. */
 export const LOW_LEAST = 112, UP_LEAST = 152, LOW_FOLDS = 72;

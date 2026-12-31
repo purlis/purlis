@@ -235,7 +235,7 @@ const parts = {
     await term.click({ position: { x: 60, y: 200 } });
     await page.keyboard.press("F6");
     await wait(200);
-    said("5 F6 leaves the terminal", !(await inTerm()), await where());
+    said("5 F6 belongs to the program in the terminal", await inTerm(), await where());
     await term.click({ position: { x: 60, y: 200 } });
     await page.keyboard.press("Meta+k");
     await wait(300);

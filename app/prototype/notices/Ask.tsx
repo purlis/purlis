@@ -11,7 +11,7 @@ import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Mark } from "../calm/parts";
 import { Select } from "../../src/ui/select/Select";
 import { TextField } from "../../src/ui/field/Field";
-import { openChat } from "../whole/store";
+import { get, openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
 import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
@@ -20,7 +20,7 @@ import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, twin, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -211,7 +211,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       {look === "c" && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
-        <h3>{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
+        <h3>{from === "asks" && twin(ask) && `${get().chats[ask.chat!].name}: `}{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>

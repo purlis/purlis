@@ -273,7 +273,7 @@ function Updates({ groups }: Props) {
           <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? s.past.find((one) => `past/${one.at}${one.says}` === id)?.chat ?? ""); }}>
             {answers.map(({ ask, says, how, at, result }) => (
               <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
-                <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
+                <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <span className="w-log-tick"><Check aria-hidden="true" /></span>}</RowLead>
                 {how === "over" ? <Two first={`Ran out: ${ask.short}`} second={`The chat was told no, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} /> : ask.kind === "permission" && /^Allow/.test(says)
                   ? <Two first={`You allowed ${ask.command ?? ask.short}`} second={`${result?.says ?? "It runs"}, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} />
                   : <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />}
@@ -285,7 +285,7 @@ function Updates({ groups }: Props) {
             ))}
             {s.past.filter((one) => one.project === s.project).map((one) => (
               <ListRow key={`past/${one.at}${one.says}`} id={`past/${one.at}${one.says}`} textValue={one.says} data-two="" data-wraps={one.second ? undefined : ""} data-answered="" data-past="">
-                <RowLead>{one.chat && s.chats[one.chat] ? <Mark who={s.chats[one.chat].who} state="ended" theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
+                <RowLead>{one.chat && s.chats[one.chat] ? <Mark who={s.chats[one.chat].who} state="ended" theme={theme} /> : <span className="w-log-tick"><Check aria-hidden="true" /></span>}</RowLead>
                 {one.second ? <Two first={one.says} second={one.second} /> : <RowLabel><span className="w-first">{one.says}</span></RowLabel>}
                 <RowTrail>{new Date(one.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</RowTrail>
               </ListRow>
@@ -335,21 +335,26 @@ function Notices({ groups }: Props) {
   const s = useAll();
   const [gone, setGone] = useState<string[]>([]);
   const { two } = useLook();
-  const [open, setOpen] = useState<string | null>(two ? "doctor" : "n1");
+  const [open, setOpen] = useState<string | null>(null);
   // The refused save is an ask in the second round, so it is not said here too.
   const rows = (s.first ? [] : noticesIn(s.size)).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
   const came = useSyncExternalStore(leftBy.listen, leftBy.get).map((row) => EVENTS.find((one) => one.row === row)!);
   const drop = (row: number) => leftBy.put(leftBy.get().filter((one) => one !== row));
   const away = (id: string) => {
     setGone([...gone, id]);
-    setOpen(rows.find((one) => one.id !== id)?.id ?? null);
+    setOpen(null);
   };
   return (
     <>
       <Head name="Notices" groups={groups} />
       <div className="w-scroll w-cards">
         {s.reports && <Reports />}
-        {came.map((one) => (
+        {came.map((one) => open !== `came/${one.row}` ? (
+          <button type="button" className="w-row" key={one.row} data-came={one.row} aria-expanded="false" onClick={() => setOpen(`came/${one.row}`)}>
+            <span className="w-icon"><Bell aria-hidden="true" /></span>
+            <span className="w-two"><span className="w-first">{one.subject}</span><span className="w-second">{one.detail}</span></span>
+          </button>
+        ) : (
           <article className="w-ask" key={one.row} data-came={one.row}>
             <h3>{one.subject}</h3>
             <p>{one.detail}</p>

@@ -42,7 +42,8 @@ import { Announcer, Asks } from "../notices/Inbox";
 import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
-import { add, fill, finish, listen, make, marked, no as answerNo, put, q, takeBack, useQ, withdraw, yes as answerYes } from "../notices/queue";
+import { keepTipsClear } from "./tips";
+import { add, fill, finish, listen, make, marked, no as answerNo, put, q, remind, takeBack, useQ, withdraw, yes as answerYes } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
 import { Broke, restAs, resume } from "../whole/rests";
@@ -184,5 +185,6 @@ if (asked.has("way")) wayTo(asked.get("way") as Way);
 if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
+keepTipsClear();
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set, truth: (id: string) => truthOf(get(), id), seen: (id: string) => seenOf(id), ask: askFor, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, yes: answerYes, no: answerNo, finish, takeBack, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
+Object.assign(window, { whole: { get, set, truth: (id: string) => truthOf(get(), id), seen: (id: string) => seenOf(id), ask: askFor, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, yes: answerYes, no: answerNo, finish, takeBack, remind, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
