@@ -124,18 +124,34 @@ fn this_users(at: &Path) -> bool {
 
 /// Whether the working folder `cwd` links to is `path` or in it. By its name, and by the folders
 /// above it too: a program in a namespace of its own may know the folder by another name.
+///
+/// **Through one handle**, so a program that moves meanwhile is judged by one place. One whose
+/// working folder is `/proc`'s own is in no branch folder, whatever is read above it: a browser's
+/// sandbox leaves its programs in that of a program that has ended, which has none above. Only
+/// `NotFound` says the program has ended; what is not read once its folder is open is another
+/// error.
 #[cfg(target_os = "linux")]
 fn stands_in(cwd: &Path, path: &Path) -> std::io::Result<bool> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::MetadataExt as _;
-    let same = |meta: &std::fs::Metadata| (meta.dev(), meta.ino());
-    if std::fs::read_link(cwd)?.starts_with(path) {
+    let unread = |why: rustix::io::Errno| std::io::Error::other(why);
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut above = rustix::fs::open(cwd, flags, Mode::empty())?;
+    if rustix::fs::fstatfs(&above).map_err(unread)?.f_type == rustix::fs::PROC_SUPER_MAGIC {
+        return Ok(false);
+    }
+    let named = std::fs::read_link(format!("/proc/self/fd/{}", above.as_raw_fd()))
+        .map_err(std::io::Error::other)?;
+    if named.starts_with(path) {
         return Ok(true);
     }
-    let folder = same(&path.metadata()?);
-    let mut above = cwd.to_path_buf();
+    let folder = path.metadata().map_err(std::io::Error::other)?;
+    let folder = (folder.dev(), folder.ino());
     let mut last = None;
     for _ in 0..MOST_FOLDERS_UP {
-        let here = same(&above.metadata()?);
+        let here = rustix::fs::fstat(&above).map_err(unread)?;
+        let here = (here.st_dev, here.st_ino);
         if here == folder {
             return Ok(true);
         }
@@ -143,14 +159,17 @@ fn stands_in(cwd: &Path, path: &Path) -> std::io::Result<bool> {
             return Ok(false);
         }
         last = Some(here);
-        above.push("..");
+        above = rustix::fs::openat(&above, "..", flags, Mode::empty()).map_err(unread)?;
     }
     Err(std::io::Error::other("its working folder is too deep"))
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::a_logins;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+
+    use super::{a_logins, stands_in};
 
     /// Every login over SSH has one that hides its working folder, and would keep each folder.
     #[test]
@@ -162,6 +181,87 @@ mod tests {
         assert!(!a_logins("ssh-agent", (Some(1000), "bash"), 1000));
         assert!(!a_logins("(sd-pam)", (Some(1000), "bash"), 1000));
         assert!(!a_logins("server", (None, ""), 1000), "its parent hides");
+    }
+
+    /// A program working in a folder, ended with the test.
+    struct Works(Child);
+
+    impl Works {
+        fn at(folder: &Path) -> Works {
+            let mut command = Command::new("sleep");
+            command.arg("60").current_dir(folder).stdin(Stdio::null());
+            Works(crate::forklock::spawn(&mut command).expect("it starts"))
+        }
+
+        fn cwd(&self) -> PathBuf {
+            Path::new("/proc").join(self.0.id().to_string()).join("cwd")
+        }
+
+        fn ends(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Drop for Works {
+        fn drop(&mut self) {
+            self.ends();
+        }
+    }
+
+    /// A browser's own sandbox leaves its programs in the `/proc` folder of one that has ended,
+    /// which has no folder above it to be read.
+    #[test]
+    fn a_program_in_an_ended_ones_proc_folder_works_in_no_other() {
+        crate::unsteered!();
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut ends = Works::at(folder.path());
+        let stands = Works::at(
+            &Path::new("/proc")
+                .join(ends.0.id().to_string())
+                .join("fdinfo"),
+        );
+        ends.ends();
+
+        let above = stands.cwd().join("..").metadata();
+        assert!(above.is_err(), "nothing is read above it: {above:?}");
+        let said = stands_in(&stands.cwd(), folder.path());
+        assert!(matches!(said, Ok(false)), "{said:?}");
+    }
+
+    /// Only `/proc` says enough of a folder nothing can be read above.
+    #[test]
+    fn a_program_whose_folders_above_are_unread_may_work_in_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        crate::unsteered!();
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a folder");
+        let other = tempfile::tempdir().expect("another");
+        let closed = other.path().join("closed");
+        std::fs::create_dir(&closed).expect("it is made");
+        let stands = Works::at(&closed);
+        let may = |mode| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode));
+        may(0o000).expect("it is closed");
+        let said = stands_in(&stands.cwd(), folder.path());
+        may(0o700).expect("it is opened");
+        assert!(said.is_err(), "{said:?}");
+    }
+
+    #[test]
+    fn a_program_below_the_folder_works_in_it() {
+        crate::unsteered!();
+        let folder = tempfile::tempdir().expect("a folder");
+        let below = folder.path().join("a").join("b");
+        std::fs::create_dir_all(&below).expect("they are made");
+        let stands = Works::at(&below);
+        let said = stands_in(&stands.cwd(), folder.path());
+        assert!(matches!(said, Ok(true)), "{said:?}");
+
+        let elsewhere = tempfile::tempdir().expect("another");
+        let said = stands_in(&stands.cwd(), elsewhere.path());
+        assert!(matches!(said, Ok(false)), "{said:?}");
     }
 }
 

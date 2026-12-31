@@ -230,13 +230,19 @@ fn in_a_docker_pool() {
     assert!(there.stands("second-3c4d"));
 }
 
-/// Each program of the runner's user whose working folder that user cannot read, as the host sees
-/// it from outside every sandbox: its name, its number and its parent's.
-const HIDES: &str = "for at in /proc/[0-9]*; do \
-     [ \"$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' \"$at/status\" 2>/dev/null)\" = \"$(id -u)\" ] \
-     && ! readlink \"$at/cwd\" >/dev/null 2>&1 && [ -e \"$at\" ] \
-     && sed -n 's/^\\(Name\\|Pid\\|PPid\\):[[:space:]]*/\\1=/p' \"$at/status\" | tr '\\n' ' ' && echo; \
-     done; true";
+/// Each program of the runner's user whose working folder, or a folder above it, that user cannot
+/// read, as the host sees it from outside every sandbox: its name, its number and its parent's,
+/// what its working folder is called and is on, and how many folders up nothing is read.
+const UNREAD: &str = r#"me=$(id -u)
+for at in /proc/[0-9]*; do
+  [ "$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$at/status" 2>/dev/null)" = "$me" ] || continue
+  up=0; here=$at/cwd
+  while [ $up -lt 24 ] && [ -e "$here" ]; do up=$((up+1)); here=$here/..; done
+  [ $up -lt 24 ] && [ -e "$at" ] || continue
+  sed -n 's/^\(Name\|Pid\|PPid\):[[:space:]]*/\1=/p' "$at/status" 2>/dev/null | tr '\n' ' '
+  echo "cwd=$(readlink "$at/cwd" 2>&1) on=$(stat -L -f -c %T "$at/cwd" 2>&1) unread=$up up"
+done
+true"#;
 
 /// **A folder leaves while another sandboxed chat runs that began after it was cut**, in a folder
 /// of its own, `with_a_browser` open or none: neither hides where it works from the host, which
@@ -310,13 +316,13 @@ fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
         (browsers, browser)
     });
 
-    let hides = runner.prints(HIDES);
+    let unread = runner.prints(UNREAD);
     window.close(ends).expect("it closes");
     assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
 
     assert!(
         !there.stands("first-1a2b"),
-        "its folder stayed. Who hides where it works from the runner's user:\n{hides}"
+        "its folder stayed. Whose working folder, or one above it, is not read:\n{unread}"
     );
     assert!(there.stands("other-7a8b"), "a chat is open in it");
     if let Some((browsers, browser)) = browser {

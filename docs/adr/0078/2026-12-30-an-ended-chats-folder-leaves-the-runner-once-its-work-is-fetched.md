@@ -21,6 +21,11 @@ now removed for a later one where nothing in it would be lost.
    repository with work of its own; a folder the host knows no ended chat of; and anything that
    cannot be read. The answer says which, with file names and never a file's contents. Its build
    outputs still go as the amendment of 2026-12-29 says.
+
+   A program is judged by its working folder alone, not by the files it has open. One whose
+   working folder is on the `proc` filesystem itself is in no branch folder, though nothing above
+   it can be read. That a browser's sandbox leaves its programs so is inferred, until the test
+   with a browser open on a Docker pool's runner is green.
 4. **The names come from the link.** Each is held to the shape purlis gives it, and the folder must
    be one git lists in that project's clone, in its own place and no link. Where the desktop names
    no folder, exactly one must be on the branch; two, or one that cannot be read, are kept.
