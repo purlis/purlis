@@ -23,7 +23,8 @@
   before.
 - **A workspace renamed from inside a sandboxed chat** leaves what is kept for it where it is: the chat is
   told so, also where its sandbox does not let it see whether any is, and the app moves it when the
-  project is next opened.
+  project is next opened. Where nothing else of the rename is left, the app then ends it, whether or not
+  any was kept.
 - **With no app that answers**, a hook inside the sandbox is handed nothing, as before, and all of it
   waits for a turn the app answers.
 - **Over an update** nothing is lost: the app answers the words an older hook asks in, and a hook whose

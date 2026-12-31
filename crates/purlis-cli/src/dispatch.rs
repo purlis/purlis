@@ -1943,12 +1943,12 @@ fn handbacks_the_app_says(
     whose: purlis_core::handback::For<'_>,
     asks: impl Fn(String, Vec<String>) -> What,
 ) -> Reports {
-    if purlis_core::sandbox::writes_are_sandboxed() {
-        if let Some(reports) = waiting_at_the_app(whose) {
-            return reports;
-        }
-        // An older app, whose chats may read the folder: asked of the files there, as it knows.
+    if purlis_core::sandbox::writes_are_sandboxed()
+        && let Some(reports) = waiting_at_the_app(whose)
+    {
+        return reports;
     }
+    // In a sandbox, an older app, whose chats may read the folder: asked of the files there, as it knows.
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Reports::default();

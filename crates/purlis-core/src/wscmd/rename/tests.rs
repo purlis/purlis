@@ -1071,6 +1071,53 @@ fn a_rename_that_cannot_look_at_the_kept_reports_says_so_and_leaves_them_to_the_
     assert!(kept("beta").join(report).is_file() && !kept("alpha").exists());
 }
 
+/// #10619: the app ends such a rename where nothing was kept and nothing else is left, and no other.
+#[cfg(unix)]
+#[test]
+fn the_app_ends_a_rename_that_only_could_not_look_at_the_kept_reports() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for is_more_left in [false, true] {
+        let plane = a_plane();
+        let handbacks = crate::handback::dir(&plane.root);
+        let autosave = crate::names::state(&plane.root).join("ws-autosave");
+        for dir in [&handbacks, &autosave] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let may = |dir: &Path, mode| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(&handbacks, 0o000);
+        if is_more_left {
+            may(&autosave, 0o000);
+        }
+        let may_look = std::fs::read_dir(&handbacks).is_ok();
+        let (code, said) = run(&plane, "alpha", "beta");
+        may(&handbacks, 0o700);
+        may(&autosave, 0o700);
+        if may_look {
+            // Root looks where it likes.
+            return;
+        }
+        assert_eq!(code, 1, "{said:?}");
+        assert!(read_journal(&plane.root).is_some());
+
+        assert_eq!(kept_reports_follow(&plane.root).ok(), Some(false));
+
+        assert_eq!(
+            read_journal(&plane.root).is_some(),
+            is_more_left,
+            "{said:?}"
+        );
+        if is_more_left {
+            assert_eq!(
+                run(&plane, "alpha", "beta").0,
+                0,
+                "the same command ends it"
+            );
+        }
+    }
+}
+
 /// #10344: a rename to a name purlis no longer makes, begun before it was refused, is still
 /// finished: its folder has the name already.
 #[test]
