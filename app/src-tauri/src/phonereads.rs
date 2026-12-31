@@ -2216,6 +2216,9 @@ mod tests {
         let (_dir, held, lead, task) = two_chats();
         let (other, brought) = (two_chats_in(&held), two_chats_in(&held));
         let id_of = |chat| held.chats().id_of(chat).expect("it has an id");
+        for chat in [task, brought] {
+            answered(&held, chat, "The build is fixed.");
+        }
         assert!(tells(&held, lead, "Hn4told-by-the-lead-9w", None));
         held.chats().hands_words_to(lead, task, None);
         // A brief is given to a number that has no id yet.
@@ -2225,6 +2228,7 @@ mod tests {
         held.chats().hands_words_to(other, brought, None);
         held.values_told().closed(lead);
         assert!(!seen::is_marked(&id_of(lead)), "it is still masked");
+        assert!(!is_kept_from_a_phone(&held, task));
 
         for at in 0..64 {
             let told = seen::Teller::default().tell(&format!("told-by-closed-chat-{at}"));
@@ -2238,6 +2242,7 @@ mod tests {
             assert!(!seen::is_marked(&id_of(one)));
         }
         assert!(is_kept_from_a_phone(&held, task));
+        assert!(!is_kept_from_a_phone(&held, brought));
     }
 
     /// Whether a phone reads nothing that chat `chat` may repeat: no read of it is answered, its line
