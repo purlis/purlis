@@ -661,6 +661,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how much of the cluster's words a refusal repeats",
     ),
     (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "MOST_REFUSAL",
+        Internal,
+        "how much of the operator's refusal is repeated: room for every label it names (#11092)",
+    ),
+    (
         "crates/purlis-core/src/dockerpool.rs",
         "CARRIED_WITHIN",
         Candidate,
