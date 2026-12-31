@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798747169125,
+  "lastUpdate": 1798751516187,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94920,6 +94920,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1034925,
             "unit": "ms",
             "extra": "median of 5 runs: 98.820, 100.256, 102.103, 102.217, 102.845 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ed731a8eed60372ed7e854b2134ee8d8707288b9",
+          "message": "The deny rules' size test no longer fails by chance (#11184)\n\n* Test: the project's own branch folder in the deny rules' tests is one git keeps\n\nFails until its fix, which follows. The project these tests lay out has a worktree record with no\ngitdir file, which git takes for left over, so the maintenance its commit starts can delete it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: git keeps the project's own branch folder, whenever its maintenance ran\n\nThe dry run passed in CI without the fix: it finds nothing to delete where the maintenance has\ndeleted the record already. The test now looks for the record itself, before and after a prune.\n\nStill fails until its fix, which follows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The deny rules' size test no longer fails by chance\n\nThe branch folder of the project these tests lay out had a worktree record with no gitdir file. git\ntakes one for left over and deletes it, and the maintenance the setup's own commit starts could do so\nwhile a large project was still being laid out. The branch folder's rule on its .git went with it.\n\nThe record now has its gitdir, as git's own does, and the commit starts no maintenance.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T19:56:37Z",
+          "tree_id": "cb9ff5d3ef32b539d56cc5f419a99f1b5d51a9f6",
+          "url": "https://github.com/purlis/purlis/commit/ed731a8eed60372ed7e854b2134ee8d8707288b9"
+        },
+        "date": 1798751493652,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.679797,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.659, 0.675, 0.680, 0.681, 0.701 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.586383499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.448, 16.513, 16.586, 16.647, 16.672 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6190075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.943, 101.310, 101.619, 101.841, 102.370 ms"
           }
         ]
       }
