@@ -1119,7 +1119,7 @@ fn runnable_at(script: &Path, text: &str) {
 fn every_step(config: &Path, kubectl: &Kubectl) -> Vec<(&'static str, String)> {
     let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
     let setup = read_through(config, kubectl, None);
-    let read = setup
+    let said = setup
         .steps
         .iter()
         .find(|step| step.state == Attention)
@@ -1130,7 +1130,7 @@ fn every_step(config: &Path, kubectl: &Kubectl) -> Vec<(&'static str, String)> {
     admin::asked(config, None, 1).unwrap();
     assert!(!admin::recheck(config, Ok(kubectl), 2).unwrap());
     vec![
-        ("the read", read),
+        ("the read", said),
         ("Install", install.unwrap_err().to_string()),
         ("making the pool", made.unwrap_err().to_string()),
     ]
