@@ -1847,6 +1847,35 @@ fn a_sandboxed_chats_prompt_is_not_known_until_its_turn_ends_or_its_session_star
     }
 }
 
+/// #11121: with no window each line this host hears is kept by its hook too. None of those copies is a
+/// line that anyone missed, before they are drained and after.
+#[cfg(unix)]
+#[test]
+fn with_no_window_a_chats_prompt_is_known_once_its_turn_ended_here() {
+    use crate::hookwire::{Delivered, deliver, spool};
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, false);
+    let token = channel.tokens.issue_to_this_process(4).unwrap();
+    let dir = spool::dir_for(&channel.socket);
+
+    for event in [Event::UserPromptSubmit, Event::Stop] {
+        let kept = deliver(&channel.socket, Some(&token), &a_report(4, event)).expect("kept");
+        assert!(matches!(kept, Delivered::Spooled(_)), "{event:?}");
+    }
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while spool::holds_lines(&dir, 4) {
+        assert!(std::time::Instant::now() < deadline, "it is not drained");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing, "drained");
+}
+
 /// #10601: a line this host hears once it handed a prompt on is never heard by the next, so what was
 /// handed on is taken back, whatever the line is.
 #[cfg(unix)]
