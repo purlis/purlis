@@ -537,6 +537,24 @@ fn a_pool_on_another_machines_sign_ins_are_a_docker_pools() {
     assert_eq!(sign_ins.next.as_ref().unwrap().id, ActionId::ChooseProfiles);
 }
 
+/// **The check by hand names the file of the key the machine showed**, on Connect's own step.
+#[test]
+fn the_check_by_hand_names_the_file_of_the_key_the_machine_showed() {
+    const ECDSA: &str = "ecdsa-sha2-nistp256 \
+        AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
+    for (shown, file) in [
+        (KEY, "/etc/ssh/ssh_host_ed25519_key.pub"),
+        (ECDSA, "/etc/ssh/ssh_host_ecdsa_key.pub"),
+    ] {
+        let see = super::by_hand_of(Some("ssh://me@build-box"), Some(&key(shown)));
+        assert!(
+            see.text.starts_with(&format!("ssh-keygen -lf {file}\n")),
+            "{}",
+            see.text
+        );
+    }
+}
+
 #[test]
 fn connects_by_hand_print_the_key_on_the_machine_and_ask_docker_there_for_its_id() {
     let see = super::by_hand(Some("ssh://me@build-box"));

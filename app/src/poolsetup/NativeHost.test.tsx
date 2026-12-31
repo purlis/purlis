@@ -77,6 +77,8 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     const start = vi.fn();
     render(<NativeHost onStartChat={start} />);
     await connect();
+    // The check on the machine reads the file of the key it showed.
+    expect(await screen.findByText(`ssh-keygen -lf ${KEY.file}`)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Trust and add" }));
     await screen.findByText("Pool box is ready");
     expect(sent("add_native_host")[0]?.args).toEqual({
