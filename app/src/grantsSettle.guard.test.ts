@@ -20,7 +20,8 @@ import type { AskSource } from "./bindings";
  *   `allows` for the guard, asks a settle guard, or is in {@link NOT_ROWS} with why.
  *
  * Read as text, so it holds that a file has the guard, not that each press asks it: that is
- * `Inbox.guard.window.test.tsx`'s and `HeldActsSettle.test.tsx`'s, by pressing.
+ * `Inbox.guard.window.test.tsx`'s and `HeldActsSettle.test.tsx`'s, by pressing, and
+ * `settings/Phones.test.tsx`'s for `settings/olderChats.tsx`.
  */
 
 const SRC = join(process.cwd(), "src");
