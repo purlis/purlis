@@ -1793,11 +1793,12 @@ pub fn stopped(inspected: &serde_json::Value) -> Option<Stopped> {
 /// in the app's log.
 const MOST_OF_A_LINE: usize = 300;
 
-/// **`text`'s last line with something on it**, without what a terminal reads as a control,
-/// and cut to [`MOST_OF_A_LINE`] characters.
+/// **`text`'s last line with something on it**, without what a terminal reads as a control or an
+/// address's user and password, and then cut to [`MOST_OF_A_LINE`] characters.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     let plain: String = line.chars().filter(|c| !c.is_control()).collect();
+    let plain = crate::shown::without_userinfo(&plain);
     Some(match plain.char_indices().nth(MOST_OF_A_LINE) {
         Some((at, _)) => format!("{}…", &plain[..at]),
         None => plain,
@@ -3031,7 +3032,7 @@ pub fn engine_id_in(printed: &str) -> Result<String, Refused> {
             errors
                 .iter()
                 .filter_map(serde_json::Value::as_str)
-                .map(crate::shown::short)
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said)))
                 .collect()
         })
         .unwrap_or_default();

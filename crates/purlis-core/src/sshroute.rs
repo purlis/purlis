@@ -1000,7 +1000,10 @@ pub fn run_giving_bytes(
     Ok(Ran {
         code: ran.status.code(),
         printed: String::from_utf8_lossy(&ran.printed).into_owned(),
-        said: crate::shown::short(String::from_utf8_lossy(&ran.said).trim()),
+        // Before the cut: an address cut short no longer shows where its password ends.
+        said: crate::shown::short(&crate::shown::without_userinfo(
+            String::from_utf8_lossy(&ran.said).trim(),
+        )),
     })
 }
 
