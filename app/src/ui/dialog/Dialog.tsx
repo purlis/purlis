@@ -188,6 +188,9 @@ export interface DialogProps extends Surface {
   main?: DialogAction;
   /** One more answer, between the two. */
   alternative?: DialogAction;
+  /** Whether a body that scrolls is a stop of the keyboard's, named by the title, so it can scroll
+   *  it: for one with nothing in it the keyboard could reach. A `RaisedAlert`'s always is. */
+  reachableBody?: boolean;
   children?: ReactNode;
 }
 
@@ -845,7 +848,7 @@ function DialogRows({
 }: {
   props: DialogProps;
   names: ReturnType<typeof useNames>;
-  /** Whether a body that scrolls is a stop of the keyboard's, so it can scroll it (`RaisedAlert`). */
+  /** Whether a body that scrolls is a stop of the keyboard's, so it can scroll it. */
   reachableBody?: boolean;
 }) {
   const { title, subtitle, description, summary, cancel, main, alternative, children, onClose } =
@@ -980,7 +983,7 @@ function DialogFrame({
       testId={props["data-testid"]}
       busy={busy}
     >
-      <DialogRows props={props} names={names} reachableBody={raised} />
+      <DialogRows props={props} names={names} reachableBody={raised || props.reachableBody} />
     </DialogModal>
   );
 }

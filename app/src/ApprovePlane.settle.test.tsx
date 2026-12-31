@@ -162,6 +162,18 @@ it("answers at once about font files, which the person's own press asked about",
   expect(onApprove).toHaveBeenCalledOnce();
 });
 
+it("lets the keyboard scroll what it lists, where that is taller than its room", async () => {
+  const tall = (of: "scrollHeight" | "clientHeight", px: number) =>
+    vi.spyOn(HTMLElement.prototype, of, "get").mockImplementation(function (this: HTMLElement) {
+      return this.dataset.part === "body" ? px : 0;
+    });
+  const heights = [tall("scrollHeight", 800), tall("clientHeight", 200)];
+  drawn(ask("/a"));
+  await userEvent.tab({ shift: true });
+  expect(screen.getByRole("group", { name: "Open this project?" })).toHaveFocus();
+  for (const height of heights) height.mockRestore();
+});
+
 it("starts on Cancel, which answers at once", async () => {
   const { onApprove, onCancel } = drawn(ask("/a"));
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();

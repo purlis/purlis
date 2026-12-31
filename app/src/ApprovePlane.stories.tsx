@@ -74,7 +74,10 @@ const pressedTooSoon: Story["play"] = async ({ args, userEvent }) => {
 
 export const PressedTooSoon: Story = { play: pressedTooSoon };
 
+/** No picture: the window is resized for the play, which measures the line itself. What it lists
+ *  scrolls here, and axe holds that the keyboard can scroll it. */
 export const PressedTooSoonNarrowAtTwiceTheText: Story = {
+  parameters: { screenshot: false },
   decorators: [atTwiceTheText],
   play: async (context) => {
     await inAWindow(520, 800);

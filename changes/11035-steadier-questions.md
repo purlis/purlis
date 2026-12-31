@@ -15,3 +15,5 @@
 - **_Save and leave_ says how it ended when you come back to its project**: why it was refused, or
   that your changes are saved, with _Leave_ to go on (#11035).
 - **The keyboard goes back to where you were** after a second project's approval question (#11035).
+- **The keyboard can scroll the approval question** where what it lists is taller than its room
+  (#11035).
