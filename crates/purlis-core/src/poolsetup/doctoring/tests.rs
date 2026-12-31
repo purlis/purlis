@@ -144,6 +144,16 @@ fn every() -> Vec<Row> {
             ActionId::CheckAgain,
         ),
         row(
+            Finding::SignInLate {
+                host: "build-box".into(),
+            },
+            ssh,
+            "sign-in-late",
+            "Signing in to build-box didn't finish within 2 minutes. If your SSH agent or security \
+             key asked you to approve it, check again and approve it there.",
+            ActionId::CheckAgain,
+        ),
+        row(
             Finding::NoEngine {
                 host: "build-box".into(),
                 user: "me".into(),
@@ -420,11 +430,12 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
         Finding::KeyNotChecked { .. } => 27,
-        Finding::ImageLate { .. } => 28,
+        Finding::SignInLate { .. } => 28,
+        Finding::ImageLate { .. } => 29,
     }
 }
 
-const VARIANTS: usize = 28;
+const VARIANTS: usize = 29;
 
 fn facts(route: &str, finding: &Finding) -> Facts {
     let tls = crate::tlsroute::is_tcp(route).then(|| crate::tlsroute::Files {
@@ -1572,6 +1583,7 @@ fn only_the_findings_named_for_the_admin_go_to_the_admin() {
         "not-a-route",
         "no-such-name",
         "sign-in-refused",
+        "sign-in-late",
         "tls-file",
         "context-moved",
         "a-cause-added-later",

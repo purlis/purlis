@@ -51,6 +51,9 @@ pub enum Finding {
     },
     /// The machine didn't let the person in: it showed its trusted key right after.
     SignInRefused { host: String },
+    /// The sign-in didn't finish in the time a person has to approve it
+    /// ([`super::SIGN_IN_WITHIN`]).
+    SignInLate { host: String },
     /// No engine's socket is there.
     NoEngine { host: String, user: String },
     /// One is, and this user may not use it.
@@ -189,6 +192,7 @@ impl Finding {
             | Finding::ImageUnreachable { .. }
             | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
+            | Finding::SignInLate { .. }
             | Finding::Here(_) => RemoteState::Unreachable,
             Finding::KeyChanged { .. }
             | Finding::EngineChanged { .. }
@@ -715,6 +719,29 @@ pub fn signs_in(reach: &super::Reach) -> Result<(), Finding> {
     .map(drop)
 }
 
+/// **A run of ssh that signs in**, given the time a person has to approve it: one that didn't finish
+/// in it is [`Finding::SignInLate`].
+fn signing_in(ssh: &Path, route: &Route, args: &[String]) -> Result<super::Ran, Finding> {
+    signing_in_within(ssh, route, args, super::SIGN_IN_WITHIN)
+}
+
+/// [`signing_in`], given `within`.
+pub(super) fn signing_in_within(
+    ssh: &Path,
+    route: &Route,
+    args: &[String],
+    within: Duration,
+) -> Result<super::Ran, Finding> {
+    super::ran(ssh, args, None, super::MOST_SAID, within).map_err(|why| {
+        why.map_or_else(
+            || Finding::SignInLate {
+                host: route.host().to_owned(),
+            },
+            Finding::Here,
+        )
+    })
+}
+
 /// **A sign-in under `key`**, and the pinned `known_hosts` it was made with, in its run folder, for
 /// what is run next. `gone` says what a machine is that let nobody in and then showed no key, from
 /// what ssh said of the sign-in.
@@ -732,11 +759,11 @@ fn signed_in(
     let known_hosts = folder
         .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
         .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let ran = super::run_signing_in(
+    let ran = signing_in(
         ssh,
+        route,
         &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
+    )?;
     if ran.code == Some(0) {
         return Ok((folder, known_hosts));
     }
@@ -766,11 +793,11 @@ fn socket_found(
 ) -> Result<Route, Finding> {
     let host = || route.host().to_owned();
     let (_folder, known_hosts) = signed_in(ssh, route, pool, key, settings_in, gone)?;
-    let probed = super::run_signing_in(
+    let probed = signing_in(
         ssh,
+        route,
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
+    )?;
     let found = super::answered(&probed.printed).unwrap_or_default();
     match probed.code {
         Some(0) => route.clone().with_socket(found).map_err(Finding::Here),
@@ -812,11 +839,11 @@ pub fn key_held(
     let known_hosts = folder
         .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
         .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let signed_in = super::run_signing_in(
+    let signed_in = signing_in(
         ssh,
+        route,
         &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
+    )?;
     if signed_in.code == Some(0) {
         return Ok(());
     }

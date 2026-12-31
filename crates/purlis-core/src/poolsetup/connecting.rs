@@ -671,7 +671,7 @@ const CONNECT_DOES: &str = "Reads the key the machine shows, and keeps nothing. 
 
 /// **Every word [`cause`] says**, each once: what a finding may be told by where its own words,
 /// which can name a host, a user or a path, may not go (#7865).
-pub const CAUSES: [&str; 26] = [
+pub const CAUSES: [&str; 27] = [
     "no-such-name",
     "no-answer",
     "not-ssh",
@@ -679,6 +679,7 @@ pub const CAUSES: [&str; 26] = [
     "not-met-through",
     "pool-pin-changed",
     "sign-in-refused",
+    "sign-in-late",
     "no-engine",
     "not-allowed",
     "engine-silent",
@@ -712,6 +713,7 @@ pub fn cause(finding: &Finding) -> &'static str {
         Finding::NotMetThrough { .. } | Finding::KeyNotChecked { .. } => "not-met-through",
         Finding::KeyChanged { .. } => "pool-pin-changed",
         Finding::SignInRefused { .. } => "sign-in-refused",
+        Finding::SignInLate { .. } => "sign-in-late",
         Finding::NoEngine { .. } => "no-engine",
         Finding::NotAllowed { .. } => "not-allowed",
         Finding::EngineSilent { .. } => "engine-silent",
@@ -859,6 +861,14 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
                  If `ssh-add -l` in your terminal lists it already, purlis can't see an agent \
                  only your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then \
                  check again."
+            ),
+            check_again(),
+        ),
+        Finding::SignInLate { host } => (
+            format!(
+                "Signing in to {host} didn't finish within {} minutes. If your SSH agent or \
+                 security key asked you to approve it, check again and approve it there.",
+                crate::sshroute::SIGN_IN_WITHIN.as_secs() / 60
             ),
             check_again(),
         ),
@@ -1554,7 +1564,7 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
             ),
             format!("ssh-add -l\nssh-add\n{to} -o BatchMode=yes true"),
         ),
-        Finding::KeyNotChecked { host, .. } => see(
+        Finding::KeyNotChecked { host, .. } | Finding::SignInLate { host } => see(
             format!(
                 "This signs in to {host} as purlis does, never asking for a password, and prints \
                  what SSH says as it goes, so you can see where it stops. It changes nothing there."

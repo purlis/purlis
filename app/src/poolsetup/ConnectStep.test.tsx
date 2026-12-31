@@ -611,11 +611,18 @@ describe("ConnectStep", () => {
     await waitFor(() => expect(sent("pool_setup_trust_and_create")).toBe(2));
     expect(sent("pool_setup_connect")).toBe(0);
     await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(2));
+    // A sign-in nobody approved in time says nothing of the key: it is held to again too.
+    rerender(drawn(found("sign-in-late")));
+    expect(screen.getByText("The sign-in didn't finish in time")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_trust_and_create")).toBe(3));
+    expect(sent("pool_setup_connect")).toBe(0);
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(3));
     // The core's refusal of a key that is another by now: the key is read again.
     rerender(drawn(found("here")));
     await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
     await waitFor(() => expect(sent("pool_setup_connect")).toBe(1));
-    expect(sent("pool_setup_trust_and_create")).toBe(2);
+    expect(sent("pool_setup_trust_and_create")).toBe(3);
   });
 
   it("waits for the runner image before Trust and create the pool, and never says the build names none while it is still being read (#7871)", async () => {

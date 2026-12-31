@@ -109,7 +109,7 @@ const SSH_CHECKS: readonly Check[] = [
     title: () => "Its key is the one you trusted",
     causes: ["not-met", "pool-pin-changed"],
   },
-  { title: () => "It accepts your sign-in", causes: ["sign-in-refused"] },
+  { title: () => "It accepts your sign-in", causes: ["sign-in-refused", "sign-in-late"] },
   {
     title: () => "Docker answers there",
     causes: ["no-engine", "engine-silent", "forwarding-refused", "needs-podman"],
@@ -141,6 +141,7 @@ export const TITLES: Record<string, string> = {
   "not-met-through": "purlis couldn't meet the machine",
   "pool-pin-changed": "The machine shows a different key",
   "sign-in-refused": "The machine didn't accept your sign-in",
+  "sign-in-late": "The sign-in didn't finish in time",
   "no-engine": "No Docker there that you can use",
   "engine-silent": "Docker didn't answer there",
   "forwarding-refused": "SSH there doesn't allow forwarding",

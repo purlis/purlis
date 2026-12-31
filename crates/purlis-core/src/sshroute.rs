@@ -1028,6 +1028,13 @@ fn not_finished(within: Duration) -> String {
     format!("ssh did not finish within {} seconds", within.as_secs())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The arguments of each run of ssh this thread made, and the time it was given.
+    pub(crate) static RAN: std::cell::RefCell<Vec<(Vec<String>, Duration)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One run of ssh. Refused with why, or with nothing where it did not finish `within` its time.
 fn ran(
     ssh: &Path,
@@ -1036,6 +1043,8 @@ fn ran(
     most: u64,
     within: Duration,
 ) -> Result<Ran, Option<String>> {
+    #[cfg(test)]
+    RAN.with_borrow_mut(|ran| ran.push((args.to_vec(), within)));
     let mut command = std::process::Command::new(ssh);
     command.args(args);
     let ran =

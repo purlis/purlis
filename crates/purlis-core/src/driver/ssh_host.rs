@@ -450,7 +450,7 @@ fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
              then echo kept; else echo none; fi"
         )),
         None,
-        VOUCHED_NOW_WITHIN,
+        sshroute::SIGN_IN_WITHIN,
     )
     .map_err(|why| Refused::Other(why.to_string()))?;
     Ok(printed.trim() != "none")

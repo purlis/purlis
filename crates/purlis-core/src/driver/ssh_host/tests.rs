@@ -234,6 +234,26 @@ fn a_machine_that_refuses_the_sign_in_says_what_to_do_and_is_sent_nothing() {
     assert_eq!(machine.said_to("ssh.log"), "true\ntrue\n");
 }
 
+/// **Each sign-in of an add has the time a person needs to approve it.**
+#[test]
+fn each_sign_in_of_an_add_has_the_time_to_approve_it() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let driver = machine.adding(&runner, 0);
+    sshroute::RAN.take();
+    driver.prepare(&a_desktop()).unwrap();
+    let ran = sshroute::RAN.take();
+    let signed_in: Vec<_> = ran
+        .iter()
+        .filter(|(args, _)| args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"))
+        .collect();
+    assert!(signed_in.len() > 3, "{ran:?}");
+    for (args, within) in signed_in {
+        assert!(*within >= sshroute::SIGN_IN_WITHIN, "{within:?}: {args:?}");
+    }
+}
+
 /// Ruling 10 on #7180 (#10268): a machine on an older kernel is added all the same. Its host is
 /// told the version it was accepted at, and the pool keeps it, so it can say which rules are off.
 #[test]
@@ -417,12 +437,20 @@ fn another_account_or_the_same_address_behind_another_jump_host_is_a_pool_of_its
         let machine = Machine::new();
         let desktop = a_desktop();
         machine
-            .adding_at("first", first, &a_desktop_named("01JB0RUNNER0000000000000000"))
+            .adding_at(
+                "first",
+                first,
+                &a_desktop_named("01JB0RUNNER0000000000000000"),
+            )
             .prepare(&desktop)
             .unwrap();
         // What answers there is another purlis: only what is known before it is asked can refuse.
         let added = machine
-            .adding_at("box", second, &a_desktop_named("01JB0RUNNER0000000000000001"))
+            .adding_at(
+                "box",
+                second,
+                &a_desktop_named("01JB0RUNNER0000000000000001"),
+            )
             .prepare(&desktop);
         match (one_and_the_same, added) {
             (false, Ok(())) => {}
