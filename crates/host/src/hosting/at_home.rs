@@ -476,6 +476,7 @@ impl Hosting {
 
     /// The program `id` at `at`, taken back from the last host as `process`: where its project's home
     /// keeps it, that is written, as the last host may not have come to it. It blocks.
+    #[cfg(target_os = "linux")]
     pub(super) fn its_chat_goes_on(&self, at: &HeldAt, id: &str, run: Option<&str>, process: u32) {
         let Some(homes) = self.inner.homes.get() else {
             return;

@@ -1632,8 +1632,10 @@ fn located_around(
             None => Located::Outside,
         },
         // Below such a home and below no chat's program that is known: it may be that chat's. The
-        // home itself is none.
-        Ok(Some(found)) if found != me && homes_starting.contains(&found) => is_starting(),
+        // home itself is none. Where a home is not known to run, waiting for the chat helps nobody.
+        Ok(Some(found)) if found != me && homes_starting.contains(&found) => {
+            home_gone.map_or_else(is_starting, Located::Unsure)
+        }
         Ok(Some(found)) => {
             // Two records naming one process: it is sandboxed if either says so.
             let its = chats
