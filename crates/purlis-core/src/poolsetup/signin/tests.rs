@@ -202,15 +202,39 @@ fn a_user_name_or_password_in_an_address_is_never_shown() {
         ("https_proxy".into(), "ada:HIDDEN@proxy:3128".into()),
     ];
     let question = question_of(config.path(), &one);
-    assert_eq!(question.server.as_deref(), Some("https://10.0.0.1"));
-    assert_eq!(question.proxy.as_deref(), Some("http://proxy.example:3128"));
-    assert_eq!(question.arguments[1].text, "https://example.com/x");
-    for (at, shown) in [(0, "http://proxy:3128"), (1, "proxy:3128")] {
+    assert_eq!(question.server.as_deref(), Some("https://...@10.0.0.1"));
+    assert_eq!(
+        question.proxy.as_deref(),
+        Some("http://...@proxy.example:3128")
+    );
+    assert_eq!(question.arguments[1].text, "https://...@example.com/x");
+    for (at, shown) in [(0, "http://...@proxy:3128"), (1, "...@proxy:3128")] {
         assert_eq!(
             value(config.path(), &one, &question.id, Which::Variable(at)).unwrap(),
             shown
         );
     }
+}
+
+/// The person says yes to what they read, so a path or a name is never cut at its `@`.
+#[test]
+fn a_path_or_a_name_with_an_at_sign_is_shown_whole() {
+    let config = tempfile::tempdir().unwrap();
+    let mut one = signs_in();
+    one.kubeconfig = "/home/ada@work/two  blanks".into();
+    one.context = "ada@kind-team".into();
+    one.program = "/opt/homebrew/opt/python@3.12/bin/made-up-plugin".into();
+    one.wanted.certificate = Some("/etc/ca@2/ca.pem".into());
+    one.wanted.args = vec!["--account".into(), "ada@example.com".into()];
+    let question = question_of(config.path(), &one);
+    assert_eq!(question.kubeconfig, "/home/ada@work/two  blanks");
+    assert_eq!(question.context, "ada@kind-team");
+    assert_eq!(
+        question.program,
+        "/opt/homebrew/opt/python@3.12/bin/made-up-plugin"
+    );
+    assert_eq!(question.certificate.as_deref(), Some("/etc/ca@2/ca.pem"));
+    assert_eq!(question.arguments[1].text, "ada@example.com");
 }
 
 #[test]

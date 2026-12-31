@@ -257,8 +257,8 @@ fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
     Question {
         id,
         context: plainly(&signs_in.context),
-        kubeconfig: plainly(&signs_in.kubeconfig.to_string_lossy()),
-        program: plainly(&signs_in.program.to_string_lossy()),
+        kubeconfig: whole(&signs_in.kubeconfig.to_string_lossy()),
+        program: whole(&signs_in.program.to_string_lossy()),
         arguments: arguments(&wanted.args)
             .into_iter()
             .map(|(text, hidden)| Shown {
@@ -290,7 +290,7 @@ fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
             .collect(),
         server: wanted.server.as_deref().map(address),
         proxy: wanted.proxy.as_deref().map(address),
-        certificate: wanted.certificate.as_deref().map(plainly),
+        certificate: wanted.certificate.as_deref().map(whole),
         certificate_name: wanted.certificate_name.as_deref().map(plainly),
         unchecked: wanted.unchecked,
         changed,
@@ -350,20 +350,29 @@ fn hides(name: &str, value: &str) -> bool {
         && !STARTS.iter().any(|start| name.starts_with(start))
 }
 
-/// `text` on one line, every character that isn't plain ASCII as its escape, and nothing of a user
-/// name or password inside an address.
+/// `text` on one line, whole, every character that isn't plain ASCII as its escape. For a path: an
+/// `@` in one (`python@3.12`) is part of its name.
+fn whole(text: &str) -> String {
+    crate::shown::readable(text, usize::MAX)
+}
+
+/// [`whole`], with `...` for a user name, password or secret inside an address. Text that holds no
+/// address is left as it is, so a context named `ada@team` is shown by its name.
 fn plainly(text: &str) -> String {
-    crate::shown::readable(&crate::shown::without_userinfo(text), usize::MAX)
+    use crate::shown::addresses::{decoded, without_userinfo};
+    if decoded(text).contains("://") {
+        whole(&without_userinfo(text).replace('…', "..."))
+    } else {
+        whole(text)
+    }
 }
 
 /// An address, which may be written without its scheme, so without its `://`.
 fn address(text: &str) -> String {
-    let bare = if text.contains("://") {
-        text
-    } else {
-        text.rsplit_once('@').map_or(text, |(_, host)| host)
-    };
-    plainly(bare)
+    match text.rsplit_once('@') {
+        Some((_, host)) if !text.contains("://") => whole(&format!("...@{host}")),
+        _ => plainly(text),
+    }
 }
 
 /// What changed since a yes: the parts that differ from the one given for this context of this
