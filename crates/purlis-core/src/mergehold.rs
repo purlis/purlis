@@ -1606,6 +1606,10 @@ pub struct Waits {
     /// raises the ask ([`Holds::held_unaccepted`]), so the row can say why the merge was held.
     /// An ask raised again at a moved head keeps it.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// said by the app as it lists the ask, from what held it ([`Recorded::reason`]) and the policy
+    /// as it is then.
+    pub key_only: bool,
     /// The question it puts to the person, and what changed since they were asked it (#10785).
     pub asking: Asking,
     /// **What purlis itself says of it** (#10656): said by [`Holds::records`]. An ask raised again
@@ -2135,6 +2139,7 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
             recorded: Recorded::default(),
             names: std::collections::BTreeMap::new(),
         });
@@ -2228,6 +2233,7 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
             recorded: Recorded::default(),
             names: std::collections::BTreeMap::new(),
         });
