@@ -106,7 +106,7 @@ fn every() -> Vec<Row> {
             },
             ssh,
             "not-met-through",
-            "purlis couldn't sign in to build-box (it said: me@build-box: Permission denied \
+            "purlis couldn't sign in to build-box (it said: ...@build-box: Permission denied \
              (publickey)). It then couldn't read build-box's key, so it couldn't check that this \
              is still the machine you trusted. Check that build-box is on, and that your jump \
              host or VPN is up if you use one, then check again.",
@@ -942,7 +942,7 @@ fn a_refused_download_says_what_docker_said() {
         last.contains("All is well") && last.contains("Trust it"),
         "{words}"
     );
-    assert!(last.contains("https://registry/v2/"), "{words}");
+    assert!(last.contains("https://...@registry/v2/"), "{words}");
     assert!(!words.contains("hunter2"), "{words}");
     stand.set("pull-said", &"x".repeat(5000));
     let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
