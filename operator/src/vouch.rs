@@ -776,6 +776,8 @@ pub fn changed_by_another(template: &ObjectMeta) -> bool {
 pub const STARTING: &str = "Starting";
 pub const VOUCHED: &str = "Vouched";
 pub const NOT_VOUCHED: &str = "NotVouched";
+/// What the claim asks for could not be applied, which is tried again: no word on its runner.
+pub const NOT_APPLIED: &str = "NotApplied";
 
 /// **The operator's word on a claim's runner's link key.**
 #[derive(Clone, Debug, PartialEq)]
@@ -786,6 +788,8 @@ pub enum Vouching {
     Vouched(LinkKey),
     /// The operator vouches for no key of this claim's runner, and why.
     Refused(String),
+    /// What the claim asks for could not be applied, and why: tried again, so a desktop waits on.
+    NotApplied(String),
 }
 
 /// How soon a claim whose runner has not published its key yet is looked at again.
@@ -812,6 +816,15 @@ impl Vouching {
                 "False",
                 NOT_VOUCHED,
                 format!("The cluster operator vouches for no key of this claim's runner: {why}."),
+            ),
+            Vouching::NotApplied(why) => condition_of(
+                KEY_PUBLISHED,
+                "False",
+                NOT_APPLIED,
+                format!(
+                    "The cluster operator vouches for no key of this claim's runner: what its \
+                     claim asks for could not be applied ({why}), and is tried again."
+                ),
             ),
         }
     }

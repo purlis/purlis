@@ -17,6 +17,7 @@ fn known() -> Known {
         cancelled: false,
         record: Some("workspaces/alpha/sessions/1.md".to_owned()),
         stepped_in: true,
+        came_out_blocked: false,
         branch: Some(Branch {
             name: "check-prod".to_owned(),
             repo: "app".to_owned(),
@@ -454,4 +455,38 @@ fn a_first_done_report_starts_the_wait_on_the_open_request_and_no_other_report_d
         assert!(!comes.says.unwrap().waits);
         assert_ne!(comes.record.unwrap().lands, Lands::WhileItWaits);
     }
+}
+
+/// #11059: a task whose report came out blocked may still report `done`, and waits from there as
+/// any other does. It was told of before, so what is said now takes that one's place.
+#[test]
+fn a_done_report_after_a_blocked_one_starts_the_wait_on_the_open_request() {
+    let again = from(Mode::Task, Owed::Again);
+    let after_a_blocked_one = |stop| Standing {
+        known: Known {
+            came_out_blocked: true,
+            ..known()
+        },
+        ..at(&again, stop)
+    };
+    let starting = |said| Word::Report {
+        summary: "Built.",
+        said: Some(said),
+        below: Vec::new(),
+        starts: Some(12),
+    };
+
+    let done = comes(after_a_blocked_one(NO_STOP), starting(&DONE));
+
+    assert_eq!(done.owes, Some(Owed::Waiting { request: 12 }));
+    let says = done.says.unwrap();
+    assert!(says.waits && says.again);
+    assert_eq!(done.record.unwrap().lands, Lands::WhileItWaits);
+
+    let blocked = saying(Outcome::Blocked);
+    let still = comes(after_a_blocked_one(NO_STOP), starting(&blocked));
+    assert_eq!(still.owes, Some(Owed::Again));
+    assert_eq!(still.record.unwrap().lands, Lands::OnceMore);
+    let cancelled = comes(after_a_blocked_one(CANCELLING), starting(&DONE));
+    assert_eq!(cancelled.owes, Some(Owed::Sent));
 }

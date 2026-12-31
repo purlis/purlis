@@ -118,6 +118,9 @@ pub enum Heard {
     /// is replied. A window older than it drops a kind it does not know, and shows nothing, as
     /// before.
     Undeclared(UndeclaredProgram),
+    /// A [`super::ValueUntaken`] (#10619). Nothing is replied. A window older than it drops a kind
+    /// it does not know, and hears of the chat as it next tells its home, as before.
+    ValueUntaken(super::ValueUntaken),
     /// A [`MemoryEnded`], said by a runner's host (#10429). Nothing is replied, and a window older
     /// than it drops it.
     MemoryEnded(MemoryEnded),
@@ -159,6 +162,7 @@ impl Heard {
             Heard::Reason(said) => Some(said.chat),
             Heard::Committed(made) => Some(made.chat),
             Heard::Undeclared(asked) => Some(asked.chat),
+            Heard::ValueUntaken(untaken) => Some(untaken.chat),
             Heard::MemoryEnded(ended) => Some(ended.chat),
             Heard::PromptLate(late) => Some(late.chat),
             Heard::Permission(asked) => Some(asked.chat),
@@ -605,8 +609,8 @@ pub trait ValueLine: Send {
     fn nobody_took_it(self: Box<Self>);
 }
 
-/// Told each chat that read a value which no window said it keeps (#10619).
-pub type ValueUntaken = Box<dyn Fn(u32) + Send + Sync + 'static>;
+/// Told each chat that read a value which no window said it keeps, with that value (#10619).
+pub type ValueUntaken = Box<dyn Fn(u32, &str) + Send + Sync + 'static>;
 
 /// No window took the line `value` is of.
 fn nobody_took(value: Option<Box<dyn ValueLine>>) {
@@ -724,8 +728,8 @@ impl Relaying {
         let _ = self.value_goes.set(goes);
     }
 
-    /// **`untaken` is told each chat that read a value no window said it keeps** (#10619). Given
-    /// once, as the channel is opened.
+    /// **`untaken` is told each chat that read a value no window said it keeps, and the value**
+    /// (#10619). Given once, as the channel is opened.
     pub fn telling_of_values_untaken(&self, untaken: ValueUntaken) {
         let _ = self.value_untaken.set(untaken);
     }
@@ -1257,14 +1261,12 @@ impl Relaying {
         // Until this returns, just before the answer goes back.
         let only_waits = crate::decider::word::only_waits(&ask);
         let value = self.a_value_may_go_for(&ask);
-        let read = match &ask {
-            Ask::VaultValueRead(read) => Some(read.chat),
-            _ => None,
-        };
         // Told before the line is over, so the window's next word is said knowing it.
-        let untaken = |chat: Option<u32>| {
-            if let (Some(chat), Some(told)) = (chat, self.value_untaken.get()) {
-                told(chat);
+        let untaken = |heard: &Heard| {
+            if let Heard::Ask { ask, .. } = heard
+                && let (Ask::VaultValueRead(read), Some(told)) = (ask, self.value_untaken.get())
+            {
+                told(read.chat, &read.value);
             }
         };
         let heard = Heard::Ask {
@@ -1275,7 +1277,7 @@ impl Relaying {
             kept_at_home,
         };
         let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
-            untaken(read);
+            untaken(&heard);
             nobody_took(value);
             return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
@@ -1285,7 +1287,14 @@ impl Relaying {
         self.carry_what_waited();
         let answered = self.answered(tokens, connection, id, &replied, value.as_deref());
         if !matches!(answered, Some(Answer::Said { .. })) {
-            untaken(read);
+            untaken(&heard);
+            // The home first, so a window that asks it for this hears of it.
+            if let Heard::Ask { ask, .. } = &heard
+                && let Ask::VaultValueRead(read) = ask
+            {
+                let chat = read.chat;
+                self.tell(&Heard::ValueUntaken(super::ValueUntaken { chat }));
+            }
         }
         let answer = match answered {
             None if browsing.is_none() => {
@@ -2194,14 +2203,16 @@ impl Heeding {
 
     /// Link `link` to the host ended. Every permission ask held here that came over it is let
     /// go of, as its host has let go of the hook (#10619). Where the lines came over it still,
-    /// every `secret exec`'s input ends, and nothing kept of one is kept on.
-    pub fn unlinked(&self, link: u64) {
+    /// every `secret exec`'s input ends, and nothing kept of one is kept on. Whether they did.
+    pub fn unlinked(&self, link: u64) -> bool {
         self.let_go_of_the_asks_over(link);
         let mut on = lock(&self.link);
-        if *on == Some(link) {
+        let is_its = *on == Some(link);
+        if is_its {
             *on = None;
             *lock(&self.inputs) = Inputs::default();
         }
+        is_its
     }
 
     /// **The host these lines come from is lost to the host that relays them** (#3408, #3800):
@@ -2390,6 +2401,7 @@ impl Heeding {
             // The window takes it as it comes, ahead of this hearing: no socket line is one.
             Heard::Committed(_)
             | Heard::Undeclared(_)
+            | Heard::ValueUntaken(_)
             | Heard::MemoryEnded(_)
             | Heard::PromptLate(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),

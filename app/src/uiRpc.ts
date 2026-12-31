@@ -13402,9 +13402,10 @@ export type PoolLink =
 export type PoolMet = 
 /**
  *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
- *  machine: `None` where it knows none.
+ *  machine: `None` where it knows none. `known_by_another_type` where all it knows is a key of
+ *  another type, which is no mismatch. `revoked` where it marks this very key as revoked.
  */
-{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null; known_by_another_type: boolean; revoked: boolean } | 
 /**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
 { state: "ca"; fingerprint: string; subject: string | null; file: string } | 
 /**  It was not met, `why`. */

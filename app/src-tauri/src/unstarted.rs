@@ -469,6 +469,37 @@ pub(crate) fn standing(held: &Held, asker: u32, of: u32) -> Option<(String, Stri
         .map(|task| (task.name, didnotstart::waiting_on_the_person(&task.why)))
 }
 
+/// Whether chat `id`, which a launch could not start, is a task that waits on its request.
+fn waits_on_its_request(held: &Held, id: &str) -> bool {
+    held.chats().waiting_to_start().into_iter().any(|one| {
+        one.chat.identity.id.as_deref() == Some(id)
+            && one
+                .chat
+                .from
+                .is_some_and(|from| from.report.request().is_some())
+    })
+}
+
+/// [`end`], of a task that waited on its request: it had reported, so it did not fail to start, it
+/// is closed (#10653). It is no row of [`waiting`], which lists tasks that owe their report
+/// (#11059). Put back where its dispatch's record does not end.
+fn end_waiting(held: &Held, id: &str) -> Result<(), String> {
+    let taken = held
+        .chats()
+        .take_waiting(id)
+        .ok_or_else(|| "That task is no longer waiting to start.".to_owned())?;
+    if !crate::waitback::let_go_unopened(held, &taken.chat) {
+        held.chats().keep_waiting(taken);
+        return Err(
+            "That task was not ended: its dispatch's record could not be ended.".to_owned(),
+        );
+    }
+    crate::chatpush::lost_as_let_go(held, &taken.chat);
+    held.rows_changed();
+    crate::restored::let_go(held, &taken.chat);
+    Ok(())
+}
+
 /// **End task** (#1497, D-1497-14): the person ends the task `id`, which a launch could not
 /// start again. Its dispatch record ends failed with why and keeps its conversation, so
 /// Reopen on its row carries it on; it leaves the reopen record; and the chat that asked is
@@ -479,6 +510,9 @@ pub(crate) fn standing(held: &Held, asker: u32, of: u32) -> Option<(String, Stri
 /// ended. **And nothing is lost where the record does not end**: the chat is put back among
 /// the ones waiting to start, and the person is told why here.
 pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
+    if waits_on_its_request(held, id) {
+        return end_waiting(held, id);
+    }
     let task = waiting(held)
         .into_iter()
         .find(|task| task.id == id)
@@ -488,13 +522,6 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         .take_waiting(id)
         .ok_or_else(|| "That task is no longer waiting to start.".to_owned())?;
     let chat = &taken.chat;
-    // One that waited on its request had reported: it did not fail to start, it is closed (#10653).
-    if crate::waitback::let_go_unopened(held, chat) {
-        crate::chatpush::lost_as_let_go(held, chat);
-        held.rows_changed();
-        crate::restored::let_go(held, chat);
-        return Ok(());
-    }
     let root = held.root();
     let by_person = chat.from.as_ref().is_some_and(|from| from.by_person);
     let workspace = chat

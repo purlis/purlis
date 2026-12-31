@@ -94,3 +94,29 @@ fn only_the_fingerprint_the_machine_shows_confirms_it() {
         .to_string();
     assert!(why.contains("SHA256:another"), "{why}");
 }
+
+/// Connect, the press that shows the key, says a name's trouble before it meets the machine: the
+/// name is typed on that form, and the key's page has no field to mend it in.
+#[test]
+fn connect_refuses_a_name_that_is_taken_or_no_pools_before_any_machine_is_met() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    sshhost::keep_host_locked(
+        config.path(),
+        &a_pool("box"),
+        &a_runner("box"),
+        &a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    let refused = |name: &str| {
+        key_shown(config.path(), name, "ssh://nowhere.invalid")
+            .unwrap_err()
+            .to_string()
+    };
+    let taken = refused("box");
+    assert!(taken.contains("named box is on this machine"), "{taken}");
+    let malformed = refused("Not A Name");
+    assert!(!malformed.contains("nowhere.invalid"), "{malformed}");
+    assert!(malformed.contains("name"), "{malformed}");
+}

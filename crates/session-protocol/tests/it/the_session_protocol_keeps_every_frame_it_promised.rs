@@ -116,6 +116,7 @@
 //! ids 313 and 314).
 //! 1.138's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 315
 //! to 319).
+//! 1.139's part of what the home alone masks, asked by its window (#10619, id 320).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

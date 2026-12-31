@@ -24,6 +24,8 @@ struct Server {
     unserved: Option<&'static str>,
     /// The namespaces that carry the operator's mark, answered only to a list asking for it.
     marked: Vec<&'static str>,
+    /// The kernel its one node runs.
+    kernel: &'static str,
     asked: Arc<Mutex<Vec<(Method, String)>>>,
 }
 
@@ -53,6 +55,7 @@ impl Server {
             forbidden_reads: false,
             unserved: None,
             marked: Vec::new(),
+            kernel: "6.12.0-105.51.5.el9uek.x86_64",
             asked: Arc::default(),
         }
     }
@@ -95,6 +98,14 @@ impl Server {
                            "status": {"readyReplicas": 1}}),
                 ),
             },
+            (&Method::GET, "/api/v1/nodes") => (
+                200,
+                json!({"apiVersion": "v1", "kind": "NodeList", "metadata": {}, "items": [
+                    {"metadata": {"name": "a"}, "status": {"nodeInfo": {
+                        "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "cri-o://1.36.0",
+                        "kernelVersion": self.kernel, "kubeProxyVersion": "", "kubeletVersion": "v1.36.4",
+                        "machineID": "", "operatingSystem": "linux", "osImage": "", "systemUUID": ""}}}]}),
+            ),
             (&Method::GET, "/api/v1/namespaces") => {
                 // Only a list asking for the mark by its label is answered with the marked ones.
                 let asks_for_the_mark = query.split('&').any(|q| q == MARK);
@@ -256,6 +267,19 @@ fn a_namespace_carrying_the_operators_mark_is_listed_by_its_label() {
     let line = report.findings[0].to_string();
     assert!(
         line.contains("kubectl label namespace team-tools app.kubernetes.io/managed-by-"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_nodes_kernel_is_read_from_its_status() {
+    let mut server = Server::new(Some("v1.0.6"));
+    server.kernel = "5.15.0-309.180.4.el8uek.x86_64";
+    let report = server.doctor();
+    assert_eq!(report.findings.len(), 1, "{report}");
+    let line = report.findings[0].to_string();
+    assert!(
+        line.contains("a (5.15.0-309.180.4.el8uek.x86_64)"),
         "{line}"
     );
 }

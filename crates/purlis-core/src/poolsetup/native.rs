@@ -56,7 +56,7 @@ pub fn create(
     desktop: &Pinned,
     asset: FindAsset,
 ) -> Result<(), Refused> {
-    sshhost::name_free(config, asked.name.trim())?;
+    sshhost::name_usable(config, asked.name.trim())?;
     let Met {
         ssh,
         settings_in,
@@ -97,9 +97,11 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
 }
 
 /// **The host key the machine at `on` shows**, for the person to check there before they confirm
-/// it. Nothing is kept.
-pub fn key_shown(on: &str, identity: Option<&str>) -> Result<HostKey, Refused> {
-    met(on, identity).map(|met| met.key)
+/// it for a pool named `name`, which is refused before the machine is met where no pool may have it.
+/// Nothing is kept.
+pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused> {
+    sshhost::name_usable(config, name.trim())?;
+    met(on, None).map(|met| met.key)
 }
 
 /// **[`key_shown`], with the key the person's own ssh knows for the machine**: what a change of a
@@ -109,10 +111,12 @@ pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, 
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let known = connect::resolve(&met.ssh, &met.route)
         .ok()
-        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref()));
+        .map(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key))
+        .unwrap_or_default();
     Ok(super::connecting::Met {
         key: met.key,
-        known,
+        known: known.key,
+        revoked: known.revoked,
     })
 }
 

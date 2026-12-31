@@ -1242,7 +1242,8 @@ fn a_podman_on_another_machine_is_given_the_runners_profile_there() {
     let at = |name: &str| ssh_dir.path().join(name).display().to_string();
     let script = format!(
         "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in *mktemp*) cat > '{given}'; \
-         echo '{there}/{SECCOMP_FILE}' ;; esac\n",
+         echo '{answers}{there}/{SECCOMP_FILE}' ;; esac\n",
+        answers = crate::sshroute::ANSWERS,
         log = at("log"),
         given = at("given"),
     );

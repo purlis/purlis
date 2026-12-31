@@ -77,6 +77,11 @@ impl Gives {
         self.ended
     }
 
+    /// Whether the home has all this window masked when it was last given any.
+    pub fn has_given(&self) -> bool {
+        self.given.is_some()
+    }
+
     /// **Gives the home what `known` masks that it was not given, then tells it `facts` and says
     /// that is all, in one telling**, as of `ended` ([`Self::ended`]), read before `facts` were. So
     /// no fact is told before the masks it relies on are there. Answers what the home holds, where

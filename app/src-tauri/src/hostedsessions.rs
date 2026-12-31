@@ -7047,7 +7047,9 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         // The host is the project's home, and answers its chats' quick questions from what this
         // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
         if link.version() >= purlis_session_protocol::session::DECIDES {
-            relayed.home().tell_through(home_teller(&link, &project));
+            relayed
+                .home()
+                .tell_through(home_teller(&link, &project), home_asker(&link, &project));
         } else {
             relayed.home().is_none();
         }
@@ -7707,15 +7709,48 @@ fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller 
             masks,
         };
         match link.call_within(told, ANSWER_WITHIN)? {
+            // It decides nothing, so it holds nothing this window should.
+            Answer::HomeHolds(serde_json::Value::Null) => {
+                Ok(purlis_core::decider::HomeHolds::default())
+            }
             Answer::HomeHolds(holds) => {
                 let mut holds: purlis_core::decider::HomeHolds =
                     serde_json::from_value(holds).map_err(|why| why.to_string())?;
                 if !takes_masks {
                     // So it is given none, and told of no chat that its masks know all of it.
                     (holds.lines_ended, holds.since) = (None, None);
+                    // Nor is anything it says it masks alone taken.
+                    holds.to_come.clear();
+                    holds.to_mark.clear();
+                    (holds.offer, holds.one_is_gone) = (None, false);
                 }
                 Ok(holds)
             }
+            _ => Err("it answered something else".to_owned()),
+        }
+    })
+}
+
+/// What asks the host over `link`, which holds `project`, for a part of what it alone masks (#10619):
+/// this machine's own alone, as [`may_be_given_masks`].
+fn home_asker(link: &Arc<HostLink>, project: &str) -> crate::homefacts::AsksFor {
+    let (link, project) = (Arc::downgrade(link), project.to_owned());
+    Arc::new(move |list, at| {
+        let link = link.upgrade().ok_or("its link ended")?;
+        let gives = may_be_given_masks(link.version(), link.pool.is_some())
+            && link.version() >= session::GIVES_MASKS;
+        if !gives {
+            return Err("nothing this host says it masks is taken".to_owned());
+        }
+        let asked = Command::HomeMasks {
+            project: project.clone(),
+            list: list.to_owned(),
+            at,
+        };
+        match link.call_within(asked, ANSWER_WITHIN)? {
+            // A fixed message: serde's own text can quote what came.
+            Answer::HomeMasks(part) => serde_json::from_str(part.as_str())
+                .map_err(|_| "what this host masks could not be read".to_owned()),
             _ => Err("it answered something else".to_owned()),
         }
     })
