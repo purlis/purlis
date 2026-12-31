@@ -9780,7 +9780,7 @@ mod one_run {
         write(&fixture.root, "other.md", SECRET.as_bytes());
         let seen = standing(&fixture.root);
         assert_eq!(seen.held.len(), 2, "the premise: {:?}", seen.held);
-        assert_eq!(seen.waiting, [index.clone()], "the premise");
+        assert_eq!(seen.waiting, [index.as_str()], "the premise");
 
         let waits_for = held_now_among(&fixture.root, std::slice::from_ref(&index));
         let expected = WaitsFor {
