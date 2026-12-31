@@ -179,6 +179,46 @@ describe("the question about unsaved work", () => {
     );
   });
 
+  it("says it is saved where the save lands once its project is back, and waits for a press (#11035)", async () => {
+    let saved: () => void = () => undefined;
+    const deploy = work("deploy");
+    deploy.save = () =>
+      new Promise((done) => {
+        saved = () => {
+          keepUnsaved("deploy", undefined);
+          done(undefined);
+        };
+      });
+    const asked: UnsavedAsk = { work: [deploy], then: vi.fn(), kept: vi.fn() };
+    const answered = vi.fn();
+    const question = (inFront: boolean) => (
+      <ProjectShownProvider value={inFront}>
+        <DialogsInFront>
+          <UnsavedWorkQuestion asked={asked} onAnswered={answered} />
+        </DialogsInFront>
+      </ProjectShownProvider>
+    );
+    const { rerender } = render(question(true));
+    await userEvent.click(screen.getByRole("button", { name: "Save and leave" }));
+    rerender(question(false));
+    rerender(question(true));
+    await act(async () => {
+      saved();
+      await Promise.resolve();
+    });
+
+    const said = await screen.findByRole("alertdialog", {
+      name: "Your changes to deploy are saved",
+    });
+    expect(said).toHaveAccessibleDescription("If you leave now, nothing is lost.");
+    expect(within(said).queryByRole("button", { name: "Discard and leave" })).toBeNull();
+    expect(asked.then).not.toHaveBeenCalled();
+
+    await userEvent.click(within(said).getByRole("button", { name: "Leave" }));
+    expect(asked.then).toHaveBeenCalledOnce();
+    expect(answered).toHaveBeenCalledOnce();
+  });
+
   it("stays asked where a save is refused, says why, and names only what is left", async () => {
     const deploy = work("deploy");
     const review = work("review", ["nothing was saved: its frontmatter names no description:"]);
