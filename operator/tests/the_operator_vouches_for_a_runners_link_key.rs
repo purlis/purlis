@@ -1482,6 +1482,36 @@ fn a_label_a_platform_may_not_set_is_refused_by_name() {
     );
 }
 
+/// The two prove nothing, so no selector, policy or lookup may read them: the operator's source
+/// and what it installs name them on their list alone.
+#[test]
+fn nothing_of_the_operators_selects_a_pod_by_a_platforms_label() {
+    fn files(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                files(&path, into);
+            } else {
+                into.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all = Vec::new();
+    for dir in ["src", "deploy", "charts"] {
+        files(&root.join(dir), &mut all);
+    }
+    let naming: Vec<String> = all
+        .iter()
+        .flat_map(|path| {
+            let text = String::from_utf8_lossy(&std::fs::read(path).expect("a file")).into_owned();
+            let lines = text.matches("topology.kubernetes.io/").count();
+            vec![path.file_name().unwrap().to_string_lossy().into_owned(); lines]
+        })
+        .collect();
+    assert_eq!(naming, ["vouch.rs", "vouch.rs"]);
+}
+
 #[test]
 fn a_refusal_names_every_label_and_annotation_it_does_not_accept() {
     assert_eq!(

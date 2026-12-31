@@ -606,9 +606,9 @@ pub const UPSTREAM_ANNOTATIONS: &str = "agents.x-k8s.io/";
 
 /// **The labels a platform may set on a runner's pod** (#11092), each with the check its value
 /// must pass: where the pod's node is, its region and its zone. Exactly these keys, never their
-/// prefix. They say where a pod runs and not what runs in it, so they prove nothing: **nothing of
-/// purlis's may select or trust a pod by one of them**, no network policy, no lookup and no
-/// decision. A key joins this list only by a review.
+/// prefix. The value is not compared with the node, which the operator may not read, so it proves
+/// nothing: **nothing of purlis's may select or trust a pod by one of them**, no network policy,
+/// no lookup and no decision. A key joins this list only by a review.
 pub const PLATFORM_LABELS: [(&str, fn(&str) -> bool); 2] = [
     ("topology.kubernetes.io/region", is_set_label_value),
     ("topology.kubernetes.io/zone", is_set_label_value),
