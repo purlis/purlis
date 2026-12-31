@@ -1084,7 +1084,6 @@ fn network_policies_are_checked_from_the_runner(
             let pools = purlis_core::runners::cluster_pools(config).unwrap();
             let team = pools.iter().find(|pool| pool.name() == "team").unwrap();
             let said = networktry::said_of(config, team);
-            eprintln!("{what}: {said:?}");
             (said.answer == wanted).then_some(())
         });
     };
