@@ -5,3 +5,6 @@
   all read that file, its context and its sign-in plugin. **Where** can be opened again once it is
   done: it shows the file and context in use and lets you change them, and the later steps are then
   read again.
+- **Oracle's `oci` is found where its installer puts it** (#11086): `~/bin` and
+  `~/lib/oracle-cli/bin` are among the folders Pool setup looks in for the program your kubeconfig
+  signs in with.

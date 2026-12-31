@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// The folders credential plugins are installed in, under the home (`~/`) or absolute: Homebrew,
-/// `/usr/local/bin`, the gcloud SDK's, krew's.
+/// `/usr/local/bin`, the gcloud SDK's, krew's, and the two Oracle's installer puts `oci` in.
 pub const KNOWN: &[&str] = &[
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -26,6 +26,8 @@ pub const KNOWN: &[&str] = &[
     "/usr/lib/google-cloud-sdk/bin",
     "~/google-cloud-sdk/bin",
     "~/.krew/bin",
+    "~/bin",
+    "~/lib/oracle-cli/bin",
 ];
 
 /// What a context's `exec` asks for.
