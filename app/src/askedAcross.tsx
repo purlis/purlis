@@ -28,6 +28,7 @@ import type { FleetChat } from "./everyChat";
 import type { Elsewhere, WaitingHere } from "./InboxElsewhere";
 import type { Hand, Needing } from "./NeedsYou";
 import type { NowStore } from "./nowStore";
+import { useInFront } from "./projectShown";
 import { TitleBarSwitch, type SwitchProject } from "./TitleBarSwitch";
 import { useTellOtherWindows, type WindowSaid } from "./windows";
 
@@ -235,13 +236,8 @@ export function useElsewhere(
       projects?.map(({ plane, project }) => waitingHere(plane, project, questions)) ?? [],
     [projects],
   );
-  const here = useSyncExternalStoreWithSelector(
-    store.subscribe,
-    store.held,
-    store.held,
-    select,
-    dequal,
-  );
+  const { subscribe, held } = useInFront(store);
+  const here = useSyncExternalStoreWithSelector(subscribe, held, held, select, dequal);
   return useMemo(() => {
     if (from === undefined) return undefined;
     const { asking, quiet, onPress, there } = from;

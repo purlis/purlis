@@ -17,6 +17,7 @@ import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-s
 import type { PlaneId, Shown } from "./bindings";
 import { nowStore, type NowStore } from "./nowStore";
 import type { PromptStore } from "./permissionAsks";
+import { useInFront } from "./projectShown";
 import {
   standingOf,
   waitingOnYou,
@@ -40,6 +41,8 @@ export const NO_ASK_STORE: AskStore = nowStore<AsksByProject>({});
  * `select` is the same function from one draw to the next (at the module, or in a `useCallback`):
  * a new one is asked again, and a view that sets state as it draws would be handed a new share on
  * each pass, and never end.
+ *
+ * Read inside a project's view, it holds still while the project is behind (`useInFront`).
  */
 export function useAsksSelect<T>(
   { store, plane }: AsksOf,
@@ -47,7 +50,8 @@ export function useAsksSelect<T>(
   same: (one: T, other: T) => boolean = Object.is,
 ): T {
   const share = useCallback((all: AsksByProject) => select(all[plane]), [plane, select]);
-  return useSyncExternalStoreWithSelector(store.subscribe, store.held, store.held, share, same);
+  const { subscribe, held } = useInFront(store);
+  return useSyncExternalStoreWithSelector(subscribe, held, held, share, same);
 }
 
 /** The asks that wait on the person, whole: nothing before the first read. */

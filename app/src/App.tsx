@@ -293,9 +293,6 @@ function layoutUpdates(name: string, behind: readonly string[]): string {
 /** The window root's attribute in a tab window (#4768): its number in its project. */
 export const TAB_WINDOW = "data-tab-window";
 
-/** What a tab window tells the other windows: nothing (#4768). One value each, so a render
- *  says nothing new. */
-
 /** The status item's "new" pip, alone: what the status bar's own list is handed (#6004). */
 const ONLY_STATUS: ReadonlySet<string> = new Set([AT_STATUS]);
 
@@ -3094,10 +3091,6 @@ function App() {
     },
     [drawn, pinProject, pinnedProjects],
   );
-  /** How many chats in `project` need you: its tab's count, and its share of the count on the
-   *  show-more button when the strip is not drawing it (ADR 0054). Its own report's queue for
-   *  both, so the button goes down exactly when the tab would. */
-
   /** The rail always shown or hiding itself (#2915, R82, R83), as the window was left. */
   const [railMode, setRailMode] = useRailMode();
   /** Below the title bar: the rail and the work, whose left edge peeks a hidden rail (R86). */

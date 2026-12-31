@@ -12658,10 +12658,7 @@ export const PlaneView = memo(function PlaneView({
     [readingAlerts, readingStale],
   );
 
-  // A project the operator has not been in lately keeps every piece of state above and draws
-  // none of it. One they were in lately stays drawn, off the window: see this module's own
-  // docstring.
-  // Its asks are followed all the same: one that comes is said, and seen, wherever it is.
+  // Its asks are followed wherever it is: one that comes is said, and seen.
   const followed = (
     <AsksFollowed
       of={asksOfPlane}
@@ -12676,6 +12673,9 @@ export const PlaneView = memo(function PlaneView({
       into={arriving}
     />
   );
+  // A project the operator has not been in lately keeps every piece of state above and draws
+  // none of it. One they were in lately stays drawn, off the window: see this module's own
+  // docstring.
   if (!inFront && !(drawn && kept)) return <>{followed}</>;
 
   /** **The chat whose skills the Skills view shows** (#3266, #3693): the one shown in the pane

@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
+import { aWindow, nameOf, rootOf, settled } from "./projectSwitch.testkit";
 import { asksMoved, SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import type { Moved, Shown } from "./bindings";
 import { CHAT_EVENTS } from "./chatEvents";
 import { keepTheirOrder } from "./commandOrder";
 import { ASKS_CHANGED } from "./permissionAsks";
 import { followTheLanes } from "./reads";
+import { stripNamed } from "./test-strips";
 import { countReactsCommits, drawnIn, renderedBy, renderedIn } from "./reactCommits.testkit";
 
 // As `main.tsx` wires them: the lanes, then the store's following of them (`reads.ts`).
@@ -28,10 +29,11 @@ followTheLanes();
  *
  * **An ask is counted twice over**: as the list of asks alone moving, read again with nothing
  * else said, and as a permission prompt, which also moves its chat into the board's queue and is
- * on its hook's own list. The draws of `App` and `PlaneView` left there are the chat's move, as
- * it reports what it does and its finished turns are read, and not the ask's.
+ * on its hook's own list. What that move costs with no ask is counted beside it (`queueMoved`):
+ * the draws of `App` and `PlaneView` on a prompt are its, as the project reports its queue.
  *
- * **These limits may only fall**: lower the table in the pull request that lowers a count.
+ * **Each count is exact, and may only fall** (ADR 0086): lower the table in the pull request that
+ * lowers one.
  */
 
 countReactsCommits();
@@ -79,14 +81,28 @@ const draws = (): Draws => ({
   Notices: drawnIn("notices", "Inbox"),
 });
 
-type Moment = "newAsk" | "answered" | "newPrompt" | "promptAnswered" | "failedTask" | "stuck";
+type Moment =
+  | "newAsk"
+  | "answered"
+  | "newAskAmong20"
+  | "answeredAmong20"
+  | "queueMoved"
+  | "queueMovedBack"
+  | "newPrompt"
+  | "promptAnswered"
+  | "failedTask"
+  | "stuck";
 
 /** What each of them draws now. */
 const LIMITS: Record<Moment, Draws> = {
   newAsk: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 1, Updates: 1, Notices: 1 },
   answered: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 2, Updates: 1, Notices: 1 },
-  newPrompt: { App: 1, PlaneView: 2, ChatsSection: 3, Asks: 2, Updates: 2, Notices: 1 },
-  promptAnswered: { App: 1, PlaneView: 1, ChatsSection: 2, Asks: 2, Updates: 1, Notices: 1 },
+  newAskAmong20: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 1, Updates: 1, Notices: 1 },
+  answeredAmong20: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 1, Updates: 1, Notices: 1 },
+  queueMoved: { App: 1, PlaneView: 0, ChatsSection: 1, Asks: 0, Updates: 0, Notices: 0 },
+  queueMovedBack: { App: 1, PlaneView: 0, ChatsSection: 1, Asks: 0, Updates: 0, Notices: 0 },
+  newPrompt: { App: 1, PlaneView: 0, ChatsSection: 1, Asks: 1, Updates: 1, Notices: 1 },
+  promptAnswered: { App: 1, PlaneView: 0, ChatsSection: 1, Asks: 2, Updates: 1, Notices: 1 },
   failedTask: { App: 2, PlaneView: 1, ChatsSection: 1, Asks: 1, Updates: 1, Notices: 1 },
   stuck: { App: 0, PlaneView: 1, ChatsSection: 1, Asks: 1, Updates: 1, Notices: 0 },
 };
@@ -94,9 +110,9 @@ const LIMITS: Record<Moment, Draws> = {
 const CHAT = 2;
 
 /** The ask chat `session` waits on, of `source`. */
-const askOf = (session: number, source: "sandbox-host" | "permission"): Shown => ({
+const askOf = (session: number, source: "sandbox-host" | "permission", nth = 0): Shown => ({
   session,
-  ask: `${source}:${session}`,
+  ask: `${source}:${session}:${nth}`,
   says: source === "permission" ? "Bash: npm test" : "The sandbox refused api.example.com",
   options: [{ id: "keep", label: "Keep blocked", allows: false }],
   source,
@@ -167,6 +183,22 @@ async function drawsFor(chats: number): Promise<Record<Moment, Draws>> {
   counted(true);
   const answered = await measured(() => listed([]));
   counted(false);
+  const twenty = Array.from({ length: 20 }, (_, nth) => askOf((nth % 8) + 1, "sandbox-host", nth));
+  await listed(twenty);
+  await quiet();
+  const newAskAmong20 = await measured(() =>
+    listed([...twenty, askOf(CHAT, "sandbox-host", twenty.length)]),
+  );
+  expect(document.body.innerHTML).toContain("21 things wait on you");
+  const answeredAmong20 = await measured(() => listed(twenty));
+  await listed([]);
+  await quiet();
+  counted(false);
+  // The chat's own move into the queue and out of it, with no ask: what a prompt costs besides.
+  const queueMoved = await measured(() =>
+    act(() => move({ state: "waiting", needs_you: true, queue: [CHAT] })),
+  );
+  const queueMovedBack = await measured(() => act(() => move({})));
   const newPrompt = await measured(() =>
     prompted([askOf(CHAT, "permission")], {
       state: "waiting",
@@ -208,30 +240,84 @@ async function drawsFor(chats: number): Promise<Record<Moment, Draws>> {
       ],
     }),
   );
-  return { newAsk, answered, newPrompt, promptAnswered, failedTask, stuck };
+  return {
+    newAsk,
+    answered,
+    newAskAmong20,
+    answeredAmong20,
+    queueMoved,
+    queueMovedBack,
+    newPrompt,
+    promptAnswered,
+    failedTask,
+    stuck,
+  };
 }
 
-const MOMENTS = Object.keys(LIMITS) as Moment[];
-const PARTS = Object.keys(LIMITS.newAsk) as (keyof Draws)[];
-
-/** No part is drawn more often than its limit. Less often is no failure: two reads that answer
- *  together are drawn once, and on a busy machine apart. */
-const withinLimits = (now: Record<Moment, Draws>) => {
-  for (const moment of MOMENTS)
-    for (const part of PARTS)
-      expect
-        .soft(now[moment][part], `${part}, ${moment}`)
-        .toBeLessThanOrEqual(LIMITS[moment][part]);
+/** The tab of project `n` on the rail. */
+const projectTab = (n: number) => {
+  const tab = within(stripNamed("Projects"))
+    .getAllByRole("tab")
+    .find((one) => one.getAttribute("aria-label")?.startsWith(nameOf(n)));
+  if (tab === undefined) throw new Error(`no tab of ${nameOf(n)}`);
+  return tab;
 };
 
+/** The view's own ✋, on its Activity bar. */
+const hand = () =>
+  within(screen.getByRole("tablist", { name: "Attention" })).getByRole("tab", { name: /^Asks/ });
+
 describe("what the window draws when something waits on the person", () => {
-  it("draws each part as the limits say, at 10 chats", async () => {
-    const now = await drawsFor(10);
-    withinLimits(now);
+  it("draws each part as the table says, at 10 chats", async () => {
+    expect(await drawsFor(10)).toEqual(LIMITS);
   }, 300_000);
 
   it("draws each part no more often at 50 chats", async () => {
-    const now = await drawsFor(50);
-    withinLimits(now);
+    expect(await drawsFor(50)).toEqual(LIMITS);
+  }, 300_000);
+
+  it("draws nothing of a project behind the one in front, which is right as it comes back", async () => {
+    const asks: Record<string, Shown[]> = {};
+    const { asked } = await aWindow(
+      { projects: 2, chats: 10, workspaces: 2 },
+      {
+        asks_waiting: ({ plane }) => ({ plane, asks: asks[plane as string] ?? [] }),
+      },
+    );
+    const listed = async (n: number, now: Shown[]) => {
+      renderedIn.clear();
+      renderedBy.clear();
+      asks[rootOf(n)] = now;
+      await act(async () => {
+        asksMoved(rootOf(n));
+        await new Promise((done) => setTimeout(done, ASKS_SETTLE_MS * 4));
+      });
+      await settled(asked);
+      return draws();
+    };
+    // Project 0 is drawn, then goes behind project 1.
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+
+    // An ask of the project in front, then two of the project behind. Only the view in front is
+    // drawn: its lists of its own ask, and Asks and Updates again, which say what waits elsewhere.
+    const once = { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 1, Updates: 1, Notices: 1 };
+    expect(await listed(1, [askOf(CHAT, "sandbox-host")]), "an ask in front").toEqual(once);
+    expect(hand()).toHaveAccessibleName(/^Asks 1 thing waits on you/);
+    const behind = [askOf(1, "sandbox-host"), askOf(3, "sandbox-host")];
+    expect(await listed(0, behind), "asks behind").toEqual({ ...once, Notices: 0 });
+    // What is said outside the views still tells of them.
+    expect(projectTab(0).querySelector("[data-count]")).toHaveAttribute("data-count", "2");
+
+    // Right in the very commit that brings it to the front, with nothing awaited.
+    act(() => void fireEvent.click(projectTab(0)));
+    expect(hand()).toHaveAccessibleName(/^Asks 2 things wait on you/);
+
+    // And an ask that ended while its project was behind is not there as it comes back.
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+    await listed(0, []);
+    act(() => void fireEvent.click(projectTab(0)));
+    expect(hand().outerHTML).not.toMatch(/waits? on you/);
   }, 300_000);
 });

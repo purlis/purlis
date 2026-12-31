@@ -27,7 +27,16 @@ export function nowStore<T>(first: T): HeldNow<T> {
       const next = how(held);
       if (next === held) return;
       held = next;
-      for (const listener of [...listeners]) listener();
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          // Reported, and the rest are still told.
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
+      }
     },
   };
 }

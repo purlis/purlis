@@ -21,7 +21,7 @@ import { asksMoved } from "./asks";
 import { useAsksArrival, type ArrivalSaid } from "./asksArrival";
 import { asksOf, AsksHere, NO_ASK_STORE, useAsksSelect, type AsksOf } from "./asksHeld";
 import type { Snoozing } from "./AsksSnooze";
-import { commands, type InboxUpdate, type Shown } from "./bindings";
+import { commands, type InboxUpdate, type PlaneId, type Shown } from "./bindings";
 import { Inbox } from "./Inbox";
 import { elsewhereCount, handSaid } from "./InboxElsewhere";
 import { useAnswered, useNotedWhenGone, type Touched } from "./inboxRules";
@@ -30,6 +30,7 @@ import type { PromptStore } from "./permissionAsks";
 import { AsksQuiet } from "./QuietSummary";
 import { QuestionsHere } from "./QuestionsHere";
 import type { Bounce } from "./RegionFrame";
+import { useInFront } from "./projectShown";
 import { newAsks, useChatOnScreenSeen, useForgetGone, useSeenNow, type SeenRecord } from "./seen";
 import { waitingOnYou, type QuestionsHeld } from "./taskQuestions";
 import { ActivityNew } from "./ui/activity/ActivityItem";
@@ -38,6 +39,12 @@ import { useHandBounce } from "./useHandBounce";
 const NO_ASKS: readonly Shown[] = [];
 
 const whole = (held: QuestionsHeld | undefined) => held;
+
+/** The prompts one project's chats' hooks hold, still while the project is behind. */
+function usePromptsOf(prompts: PromptStore, plane: PlaneId): readonly Shown[] | undefined {
+  const { subscribe, held } = useInFront(prompts);
+  return useSyncExternalStore(subscribe, () => held()[plane]);
+}
 
 /** Draws `children` with the project's asks as the registry holds them, and again as they move. */
 export function AsksRead({
@@ -61,7 +68,7 @@ export function PaneAsksRead({
   children: (asks: readonly Shown[] | undefined, prompts: readonly Shown[]) => ReactNode;
 }): ReactNode {
   const asks = useAsksSelect(of, asksOf);
-  const held = useSyncExternalStore(prompts.subscribe, () => prompts.held()[of.plane]);
+  const held = usePromptsOf(prompts, of.plane);
   return children(asks, held ?? NO_ASKS);
 }
 
@@ -84,7 +91,7 @@ export function PromptedRead({
   const of = here?.asks ?? NOWHERE;
   const prompts = here?.prompts ?? NO_PROMPTS;
   const reached = useAsksSelect(of, waitingOnYou, dequal);
-  const held = useSyncExternalStore(prompts.subscribe, () => prompts.held()[of.plane]);
+  const held = usePromptsOf(prompts, of.plane);
   return children([...queue, ...(held ?? NO_ASKS).map((ask) => ask.session), ...reached]);
 }
 
@@ -293,7 +300,8 @@ export function AsksFollowed({
 /** **A new Blocking ask, said once and politely** (ADR 0121 decision 25): a line that changes only
  *  as an ask arrives, so drawing the window again says nothing. */
 export function AskArrivedSaid({ from }: { from: NowStore<ArrivalSaid> }) {
-  const said = useSyncExternalStore(from.subscribe, from.held);
+  const { subscribe, held } = useInFront(from);
+  const said = useSyncExternalStore(subscribe, held);
   return (
     <p role="status" className="sr-only" data-testid="ask-arrived">
       <span key={said.count}>{said.said}</span>

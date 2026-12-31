@@ -16,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { Group, Panel, usePanelRef, type Layout } from "react-resizable-panels";
 import { Separator as ResizeHandle } from "./ui/panel/Separator";
-import { useProjectShown } from "./projectShown";
+import { useInFront, useProjectShown } from "./projectShown";
 import { X } from "lucide-react";
 import { nowStore, type NowStore } from "./nowStore";
 import { ActivityBar, VIEW_MARKS, withNew, type PanelTab, type Tabbed } from "./ActivityBar";
@@ -76,7 +76,8 @@ function BouncingBar({
   from,
   ...bar
 }: { from: NowStore<Bounce> } & Omit<ComponentProps<typeof ActivityBar>, "bounce" | "onBounced">) {
-  const { view, onBounced } = useSyncExternalStore(from.subscribe, from.held);
+  const { subscribe, held } = useInFront(from);
+  const { view, onBounced } = useSyncExternalStore(subscribe, held);
   return <ActivityBar {...bar} bounce={view} onBounced={onBounced} />;
 }
 

@@ -7,10 +7,12 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import type { NowStore } from "./nowStore";
 import { isDrawn } from "./ui/drawn";
 
 /**
@@ -46,6 +48,24 @@ export const ProjectShownProvider = ProjectShown.Provider;
  */
 export function useProjectShown(): boolean {
   return useContext(ProjectShown);
+}
+
+/**
+ * **`store`, as a part of a project's view reads it** (#11108): what it holds now while the
+ * project is in front, and what it held as the project went behind until it is back. A store's
+ * reader goes past {@link AsLastShown}, so an ask anywhere drew the lists of every project kept
+ * drawn. The project coming back is a draw of the reader itself, so it shows what is held now in
+ * that same commit. Outside a project, always the store: what the window says of a project
+ * behind (its ✋, the rail, the Dock) is read there and holds nothing still.
+ */
+export function useInFront<T>(store: Pick<NowStore<T>, "subscribe" | "held">): NowStore<T> {
+  const { subscribe, held } = store;
+  const shown = useProjectShown();
+  return useMemo(() => {
+    if (shown) return { subscribe, held };
+    const last = held();
+    return { subscribe: () => () => undefined, held: () => last };
+  }, [shown, subscribe, held]);
 }
 
 /** The runs asked for while the frame being drawn now is drawn, not yet run. */

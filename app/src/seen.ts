@@ -26,6 +26,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { dequal } from "dequal";
+import { useInFront } from "./projectShown";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { commands, type InboxUpdate, type PlaneId, type Shown } from "./bindings";
 import { nowStore, type NowStore } from "./nowStore";
@@ -145,9 +146,10 @@ type SeenNow = {
   rows: SeenRows;
 };
 
-/** The whole record as it is now. */
+/** The whole record as it is now, or as it was when the project it is read in went behind. */
 export function useSeenNow(record: SeenRecord): SeenNow {
-  return useSeenAs(record, useSyncExternalStore(record.subscribe, record.held));
+  const { subscribe, held } = useInFront(record);
+  return useSeenAs(record, useSyncExternalStore(subscribe, held));
 }
 
 /** The record as it is now but for its asks: what says nothing of them reads this, and is not
