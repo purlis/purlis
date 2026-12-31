@@ -223,6 +223,19 @@ fn a_chats_deny_rules_stay_short_however_large_its_project_grows() {
     }
 }
 
+/// The project's own branch folder is one git keeps. git's maintenance deleted its record while a large
+/// project was still being laid out, and the rule on its `.git` went with it, in some runs only.
+#[test]
+fn git_finds_no_branch_folder_of_the_project_to_delete() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = dir.path().canonicalize().expect("resolved");
+    settings_in_a_project_of(1, PROJECT, &base);
+    let root = base.join("project");
+    let pruned = crate::testgit::run(&root, &["worktree", "prune", "--dry-run", "--verbose"]);
+    assert!(pruned.ok(), "{pruned:?}");
+    assert_eq!(format!("{}{}", pruned.out, pruned.err), "");
+}
+
 /// A project kept in a folder that is itself named `workspaces` is held in its own workspaces, and no
 /// project beside it is. Each path tried beside it has its like at the project's root, held there, which
 /// a glob in the nearest folder named `workspaces` would hold in every project beside it.
