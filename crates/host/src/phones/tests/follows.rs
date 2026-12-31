@@ -417,6 +417,10 @@ async fn word_that_nothing_can_be_sent_takes_the_place_of_a_batch_and_the_follow
     assert_eq!(on.next_in_short().await, "start long");
     assert_eq!(on.next_in_short().await, "on the computer");
     taken(withheld).await;
+    // It may be shown soon, and then it is.
+    let waits = PhoneConversation::OpenOnYourComputer { waits: true };
+    home.sent(follow, waits).await;
+    assert_eq!(on.next_in_short().await, "on the computer for now");
     home.sent(follow, start(3, vec![an_entry(2, "***")])).await;
     assert_eq!(on.next_in_short().await, "start ***");
 }

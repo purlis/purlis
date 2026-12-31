@@ -81,6 +81,8 @@ function EarlierLines({
             earlier: page.shown.earlier,
             learned,
           });
+        else if (page.waits)
+          failed("Those lines can't be shown yet. They may be shown in a moment. Try again.");
         else failed("Those lines can't be shown here. Open them on your computer.");
       },
       () => failed("Your computer didn't answer. Try again."),

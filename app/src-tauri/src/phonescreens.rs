@@ -440,12 +440,14 @@ fn follow_masked_by(
     let mut asked = Instant::now();
     loop {
         let why_not = terminal.why_not();
-        let from_before = matches!(
+        let may_come = matches!(
             why_not,
-            Some(PhoneScreen::OpenOnYourComputer {
-                from_before: true,
-                ..
-            })
+            Some(
+                PhoneScreen::OpenOnYourComputer {
+                    from_before: true,
+                    ..
+                } | PhoneScreen::OpenOnYourComputer { waits: true, .. }
+            )
         );
         if let Some(why) = why_not {
             if shown.as_ref() != Some(&why) {
@@ -455,7 +457,7 @@ fn follow_masked_by(
                 asked = Instant::now();
                 shown = Some(why);
             }
-            if !from_before {
+            if !may_come {
                 break;
             }
         }
@@ -465,8 +467,8 @@ fn follow_masked_by(
             }
             asked = Instant::now();
         }
-        // The person may let phones be shown the chat at any moment, so the watch goes on.
-        if from_before {
+        // The home may be heard, or the person let phones be shown the chat, at any moment: the watch goes on.
+        if may_come {
             drop(view.take());
             if following.rests() {
                 break;
@@ -1298,6 +1300,33 @@ mod tests {
         phone.terminal.wrote().why_not = Some(from_before.clone());
         assert_eq!(phone.next(), from_before);
         phone.following.stop();
+        phone.ended();
+        assert!(phone.terminal.wrote().views.is_empty());
+    }
+
+    /// #10619: the watch goes on while the chat waits for the home, and ends as the wait becomes a refusal.
+    #[test]
+    fn the_screen_of_a_chat_that_waits_comes_by_itself_and_a_refusal_after_it_is_said() {
+        let kept = |waits| PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits,
+        };
+        let terminal = Fake::default();
+        terminal.writes("a line");
+        terminal.wrote().why_not = Some(kept(true));
+        let mut phone = Phone::watches(terminal);
+        assert_eq!(phone.next(), kept(true));
+        std::thread::sleep(LOOKS_AGAIN * 3);
+        assert!(phone.sent.try_recv().is_err(), "it is said once");
+        assert_eq!(phone.terminal.wrote().opened, 0, "nothing of it is read");
+
+        phone.terminal.wrote().why_not = None;
+
+        assert_eq!(phone.rows(), ["a line"]);
+        phone.terminal.wrote().why_not = Some(kept(true));
+        assert_eq!(phone.next(), kept(true));
+        phone.terminal.wrote().why_not = Some(kept(false));
+        assert_eq!(phone.next(), kept(false));
         phone.ended();
         assert!(phone.terminal.wrote().views.is_empty());
     }

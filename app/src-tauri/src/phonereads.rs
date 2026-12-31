@@ -822,11 +822,11 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    let is_read = is_read(chats, chat);
-    if is_read && !chats.may_repeat_one_not_masked(chat) {
-        return None;
-    }
-    let waits = is_read && chats.is_kept_only_until_the_home_is_heard(chat);
+    let waits = if is_read(chats, chat) {
+        chats.kept_from_a_phone(chat)? == crate::chats::KeptFromAPhone::UntilTheHomeIsHeard
+    } else {
+        false
+    };
     Some(PhoneRead::OpenOnYourComputer {
         from_before: false,
         waits,
@@ -2461,6 +2461,49 @@ mod tests {
         crate::homefacts::answers_for_tests(&held, purlis_core::decider::HomeHolds::default());
         assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
         assert_eq!(read(task), kept(false));
+
+        // Once the home answered nothing waits: what it names is refused until that is settled.
+        let its_id = held.chats().id_of(lead);
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::from([(lead, its_id)]));
+        assert_eq!(read(lead), kept(false));
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+        // And so is one its host names.
+        held.chats().is_named_by_its_host(lead);
+        assert_eq!(read(lead), kept(false));
+        held.chats().asks_its_home();
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+    }
+
+    /// #10619: whether a chat is read and whether it waits are of one moment, however often the home is heard.
+    #[test]
+    fn a_chat_that_only_waits_is_never_said_to_be_refused_as_the_home_is_heard() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let chats = held.chats();
+        let run = chats.run_of(lead).expect("its run");
+        let waits = PhoneRead::OpenOnYourComputer {
+            from_before: false,
+            waits: true,
+        };
+        let is_over = std::sync::atomic::AtomicBool::new(false);
+        let other = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(std::sync::atomic::Ordering::SeqCst) {
+                    chats.awaits_its_home();
+                    chats.hears_the_home(std::collections::BTreeSet::new());
+                }
+            });
+            let mut said = (0..20_000).filter_map(|_| not_read(chats, lead, &run));
+            let other = said.find(|said| *said != waits);
+            is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+            other
+        });
+        assert_eq!(other, None);
     }
 
     /// #10619: a value makes room as a phone's list is made, after it was asked whether the chat is in doubt.

@@ -185,26 +185,22 @@ async fn a_withheld_screen_clears_the_one_before() {
 }
 
 #[tokio::test]
-async fn a_phone_is_told_that_a_screen_is_withheld_as_its_chat_is_from_before() {
-    let (home, mut on, _, watch) = a_watched_chat().await;
+async fn a_phone_is_told_that_a_withheld_screen_is_from_before_or_waits_and_the_watch_goes_on() {
+    for (from_before, waits) in [(true, false), (false, true)] {
+        let (home, mut on, _, watch) = a_watched_chat().await;
 
-    home.shows(
-        watch.watch,
-        PhoneScreen::OpenOnYourComputer {
-            from_before: true,
-            waits: false,
-        },
-    )
-    .await;
+        home.shows(
+            watch.watch,
+            PhoneScreen::OpenOnYourComputer { from_before, waits },
+        )
+        .await;
 
-    let withheld = ScreenShown::OpenOnYourComputer {
-        from_before: true,
-        waits: false,
-    };
-    assert_eq!(on.screen().await, (1, 1, withheld));
-    // The person let phones be shown it meanwhile.
-    assert!(home.shows(watch.watch, a_screen("one")).await);
-    assert_eq!(on.screen().await, (1, 2, shown("one")));
+        let withheld = ScreenShown::OpenOnYourComputer { from_before, waits };
+        assert_eq!(on.screen().await, (1, 1, withheld));
+        // The person let phones be shown it meanwhile, or the window heard the home.
+        assert!(home.shows(watch.watch, a_screen("one")).await);
+        assert_eq!(on.screen().await, (1, 2, shown("one")));
+    }
 }
 
 #[tokio::test]

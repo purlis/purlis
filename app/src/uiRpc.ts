@@ -696,7 +696,7 @@ export const commands = {
 	 *  on `chats-reconnecting`.
 	 */
 	runnerLinkNow: (plane: PlaneId, pool: string) => typedError<null, string>(__TAURI_INVOKE("runner_link_now", { plane, pool })),
-	/** Whether `plane`'s home was not heard yet, since when and why (#10619). */
+	/**  Whether `plane`'s home was not heard yet, since when and why (#10619). */
 	homeWaits: (plane: PlaneId) => typedError<HomeWaits | null, string>(__TAURI_INVOKE("home_waits", { plane })),
 	/**  The fresh runners of `plane` kept now: what the window's Notice starts from. */
 	freshRunnersKept: (plane: PlaneId) => typedError<FreshKept[], string>(__TAURI_INVOKE("fresh_runners_kept", { plane })),

@@ -16,6 +16,8 @@ takes a moment. The phone said the same of such a chat as of one it can never re
 - **It gives no reason**, as for any chat but one from before.
 - **Only the window says it**, of a chat that waits for the home and is not marked. A marked chat is not shown once
   the home was heard either, so it is on the computer as before. What the home keeps back itself never waits.
+- **The wait ends as the home answers.** What is not shown then is on the computer as before, and a phone that
+  follows it is told so.
 - **On the computer** a notice says why once the wait is longer than half a minute, where a phone is paired: that
   phones are shown nothing of the project's chats meanwhile, and what the last try failed of. It goes by itself.
 - **An older phone, home or window** reads past the word, and says what it said.

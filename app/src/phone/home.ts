@@ -288,8 +288,7 @@ export type Unlock = (doing: Doing) => Promise<Unlocked>;
  *  shown it, at the computer: the same read gives the same until they have. `waits` where it may be
  *  shown by itself soon (#10619). */
 export type Read<T> =
-  | { masked: true; shown: T }
-  | { masked: false; tooLarge?: true; fromBefore?: true; waits?: true };
+  { masked: true; shown: T } | { masked: false; tooLarge?: true; fromBefore?: true; waits?: true };
 
 /** A chat's report, in its own words. */
 export interface Report {
