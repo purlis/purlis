@@ -531,7 +531,7 @@ function PoolSetupGuide({
     (run: typeof commands.poolSetup) => {
       const mine = ++reads.current;
       reading.current = mine;
-      void run(plane).then((answer) => {
+      return run(plane).then((answer) => {
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
@@ -553,7 +553,13 @@ function PoolSetupGuide({
     },
     [plane],
   );
-  const reread = useCallback(() => rereadThrough(commands.poolSetup), [rereadThrough]);
+  const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
+  /** A read the person asked for: a cluster far away takes a while, and the button says so. */
+  const [checking, setChecking] = useState(false);
+  const checkAgain = () => {
+    setChecking(true);
+    void rereadThrough(commands.poolSetup).finally(() => setChecking(false));
+  };
 
   useEffect(() => {
     reread();
@@ -686,8 +692,8 @@ function PoolSetupGuide({
                 standing={standing}
                 // The forward's own retry, and doctor's own checks: not a read of what is kept
                 // (#7191).
-                onTryNow={() => rereadThrough(commands.poolSetupTryNow)}
-                onCheckPool={() => rereadThrough(commands.poolSetupCheckAgain)}
+                onTryNow={() => void rereadThrough(commands.poolSetupTryNow)}
+                onCheckPool={() => void rereadThrough(commands.poolSetupCheckAgain)}
                 onCheckKey={() => setShowing("connect")}
                 onRemake={() => setShowing("pool")}
                 onForget={() => setForgetting(true)}
@@ -805,10 +811,17 @@ function PoolSetupGuide({
                 step={step}
                 plane={plane}
                 onNext={() => after("check")}
-                onRecheck={reread}
+                onRecheck={checkAgain}
+                checking={checking}
               />
             ) : step?.id === "install" ? (
-              <InstallStep step={step} onNext={() => after("install")} changed={reread} />
+              <InstallStep
+                step={step}
+                onNext={() => after("install")}
+                changed={reread}
+                onRecheck={checkAgain}
+                checking={checking}
+              />
             ) : step?.id === "pool" && setup.kind === "cluster" ? (
               <ClusterPoolStep
                 step={step}

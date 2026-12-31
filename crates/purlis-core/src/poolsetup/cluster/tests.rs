@@ -1177,3 +1177,51 @@ fn no_step_reaches_the_cluster_with_a_sign_in_program_that_everyone_can_change()
     let ran = std::fs::read_to_string(&ran).unwrap();
     assert!(ran.lines().all(|run| run.contains("config view")), "{ran}");
 }
+
+/// A cluster that doesn't answer in time is one purlis knows nothing of yet (#11087).
+#[cfg(unix)]
+#[test]
+fn a_cluster_that_does_not_answer_in_time_is_never_said_to_lack_anything() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("kubectl");
+    // Each lets a different part of the read answer, and the rest wait.
+    for answers in ["nothing", "get|api-resources"] {
+        runnable_at(
+            &script,
+            &format!(
+                r#"#!/bin/sh
+case "$*" in
+  *"config view"*) printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}'; exit 0 ;;
+esac
+case "$3" in
+  {answers}) exit 0 ;;
+esac
+exec sleep 60
+"#
+            ),
+        );
+        let facts = read_within(
+            Ok(&Kubectl::at(&script)),
+            Some("team"),
+            true,
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+        );
+        assert!(facts.no_answer, "{answers}: {facts:?}");
+        assert_eq!(facts.doctor, None, "{answers}");
+        let setup = of(Kind::Cluster, &on_a_cluster(facts), &chose("team"));
+        let check = setup.step(StepId::Check).unwrap();
+        assert_eq!(check.state, Attention, "{check:?}");
+        assert!(
+            check.findings[0].contains("didn't answer in time"),
+            "{check:?}"
+        );
+        assert!(!check.findings[0].contains("lacks"), "{check:?}");
+        assert!(check.checks.is_empty(), "{check:?}");
+        assert_eq!(
+            check.next.as_ref().map(|next| next.id),
+            Some(ActionId::CheckAgain)
+        );
+    }
+}

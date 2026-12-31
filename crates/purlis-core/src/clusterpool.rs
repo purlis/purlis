@@ -862,6 +862,8 @@ pub struct Kubectl {
     holds: Vec<PathBuf>,
     /// Whether it and `holds` are trusted, once asked: its clones hold the same programs.
     trusted: std::sync::Arc<std::sync::OnceLock<Result<(), String>>>,
+    /// Whether a run of this check was ended because its time was up ([`Kubectl::ran_out`]).
+    ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a run of kubectl answered ([`Kubectl::answered`]).
@@ -914,6 +916,7 @@ impl Kubectl {
             until: None,
             holds: Vec::new(),
             trusted: std::sync::Arc::default(),
+            ran_out: std::sync::Arc::default(),
         }
     }
 
@@ -960,7 +963,15 @@ impl Kubectl {
     #[must_use]
     pub fn all_within(mut self, all: std::time::Duration) -> Kubectl {
         self.until = Some(std::time::Instant::now() + all);
+        self.ran_out = std::sync::Arc::default();
         self
+    }
+
+    /// **Whether a run of this check got no answer in its time** (#11087), since
+    /// [`Kubectl::all_within`] began it: then what the check didn't learn is unknown, and says
+    /// nothing of the cluster.
+    pub fn ran_out(&self) -> bool {
+        self.ran_out.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How long a run started now is given.
@@ -1330,6 +1341,11 @@ impl Kubectl {
         )
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
+            if matches!(&why, Unanswered::NotFinished(why) if why.kind() == std::io::ErrorKind::TimedOut)
+            {
+                self.ran_out
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Refused::Other(match why {
                 Unanswered::NotStarted(why) => format!("{}{why}", self.not_started()),
                 Unanswered::PrintedTooMuch => format!(

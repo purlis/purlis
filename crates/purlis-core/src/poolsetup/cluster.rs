@@ -34,8 +34,14 @@ pub const SIGNING_KEY_SECRET: &str = "purlis-cluster-operator-signing-key";
 /// purlis's own definitions, which the install's definitions step applies.
 pub const DEFINITIONS: [&str; 2] = ["pools.runners.purlis.dev", "claims.runners.purlis.dev"];
 
-/// How long one read of a cluster's setup may take, all its kubectl runs together.
-pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one kubectl run of a cluster's setup may take (#11087): a call to a cluster far away
+/// takes a second or more, and one that signs in first takes longer.
+pub const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How long one read of a cluster's setup may take, all its kubectl runs together: doctor alone
+/// asks about 26 questions, one after another, so a cluster that takes three seconds to answer
+/// each is still read whole.
+pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// How the operator's deployment stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +123,9 @@ pub struct ClusterFacts {
     pub plugin: Option<PluginFacts>,
     /// Why nothing was asked of the chosen context's cluster ([`Reaching::on`]), where it wasn't.
     pub held_back: Option<String>,
+    /// Whether the chosen context's cluster didn't answer in time (#11087), so what it holds and
+    /// lacks isn't known.
+    pub no_answer: bool,
 }
 
 /// **A chosen context's credential plugin** (#7192): its command, the names of the variables its
@@ -691,6 +700,17 @@ const MOST_OF_A_REFUSAL: usize = 1000;
 /// cluster itself is asked: only where the setup is on a cluster.
 #[must_use]
 pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool) -> ClusterFacts {
+    read_within(kubectl, chosen, deep, RUN_WITHIN, READ_WITHIN)
+}
+
+/// [`read`], each run on the cluster held to `run` and all of them to `all`.
+fn read_within(
+    kubectl: Result<&Kubectl, String>,
+    chosen: Option<&str>,
+    deep: bool,
+    run: std::time::Duration,
+    all: std::time::Duration,
+) -> ClusterFacts {
     let kubectl = match kubectl {
         Ok(kubectl) => kubectl,
         Err(why) => {
@@ -720,18 +740,26 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
     let on = kubectl
         .clone()
         .with_context(&context)
-        .all_within(READ_WITHIN);
+        .within(run)
+        .all_within(all);
     let read = installed(&on);
-    if read.is_err() && joins(&on) {
+    let joins = read.is_err() && !on.ran_out() && joins(&on);
+    if !joins && read.is_err() && on.ran_out() {
+        facts.no_answer = true;
+        return facts;
+    }
+    if joins {
         facts.joining = true;
         // Before the nodes: both share one time, and a slow list of nodes costs only its note.
         facts.pools = pools_of(&on);
+        facts.no_answer = facts.pools.is_none() && on.ran_out();
         facts.kernels = Some(nodes::kernels(&on, &context));
         return facts;
     }
     facts.installed = Some(read);
     if facts.operator_runs() {
         facts.pools = pools_of(&on);
+        facts.no_answer = facts.pools.is_none() && on.ran_out();
         facts.kernels = Some(nodes::kernels(&on, &context));
     }
     if !facts.operator_runs() {
@@ -742,6 +770,12 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
             server: server_of(&on),
         }));
         facts.doctor_took = Some(watch.done().took);
+        // A question without an answer is no lack: none of its lines is shown.
+        if on.ran_out() {
+            facts.no_answer = true;
+            facts.doctor = None;
+            facts.doctor_took = None;
+        }
     }
     facts
 }
@@ -913,6 +947,17 @@ fn check_again(does: &str) -> Option<Action> {
     action(ActionId::CheckAgain, "Check again", does)
 }
 
+/// A cluster that didn't answer in time (#11087), so `what` isn't known, and nothing is said of it.
+fn no_answer(what: &str) -> Reading {
+    Reading::attention(
+        format!(
+            "The cluster didn't answer in time, so purlis doesn't know yet {what}. Make sure this \
+             machine can reach it, over your VPN if it needs one, then check again."
+        ),
+        check_again("Asks the cluster again. It changes nothing."),
+    )
+}
+
 /// **Check the cluster**: doctor's findings, first (#4492, #2239). What the install's own steps
 /// apply is left to Install; anything else stops the set-up here, with what it lacks.
 pub(super) fn check_reading(facts: &Facts) -> Reading {
@@ -938,6 +983,11 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
             why.clone(),
             check_again("Looks at kubectl and what signs you in again. It changes nothing."),
         );
+    }
+    // Once the operator runs or the team's install is joined, only the pools weren't read, which
+    // the Pool step says.
+    if cluster.no_answer && !cluster.operator_runs() && !cluster.joining {
+        return no_answer("what it has");
     }
     if let Some(Ok(Installed {
         operator: Operator::Running { image },
@@ -1272,6 +1322,7 @@ pub(crate) fn pool_kept(
                 // One asleep is vouched for by no one, which is no reason to doubt whose it is.
                 Err(why) => match cluster
                     .kubectl(kubectl)
+                    .within(RUN_WITHIN)
                     .all_within(READ_WITHIN)
                     .resting(&kept.claimed.namespace, &kept.claimed.name)
                 {
@@ -1323,7 +1374,7 @@ pub(crate) fn pool_kept(
             now: match here.kubectl {
                 Ok(kubectl) => crate::pools::pin_now(
                     here.config,
-                    &kubectl.clone().all_within(READ_WITHIN),
+                    &kubectl.clone().within(RUN_WITHIN),
                     name,
                     runners::now(),
                 ),
@@ -1386,6 +1437,9 @@ fn pool_itself(facts: &Facts) -> Reading {
             }
         }
         return super::pool_reading(facts);
+    }
+    if facts.cluster.no_answer {
+        return no_answer("which pools it has");
     }
     if facts.cluster.joining
         && facts
