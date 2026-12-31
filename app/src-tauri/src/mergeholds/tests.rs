@@ -13,7 +13,7 @@ use purlis_core::askoutcome::{About, Answer as Told, Outcome};
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::proxy::{HeadWaits, MergeWaits};
 use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
@@ -2652,6 +2652,103 @@ fn a_queued_request_is_kept_for_the_next_time_its_project_opens() {
     assert_eq!(closed(), None);
     project.holds = opened();
     assert_eq!(waits(&project), None);
+}
+
+/// What waits on `oid` of `o/r` in `project`, as the forge route asks it before a push from it.
+fn head_waits(project: &Fake, oid: &str) -> Option<HeadWaits> {
+    super::head_waits_in(project, "github.com", 443, "O/R", oid)
+}
+
+/// R-053, Q-m14: a push from a queued head waits until the watch next reads that the forge took the
+/// request out of its queue: one read, where the forge said it was queued since it was found. Its
+/// retarget waits for the second, as it did.
+#[test]
+fn a_queued_head_is_pushed_from_once_the_watch_reads_it_out_of_the_queue() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    assert_eq!(head_waits(&project, MOVED), None);
+
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    assert!(super::watched_once(&project));
+    *project.landing.lock().unwrap() = Some(Landing::Open);
+    assert_eq!(
+        head_waits(&project, HEAD),
+        Some(HeadWaits::Queued),
+        "the forge let it go, and the watch has not looked"
+    );
+    assert!(super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), None);
+    assert_eq!(waits(&project), Some(MergeWaits::Queued));
+
+    // Queued again: the forge has not said so since, so one read of it open may be a stale one.
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    assert!(super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    assert!(!super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), None);
+}
+
+/// R-053: where the forge has not said for a while, the person can let it go, and the window is told
+/// again.
+#[test]
+fn a_head_the_forge_does_not_say_of_waits_for_the_person_to_let_it_go() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..super::UNREAD_ROUNDS {
+        assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+        assert!(super::watched_once(&project));
+    }
+    let told = project.unread.lock().unwrap().len();
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::QueueUnread));
+    assert_eq!(project.unread.lock().unwrap().len(), told + 1);
+
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+    assert_eq!(head_waits(&project, HEAD), None);
+}
+
+/// R-055: a list that does not read is said so, open or closed, and is never written over. Repaired
+/// or taken away, it counts at once, with what was found meanwhile.
+#[test]
+fn a_list_that_does_not_read_is_left_for_the_person_and_read_again() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    let root = project.root.clone();
+    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    let file = store.file(&root);
+    assert_eq!(project.holds.list(), Some(file.clone()));
+    let good = std::fs::read_to_string(&file).expect("the list");
+    let closed = |oid| super::kept_head(&store, &root, "github.com", 443, "o/r", oid);
+    assert_eq!(closed(HEAD), Some(HeadWaits::Queued));
+    assert_eq!(closed(MOVED), None);
+
+    for repaired in [true, false] {
+        std::fs::write(&file, "not a list").expect("written");
+        assert_eq!(closed(HEAD), Some(HeadWaits::ListUnread));
+        project.holds = MergeHolds::kept(Some(store.clone()), &root);
+        assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::ListUnread));
+
+        project.holds.queue(&request_at(MOVED), &github(), None);
+        assert_eq!(head_waits(&project, MOVED), Some(HeadWaits::Queued));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a list");
+
+        if repaired {
+            std::fs::write(&file, &good).expect("repaired");
+        } else {
+            std::fs::remove_file(&file).expect("taken away");
+        }
+        let was = repaired.then_some(HeadWaits::Queued);
+        assert_eq!(head_waits(&project, HEAD), was);
+        assert_eq!(head_waits(&project, &"e".repeat(40)), None);
+        assert_eq!(closed(HEAD), was);
+        assert_eq!(closed(MOVED), Some(HeadWaits::Queued));
+    }
 }
 
 /// #9491, 4: the request is kept as queued before its ask goes, on a press and on the watch, so

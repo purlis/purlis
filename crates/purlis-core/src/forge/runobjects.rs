@@ -278,6 +278,16 @@ pub trait NodeRepos: Send + Sync {
     fn has_merge_train(&self, _request: &CredentialRequest) -> Result<Option<bool>, String> {
         Err("this lookup does not read whether a project has a merge train".to_owned())
     }
+
+    /// Whether a request is open from `branch` of `request`'s repo into that repo (#10670), `Err`
+    /// when the forge could not be asked or its answer does not say. The default cannot ask.
+    fn has_open_request(
+        &self,
+        _request: &CredentialRequest,
+        _branch: &str,
+    ) -> Result<bool, String> {
+        Err("this lookup does not read whether a branch has an open request".to_owned())
+    }
 }
 
 /// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
@@ -620,10 +630,14 @@ impl NodeRepos for ForgeLookup {
         if request.kind != crate::forge::proxy::Kind::GitLab {
             return Ok(None);
         }
+        // One recorded with no id can't be told from another that took its path since.
+        let Some(recorded) = request.repo_id else {
+            return Ok(None);
+        };
         let path = gitlab_path_in(&request.repo)?;
         let project = self.read_never_kept(request, &format!("projects/{}", quote(&path)))?;
         // A project that took the recorded one's path since is not the one merged into.
-        if request.repo_id.is_some() && project["id"].as_u64() != request.repo_id {
+        if project["id"].as_u64() != Some(recorded) {
             return Ok(None);
         }
         if let Some(train) = train_in(&project, None) {
@@ -632,6 +646,59 @@ impl NodeRepos for ForgeLookup {
         let instance = self.read_never_kept(request, "metadata")?;
         Ok(train_in(&project, Some(&instance)))
     }
+
+    fn has_open_request(&self, request: &CredentialRequest, branch: &str) -> Result<bool, String> {
+        let path = match request.kind {
+            crate::forge::proxy::Kind::GitHub => {
+                let (owner, name) = request
+                    .repo
+                    .split_once('/')
+                    .ok_or_else(|| "the repo is not owner/name".to_owned())?;
+                format!(
+                    "repos/{0}/{1}/pulls?state=open&head={0}:{2}&per_page={A_PAGE}",
+                    quote(owner),
+                    quote(name),
+                    quote(branch)
+                )
+            }
+            crate::forge::proxy::Kind::GitLab => format!(
+                "projects/{}/merge_requests?state=opened&source_branch={}&per_page={A_PAGE}",
+                quote(&gitlab_path_in(&request.repo)?),
+                quote(branch)
+            ),
+        };
+        let answer = self
+            .read(request, &path)?
+            .ok_or_else(|| "the forge knows no such repo".to_owned())?;
+        open_request_in(&answer, &request.repo, branch)
+    }
+}
+
+/// The most requests one page of a forge's list holds.
+const A_PAGE: usize = 100;
+
+/// Whether `answer`, a page of the open requests from a branch named `branch`, holds one from
+/// `repo`'s own. A fork's branch may have the same name, and a full page of those does not say.
+fn open_request_in(answer: &str, repo: &str, branch: &str) -> Result<bool, String> {
+    let listed: Vec<serde_json::Value> = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not a list: {e}"))?;
+    let own = |one: &serde_json::Value| {
+        let github = one["head"]["ref"] == branch
+            && one["head"]["repo"]["full_name"]
+                .as_str()
+                .is_some_and(|from| from.eq_ignore_ascii_case(repo));
+        let gitlab = one["source_branch"] == branch
+            && one["source_project_id"].is_u64()
+            && one["source_project_id"] == one["target_project_id"];
+        github || gitlab
+    };
+    if listed.iter().any(own) {
+        return Ok(true);
+    }
+    if listed.len() >= A_PAGE {
+        return Err("the forge has more open requests than one page holds".to_owned());
+    }
+    Ok(false)
 }
 
 /// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref`, whether it is a
@@ -1216,6 +1283,23 @@ impl ObjectRepo for RunObjects {
             .has_merge_train(&self.request_for(recorded))
             .ok()
             .flatten()
+    }
+
+    fn has_open_request(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+        branch: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_open_request(&self.request_for(recorded), branch)
+            .ok()
     }
 }
 

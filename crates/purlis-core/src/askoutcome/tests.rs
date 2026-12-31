@@ -669,3 +669,22 @@ fn a_merge_the_queue_let_go_is_told_in_one_sentence() {
     );
     assert_eq!(told(true, false), left);
 }
+
+/// R-056: the chat that queued a request is told it was said not ready since.
+#[test]
+fn a_queued_merge_said_not_ready_is_told_in_one_line() {
+    let told = Outcome {
+        about: About::CarriedMerge {
+            repo: "acme/app".to_owned(),
+            number: 7,
+        },
+        answer: Answer::SaidNotReady {
+            head: "1234567890abcdef".to_owned(),
+        },
+    };
+    assert_eq!(
+        told.line(),
+        "\u{2b22} purlis: Request 7 of `acme/app` was said not ready at `1234567890ab` after it was \
+         queued, and it can still merge. Take it out of the merge queue, or tell the person."
+    );
+}
