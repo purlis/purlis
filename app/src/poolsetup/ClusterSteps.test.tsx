@@ -208,7 +208,7 @@ function cluster(madeHere = false) {
 }
 
 describe("The Pool step on a cluster (#4494)", () => {
-  it.each(["current", "done"])("leads to the operator's update on a step that is %s", async (state) => {
+  it.each(["current", "done"])("leads to the operator's update on a %s step", async (state) => {
     cluster();
     const onOpenInstall = vi.fn();
     const also = {

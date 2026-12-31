@@ -501,7 +501,12 @@ export const TheOperatorCanBeUpdated: Story = {
           "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Update the operator, below, puts this one in its place.",
         ],
         parts: [
-          part("upstream", "agent-sandbox", true, "agent-sandbox v1.0.6, which purlis is tested on"),
+          part(
+            "upstream",
+            "agent-sandbox",
+            true,
+            "agent-sandbox v1.0.6, which purlis is tested on",
+          ),
           part(
             "operator",
             "Cluster operator",
