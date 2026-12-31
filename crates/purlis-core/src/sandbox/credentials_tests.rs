@@ -344,15 +344,15 @@ fn a_claude_code_chat_held_from_credentials_never_reads_one() {
                 denied(&secret) && !read_again(&secret),
                 "{manifest}: {secret} is read: {deny_read:?} {allow_read:?}"
             );
-            // And its own Read tool, which Claude Code's sandbox does not hold.
+            // And its own Read tool, which Claude Code's sandbox does not hold: a rule on the SSH
+            // folder holds what is in it (#11065).
             let held_by = if secret.starts_with(&format!("{ssh}/")) {
-                format!("{}/**", &ssh[1..])
+                &ssh
             } else {
-                secret[1..].to_owned()
+                &secret
             };
             assert!(
-                deny.iter()
-                    .any(|rule| rule.starts_with("Read(") && rule.contains(&held_by)),
+                deny.contains(&format!("Read(/{held_by})")),
                 "{level:?}: no Read rule for {secret}"
             );
         }

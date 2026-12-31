@@ -486,6 +486,7 @@ fn the_refusal_comes_before_any_compiler_is_asked() {
         registry: Some(PathBuf::from("/plane/vaults.json")),
     };
     let compiled = Compiled {
+        project: PathBuf::from("/plane"),
         level: Level::Full,
         held: Vec::new(),
         denied: Denied {

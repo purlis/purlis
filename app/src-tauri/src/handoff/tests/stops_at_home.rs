@@ -66,6 +66,11 @@ impl AtHome {
     }
 }
 
+/// What asks a home that gives no list of what it masks.
+fn has_no_list() -> crate::homefacts::AsksFor {
+    Arc::new(|_, _| Err("it has no such list".to_owned()))
+}
+
 fn until(what: &str, so: impl Fn() -> bool) {
     let by = Instant::now() + Duration::from_secs(20);
     while !so() {
@@ -79,10 +84,13 @@ fn a_home_that(held: &Held, host: &Pretend, takes: Option<Taken>) -> Arc<AtHome>
     host.names_its_programs();
     let home = Arc::new(AtHome::default());
     *home.takes.lock().unwrap() = takes;
-    held.hooks().home().tell_through(Arc::new({
-        let home = Arc::clone(&home);
-        move |telling, _| home.answers(&telling)
-    }));
+    held.hooks().home().tell_through(
+        Arc::new({
+            let home = Arc::clone(&home);
+            move |telling, _| home.answers(&telling)
+        }),
+        has_no_list(),
+    );
     until("the window hears from the home", || {
         held.hooks().home().stops_chats()
     });
@@ -97,16 +105,19 @@ fn a_home_not_heard_from(
 ) -> Arc<AtomicBool> {
     host.names_its_programs();
     let may = Arc::new(AtomicBool::new(false));
-    held.hooks().home().tell_through(Arc::new({
-        let may = Arc::clone(&may);
-        move |telling, _| {
-            let by = Instant::now() + Duration::from_secs(20);
-            while !may.load(Ordering::SeqCst) && Instant::now() < by {
-                std::thread::sleep(Duration::from_millis(5));
+    held.hooks().home().tell_through(
+        Arc::new({
+            let may = Arc::clone(&may);
+            move |telling, _| {
+                let by = Instant::now() + Duration::from_secs(20);
+                while !may.load(Ordering::SeqCst) && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                answers(&telling)
             }
-            answers(&telling)
-        }
-    }));
+        }),
+        has_no_list(),
+    );
     assert!(held.hooks().home().is_not_heard_from());
     may
 }
@@ -169,15 +180,104 @@ fn a_stop_the_home_leaves_is_this_window_s_and_is_told_the_home_once() {
     assert_eq!(home.presses().len(), 1);
 }
 
+/// #10619: the home whose link ended is told nothing more, and it may be stopping the chat still.
+#[test]
+fn a_stop_pressed_while_the_link_to_the_home_is_down_is_told_to_the_next_one() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+
+    ends(&held, task, Way::Report);
+
+    assert!(held.stopping().is_stopping(task), "it is drawn at once");
+    let next = a_home_that(&held, &host, Some(Taken::Here));
+    until("the next home is told", || next.presses().len() == 1);
+    assert_eq!(before.presses(), vec![]);
+    assert!(host.typed(task).is_empty());
+    assert!(is_open(&held, task));
+}
+
+/// #10619: there is no home to wait for.
+#[test]
+fn a_stop_pressed_where_the_host_is_no_home_is_this_window_s_at_once() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+    home.is_none();
+
+    ends(&held, task, Way::Report);
+
+    assert!(!crate::stopping::is_at_home_in_a_test(&held, task));
+    let line = crate::stopping::sent_as(true).into_bytes();
+    assert_eq!(host.typed(task), vec![line]);
+    assert_eq!(before.presses(), vec![]);
+}
+
+/// #10619: the home it was left to may be stopping the chat still.
+#[test]
+fn a_stop_left_to_a_home_stays_that_one_s_where_the_next_host_is_none() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    ends(&held, task, Way::Report);
+    until("the home is told", || before.presses().len() == 1);
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+
+    home.is_none();
+
+    assert!(crate::stopping::is_at_home_in_a_test(&held, task));
+    assert!(held.stopping().is_stopping(task));
+    assert!(host.typed(task).is_empty());
+    // Asked to again, it is not hurried. Ended now, its run ends, though no home answers for it.
+    ends(&held, task, Way::Report);
+    assert!(crate::stopping::is_at_home_in_a_test(&held, task));
+    assert!(host.typed(task).is_empty());
+    assert!(host.programs_ended().is_empty());
+    ends(&held, task, Way::Now);
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+}
+
+/// #10619: the person was told that the home did not answer, and that the next stop ends it now.
+#[test]
+fn a_stop_a_home_left_unanswered_is_ended_by_the_next_one_where_the_next_host_is_none() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, None);
+    ends(&held, task, Way::Report);
+    until("the home is told", || !before.presses().is_empty());
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+    home.is_none();
+    crate::stopping::said_unanswered_in_a_test(&held);
+    assert!(host.programs_ended().is_empty());
+
+    ends(&held, task, Way::Report);
+
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+    assert!(host.typed(task).is_empty());
+}
+
 #[test]
 fn a_home_that_carries_out_no_stop_is_told_of_none() {
     let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
     rests(&held, task);
     host.names_its_programs();
-    held.hooks().home().tell_through(Arc::new(|telling, _| {
-        assert_eq!(telling.presses, vec![]);
-        Ok(HomeHolds::default())
-    }));
+    held.hooks().home().tell_through(
+        Arc::new(|telling, _| {
+            assert_eq!(telling.presses, vec![]);
+            Ok(HomeHolds::default())
+        }),
+        has_no_list(),
+    );
     until("the window hears from the home", || {
         !held.hooks().home().is_not_heard_from()
     });
@@ -332,14 +432,17 @@ fn a_stop_begun_here_gives_way_to_the_home_that_says_it_is_stopping_the_chat() {
     host.names_its_programs();
     let home = Arc::new(AtHome::default());
     let says_so = Arc::new(AtomicBool::new(false));
-    held.hooks().home().tell_through(Arc::new({
-        let (home, says_so) = (Arc::clone(&home), Arc::clone(&says_so));
-        move |telling, _| {
-            let holds = home.answers(&telling)?;
-            let stops = holds.stops.filter(|_| says_so.load(Ordering::SeqCst));
-            Ok(HomeHolds { stops, ..holds })
-        }
-    }));
+    held.hooks().home().tell_through(
+        Arc::new({
+            let (home, says_so) = (Arc::clone(&home), Arc::clone(&says_so));
+            move |telling, _| {
+                let holds = home.answers(&telling)?;
+                let stops = holds.stops.filter(|_| says_so.load(Ordering::SeqCst));
+                Ok(HomeHolds { stops, ..holds })
+            }
+        }),
+        has_no_list(),
+    );
     until("the window hears from the home", || {
         !held.hooks().home().is_not_heard_from()
     });
