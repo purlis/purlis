@@ -2993,7 +2993,10 @@ pub fn doctored(here: &Here<'_>) -> Result<Resumed, Refused> {
     if let (Some(name), Ok(kubectl)) = (pool_of(&choices, &kept), here.kubectl)
         && let Err(why) = crate::networktry::again(here.config, kubectl, name)
     {
-        tracing::info!("purlis: pool {name}'s network policies were not checked again: {why}");
+        tracing::info!(
+            "purlis: pool {name}'s network policies were not checked again: {}",
+            crate::shown::short(&why)
+        );
     }
     let pressed = match (pool, here.docker) {
         (Some(pool), Some(docker)) => doctoring::check(docker, &pool).err().map(Pressed::Found),

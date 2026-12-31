@@ -44,20 +44,51 @@ fn rounds_at(allowed: SocketAddr, forbidden: SocketAddr) -> Vec<Round> {
     )
 }
 
-/// The allowed port alone answers: enforced, and one round is enough.
+/// The allowed port alone answers twice in a row: enforced, with no wait between.
 #[test]
-fn the_allowed_port_alone_answering_is_enforced_at_once() {
-    let rounds = rounds_at(answering(), silent());
-    assert_eq!(rounds, vec![[true, false, true]]);
+fn the_allowed_port_alone_answering_twice_is_enforced() {
+    let started = std::time::Instant::now();
+    let rounds = tried(
+        [answering(), silent()],
+        Duration::from_secs(1),
+        Duration::from_secs(60),
+    );
+    assert!(started.elapsed() < Duration::from_secs(60), "it waited");
+    assert_eq!(rounds, vec![[true, false, true]; 2]);
     assert_eq!(judged(&rounds), Some(true));
 }
 
 /// Both ports answer, before and after the policies had time to be applied: not enforced.
 #[test]
-fn both_ports_answering_twice_is_not_enforced() {
-    let rounds = rounds_at(answering(), answering());
+fn both_ports_answering_twice_some_time_apart_is_not_enforced() {
+    let applied = Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let rounds = tried([answering(), answering()], Duration::from_secs(1), applied);
+    assert!(started.elapsed() >= applied, "it didn't wait");
     assert_eq!(rounds, vec![[true, true, true]; 2]);
     assert_eq!(judged(&rounds), Some(false));
+}
+
+/// One round alone says neither: a connection lost on its way looks like one a policy stopped, and
+/// a policy may be applied a moment late. Nor do two that differ.
+#[test]
+fn one_round_or_two_that_differ_tell_nothing() {
+    let (held, not_held, lost) = (
+        [true, false, true],
+        [true, true, true],
+        [false, false, false],
+    );
+    for rounds in [
+        &[held][..],
+        &[not_held],
+        &[held, not_held],
+        &[not_held, held],
+        &[held, not_held, held],
+        &[held, held, lost],
+        &[held, lost, held],
+    ] {
+        assert_eq!(judged(rounds), None, "{rounds:?}");
+    }
 }
 
 /// A network that carries nothing, or carries it now and then, says nothing of the policies.
@@ -70,18 +101,33 @@ fn anything_else_tells_nothing() {
         [false, true, false],
         [true, true, false],
     ] {
-        assert_eq!(judged(&[round]), None, "{round:?}");
+        assert_eq!(judged(&[round, round]), None, "{round:?}");
     }
     assert_eq!(judged(&[]), None);
 }
 
-/// The last round counts: policies applied after the first are enforced.
+/// The last two rounds count: policies applied after the first are enforced.
 #[test]
 fn policies_applied_late_are_enforced() {
     assert_eq!(
-        judged(&[[true, true, true], [true, false, true]]),
+        judged(&[[true, true, true], [true, false, true], [true, false, true]]),
         Some(true)
     );
+}
+
+/// A runner's `purlis` from before the try is told by its own refusal of the word.
+#[test]
+fn a_runner_from_before_the_try_is_told_by_its_refusal() {
+    assert!(knows_no_try(
+        "kubectl exec failed: error: unexpected argument '--network-try' found"
+    ));
+    for other in [
+        "",
+        "kubectl exec failed: error: unexpected argument '--pair' found",
+        "the cluster operator's address is not one this runner tries",
+    ] {
+        assert!(!knows_no_try(other), "{other}");
+    }
 }
 
 #[test]
@@ -96,17 +142,30 @@ fn only_what_the_runners_command_prints_is_read() {
         "{\"rounds\":[]}",
         "{\"rounds\":[[true,false]]}",
         "{\"rounds\":[[true,false,true]],\"more\":1}",
-        "{\"rounds\":[[true,true,true],[true,true,true],[true,false,true]]}",
+        "{\"rounds\":[[true,true,true],[true,true,true],[true,true,true],[true,false,true]]}",
         "error: unexpected argument '--network-try' found",
     ] {
         assert_eq!(printed(other), None, "{other}");
     }
 }
 
-/// A runner is pointed at another machine's address and nothing else.
+/// A runner is pointed at an address in the four private ranges and nothing else.
 #[test]
-fn a_try_is_made_only_at_another_machines_address() {
+fn a_try_is_made_only_at_a_private_address() {
     for not in [
+        "8.8.8.8",
+        "9.255.255.255",
+        "11.0.0.0",
+        "100.64.0.7",
+        "169.254.169.254",
+        "172.15.255.255",
+        "172.32.0.0",
+        "192.167.255.255",
+        "192.169.0.0",
+        "::ffff:8.8.8.8",
+        "2001:db8::7",
+        "fbff::1",
+        "fe80::1",
         "127.0.0.1",
         "::1",
         "::ffff:127.0.0.1",
@@ -120,8 +179,18 @@ fn a_try_is_made_only_at_another_machines_address() {
         assert!(address_of(not).is_none(), "{not}");
         assert!(try_here(not).is_err(), "{not}");
     }
-    assert_eq!(address_of("10.244.0.7"), "10.244.0.7".parse().ok());
-    assert_eq!(address_of("fd00::7"), "fd00::7".parse().ok());
+    for tried in [
+        "10.0.0.0",
+        "10.244.0.7",
+        "172.16.0.0",
+        "172.31.255.255",
+        "192.168.0.7",
+        "fc00::1",
+        "fd00::7",
+    ] {
+        assert_eq!(address_of(tried), tried.parse().ok(), "{tried}");
+    }
+    assert_eq!(address_of("::ffff:10.244.0.7"), "10.244.0.7".parse().ok());
 }
 
 #[test]
@@ -171,8 +240,13 @@ fn each_answer_has_its_words() {
     for (found, more) in [
         (
             Found::OlderOperator,
-            "purlis's cluster operator here is older than this check. Update it, then press Check \
-             again.",
+            "purlis's cluster operator, or its definitions, are older than this check. Update \
+             both, then press Check again.",
+        ),
+        (
+            Found::OlderRunner,
+            "The pool's runner is older than this check. Ask whoever runs the cluster to update \
+             the runner image its Pool names. The next runner then checks by itself.",
         ),
         (
             Found::Unclear,

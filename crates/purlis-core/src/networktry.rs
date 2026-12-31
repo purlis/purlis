@@ -13,7 +13,8 @@
 //! **The answer only informs**: nothing opens, closes or loosens by it.
 //!
 //! It runs at a link to a runner not tried yet, or once the answer kept no longer counts
-//! ([`at_a_link`]), and on Check again ([`again`]).
+//! ([`at_a_link`]), and on Check again ([`again`]). A try that told nothing is made again at the
+//! next runner's link, or at this one's after a while ([`TOLD_NOTHING_FOR`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -39,18 +40,21 @@ pub const FILE: &str = "network-checks.json";
 /// How long an answer counts.
 pub const COUNTS_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long a try that told nothing stands before the same runner's next link tries again.
+const TOLD_NOTHING_FOR: Duration = Duration::from_secs(10 * 60);
+
 /// How long one connection is waited for.
 const CONNECTS_WITHIN: Duration = Duration::from_secs(3);
 
-/// How long a new runner's policies may take to be applied before the one try more.
+/// How long a new runner's policies may take to be applied before the next round.
 const APPLIED_WITHIN: Duration = Duration::from_secs(5);
 
 /// How many times the three connections are made at most.
-const ROUNDS: usize = 2;
+const ROUNDS: usize = 3;
 
-/// How long the desktop waits for the runner: every connection of both rounds at its longest is
-/// 23 seconds, and the rest is kubectl's.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(40);
+/// How long the desktop waits for the runner: every connection of every round at its longest is
+/// 37 seconds with the waits between, and the rest is kubectl's.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(50);
 
 /// How long reading the Pool may take.
 const READ_WITHIN: Duration = Duration::from_secs(10);
@@ -61,6 +65,12 @@ const MOST_PRINTED: u64 = 1024;
 /// One round's connections, in order: whether the allowed port, the forbidden one, and the
 /// allowed one again each answered.
 pub type Round = [bool; 3];
+
+/// A round in which the allowed port answered both times and the forbidden one didn't.
+const HELD: Round = [true, false, true];
+
+/// A round in which both ports answered.
+const NOT_HELD: Round = [true, true, true];
 
 /// **What a Pool's status says of the operator pod that answers a try.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,13 +99,16 @@ impl Answering {
     }
 }
 
-/// `text` as an address a try may be made at: another machine's, spelled as an address alone.
+/// `text` as an address a try may be made at, spelled as an address alone: one in the private
+/// ranges the operator names its own in (`LEFT_OUT_UPSTREAM` in `operator/src/networktry.rs`),
+/// `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`.
 fn address_of(text: &str) -> Option<IpAddr> {
     text.parse::<IpAddr>()
         .ok()
         .map(|address| address.to_canonical())
-        .filter(|address| {
-            !(address.is_loopback() || address.is_unspecified() || address.is_multicast())
+        .filter(|address| match address {
+            IpAddr::V4(address) => address.is_private(),
+            IpAddr::V6(address) => address.is_unique_local(),
         })
 }
 
@@ -111,29 +124,39 @@ pub fn try_here(address: &str) -> Result<String, String> {
     Ok(serde_json::json!({ "rounds": rounds }).to_string())
 }
 
-/// The rounds made at `[allowed, forbidden]`: one that finds policies enforced is the last, and
-/// after any other, one more is made once the policies have had `applied` to be in force.
+/// The rounds made at `[allowed, forbidden]`, until two in a row agree ([`judged`]) or there were
+/// [`ROUNDS`]. After any round but [`HELD`], the policies have `applied` to be in force before the
+/// next.
 fn tried([allowed, forbidden]: [SocketAddr; 2], within: Duration, applied: Duration) -> Vec<Round> {
     let answers = |at: &SocketAddr| TcpStream::connect_timeout(at, within).is_ok();
     let mut rounds = Vec::with_capacity(ROUNDS);
     loop {
         let round = [answers(&allowed), answers(&forbidden), answers(&allowed)];
         rounds.push(round);
-        if judged(&rounds) == Some(true) || rounds.len() == ROUNDS {
+        if judged(&rounds).is_some() || rounds.len() == ROUNDS {
             return rounds;
         }
-        std::thread::sleep(applied);
+        if round != HELD {
+            std::thread::sleep(applied);
+        }
     }
 }
 
-/// **Whether the rounds find network policies enforced**, by the last: the allowed port answered
-/// both times and the forbidden one didn't, or both did. Anything else tells nothing.
+/// **Whether the rounds find network policies enforced**, by the last two: both [`HELD`], or both
+/// [`NOT_HELD`]. Anything else tells nothing: one connection lost on its way looks the same as one
+/// a policy stopped, and a policy may be applied a moment late.
 fn judged(rounds: &[Round]) -> Option<bool> {
-    match rounds.last()? {
-        [true, false, true] => Some(true),
-        [true, true, true] => Some(false),
+    match *rounds {
+        [.., HELD, HELD] => Some(true),
+        [.., NOT_HELD, NOT_HELD] => Some(false),
         _ => None,
     }
+}
+
+/// Whether `why`, what a runner's command failed with, is a runner's `purlis` from before the try,
+/// which doesn't know [`WORD`].
+fn knows_no_try(why: &str) -> bool {
+    why.contains(&format!("unexpected argument '{WORD}'"))
 }
 
 /// The rounds a runner printed, where they are written as [`try_here`] writes them.
@@ -157,7 +180,9 @@ enum Found {
     NotEnforced,
     /// The connections told nothing, or the command didn't run.
     Unclear,
-    /// The operator answers no try.
+    /// The runner's `purlis` doesn't know the command.
+    OlderRunner,
+    /// The Pool names no operator pod: the operator, or its definitions, are from before the try.
     OlderOperator,
     /// The operator's address is one a try tells nothing at.
     Address,
@@ -188,6 +213,13 @@ impl Kept {
             && now
                 .checked_sub(self.at)
                 .is_some_and(|age| age <= COUNTS_FOR.as_secs())
+    }
+
+    /// Whether it told nothing, and `runner` may tell more at `now`: another runner, or the same
+    /// one after [`TOLD_NOTHING_FOR`].
+    fn told_nothing(&self, runner: &str, now: u64) -> bool {
+        matches!(self.found, Found::Unclear | Found::OlderRunner)
+            && (self.runner != runner || now.saturating_sub(self.at) >= TOLD_NOTHING_FOR.as_secs())
     }
 }
 
@@ -365,11 +397,14 @@ fn look(config_root: &Path, kubectl: &Kubectl, name: &str, pressed: bool) -> Res
     }
     let tries = (runner.reached(), operator_of(&read).to_owned());
     let last = kept(config_root).remove(pool.name());
+    let now = runners::now();
     let due = match &last {
+        // Also one from a clock since set back, which would otherwise look newer than any press.
+        Some(last) if !last.counts(Some(&cluster), now) => true,
         // One made while this press waited its turn is the answer it asked for.
-        Some(last) if pressed => last.at < asked_at || last.found == Found::Replaced,
+        Some(last) if pressed => last.at < asked_at,
         Some(last) => {
-            !last.counts(Some(&cluster), runners::now())
+            last.told_nothing(&tries.0, now)
                 || (last.runner != tries.0
                     && !TRIED
                         .lock()
@@ -401,8 +436,16 @@ fn look(config_root: &Path, kubectl: &Kubectl, name: &str, pressed: bool) -> Res
                     None => Found::Unclear,
                 },
                 Err(why) => {
-                    tracing::info!("purlis: pool {name}'s runner could not try the network: {why}");
-                    Found::Unclear
+                    let why = why.to_string();
+                    tracing::info!(
+                        "purlis: pool {name}'s runner could not try the network: {}",
+                        crate::shown::short(&why)
+                    );
+                    if knows_no_try(&why) {
+                        Found::OlderRunner
+                    } else {
+                        Found::Unclear
+                    }
                 }
             }
         }
@@ -497,8 +540,12 @@ fn said(last: &Kept, cluster: Option<&str>, now: u64) -> Said {
             ),
         ),
         Found::OlderOperator => not_checked(
-            "purlis's cluster operator here is older than this check. Update it, then press Check \
-             again.",
+            "purlis's cluster operator, or its definitions, are older than this check. Update both, \
+             then press Check again.",
+        ),
+        Found::OlderRunner => not_checked(
+            "The pool's runner is older than this check. Ask whoever runs the cluster to update \
+             the runner image its Pool names. The next runner then checks by itself.",
         ),
         Found::Address => {
             not_checked("The operator's address on this cluster is one this check can't use.")

@@ -3920,7 +3920,10 @@ fn tells_the_mint_port_again(
                 tracing::info!("purlis: pool {name}'s runner was not told of its mint port: {why}");
             }
             if let Err(why) = crate::networktry::at_a_link(&config_root, &kubectl, &name) {
-                tracing::info!("purlis: pool {name}'s network policies were not checked: {why}");
+                tracing::info!(
+                    "purlis: pool {name}'s network policies were not checked: {}",
+                    crate::shown::short(&why)
+                );
             }
         });
     if let Err(why) = spawned {

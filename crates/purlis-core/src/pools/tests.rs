@@ -3803,6 +3803,38 @@ mod cluster {
         assert_eq!(tries(&cluster), 2);
     }
 
+    /// A runner whose purlis is from before the try is said to be, and the next one tries.
+    #[test]
+    fn an_older_runner_is_said_to_be_and_the_next_one_tries() {
+        use crate::networktry::Answer;
+        let (config, cluster) = a_pool_that_tries();
+        std::fs::remove_file(cluster.path("tried.txt")).unwrap();
+        cluster.write(
+            "tried.said",
+            "error: unexpected argument '--network-try' found\n",
+        );
+        crate::networktry::again(config.path(), &cluster.kubectl(), "team").unwrap();
+        let said = network(config.path());
+        assert_eq!(said.answer, Answer::NotChecked);
+        assert!(
+            said.more.contains("runner is older than this check"),
+            "{}",
+            said.more
+        );
+        assert!(!said.more.contains("Check again"), "{}", said.more);
+
+        std::fs::remove_file(cluster.path("tried.said")).unwrap();
+        cluster.write("tried.txt", ENFORCED);
+        answered(
+            config.path(),
+            "older-runner",
+            runners::now(),
+            "team/earlier@ab",
+        );
+        crate::networktry::at_a_link(config.path(), &cluster.kubectl(), "team").unwrap();
+        assert_eq!(network(config.path()).answer, Answer::Enforced);
+    }
+
     /// A file that isn't as purlis writes it holds no answer, and the next try writes it whole.
     #[test]
     fn a_damaged_file_of_answers_reads_as_none_and_is_written_whole() {
