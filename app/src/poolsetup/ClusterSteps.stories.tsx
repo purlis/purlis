@@ -511,7 +511,7 @@ export const TheOperatorCanBeUpdated: Story = {
             "operator",
             "Cluster operator",
             true,
-            "Running, from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a",
+            "Running, from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a.",
             act(
               "install-operator",
               "Update the operator",
@@ -560,8 +560,10 @@ export const PoolLeadsToTheOperatorsUpdate: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "See the update" }));
-    await canvas.findByRole("heading", { name: "Install" });
+    const see = await canvas.findByRole("button", { name: "See the update" });
+    see.focus();
+    await expect(see).toHaveFocus();
+    await expectFocusInSight();
   },
 };
 

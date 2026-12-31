@@ -121,6 +121,7 @@ fn an_operator_of_another_image_is_offered_an_update_that_says_who_shares_it() {
         for runs in [true, false] {
             let part = the_part_over(&another_image(), version, runs, Some(IMAGE));
             assert_eq!(part.done, runs);
+            assert!(part.line.ends_with('.'), "{}", part.line);
             let next = part.next.unwrap();
             assert_eq!(next.id, ActionId::InstallOperator);
             assert_eq!(next.label, "Update the operator");
@@ -179,16 +180,16 @@ fn each_button_says_what_it_runs_from_the_same_source_as_see_what_this_does() {
 #[test]
 fn the_commands_by_hand_apply_what_the_button_does() {
     let dir = tempfile::tempdir().unwrap();
-    let deploy = dir.path().join("operator/deploy");
-    std::fs::create_dir_all(&deploy).unwrap();
-    std::fs::write(deploy.join("operator.yaml"), OPERATOR).unwrap();
+    let manifest = dir.path().join("operator.yaml");
+    std::fs::write(&manifest, OPERATOR).unwrap();
     let command = by_hand(PartId::Operator, Some(IMAGE), "");
     let sed = &command[command.find("sed -e").unwrap()..command.find(" |\n").unwrap()];
-    let made = std::process::Command::new("sh")
-        .args(["-c", sed])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
+    // Its last word is the manifest in a checkout: here, a copy of the one this build carries.
+    let (sed, _) = sed.rsplit_once(' ').unwrap();
+    let made = crate::forklock::output(
+        std::process::Command::new("sh").args(["-c", &format!("{sed} '{}'", manifest.display())]),
+    )
+    .unwrap();
     assert!(made.status.success(), "{made:?}");
     let applied = operator::with_version(&operator_from(IMAGE).unwrap()).unwrap();
     assert_eq!(String::from_utf8(made.stdout).unwrap(), applied);

@@ -259,6 +259,12 @@ pub fn parts(upstream: bool, installed: &Installed, image: Option<&str>, on: &st
                 _ if done => None,
                 _ => next_of(id, image, on),
             };
+            // What the action does is read right after the line, so the line ends as a sentence.
+            let line = if next.is_some() && !line.ends_with('.') {
+                line + "."
+            } else {
+                line
+            };
             before &= done;
             Part {
                 id,

@@ -1013,6 +1013,7 @@ case "$*" in
   *"auth can-i"*) echo yes ;;
   *"get namespaces --selector"*) printf '%s' '{{"items":[]}}' ;;
   *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f"}}}}' ;;
+  *"get pods --selector app.kubernetes.io/name="*) printf '%s' '{{"items":[{{"metadata":{{"name":"operator-1"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true,"restartCount":0}}]}}}}]}}' ;;
   *" -f -"*) cat > /dev/null ;;
 esac
 exit 0
