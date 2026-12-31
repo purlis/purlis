@@ -1355,7 +1355,8 @@ mod tests {
             }
             known.finish(CHAT, &delivery, &content, false);
             let kept = crate::hookwire::with_delivery(line, Some(&delivery)).unwrap();
-            crate::hookwire::spool::append(&self.spool, CHAT, &self.token, &kept).unwrap();
+            crate::hookwire::spool::append_patiently(&self.spool, CHAT, &self.token, &kept)
+                .unwrap();
         }
 
         /// A hook keeps a line that no host heard.
@@ -1365,7 +1366,8 @@ mod tests {
             };
             let delivery = crate::hookwire::Delivery::new().unwrap();
             let kept = crate::hookwire::with_delivery(&line, Some(&delivery)).unwrap();
-            crate::hookwire::spool::append(&self.spool, CHAT, &self.token, &kept).unwrap();
+            crate::hookwire::spool::append_patiently(&self.spool, CHAT, &self.token, &kept)
+                .unwrap();
         }
 
         /// The file of a line that a hook is writing.
