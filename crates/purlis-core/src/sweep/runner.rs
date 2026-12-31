@@ -369,7 +369,7 @@ impl OnARunner {
             self.holders.forget();
         } else if at_the_floor {
             // Known by the time a send or a start is refused for it.
-            self.held_by(root);
+            self.held_by(root, false);
         }
         self.coming_in(projects, now)
     }
