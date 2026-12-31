@@ -1227,6 +1227,17 @@ fn an_authority_trusted_for_a_machine_is_told_and_never_a_match() {
     assert!(!connect::authority_in("# @cert-authority box\n"));
 }
 
+/// **A sign-in nobody approved in time says so**: ssh waits on an agent or a key without a word.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_that_took_too_long_says_it_may_have_waited_for_an_approval() {
+    let args = ["-c".to_owned(), "sleep 20".to_owned()];
+    let within = std::time::Duration::from_millis(200);
+    let why = run_giving_bytes(Path::new("/bin/sh"), &args, None, 1024, within).unwrap_err();
+    assert!(why.contains("did not finish"), "{why}");
+    assert!(why.contains("approve the sign-in"), "{why}");
+}
+
 /// **An address's password is taken out before ssh's words are cut**, wherever the cut falls.
 #[cfg(unix)]
 #[test]

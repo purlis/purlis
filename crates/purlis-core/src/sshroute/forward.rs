@@ -343,8 +343,9 @@ fn wait_for(
         }
         if Instant::now() >= until {
             return Err(format!(
-                "the forward didn't open within {} seconds",
-                within.as_secs()
+                "the forward didn't open within {} seconds. {}",
+                within.as_secs(),
+                super::APPROVE_IT
             ));
         }
         std::thread::sleep(Duration::from_millis(50));

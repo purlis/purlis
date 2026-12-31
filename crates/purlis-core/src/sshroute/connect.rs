@@ -716,7 +716,7 @@ fn signed_in(
     let known_hosts = folder
         .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
         .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let ran = super::run(
+    let ran = super::run_signing_in(
         ssh,
         &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
     )
@@ -750,7 +750,7 @@ fn socket_found(
 ) -> Result<Route, Finding> {
     let host = || route.host().to_owned();
     let (_folder, known_hosts) = signed_in(ssh, route, pool, key, settings_in, gone)?;
-    let probed = super::run(
+    let probed = super::run_signing_in(
         ssh,
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
     )
@@ -796,7 +796,7 @@ pub fn key_held(
     let known_hosts = folder
         .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
         .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let signed_in = super::run(
+    let signed_in = super::run_signing_in(
         ssh,
         &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
     )
@@ -897,7 +897,7 @@ pub fn forwarding_refused(opening: &super::forward::Opening<'_>) -> bool {
         return false;
     };
     if !matches!(
-        super::run(opening.ssh, &args),
+        super::run_signing_in(opening.ssh, &args),
         Ok(super::Ran {
             code: Some(255),
             ..
@@ -906,7 +906,7 @@ pub fn forwarding_refused(opening: &super::forward::Opening<'_>) -> bool {
         return false;
     }
     super::probe_args(route, pool, &known_hosts)
-        .and_then(|args| super::run(opening.ssh, &args))
+        .and_then(|args| super::run_signing_in(opening.ssh, &args))
         .is_ok_and(|probed| probed.code == Some(0))
 }
 

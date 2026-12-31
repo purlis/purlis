@@ -44,11 +44,22 @@ pub const SOCKET_PATH_MOST: usize = 103;
 /// How long ssh waits for the machine to answer before it gives up.
 pub const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 
-/// How long a contact, a probe or a sign-in may take as a whole.
+/// How long a run of ssh that signs in nowhere may take as a whole: a first contact, or its settings
+/// read.
 pub const RUN_WITHIN: Duration = Duration::from_secs(30);
 
-/// How long a forward is waited for to make its socket.
-pub const FORWARD_WITHIN: Duration = Duration::from_secs(30);
+/// **How long a run that signs in may take as a whole**: an SSH agent may ask the person to approve
+/// each sign-in, and a security key to be touched. As long as an SSH server waits for a sign-in
+/// unless it is set otherwise (`LoginGraceTime`). A machine that doesn't answer is given up on
+/// long before, within [`CONNECT_WITHIN`].
+pub const SIGN_IN_WITHIN: Duration = Duration::from_secs(120);
+
+/// How long a forward, which signs in too, is waited for to make its socket.
+pub const FORWARD_WITHIN: Duration = SIGN_IN_WITHIN;
+
+/// What a sign-in that took too long may have waited on.
+pub(crate) const APPROVE_IT: &str = "If your SSH agent or security key asked you to approve the \
+                                     sign-in, try again and approve it";
 
 /// The keep-alive: one ask every this many seconds, and the connection given up after
 /// [`ALIVE_COUNT`] unanswered, so a lost connection is noticed within a minute.
@@ -953,12 +964,21 @@ pub struct Ran {
     pub said: String,
 }
 
-/// **Runs `ssh` with `args`**, bounded in time and in what is read, and answers how it ended.
+/// **Runs `ssh` with `args`, which sign in nowhere**, bounded in time and in what is read, and
+/// answers how it ended.
 pub fn run(ssh: &Path, args: &[String]) -> Result<Ran, String> {
+    ran(ssh, args, None, MOST_SAID, RUN_WITHIN)
+        .map_err(|why| why.unwrap_or_else(|| not_finished(RUN_WITHIN)))
+}
+
+/// **[`run`] with `args` that sign in**: given the time a person needs to approve it
+/// ([`SIGN_IN_WITHIN`]).
+pub fn run_signing_in(ssh: &Path, args: &[String]) -> Result<Ran, String> {
     run_reading(ssh, args, MOST_SAID)
 }
 
-/// [`run`], reading up to `most` bytes of what it prints: a file read there ([`read_args`]).
+/// [`run_signing_in`], reading up to `most` bytes of what it prints: a file read there
+/// ([`read_args`]).
 pub fn run_reading(ssh: &Path, args: &[String], most: u64) -> Result<Ran, String> {
     run_giving(ssh, args, None, most)
 }
@@ -970,11 +990,11 @@ pub fn run_giving(
     input: Option<&str>,
     most: u64,
 ) -> Result<Ran, String> {
-    run_giving_bytes(ssh, args, input.map(str::as_bytes), most, RUN_WITHIN)
+    run_giving_bytes(ssh, args, input.map(str::as_bytes), most, SIGN_IN_WITHIN)
 }
 
 /// [`run_giving`], with `input` as bytes and the whole run bounded by `within`: a binary sent to
-/// the other machine (`runnerinstall`, #723), which may take longer than a contact.
+/// the other machine (`runnerinstall`, #723), which may take longer than a sign-in.
 pub fn run_giving_bytes(
     ssh: &Path,
     args: &[String],
@@ -982,20 +1002,34 @@ pub fn run_giving_bytes(
     most: u64,
     within: Duration,
 ) -> Result<Ran, String> {
+    ran(ssh, args, input, most, within)
+        .map_err(|why| why.unwrap_or_else(|| format!("{}. {APPROVE_IT}", not_finished(within))))
+}
+
+fn not_finished(within: Duration) -> String {
+    format!("ssh did not finish within {} seconds", within.as_secs())
+}
+
+/// One run of ssh. Refused with why, or with nothing where it did not finish `within` its time.
+fn ran(
+    ssh: &Path,
+    args: &[String],
+    input: Option<&[u8]>,
+    most: u64,
+    within: Duration,
+) -> Result<Ran, Option<String>> {
     let mut command = std::process::Command::new(ssh);
     command.args(args);
     let ran =
         crate::boundedrun::run_within_giving(&mut command, input, most, MOST_SAID, Some(within))
             .map_err(|why| match why {
                 crate::boundedrun::Unanswered::NotStarted(why) => {
-                    format!("{} could not be run: {why}", ssh.display())
+                    Some(format!("{} could not be run: {why}", ssh.display()))
                 }
                 crate::boundedrun::Unanswered::PrintedTooMuch => {
-                    "ssh printed more than purlis reads of it".to_owned()
+                    Some("ssh printed more than purlis reads of it".to_owned())
                 }
-                crate::boundedrun::Unanswered::NotFinished(_) => {
-                    format!("ssh did not finish within {} seconds", within.as_secs())
-                }
+                crate::boundedrun::Unanswered::NotFinished(_) => None,
             })?;
     Ok(Ran {
         code: ran.status.code(),
@@ -1167,7 +1201,7 @@ impl Reach {
             .and_then(Path::to_str)
             .ok_or_else(|| "no folder kept there".to_owned())?;
         let (_folder, known_hosts) = self.known_hosts()?;
-        let ran = run(
+        let ran = run_signing_in(
             &self.ssh,
             &let_go_args(&self.route, &self.pool, &known_hosts, folder)?,
         )?;
