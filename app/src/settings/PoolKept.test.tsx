@@ -43,7 +43,14 @@ let saves: Promise<unknown> | undefined;
 /** The Docker context the address was read from. */
 let context: string | null;
 
-const MET = { state: "key", algorithm: "ssh-ed25519", fingerprint: "SHA256:met", known: null };
+const MET = {
+  state: "key",
+  algorithm: "ssh-ed25519",
+  fingerprint: "SHA256:met",
+  known: null as boolean | null,
+  known_by_another_type: false,
+  revoked: false,
+};
 
 /** An answer a test gives when it says so. */
 const heldBack = () => {
@@ -91,6 +98,32 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearMocks();
+});
+
+describe("What the person's own SSH knows of a machine checked", () => {
+  it("tells a key of another type from one that changed", async () => {
+    meets = Promise.resolve({ ...MET, known: false });
+    const changed = render(<PoolConnection pool="known" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(await screen.findByText(/only if you know why it changed/)).toBeInTheDocument();
+    changed.unmount();
+    meets = Promise.resolve({ ...MET, known: false, known_by_another_type: true });
+    render(<PoolConnection pool="known-otherwise" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(
+      await screen.findByText(
+        /by a key of another type, not by this one.*can also mean something else/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/why it changed/)).toBeNull();
+  });
+
+  it("warns of a key it marks as revoked", async () => {
+    meets = Promise.resolve({ ...MET, known: false, revoked: true });
+    render(<PoolConnection pool="revoked" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(await screen.findByText(/marks this key as revoked/)).toBeInTheDocument();
+  });
 });
 
 describe("A check of a machine still on its way", () => {

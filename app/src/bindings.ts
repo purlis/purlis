@@ -4909,9 +4909,11 @@ export const commands = {
 	 *  Pool in one press. The machine Connect read is trusted at `fingerprint`, which the person saw;
 	 *  every check of the pool's image is asked of its engine, so a full disk or a missing image is a
 	 *  finding before the machine is called connected; `owned` is who can sign in there; and the pool
-	 *  is made. A refused add keeps the pool, Refused, with its reason.
+	 *  is made. A refused add keeps the pool, Refused, with its reason. `start` is the id the window
+	 *  named as it was pressed, as [`pool_setup_create`]'s is: the window reads the step under way by
+	 *  it, the runner image's download among them.
 	 */
-	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding })),
+	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding, start: string | null) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding, start })),
 	/**  **Keeps that the person chose Docker on Where.** Nothing else changes. */
 	poolSetupChooseDocker: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_choose_docker")),
 	/**
@@ -5172,10 +5174,11 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
-	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
+	 *  pool named `name`: a name no new pool may have is refused before the machine is met. The
 	 *  window's alone, as a pool's add is.
 	 */
-	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	nativeHostKey: (name: string, on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { name, on })),
 	/**
 	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
 	 *  installed there, paired with this desktop and kept by the machine's service manager.
@@ -17430,9 +17433,10 @@ export type PoolLink =
 export type PoolMet = 
 /**
  *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
- *  machine: `None` where it knows none.
+ *  machine: `None` where it knows none. `known_by_another_type` where all it knows is a key of
+ *  another type, which is no mismatch. `revoked` where it marks this very key as revoked.
  */
-{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null; known_by_another_type: boolean; revoked: boolean } | 
 /**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
 { state: "ca"; fingerprint: string; subject: string | null; file: string } | 
 /**  It was not met, `why`. */
