@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
+import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
 import { get, under, wsOf } from "../whole/store";
@@ -42,7 +43,7 @@ export function real(one: Modal, of: Of): Modal {
     const none = [`${name} holds no commit that main does not have.`, loose].filter(Boolean);
     if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
       ...one, title: `Merge ${name} into main?`, answers: last(one, `Merge ${many(is.commits, "commit")}`),
-      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ["Your own folder", "It does not change. Nothing is pushed"]],
+      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
       lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
     };

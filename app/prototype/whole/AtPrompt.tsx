@@ -14,9 +14,11 @@ export function addRepo(repo: string) {
   toTerminal();
   setTimeout(() => { set((s) => ({ first: s.first && { ...s.first, code: "added" } })); say(`Added the repo ${repo}`); }, 1800);
 }
+/** What becomes of the person's own folder; after a clone there was none before. */
+const yours = (first: First | null) => (first?.cloned ? `The project is in ${first.folder}, on this Mac.` : "Your folder stays as it is.");
 const PROGRAMS = ["Claude Code", "Codex"];
 export function AtPrompt({ id }: { id: string }) {
-  const { first, wrote, chats } = useAll();
+  const { first, wrote, chats, versions } = useAll();
   const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const fresh = /:new\d+$/.test(id);
@@ -44,7 +46,7 @@ export function AtPrompt({ id }: { id: string }) {
   });
   useEffect(() => { const all = box.current?.parentElement; return () => { all?.style.removeProperty("--lift"); }; }, []);
   if (!mine && chats[id].doing === "Stopped by you") return <div ref={box} className="w-at-prompt"><p role="status"><span>{stopSays(chats[id])}</span></p></div>;
-  if (!mine && fresh && !wrote[id]) return <div ref={box} className="w-at-prompt"><p><span>In {first?.repo ?? chats[id].ws}, on a new branch from main. Your folder stays as it is.</span></p></div>;
+  if (!mine && fresh && !wrote[id]) return <div ref={box} className="w-at-prompt"><p><span>In {first?.repo ?? chats[id].ws}, on a new branch from main. {yours(first)}</span></p></div>;
   if (!mine || (wrote[id] && mine.code !== "none" && mine.code !== "many" && mine.code !== "adding" && mine.code !== "folder")) return null;
   const to = (next: Partial<First>) => set((s) => ({ first: s.first && { ...s.first, ...next } }));
   if (mine.harness === "missing") return (
@@ -60,13 +62,20 @@ export function AtPrompt({ id }: { id: string }) {
     </div>
   );
   if (mine.code === "adding") return <div ref={box} className="w-at-prompt"><p role="status"><b><Working alone /> Adding {mine.repo}</b><span>A copy of it is made for this workspace.</span></p></div>;
+  if (mine.code === "folder" && chats[id].at?.own) return wrote[id] ? null : <div ref={box} className="w-at-prompt"><p><span>On a branch of its own. Your folder gets its change when you merge it.</span></p></div>;
+  if (mine.code === "folder" && versions) return wrote[id] && chats[id].state === "working" ? null : (
+    <div ref={box} className="w-at-prompt" role="group" aria-label="Where it works">
+      <p role="status"><span>It works in this folder itself. A version is kept before each change.</span></p>
+      {versions.length > 1 && <div><Button size="sm" onPress={() => askFor({ is: "versions" })}>Versions</Button></div>}
+    </div>
+  );
   if (mine.code === "folder") return (
     <div ref={box} className="w-at-prompt" data-box="" role="group" aria-label="Where it works">
       <p role="status"><b>It works in this folder itself.</b><span>There are no versions to go back to.</span></p>
       <div><Button size="sm" onPress={() => askFor({ is: "versions" })}>Keep versions</Button></div>
     </div>
   );
-  if (mine.code === "repo") return <div ref={box} className="w-at-prompt"><p><span>In {mine.repo}, on a new branch from main. Your folder stays as it is.</span></p></div>;
+  if (mine.code === "repo") return <div ref={box} className="w-at-prompt"><p><span>In {mine.repo}, on a new branch from main. {yours(mine)}</span></p></div>;
   if (mine.code === "added") return <div ref={box} className="w-at-prompt"><p role="status"><span>{mine.repo} is in this workspace. The chat can change it.</span></p></div>;
   return (
     <div ref={box} className="w-at-prompt" data-box="" role="group" aria-label="No code yet">

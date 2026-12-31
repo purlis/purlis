@@ -54,6 +54,7 @@ import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
 import { Round } from "../settings/two/Round";
 import { now, put as putSettings, useSettings } from "../settings/state";
+import { GRANTS, ownWs, ROWS } from "../settings/data";
 import { choicesOf as settingsChoices } from "../settings/versions";
 import { drawLook, joined, look as lookNow, openSettings, start, turnSettings } from "./joint";
 import { Bar } from "./Bar";
@@ -171,7 +172,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { nameThem(); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
+          onScene={(size) => { nameThem(); ownWs.is = null; putSettings({ rows: ROWS, limits: ROWS, grants: GRANTS }); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
         />
       )}
     </Look.Provider>

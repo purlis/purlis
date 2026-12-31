@@ -4,7 +4,7 @@
 import { mergeOf } from "./finished";
 import { branchOf } from "./data";
 import { ChevronDown } from "lucide-react";
-import { HandTo, KeepVersions } from "./moves";
+import { HandTo, Help, KeepVersions } from "./moves";
 import { real } from "../one/real";
 import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import type { StartsAt } from "./data";
@@ -32,7 +32,7 @@ import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 
-export type Asked = { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "help" } | { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -89,7 +89,7 @@ export function startWith(says: string, name = "", at: StartsAt = placeInHand(),
   startChat(who);
   const id = tabOf(get())?.focus;
   if (!id) return id;
-  if (!get().first) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
+  if (!get().first || (at.apart && get().versions)) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
   if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
   if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
   return id;
@@ -112,7 +112,7 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
   const fresh = harness === "Codex", grants = fresh || open;
   const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
   // What is not the usual, in words, so that nothing hides in the folded line.
-  const differs = [name.trim() && `named "${name.trim()}"`, models.length > 0 && model !== models[0] && model, where !== "mac" && `on ${where}`, open && "without the sandbox"].filter(Boolean);
+  const differs = [who !== "steward" && `as ${who}`, harness !== "Claude Code" && `on ${harness}`, name.trim() && `named "${name.trim()}"`, models.length > 0 && model !== models[0] && model, where !== "mac" && `on ${where}`, open && "without the sandbox"].filter(Boolean);
   const start = () => {
     close();
     words.done();
@@ -126,15 +126,15 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
       main={{ children: grants ? yes : <>{yes}<kbd aria-hidden="true">⌘↩</kbd></>, ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true }), onPress: start }}>
       <div className="dg-form">
         <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What should it do? Leave it empty to write in the chat." />
-        <div className="dg-two">
-          <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(PERSONAS)} onValueChange={setWho} /></Choose>
-          <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
-        </div>
         <StartsAtChoice value={at} onChange={setAt} />
         <div className="dg-place">
-          <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}><span className="dg-place-says">{differs.length > 0 ? `More: ${differs.join(", ")}` : "More: model, name, where it runs, sandbox"}</span><ChevronDown aria-hidden="true" /></Button>
+          <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}><span className="dg-place-says">{differs.length > 0 ? `More: ${differs.join(", ")}` : "More: persona, harness, model, name, where it runs, sandbox"}</span><ChevronDown aria-hidden="true" /></Button>
         </div>
         {more && <>
+          <div className="dg-two">
+            <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(get().first ? ["steward"] : PERSONAS)} onValueChange={setWho} /></Choose>
+            <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
+          </div>
           {/* It keeps its place where it is off, and says why. */}
           <div className="dg-two">
             <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
@@ -351,7 +351,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "versions" ? <KeepVersions close={close} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <KeepVersions close={close} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

@@ -1,7 +1,10 @@
 // PROTOTYPE (#10909), throwaway: never merged. Work can be moved (160 M5): what a branch, a repo and a file let you do where they stand, and
 // "Hand to…", which gives a chat's branch and a summary you can change to another persona. And what a turn used (160 M4).
+import { clockOf, differs, goBack, keepVersion, linesOf, textsOf } from "./folder";
 import { useState } from "react";
 import { Dialog } from "../../src/ui/dialog/Dialog";
+import { Button } from "../../src/ui/button/Button";
+import { useAll } from "./ui";
 import { TextArea } from "../../src/ui/field/Field";
 import { Select } from "../../src/ui/select/Select";
 import { PERSONAS, PROJECTS } from "../world";
@@ -51,17 +54,46 @@ export function menuAct(kind: Kind, says: string, id: string, on: On): void {
 // ---- Keep versions -------------------------------------------------------------------------------------------------
 /** A folder without a repo gets one, on this Mac alone (177 M2). It says before the yes what it does. */
 export function KeepVersions({ close }: { close: () => void }) {
-  const { first, project } = get(), name = PROJECTS[project], repo = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-") || "project";
-  const go = () => { close(); set((s) => ({ first: s.first && { ...s.first, code: "repo", repo } })); say(`Versions of ${name} are kept from now on`); toTerminal(); };
+  const { first, project, versions } = useAll(), name = PROJECTS[project];
+  if (versions) return <Versions close={close} />;
+  const go = () => { close(); if (!first) set({ texts: textsOf([{ name: "refund.md" }]) }); keepVersion("When you began to keep versions", undefined, Object.keys(get().texts)); say(`Versions of ${name} are kept from now on`); toTerminal(); };
   return (
     <Dialog title={`Keep versions of ${name}?`} subtitle={first?.folder} onClose={close} main={{ children: "Keep versions", onPress: go }}>
       <div className="dg-form">
-        <p className="dg-says">purlis makes a Git repo in this folder, with everything in it as the first version. Your files stay as they are. Nothing leaves this Mac.</p>
-        <p className="dg-says">From then on each new chat works on a branch of its own, and you can go back to any version. A chat that is open already goes on in the folder itself.</p>
+        <p className="dg-says">purlis makes a Git repo in this folder and keeps a version before each change. Chats go on working in the folder itself. Nothing leaves this Mac.</p>
+        <p className="dg-says">Your files stay as they are. You can look at each version, and go back to it.</p>
       </div>
     </Dialog>
   );
 }
+/** Every version of the folder, newest first: when, which chat, how many files. Going back keeps what stands there first. */
+function Versions({ close }: { close: () => void }) {
+  const s = useAll(), all = s.versions ?? [], [look, setLook] = useState<string | null>(null);
+  return (
+    <Dialog title={`Versions of ${PROJECTS[s.project]}`} subtitle={s.first?.folder} size="wide" onClose={close} cancel={{ children: "Close" }}>
+      <ol className="vs">
+        {all.map((one, at) => {
+          // What came after it, up to the next version or to what stands there now.
+          const after = at === 0 ? s.texts : all[at - 1].texts, files = differs(one.texts, after), open = look === one.id;
+          return (
+            <li key={one.id}>
+              <div><time>{clockOf(one.at)}</time><span><b>{one.says}</b><small>{[one.chat && s.chats[one.chat] && !one.says.includes(s.chats[one.chat].name.replace(/…$/, "")) && `By ${s.chats[one.chat].name}`, files.length === 0 ? "Nothing changed after it" : `${files.length} ${files.length === 1 ? "file" : "files"} changed after it`].filter(Boolean).join(", ")}</small></span>
+                <Button size="sm" variant="ghost" isDisabled={files.length === 0} aria-expanded={open} aria-label={`Look at ${clockOf(one.at)}, ${one.says}`} onPress={() => setLook(open ? null : one.id)}>Look</Button>
+                <Button size="sm" isDisabled={differs(one.texts, s.texts).length === 0} aria-label={`Go back to ${clockOf(one.at)}, ${one.says}`} onPress={() => goBack(one)}>Go back</Button></div>
+              {open && files.map((file) => <section key={file} aria-label={file}><h3>{file}</h3>{linesOf(one.texts[file] ?? "", after[file] ?? "").map((hunk) => <ol key={hunk.id} className="pg-code">{hunk.lines.map((line, n) => <li key={n} data-is={line[0] === "+" ? "new" : line[0] === "-" ? "gone" : undefined}><i /><b>{line[0]}</b><code>{line.slice(2) || " "}</code></li>)}</ol>)}</section>)}
+            </li>
+          );
+        })}
+      </ol>
+    </Dialog>
+  );
+}
+const KEYS: [string, string][] = [["Do or find anything", "⌘K"], ["Go to the next ask", "⌘⇧I"], ["Read, and the next finished chat", "⌘⇧D"], ["Start a chat", "⌘N"], ["New tab", "⌘T"], ["Find in the pane", "⌘F"], ["Chats", "⌘⇧C"], ["Explorer", "⌘⇧E"], ["Search", "⌘⇧F"], ["The next pane", "⌥⌘ and an arrow"], ["The next part of the window", "F6"], ["Undo the last act", "⌘Z"], ["Settings", "⌘,"]];
+export const Help = ({ close }: { close: () => void }) => (
+  <Dialog title="Help" onClose={close} cancel={{ children: "Close" }}>
+    <dl className="pg-sheet">{KEYS.map(([says, key]) => <div key={says} className="pg-fact"><dt>{says}</dt><dd>{key}</dd></div>)}</dl>
+  </Dialog>
+);
 
 // ---- Hand to… ------------------------------------------------------------------------------------------------------
 /** Facts first, then what the chat said: the person reads and changes it before anybody else does. */

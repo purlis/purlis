@@ -106,13 +106,13 @@ export function ProjectIcon() {
   return (
     <div className="w-project-icon">
       <div ref={rail} className="w-project-group" data-open={group || undefined} role="group" aria-label="Projects" onKeyDown={walk}>
-        <button ref={icon} type="button" className="w-project-now" aria-label={group ? waits(names[s.project], mine) : label} aria-expanded={group} aria-current="true" {...tell(names[s.project])} onClick={() => { if (group) return close(); setSays(null); setGroup(true); }}>
+        <button ref={icon} type="button" className="w-project-now" aria-label={group ? waits(names[s.project], mine) : label} aria-expanded={group} aria-current="true" {...tell(group ? waits(names[s.project], mine) : label)} onClick={() => { if (group) return close(); setSays(null); setGroup(true); }}>
           <span className="w-own" aria-hidden="true" data-hand={(group && mine > 0) || undefined} data-initials={initials(names[s.project])} style={fills[s.project]} />
           {/* Closed it speaks of another project only: apart from the letter, in that project's colour, and no number (146). */}
           {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={fills[names.indexOf([...away].sort(([, a], [, b]) => b - a)[0][0])]}><Shape state="needs" alone /></i>}
         </button>
         {group && here.map((one) => (
-          <button key={names[one]} type="button" className="w-project-now" aria-label={waits(names[one], waitsIn(s, one))} {...tell(names[one])} onClick={() => go(one)}>
+          <button key={names[one]} type="button" className="w-project-now" aria-label={waits(names[one], waitsIn(s, one))} {...tell(waits(names[one], waitsIn(s, one)))} onClick={() => go(one)}>
             <span className="w-own" aria-hidden="true" data-hand={waitsIn(s, one) > 0 || undefined} data-initials={initials(names[one])} style={fills[one]} />
             {hand(waitsIn(s, one))}
           </button>

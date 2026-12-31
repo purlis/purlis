@@ -7,7 +7,8 @@ import { Button } from "../../../src/ui/button/Button";
 import { Select } from "../../../src/ui/select/Select";
 import { get } from "../../whole/store";
 import { useAll } from "../../whole/ui";
-import { PERSONAS, WORKSPACES } from "../../world";
+import { PERSONAS } from "../../world";
+import { workspacesHere } from "../data";
 import { LIMITS as ALL, type Limit, type Row as Level } from "../data";
 import { now, put, save, useSettings, type S } from "../state";
 import { Changed, Counted, forget, Row, stand, Typed } from "./rows";
@@ -123,7 +124,7 @@ export function LimitRow({ limit }: { limit: Limit }) {
   const others = s.limits.filter((one) => one.id !== "project" && (one.values[limit.word] !== undefined || added.includes(one.id) || s.refused[idOf(limit, one.id)] !== undefined));
   const mine = [...others, ...added.filter((one) => !s.limits.some((each) => each.id === one)).map((one) => levelOf(s, one))];
   const add = (level: string) => { setAdded([...added, level]); setTimeout(() => stand(idOf(limit, level), { take: true }), 80); };
-  const could = [...(limit.persona ? [] : WORKSPACES.map((one) => `workspace:${one}`)), ...PERSONAS.map((one) => `persona:${one}`), ...(limit.persona ? [] : ["mine"])].filter((one) => !mine.some((each) => each.id === one));
+  const could = [...(limit.persona ? [] : workspacesHere().map((one) => `workspace:${one}`)), ...PERSONAS.map((one) => `persona:${one}`), ...(limit.persona ? [] : ["mine"])].filter((one) => !mine.some((each) => each.id === one));
   const menuMore = { title: "Another number for", rows: could.map((one) => ({ id: one, says: says(levelOf(s, one)), act: () => add(one) })) };
   return (
     <>
@@ -157,7 +158,7 @@ export function ForWhom() {
   const chats = Object.values(all.chats).filter((one) => one.project === 0 && (one.state === "working" || one.state === "needs")).slice(0, 8);
   const options = [
     { value: "project", label: "Project" }, { value: "mine", label: "Me on this machine" },
-    ...WORKSPACES.map((one) => ({ value: `workspace:${one}`, label: one, group: "Workspaces" })),
+    ...workspacesHere().map((one) => ({ value: `workspace:${one}`, label: one, group: "Workspaces" })),
     ...PERSONAS.map((one) => ({ value: `persona:${one}`, label: one, group: "Personas" })),
     ...chats.map((one) => ({ value: `chat:${one.id}`, label: one.name, group: "Open chats" })),
   ];

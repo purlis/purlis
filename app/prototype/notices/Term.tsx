@@ -1,5 +1,8 @@
 // PROTOTYPE (#10907), throwaway: never merged. A pane's terminal: the real xterm, with written pages
 // a program could have drawn. It takes typing and echoes it; nothing is run.
+import { clock, putFin } from "../whole/finished";
+import { branchOf } from "../whole/data";
+import { openPage } from "../whole/pages";
 import { useLayoutEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -112,6 +115,11 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     pane.textarea?.setAttribute("role", "textbox");
     terms.set(id, pane);
     shown.set(id, pane);
+    pane.registerLinkProvider({ provideLinks: (y, give) => {
+      const chat = get().chats[id], file = chat?.edited, text = pane.buffer.active.getLine(y - 1)?.translateToString(true) ?? "", at = file && program === "talk" ? text.indexOf(file) : file && /:new\d+$/.test(id) ? text.indexOf(file) : -1;
+      if (!file || at < 0) return give(undefined);
+      return give([{ range: { start: { x: at + 1, y }, end: { x: at + file.length, y } }, text: file, activate: () => { const branch = branchOf(chat)?.name; if (chat.here || chat.state === "ended") putFin(id, { on: "changes", seen: clock() }); else if (branch) openPage("diff", branch); } }]);
+    } });
     let drawn = "";
     const draw = () => {
       if (box.current === null || box.current.clientHeight < 20) return;

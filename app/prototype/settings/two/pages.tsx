@@ -6,7 +6,8 @@ import { Button, IconButton } from "../../../src/ui/button/Button";
 import { TextField } from "../../../src/ui/field/Field";
 import { Select } from "../../../src/ui/select/Select";
 import { ControlBody, ControlCell, ControlColumn, ControlGroupHeading, ControlHead, ControlRow, ControlRowHeading, ControlTable } from "../../../src/ui/table/ControlTable";
-import { PERSONAS, WORKSPACES } from "../../world";
+import { PERSONAS } from "../../world";
+import { workspacesHere } from "../data";
 import { EXPECTED, PAGES, settingOf, WHY, type Grant, type Level } from "../data";
 import { EXPECTS_SAYS, ExpectedLines } from "../blocks";
 import { Why } from "../parts";
@@ -325,7 +326,7 @@ function AddGrant() {
     <form className="r2-form" aria-label="A new grant" onSubmit={(event) => { event.preventDefault(); void add(); }}>
       {pick("from", "Chats running as", people)}{pick("to", "May dispatch to", people)}
       {pick("whose", "For whom", [{ value: "you", label: "me on this machine" }, { value: "project", label: "everyone in this project" }])}
-      {pick("where", "In which workspace", [{ value: "", label: "Any workspace" }, ...WORKSPACES.map((one) => ({ value: one, label: one }))])}
+      {pick("where", "In which workspace", [{ value: "", label: "Any workspace" }, ...workspacesHere().map((one) => ({ value: one, label: one }))])}
       <Row id="grants-add" name="" plain><div className="r2-pair"><Button type="submit" variant="primary" pending={s.work["grants-add"] !== undefined} pendingSays="Adding">Add grant</Button><Button onPress={shut}>Cancel</Button></div></Row>
     </form>
   );

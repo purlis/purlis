@@ -2,6 +2,7 @@
 // record), a table (Dispatches), and those of `things.tsx`. The rule: the head is the pane's, the rest is the page's.
 // Every pane has one head and no foot: its lead, its name over one fact, one act at most, the pane's buttons. What was
 // just done, with Undo, and "No sandbox" stand in the head's second line.
+import { changedHere, isFolder, noRemote } from "./folder";
 import { addLine } from "../notices/told";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, FileText, GitCompare, Globe, GraduationCap, KeyRound, ListTree, NotebookPen, Plus, Save, SquareTerminal, Undo2, UserRound } from "lucide-react";
@@ -52,7 +53,7 @@ const modalAt = (key: string) => { const [row, chat] = key.split("~"); return re
 const nameOf = (kind: Kind, key: string) => (kind === "modal" ? modalAt(key).title : kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
 function doingOf(kind: Kind, key: string) {
   if (kind === "modal") return modalAt(key).group.split(":")[0];
-  if (kind === "file") return key.split("/").slice(0, -1).join("/") || "At the top of the repo";
+  if (kind === "file") return key.split("/").slice(0, -1).join("/") || (isFolder(get()) ? get().first!.folder! : "At the top of the repo");
   if (kind === "diff") return "Compared with main";
   if (kind === "persona") return "Persona";
   if (kind === "table" || kind === "skills") return "In this project";
@@ -83,12 +84,12 @@ export function changedIn(key: string, discarded: string[]): Changed[] {
 }
 /** "3 files" while the person has not looked at what the chat changed; nothing when there is nothing new. */
 export function NewFiles({ id, front }: { id: string; front: boolean }) {
-  const { chats, discarded, sawFiles, fin } = useAll();
+  const s = useAll(), { chats, discarded, sawFiles, fin } = s;
   if (fin[id]?.on === "changes") return null;
   const branch = branchOf(chats[id]);
-  const n = branch && !sawFiles.includes(id) ? changedIn(branch.name, discarded).length : 0;
+  const n = sawFiles.includes(id) || kindOf(id) ? 0 : branch ? changedIn(branch.name, discarded).length : chats[id].here ? changedHere(s, chats[id]).length : 0;
   if (n === 0) return null;
-  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => (isFinished(chats[id]) ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
+  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => (isFinished(chats[id]) || !branch ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
 }
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 
@@ -117,10 +118,10 @@ function KeptOn({ of }: { of: string }) {
   if (!chat && !branchNamed(of)) return null;
   return (
     <div className="pg-kept">
-      <p>Kept on the branch <b>{of}</b>. {waits ? "Not committed yet. " : ""}Your folder stays as it is.</p>
+      <p>Kept on the branch <b>{of}</b>. {waits ? "Not committed yet. " : ""}{get().first?.cloned ? `The project's own folder, ${get().first!.folder}, stays as it is.` : "Your folder stays as it is."}</p>
       <div>
         {waits ? <Button size="sm" onPress={() => askToCommit(chat!.id)}>Ask the chat to commit</Button> : <>
-          <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: of })}>Push…</Button>
+          {!noRemote(get()) && <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: of })}>Push…</Button>}
           <Button size="sm" variant="ghost" onPress={() => askFor({ is: "modal", row: 70, name: of })}>Merge…</Button></>}
       </div>
     </div>
@@ -136,7 +137,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad, dialog } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && kind !== "modal" && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalAt(key)} page onDone={(answer, says) => { const out = modalAt(key).answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); const next = nextOf(modalAt(key).row, answer); if (next) return way.go(next); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && kind !== "modal" && !(kind === "file" && isFolder(get()) && bad.how === "empty") && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalAt(key)} page onDone={(answer, says) => { const out = modalAt(key).answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); const next = nextOf(modalAt(key).row, answer); if (next) return way.go(next); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }
@@ -205,6 +206,8 @@ function DispatchesIn() {
 export function PageAct({ id }: { id: string }) {
   const kind = kindOf(id);
   const { chats, discarded, unsaved, it } = useAll();
+  // A file of a folder without a repo: what a chat changed in it, where one did.
+  if (kind === "file" && isFolder(get()) && !unsaved.includes(id)) { const by = get().edits.filter((one) => one.file === keyOf(id) && chats[one.chat]?.here).at(-1); return by ? <Button size="sm" variant="ghost" onPress={() => { putFin(by.chat, { on: "changes", seen: clock() }); openChat(by.chat); }}>See changes</Button> : null; }
   if (kind === "file" && id === KEEP && it.changed) return <Button size="sm" onPress={() => openPage("diff", "keep.ts", "On disk, and yours", true)}>Compare</Button>;
   if (kind === "file") return unsaved.includes(id) ? <Button size="sm" onPress={() => save(id)}>Save</Button> : <Button size="sm" variant="ghost" onPress={() => openPage("diff", chats[id].name === "keep.ts" ? "basket-survives-a-reload" : "this file")}>See changes</Button>;
   if (kind === "browser") return it.driving ? <Button size="sm" onPress={() => putIt({ driving: false })}>Done</Button> : null;
@@ -232,6 +235,6 @@ export function factOf(id: string, s: ReturnType<typeof get>): string {
 /** The acts of a page, in its own menu (154). */
 export function actsOf(id: string): Group[] {
   const kind = kindOf(id), name = keyOf(id);
-  return kind === "diff" ? groupsOf("diff", { name }) : kind === "saving" ? groupsOf("saving") : kind === "vault" ? groupsOf("vault", { name }) : kind === "persona" ? groupsOf("persona", { name })
+  return kind === "diff" ? groupsOf("diff", { name }).map((one) => ({ rows: one.rows.filter((row) => !noRemote(get()) || !/Push|pull request/.test(String(row.says))) })) : kind === "saving" ? groupsOf("saving") : kind === "vault" ? groupsOf("vault", { name }) : kind === "persona" ? groupsOf("persona", { name })
     : kind === "skills" ? groupsOf("studio") : id.endsWith("modal:142") ? groupsOf("report") : [];
 }

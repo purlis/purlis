@@ -847,7 +847,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-pane:not([data-front]) .w-keeps { visibility: hidden; }
 .w-keeps { flex: none; display: flex; }
 .w-window .w-pane.w-pane.w-pane:not([data-front]) .w-pane-words { flex: 0 1 auto; mask-image: none !important; }
-@container (width < 420px) { .w-window .w-pane .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > [aria-label^="Split"] { display: none !important; } }
+@container (width < 420px) { .w-window .w-pane .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > :is([aria-label^="Split"], :has([aria-label^="Split"])) { display: none !important; } }
 @container (width < 340px) { .w-window .w-pane .w-no-stop { display: none !important; } }
 /* The hand of a workspace stands where its square stands, in the same room. */
 .w-window .w-ws > .calm-shape { inline-size: 12px !important; block-size: 12px !important; margin-inline: -2.5px; }
@@ -900,7 +900,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* The folded ask's hand lies on the kept place of Interrupt, so the buttons' own box is the same. */
 .w-window .w-pane-head > .n-bell:has(+ .w-pane-buttons > .w-no-stop) { position: relative; z-index: 1; flex-direction: row-reverse; margin-inline: auto -32px; }
 .w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: block !important; }
-.w-strip[data-tight] .w-tab-acts .w-splits, .w-window .w-strip[data-tight] .w-tab-acts .w-pane-buttons > [aria-label^="Split"] { display: none; }
+.w-strip[data-tight] .w-tab-acts .w-splits, .w-window .w-strip[data-tight] .w-tab-acts .w-pane-buttons > :is([aria-label^="Split"], :has([aria-label^="Split"])) { display: none; }
 .w-strip[data-short] .w-no-stop { display: none !important; }
 .w-strip[data-short] .w-tab-acts:has([aria-label="Interrupt"]) .w-new-files { display: none; }
 /* An open row's arrow is seen only under the pointer: until then the name has its room. */
@@ -1022,7 +1022,7 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 /* A chat's row: 8 of the 12 are the row's own. */
 .w-window [data-part="root"]:has(.calm-mark) > [role="gridcell"] > [data-part="label"] { margin-inline-start: var(--d4); }
 /* A cut name in the pane in front: the split buttons, which stand in "…" too, give way first. */
-@container (width < 560px) { .w-window .w-pane[data-front] .w-pane-head .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > [aria-label^="Split"] { display: none !important; } }
+@container (width < 560px) { .w-window .w-pane[data-front] .w-pane-head .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > :is([aria-label^="Split"], :has([aria-label^="Split"])) { display: none !important; } }
 /* Changes: signs as they are typed, a long line fades at the edge, Discard comes with the pointer or the keyboard. */
 .pg-code { font-variant-ligatures: none; }
 .pg-hunk[data-wide] { mask-image: linear-gradient(to left, transparent, #000 32px); }
@@ -1035,3 +1035,12 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 [data-few-edges] .w-window :is(.w-view-icon, .w-parts, .sf-levels, .w-end) { --pick-line: transparent; }
 [data-few-edges] .w-window .w-seg[aria-pressed="true"], [data-few-edges] .w-window .w-view-icon[data-lit="open"] > [data-scope="button"] { background: var(--step-3) !important; }
 [data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--step-3); box-shadow: none; }
+/* The versions of a folder. */
+.vs { margin: 0; padding: 0; list-style: none; } .vs > li + li { border-block-start: 1px solid var(--border-subtle); }
+.vs > li > div { display: flex; align-items: center; gap: var(--d8); min-block-size: 52px; } .vs time { flex: none; inline-size: 48px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.vs > li > div > span { flex: 1 1 0; min-inline-size: 0; } .vs span > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vs span > b { font-weight: var(--w4); } .vs small { color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.vs h3 { margin: 0 0 var(--d4) 56px; font-size: var(--t12); font-weight: var(--w6); } .vs section { padding-block-end: var(--d12); } .vs .pg-code { min-inline-size: 0; } .vs .pg-code > li { white-space: pre-wrap; } .vs .pg-code i { inline-size: 40px; }
+.w-empty > button { margin-block-start: var(--d8); }
+.n-below[data-from="chats"] > button { inline-size: calc(100% - 3px); }
+.fw-foot { align-items: center; }
+.fw-foot:has(textarea:not(:placeholder-shown)) { align-items: end; }

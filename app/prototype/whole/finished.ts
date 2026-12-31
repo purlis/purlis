@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work, its rules (finished-work-grilled.md): what purlis can say of the proof, which
 // piece comes next, and what becomes of a comment. "Done" means "I have read it": it merges, pushes and removes nothing.
+import { changedHere, isFolder, mergeApart } from "./folder";
 import { branchOf, type Chat } from "./data";
 import { frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
 
@@ -57,12 +58,16 @@ const FIVE: Record<string, Piece & { name: string; who: string }> = {
       ...["src/buyer/index.ts", "src/routes.ts"].map((file, at): Changed => ({ file, hunks: [hunk(`c${at}`, "names", 3 + at * 20, "- export { customerOf } from \"./customer\";", "+ export { buyerOf } from \"./api\";")] })),
     ], rest: ["package-lock.json", ...Array.from({ length: 30 }, (_, at) => `src/generated/${["buyer", "order", "invoice", "address", "receipt", "basket"][at % 6]}${at < 6 ? "" : at < 12 ? ".query" : at < 18 ? ".input" : at < 24 ? ".type" : ".mock"}.ts`)] },
   "0:9105": { name: "Write down how a refund works", who: "steward", proof: { is: "nothing" }, bare: true, says: "refund.md says who may refund, how long it takes and what the buyer sees. I asked nothing, because the notes had it all.",
-    files: [{ file: "refund.md", hunks: [hunk("w1", "", 1, "  # How a refund works", "  ", "  A refund goes back the way the money came. It takes 3 to 5 days.", "  Whoever wrote the invoice may refund it, up to 14 days after it was paid.", "  The buyer sees \"On its way back\" from the moment the refund is sent.")] }] },
+    files: [{ file: "refund.md", note: "New", hunks: [hunk("w1", "", 1, "+ # How a refund works", "+ ", "+ A refund goes back the way the money came. It takes 3 to 5 days.", "+ Whoever wrote the invoice may refund it, up to 14 days after it was paid.", "+ The buyer sees \"On its way back\" from the moment the refund is sent.")] }] },
 };
 /** What stands on the branch of one of them: Repos, the merge and the page count the same files. */
-export const filesOn = (branch: string) => Object.entries(FIVE).find(([id, one]) => !one.bare && branchOf(get()?.chats?.[id])?.name === branch)?.[1].files;
+export const filesOn = (branch: string): Changed[] | undefined => {
+  const s = get(), apart = s?.edits.length ? Object.values(s.chats).find((one) => !one.here && s.edits.some((each) => each.chat === one.id) && branchOf(one)?.name === branch) : undefined;
+  return apart ? changedHere(s, apart) : fiveOn(branch);
+};
+const fiveOn = (branch: string) => Object.entries(FIVE).find(([id, one]) => !one.bare && branchOf(get()?.chats?.[id])?.name === branch)?.[1].files;
 /** The forge or git says no: nothing was merged. */
-export const mergeOf = (id: string): boolean => { const one = FIVE[id]; if (!one) return true; const no = (one.clash || one.loose !== undefined) && finOf(get(), id).since === undefined; putFin(id, no ? { clash: true } : { merged: true, clash: false }); return !no; };
+export const mergeOf = (id: string): boolean => { const one = FIVE[id]; if (isFolder(get())) { mergeApart(id); putFin(id, { merged: true }); return true; } if (!one) return true; const no = (one.clash || one.loose !== undefined) && finOf(get(), id).since === undefined; putFin(id, no ? { clash: true } : { merged: true, clash: false }); return !no; };
 export const isFive = (id: string) => id in FIVE;
 export function fiveFinished() {
   set((s) => {
@@ -73,8 +78,11 @@ export function fiveFinished() {
   });
 }
 
+/** Every file of a chat's work, on its branch or in the folder itself. */
+export const changesOf = (s: S, chat: Chat, onBranch: (name: string) => Changed[]): Changed[] => { const branch = branchOf(chat)?.name; return branch ? onBranch(branch) : chat.here ? changedHere(s, chat) : []; };
 /** Any other finished chat: what its branch changed, and no more than purlis saw. */
 export function pieceOf(chat: Chat, changed: Changed[]): Piece {
+  if (isFolder(get()) && !FIVE[chat.id]) return { proof: { is: changed.length ? "nothing" : "no file" }, files: changed, bare: chat.here, says: changed.length ? `The change is in ${changed.map((one) => one.file).join(", ")}${chat.here ? ", in this folder" : ", on this chat's own branch"}. Read it, or tell me what to do next.` : "I read it and wrote what I found in the terminal. No file had to change." };
   return FIVE[chat.id] ?? { proof: { is: changed.length ? "none ran" : "no file" }, files: changed, says: changed.length ? "I changed what you asked for. Nothing was tried yet." : "I read it and wrote what I found in the terminal. No file had to change." };
 }
 const CODE = /\.(ts|tsx|js|rs|py|go|css)$/;

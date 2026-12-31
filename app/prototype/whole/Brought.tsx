@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { Check, ChevronRight, MessageSquare, Minus, TriangleAlert } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { askFor } from "./dialogs";
-import { at, backTo, branchName, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, pieceOf, putFin, send, sentenceOf, showsChanges, type Changed, type Comment, type Hunk } from "./finished";
+import { at, backTo, branchName, changesOf, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, pieceOf, putFin, send, sentenceOf, showsChanges, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -13,7 +13,7 @@ const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** What was in sight, what is folded and how far it was read, by chat: Undo and coming back find it so. */
 const kept = new Map<string, { top: number; seen: Set<string>; shut: string[]; viewed: string[] }>();
 const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, seen: new Set<string>(), shut: [], viewed: [] }; kept.set(id, had); return had; };
-export const pieceFor = (id: string) => { const s = get(), chat = s.chats[id], branch = branchName(chat); return pieceOf(chat, branch ? changedIn(branch, s.discarded) : []); };
+export const pieceFor = (id: string) => { const s = get(), chat = s.chats[id]; return pieceOf(chat, changesOf(s, chat, (name) => changedIn(name, s.discarded))); };
 /** When a main button was last pressed: the next piece is another page, and its button stands at the same place. */
 const pressed = { current: 0 };
 /** ⌘⇧D, wherever the keyboard is: a failed test stops it, and what is not sent does. */
@@ -30,7 +30,7 @@ export function Both({ id }: { id: string }) {
 export function FinishedWork({ id }: { id: string }) {
   const s = useAll();
   const chat = s.chats[id], fin = finOf(s, id), branch = branchName(chat);
-  const piece = pieceOf(chat, branch ? changedIn(branch, s.discarded) : []);
+  const piece = pieceOf(chat, changesOf(s, chat, (name) => changedIn(name, s.discarded)));
   const works = ["working", "needs"].includes(chat.state), fresh = isFinished(chat);
   const back = fin.since !== undefined, since = back && !fin.all;
   // After it came back, its lines stand as they are now.
@@ -126,15 +126,14 @@ export function FinishedWork({ id }: { id: string }) {
         {files.length > 0 || back ? (
           <div className="fw-bar">
             {back && <Parts label="Which changes" parts={[["since", "Since you looked"], ["all", "Everything"]] as const} now={since ? "since" : "all"} choose={(to) => putFin(id, { all: to === "all" })} />}
-            {files.length > 0 ? <More label={`${some(files.length, "file")}, go to one`} className="fw-files" icon={<><span>{some(files.length + (since ? 0 : piece.rest?.length ?? 0), "file")}</span>{!piece.bare && <span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span>}</>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
-            {piece.bare && <span className="fw-n">No earlier version to compare with</span>}
+            {files.length > 0 ? <More label={`${some(files.length, "file")}, go to one`} className="fw-files" icon={<><span>{some(files.length + (since ? 0 : piece.rest?.length ?? 0), "file")}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
           </div>
         ) : <p className="fw-none">What it found is in the terminal. <Button size="sm" variant="ghost" onPress={() => { putFin(id, { on: "terminal" }); toTerminal(); }}>Show the terminal</Button></p>}
         {files.map((one) => {
           const is = !shut.includes(one.file);
           return (
             <section key={one.file} className="pg-file" data-of={one.file} aria-label={one.file}>
-              <h3><button type="button" aria-expanded={is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !back && <em>{one.note}</em>}{!piece.bare && <small>+{count([one], "+")} −{count([one], "-")}</small>}</button>
+              <h3><button type="button" aria-expanded={is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !back && <em>{one.note}</em>}<small>+{count([one], "+")} −{count([one], "-")}</small></button>
                 {s.ticks && <label className="fw-tick"><input type="checkbox" checked={viewed.includes(one.file)} onChange={(event) => { const on = event.target.checked; setViewed(on ? [...viewed, one.file] : viewed.filter((two) => two !== one.file)); if (on === is) fold(one.file); }} />Viewed</label>}</h3>
               {is && one.hunks.map((hunk) => {
                 let line = hunk.from;
@@ -173,7 +172,7 @@ export function FinishedWork({ id }: { id: string }) {
         <span className="fw-acts">
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
           {state === "failed" ? <Button variant="ghost" onPress={() => go(() => setNote(doneWith(id, piece) ?? ""))}>{next ? "Done, next" : "Done"}</Button>
-            : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Keep versions</Button>
+            : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>{s.versions ? "Versions" : "Keep versions"}</Button>
               : files.length > 0 && !fin.merged && branch && <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 70, name: branch, chat: id })}>Merge…</Button>}
           <Button variant="primary" data-main="" onPress={() => go(main[1])}>{main[0]}</Button>
         </span>

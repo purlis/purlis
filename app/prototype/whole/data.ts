@@ -7,7 +7,7 @@ import type { State } from "../calm/Shape";
 import { SAID } from "../calm/Shape";
 
 /** Where a chat starts: a branch of its own cut from another, or on that one itself. */
-export type StartsAt = { repo: string; from: string; own: boolean };
+export type StartsAt = { repo: string; from: string; own: boolean; /** In a folder with versions: the person picked a branch for it. */ apart?: boolean };
 export type Chat = {
   at?: StartsAt;
   /** How often it did the same step again: busy, and in a circle. */

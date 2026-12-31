@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. All of the window's state, in memory: a reload
 // starts again.
+import type { Edit, Version } from "./folder";
 import type { Fin } from "./finished";
 import type { How } from "./cases";
 import { FRESH, type It } from "./things";
@@ -25,7 +26,7 @@ export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
 /** The first chat of a project just opened: what it lacks or where it works. */
-export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added" | "folder"; repo?: string; repos: string[]; /** A folder without a repo: what is in it, and where it is. */ files?: File[]; folder?: string; harness: "ready" | "missing" | "out" };
+export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added" | "folder"; repo?: string; repos: string[]; /** A folder without a repo: what is in it, and where it is. */ files?: File[]; folder?: string; /** It was cloned: there was no folder of the person's before. */ cloned?: boolean; harness: "ready" | "missing" | "out" };
 /** A view or a page with nothing to show, since when. */
 export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
@@ -55,6 +56,8 @@ export type S = {
   cleared: boolean; noRail: boolean; heard: string[];
   /** The chat whose bell is open. */
   bell: string | null;
+  /** A folder without a repo: its texts, what each chat changed in them, and the versions that are kept (null: none). */
+  texts: Record<string, string>; edits: Edit[]; versions: Version[] | null;
   /** Finished work, by chat; where the person was before the first piece; whether files have a tick (Try). */
   fin: Record<string, Fin>; walk: string | null; ticks: boolean;
   /** The changes of a diff that were thrown away, until Undo. */
@@ -71,7 +74,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "help" } | { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
@@ -131,7 +134,7 @@ export function begin(size: Size) {
     unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, texts: {}, edits: [], versions: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }

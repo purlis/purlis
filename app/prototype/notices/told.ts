@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. What a terminal has been told since its first screen, kept by its chat, so that
 // going to another workspace and back loses nothing (152 S2). And the one scripted answer of a new chat (152 M5): it reads, edits
 // one file, asks to run the tests, and ends. Interrupted it stops where it is, and the next words go on from there.
+import { editIn, isFolder, linesOf } from "../whole/folder";
 import type { Terminal } from "@xterm/xterm";
 import { get, say, set, wrote, heldBack } from "../whole/store";
 import { add, listen, make, q } from "./queue";
@@ -25,15 +26,20 @@ const FILE = "src/theme.ts";
 const change = (id: string, to: object) => set((s) => (s.chats[id] ? { chats: { ...s.chats, [id]: { ...s.chats[id], ...to } } } : {}));
 const hasCode = () => { const code = get().first?.code; return code === undefined || code === "repo" || code === "added" || code === "folder"; };
 /** The file it changes: in a folder without a repo one of the folder's own, or a new one. */
-const fileOf = (id: string) => (get().chats[id]?.here ? get().first?.files?.find((one) => !one.under)?.name ?? "notes.md" : FILE);
+const fileOf = (id: string) => (isFolder(get()) || get().chats[id]?.here ? get().first?.files?.find((one) => !one.under)?.name ?? "notes.md" : FILE);
 const STEPS: [number, (id: string) => void][] = [
-  [1200, (id) => answer(id, `${dot} I'll look at how it is done now.\r\n\r\n${get().chats[id]?.here && !get().first?.files?.length ? "The folder is empty, so I start a file." : `${dot} Read ${fileOf(id)} ${dim("(48 lines)")}`}`)],
+  [1200, (id) => answer(id, `${dot} I'll look at how it is done now.\r\n\r\n${get().chats[id]?.here && !get().first?.files?.length ? "The folder is empty, so I start a file." : `${dot} Read ${fileOf(id)} ${dim(`(${isFolder(get()) ? (get().texts[fileOf(id)] ?? "").split("\n").length : 48} lines)`)}`}`)],
   [1600, (id) => {
-    answer(id, `${dot} Edit ${fileOf(id)}\r\n  ${dim("3 lines added")}`);
+    if (isFolder(get())) {
+      const edit = editIn(id, fileOf(id), get().wrote[id]?.says ?? ""), all = linesOf(edit.before, edit.after).flatMap((one) => one.lines), n = (sign: string) => all.filter((one) => one[0] === sign).length;
+      answer(id, `${dot} Edit ${edit.file}\r\n  ${dim([[n("+"), "added"], [n("-"), "removed"]].filter(([many]) => many).map(([many, how]) => `${many} ${many === 1 ? "line" : "lines"} ${how}`).join(", "))}`);
+      set((s) => ({ sawFiles: s.sawFiles.filter((one) => one !== id) }));
+    } else answer(id, `${dot} Edit ${fileOf(id)}\r\n  ${dim("3 lines added")}`);
     change(id, { edited: fileOf(id) });
   }],
   [1400, (id) => {
     // Without a repo there is no branch and there are no tests: it says where the change is, and ends.
+    if (isFolder(get()) && !get().chats[id]?.here) { answer(id, `${dot} The change to ${fileOf(id)} is on this chat's own branch. The file in your folder is as it was, until you merge.`); return ends(id); }
     if (get().chats[id]?.here) { answer(id, `${dot} The change is in ${fileOf(id)}, in this folder. Read it, or tell me what to do next.`); return ends(id); }
     const ask = { ...make("permission", id, get().chats[id].project), command: "npm test", q: "Run `npm test`?", short: "Run npm test" };
     at.get(id)!.asked = ask.id;
@@ -104,8 +110,8 @@ export function sent(id: string): boolean {
     return true;
   }
   if (!hasCode()) { setTimeout(() => { if (get().chats[id]?.state === "working") { answer(id, `${dot} I can talk it through, but there is no code here to change yet. Add a repo, and I'll begin.`); ends(id); } }, 1800); return true; }
-  if (get().first?.code === "folder") change(id, { here: true });
-  if (/\bcommit\b/i.test(says) && get().chats[id]?.edited) { setTimeout(() => { if (get().chats[id]?.state !== "working") return; answer(id, `${dot} Committed 1 file on this chat's branch. Nothing is pushed.`); change(id, { committed: true }); ends(id); }, 1600); return true; }
+  if (isFolder(get()) && !get().chats[id]?.at?.own) change(id, { here: true });
+  if (/\bcommit\b/i.test(says) && get().chats[id]?.edited && !get().chats[id]?.here) { setTimeout(() => { if (get().chats[id]?.state !== "working") return; answer(id, `${dot} Committed 1 file on this chat's branch. Nothing is pushed.`); change(id, { committed: true }); ends(id); }, 1600); return true; }
   const now = at.get(id);
   if (!now || now.step >= STEPS.length) at.set(id, { step: 0 });
   goes(id);

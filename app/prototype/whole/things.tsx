@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. The file, the persona, the vault and the browser as they stand in a pane, taken
 // from 2606's `panes/Pages.tsx`, with the app's own words. What each knows is in the window's store, under `it`.
+import { isFolder } from "./folder";
 import { Placed } from "../one/placed";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Plus, RotateCw, Search } from "lucide-react";
@@ -35,12 +36,12 @@ export const putIt = (to: Partial<It>) => set((s) => ({ it: { ...s.it, ...to } }
 export const KEEP = "page:file:src/basket/keep.ts";
 
 export function FileIn({ id }: { id: string }) {
-  const { it } = useAll();
+  const { it, texts } = useAll(), file = id.slice("page:file:".length), own = isFolder(get());
   // It takes the keyboard as it is; a checker looks for the word.
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { const on = box.current?.querySelector<HTMLElement>(".cm-content"); if (on) on.tabIndex = 0; }, []);
-  const change = (text: string) => set((s) => ({ it: { ...s.it, text }, unsaved: [...s.unsaved.filter((one) => one !== id), ...(text === s.it.saved ? [] : [id])] }));
-  return <div ref={box} className="pg-edit"><TextEditor path="src/basket/keep.ts" label="keep.ts" text={it.text} onChange={change} /></div>;
+  const change = (text: string) => own ? set((s) => ({ texts: { ...s.texts, [file]: text } })) : set((s) => ({ it: { ...s.it, text }, unsaved: [...s.unsaved.filter((one) => one !== id), ...(text === s.it.saved ? [] : [id])] }));
+  return <div ref={box} className="pg-edit"><TextEditor key={own ? file : KEEP} path={own ? file : "src/basket/keep.ts"} label={own ? file.split("/").at(-1)! : "keep.ts"} text={own ? texts[file] ?? "" : it.text} onChange={change} /></div>;
 }
 /** ⌘S, and Save in the head. A file that changed under the edit is never written over without a choice. */
 export function save(id: string) {
@@ -119,7 +120,7 @@ export function BrowserIn() {
 }
 /** The one fact under each of their names. */
 export function factIn(kind: "file" | "vault" | "browser" | "shell", { it, unsaved }: S, id: string) {
-  if (kind === "file") return it.changed && id === KEEP ? "Changed on disk since your edit" : `${unsaved.includes(id) ? "Not saved, " : ""}src/basket`;
+  if (kind === "file") return it.changed && id === KEEP ? "Changed on disk since your edit" : `${unsaved.includes(id) ? "Not saved, " : ""}${isFolder(get()) ? [get().first!.folder, ...id.slice("page:file:".length).split("/").slice(0, -1)].join("/") : "src/basket"}`;
   if (kind === "vault") return it.vault === "open" ? "Vault in 1Password, 5 secrets" : it.vault === "reads" ? "Vault in 1Password, reading" : "Vault in 1Password, not read yet";
   if (kind === "browser") return it.driving ? "You are driving, the agent is paused" : "Write the failing test first is using it";
   return it.byHand ? "Codex was started by hand here" : "Shell, no sandbox";

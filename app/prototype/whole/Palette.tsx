@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { isFolder, noRemote } from "./folder";
 import { menuAct, menuFor } from "./moves";
 import { worksOn } from "./data";
 import { goTo } from "../settings/state";
@@ -25,7 +26,7 @@ const branchLines = (front: string): [string, string, () => void][] => {
   const place = worksOn(get().chats[front]);
   if (!place) return [];
   const id = place.join("/");
-  return menuFor("branch", id).filter((one) => !one.startsWith("Go to")).map((one) => [`${one.replace("…", "")}: ${place[1]}${one.endsWith("…") ? "…" : ""}`, "", () => { menuAct("branch", one, id, { id, name: place[1] }); }]);
+  return menuFor("branch", id).filter((one) => !one.startsWith("Go to") && !(noRemote(get()) && /Push|pull request/.test(one))).map((one) => [`${one.replace("…", "")}: ${place[1]}${one.endsWith("…") ? "…" : ""}`, "", () => { menuAct("branch", one, id, { id, name: place[1] }); }]);
 };
 export function Palette() {
   const [asked, setAsked] = useState("");
@@ -44,6 +45,8 @@ export function Palette() {
   const all: Line[] = typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["Start a chat…", "⌘N", () => askFor({ is: "start" })], ["New tab", "⌘T", emptyTab],
+    ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
+    ...(isFolder(s) ? [[s.versions ? "Versions of this folder…" : "Keep versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })],
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],

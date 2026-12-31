@@ -1,8 +1,9 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { isFolder } from "./folder";
 import { cutFor } from "./data";
 import { askFor } from "./dialogs";
 import { Shape } from "../calm/Shape";
-import { Component, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
@@ -18,7 +19,7 @@ import { modalOf } from "../one/shapes";
 import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
+import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
 import { Away } from "../one/leaders";
@@ -98,7 +99,7 @@ function ViewInside({ side, id, low }: { side: Side; id: string; low: boolean })
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "repos" ? "No repo. Chats work in the folder itself." : "No files yet. Chats write them here."}</p></div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "explorer" ? "No files yet. Chats write them here." : s.versions ? "Chats work in the folder itself. A version is kept before each change." : "No repo. Chats work in the folder itself."}</p>{id === "repos" && <Button size="sm" onPress={() => askFor({ is: "versions" })}>{s.versions ? "Versions" : "Keep versions"}</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
       {listOf(s, s.result) === id && <Result />}
     </section>
   );
@@ -254,7 +255,7 @@ function Updates({ groups }: Props) {
   const [gone, setGone] = useState(false);
   const { choices } = useLook();
   const [last, setLast] = useState<string | null>(null);
-  const rows = useMemo(() => updatesIn(s.project, s.size), [s.project, s.size]);
+  const real = s.first !== null, rows = useMemo(() => (real ? [] : updatesIn(s.project, s.size)), [s.project, s.size, real]);
   const known = useQ();
   const answers = [...known.ended.filter((one) => one.how === "answered"), ...known.ranOut].filter((one) => one.ask.project === s.project).sort((a, b) => b.at - a.at);
   // A record waits for nobody: nothing in it is unread.
@@ -335,7 +336,7 @@ function Notices({ groups }: Props) {
   const { two } = useLook();
   const [open, setOpen] = useState<string | null>(two ? "doctor" : "n1");
   // The refused save is an ask in the second round, so it is not said here too.
-  const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
+  const rows = (s.first ? [] : noticesIn(s.size)).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
   const came = useSyncExternalStore(leftBy.listen, leftBy.get).map((row) => EVENTS.find((one) => one.row === row)!);
   const drop = (row: number) => leftBy.put(leftBy.get().filter((one) => one !== row));
   const away = (id: string) => {
@@ -395,7 +396,7 @@ function Plain({ name, groups, rows, act, find, add }: { name: string; groups: G
       <Head name={name} groups={groups}>{add && <Icon aria-label={`Add to ${name}`} icon={<Plus aria-hidden="true" />} onPress={add} />}</Head>
       {find && <div className="w-line"><TextField aria-label={`Search ${name}`} placeholder={`Search ${name.toLowerCase()}`} icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>}
       <div className="w-scroll">
-        {shown.length === 0 && <div className="w-empty"><p>Nothing matches.</p></div>}
+        {shown.length === 0 && <div className="w-empty"><p>{rows.length === 0 ? `No ${name.toLowerCase()} yet.` : "Nothing matches."}</p></div>}
         {rows.some((one) => one.day)
           ? DAYS.map(([day]) => {
               const some = shown.filter((one) => one.day === day);
@@ -412,11 +413,11 @@ function Memory({ groups }: Props) {
 }
 function Sessions({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Sessions" groups={groups} rows={sessionsIn(s.size)} find act={(id) => { const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
+  return <Plain name="Sessions" groups={groups} rows={s.first ? [] : sessionsIn(s.size)} find act={(id) => { const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
 }
-const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} />;
-const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={SKILLS.map((one) => ({ id: one, text: one }))} act={() => openPage("skills", "all")} add={() => way.go(122)} />;
-const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={vaults.map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => openPage("vault", "Lantern staging")} add={() => way.go(88)} />;
+const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={(useAll().first ? ["steward"] : PERSONAS).map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} />;
+const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={(useAll().first ? [] : SKILLS).map((one) => ({ id: one, text: one }))} act={() => openPage("skills", "all")} add={() => way.go(122)} />;
+const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={(useAll().first ? [] : vaults).map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => openPage("vault", "Lantern staging")} add={() => way.go(88)} />;
 function Todos({ groups }: Props) {
   const s = useAll();
   const [done, setDone] = useState<string[]>([]);
@@ -427,7 +428,8 @@ function Todos({ groups }: Props) {
       <Head name="Todos" groups={groups}><Icon aria-label="Add a todo" icon={<Plus aria-hidden="true" />} onPress={() => setTyped("")} /></Head>
       {typed !== null && <div className="w-line" onKeyDown={(event) => { if (event.key === "Enter") add(); if (event.key === "Escape") { event.stopPropagation(); setTyped(null); } }}><TextField autoFocus aria-label="New todo" placeholder="What is to be done" value={typed} onChange={setTyped} /></div>}
       <div className="w-scroll w-todos">
-        {[...mine, ...todosIn(s.size)].map((one) => (
+        {s.first && mine.length === 0 && <div className="w-empty"><p>No todos yet.</p></div>}
+        {[...mine, ...(s.first ? [] : todosIn(s.size))].map((one) => (
           <Checkbox key={one.id} isSelected={done.includes(one.id)} onChange={(on) => setDone(on ? [...done, one.id] : done.filter((id) => id !== one.id))}>{one.text}</Checkbox>
         ))}
       </div>
@@ -437,6 +439,13 @@ function Todos({ groups }: Props) {
 
 // ---- Files and branches -----------------------------------------------------------------------
 const turned = (open: Set<string>, id: string) => new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]);
+/** The rows as they were while they say the same: what is new elsewhere draws no row of a tree again. */
+function useSame<T>(now: T): T {
+  const kept = useRef(now), key = (some: unknown): string => JSON.stringify(some, (name, value) => (name === "icon" || name === "iconOpen" ? undefined : value));
+  const said = key(now), had = useRef(said);
+  if (had.current !== said) { had.current = said; kept.current = now; }
+  return kept.current;
+}
 function Explorer({ groups }: Props) {
   const s = useAll();
   const { theme } = useLook();
@@ -447,7 +456,7 @@ function Explorer({ groups }: Props) {
   const front = frontOf(s);
   const shown = front?.startsWith("page:file:") ? front.slice(10) : undefined;
   const own = useFiles();
-  const nodes = useMemo(() => {
+  const nodes = useSame(useMemo(() => {
     const made = (some: File[], at: string): Node[] => some.flatMap((one): Node[] => {
       const id = at + one.name;
       const under = one.under && made(one.under, `${id}/`);
@@ -461,7 +470,20 @@ function Explorer({ groups }: Props) {
     const basket = all.find((one) => one.id === "src")?.under?.find((one) => one.id === "src/basket");
     basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
     return all;
-  }, [s.branch, own, s.first, s.chats]);
+  }, [s.branch, own, s.first, s.chats]));
+  const at = shown ?? chosen, tree = useMemo(() => (
+        <CalmTree
+          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={at}
+          acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" && !get().first ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
+          onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" && !get().first ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
+          onOpen={(id) => {
+            if (!id.includes(".")) return setOpen(turned(open, id));
+            setChosen(id);
+            return openPage("file", id);
+          }}
+        />
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [nodes, open, at, theme]);
   return (
     <>
       <Head name="Explorer" groups={[{ rows: [{ id: "new", says: "New file", act: () => setTimeout(newFile, 200) }] }, ...groups]} />
@@ -472,16 +494,7 @@ function Explorer({ groups }: Props) {
         </button>
       )}
       <div className="w-scroll">
-        <CalmTree
-          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={shown ?? chosen}
-          acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" && !s.first ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
-          onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" && !s.first ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
-          onOpen={(id) => {
-            if (!id.includes(".")) return setOpen(turned(open, id));
-            setChosen(id);
-            return openPage("file", id);
-          }}
-        />
+        {tree}
       </div>
     </>
   );
@@ -491,23 +504,26 @@ function Repos({ groups, low }: Props) {
   const s = useAll(), { branch, discarded, first, hidden, chats } = s;
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
+  const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
     under: [...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
-  })), [discarded, first, hidden, chats, s]);
-  return (
-    <>
-      <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
-      <div className="w-scroll">
+  })));
+  const pinned = low, tree = useMemo(() => (
         <CalmTree
           files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
           acts={menuFor("repo", "")} actsFor={(id) => (id.includes("/") ? menuFor("branch", id) : undefined)}
           onAct={(says, id) => { menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes("/")) return setOpen(turned(open, id));
-            return set((s) => ({ branch: id.split("/")[1], left: low ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
+            return set((s) => ({ branch: id.split("/")[1], left: pinned ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
           }}
         />
+  ), [nodes, open, chosen, theme, choices.pick, pinned]);
+  return (
+    <>
+      <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
+      <div className="w-scroll">
+        {tree}
       </div>
     </>
   );
@@ -517,10 +533,11 @@ const HITS = [
   ["src/basket/keep.test.ts", "keeps a basket kept on this device"], ["docs/basket.md", "A basket is kept for 30 days"],
 ];
 function Find({ groups }: Props) {
-  const [asked, setAsked] = useState("kept");
+  const real = useAll(), folder = isFolder(real), [asked, setAsked] = useState(real.first ? "" : "kept");
+  const lines = folder ? Object.entries(real.texts).flatMap(([file, text]) => text.split("\n").filter((line) => line.trim()).map((line) => [file, line])) : HITS;
   const { choices } = useLook();
   const [last, setLast] = useState<string[] | null>(null);
-  const hits = asked.trim() === "" ? [] : HITS.filter((one) => one.join(" ").toLowerCase().includes(asked.toLowerCase()));
+  const hits = asked.trim() === "" ? [] : lines.filter((one) => one.join(" ").toLowerCase().includes(asked.toLowerCase()));
   return (
     <>
       <Head name="Search" groups={groups} />

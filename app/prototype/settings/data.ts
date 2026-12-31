@@ -2,7 +2,7 @@
 // keys are the app's own (`src/settings`, `purlis-core/src/dispatchlimits.rs`); every value, host,
 // persona and workspace is invented.
 import { SETTINGS_GROUPS } from "../../src/settings/catalogue";
-import { PERSONAS, WORKSPACES } from "../world";
+import { PERSONAS, PROJECTS, WORKSPACES } from "../world";
 
 export type Level = "you" | "project" | "workspace";
 export type Value = string | boolean;
@@ -40,6 +40,9 @@ export type Block =
 export type Section = { title: string; says?: string; blocks: Block[] };
 export type Page = { id: string; label: string; level: Level; says: string; file: string; sections: Section[] };
 
+/** A project of one's own has its one workspace, never the sample's. */
+export const ownWs = { is: null as string | null };
+export const workspacesHere = (): readonly string[] => (ownWs.is === null ? WORKSPACES : [ownWs.is]);
 const some = (names: readonly string[]): Option[] => names.map((one) => ({ value: one, label: one }));
 const NOT_SET: Option = { value: "", label: "Not set" };
 const LEVELS: Option[] = [
@@ -49,7 +52,7 @@ const LEVELS: Option[] = [
 export const SETTINGS: readonly Setting[] = [
   // ---- Project › General
   {
-    id: "workspace", key: "workspace.default", label: "Default workspace", kind: "select", options: [NOT_SET, ...some(WORKSPACES)],
+    id: "workspace", key: "workspace.default", label: "Default workspace", kind: "select", get options() { return [NOT_SET, ...some(workspacesHere())]; },
     help: "The workspace a session lands in when nothing else selects one.", beneath: "", beneathSays: "Not set",
   },
   {
@@ -166,8 +169,8 @@ export const LISTED: readonly Listed[] = FROM_APP.flatMap((one): Listed[] =>
     : one.id === "workspace.live" ? [{ id: "workspace.about", label: "About", level: "workspace", sub: false, also: ["vision"] }, one] : [one]);
 export const LEVEL_SAYS: Record<Level, { name: string; whose: string }> = {
   you: { name: "You", whose: "You" },
-  project: { name: "Project", whose: "Project lantern" },
-  workspace: { name: "Workspace", whose: "Workspace checkout-flow" },
+  project: { name: "Project", get whose() { return `Project ${PROJECTS[0]}`; } },
+  workspace: { name: "Workspace", get whose() { return `Workspace ${WORKSPACES[0]}`; } },
 };
 
 // ---- Dispatch ---------------------------------------------------------------------------------
