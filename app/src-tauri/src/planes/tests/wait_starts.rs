@@ -417,6 +417,33 @@ fn a_waiting_task_that_could_not_be_put_to_sleep_ends_and_its_asking_chat_is_tol
     assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
 }
 
+/// R-203 (#11136): one that waits already is not put to sleep over work it may have left running.
+#[test]
+fn a_waiting_task_on_a_harness_that_hides_its_own_work_ends_at_rest_and_is_never_put_to_sleep() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = a_task_heard_at_rest(&world.held, world.dir.path(), asker, Owed::Due);
+    world.dispatched_on_its_branch(asker, task, |_| {});
+    let record = world.record(task).id;
+    assert!(dispatchrecord::starts_waiting(world.held.root(), &record, 12).expect("written"));
+    world.held.chats().owes(task, Owed::Waiting { request: 12 });
+
+    world.turn_ends(task);
+
+    assert!(
+        !world.host.hibernated().contains(&task),
+        "it was put to sleep"
+    );
+    assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
+    let words = words_for(&world.held, asker);
+    assert_eq!(words.len(), 1, "{words:?}");
+    let why = format!(
+        "can't wait on request 12: its harness doesn't say what work it leaves running. For a fix \
+         round, dispatch a new task on `{BRANCH}`, or tell the person."
+    );
+    assert!(words[0].contains(&why), "{words:?}");
+}
+
 /// R-090, D7.1.
 #[test]
 fn a_task_with_no_open_chat_that_may_wake_it_ends_at_its_report() {
