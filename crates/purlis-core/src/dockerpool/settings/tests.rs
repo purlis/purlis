@@ -319,6 +319,35 @@ fn a_socket_is_used_as_it_was_judged() {
     assert_eq!(engine_on_this_machine(Some(&window), &places), Ok(real));
 }
 
+/// A socket whose engine is gone is used as it was judged too.
+#[test]
+fn a_socket_whose_engine_is_gone_is_used_as_it_was_judged() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let system = system_dir.path().join("docker.sock");
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    let gone = home.join(".docker/run/docker.sock");
+    std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&gone, &system).unwrap();
+    assert_eq!(trusted(&system, &places), Ok(gone));
+    let left = home.join(".docker/run/left.sock");
+    let folder = home.join(".docker/run/folder");
+    std::os::unix::fs::symlink(home.join("projects"), &folder).unwrap();
+    let around = home.join(".docker/run/around.sock");
+    std::os::unix::fs::symlink("gone/../../../projects/docker.sock", &around).unwrap();
+    let itself = home.join(".docker/run/itself.sock");
+    std::os::unix::fs::symlink(&itself, &itself).unwrap();
+    std::os::unix::fs::symlink(home.join("projects/docker.sock"), &left).unwrap();
+    for socket in [left, folder.join("docker.sock"), around, itself] {
+        assert!(trusted(&socket, &places).is_err(), "{}", socket.display());
+    }
+}
+
 /// **A socket purlis wouldn't use gives way to the next one it would**, where an engine listens
 /// at that one. Where none does, the first refusal is given.
 #[test]

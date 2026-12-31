@@ -1,0 +1,10 @@
+# A socket is used as it was judged, 2026-12-31
+
+This note adds to item 3 of *Each run of docker gets a checked copy of its settings* (2026-10-20,
+D-2752-6) and to *A Colima or Lima socket is found, and a dead one is passed over* (2026-12-31).
+**Decided in implementation, to be confirmed.**
+
+1. **A socket is used as it was judged.** The path a socket's trust is read on is the path docker is
+   given.
+2. **A socket that isn't trusted gives way to the next trusted one that answers.** Where none does,
+   the first refusal is what is said.

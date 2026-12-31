@@ -194,13 +194,21 @@ pub struct Places<'a> {
     pub system: &'a Path,
 }
 
+/// `socket` as `DOCKER_HOST` names it.
+fn at_socket(socket: &Path) -> String {
+    format!("unix://{}", socket.display())
+}
+
 /// **The engine a run is pointed at, as `DOCKER_HOST`**: `None` where the window has a
-/// `DOCKER_HOST` of its own (`window`), which the run inherits; else the system's socket where
+/// `DOCKER_HOST` of its own (`window`) that is no socket, which the run inherits, and the socket
+/// it names where it is one; else the system's socket where
 /// it is there; else the first installer's socket in the home that is there and in the
 /// installer's own folder ([`super::its_own_in`]), then a Colima or Lima machine's
 /// ([`machine_sockets`]). Of several, the first an engine listens on: one that ended leaves its
 /// socket, or the system's link to it, behind. Each is held to [`trusted`] before it is asked, so
-/// purlis connects to none it wouldn't use. `None` too where none is, and `docker` then says it
+/// purlis connects to none it wouldn't use, and **is named as it was judged**: by the path it
+/// resolved to. One that isn't trusted gives way to a trusted one an engine listens on; where none
+/// does, the first refusal is given. `None` too where none is, and `docker` then says it
 /// reaches no engine. A `docker context` is never followed.
 ///
 /// **The socket is used only where no chat can put another in its place** ([`trusted`]): as it
@@ -209,7 +217,7 @@ pub struct Places<'a> {
 pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String>, Refused> {
     if let Some(host) = window.filter(|host| !host.is_empty()) {
         return match host.strip_prefix("unix://") {
-            Some(socket) => trusted(Path::new(socket), places).map(|_| None),
+            Some(socket) => trusted(Path::new(socket), places).map(|at| Some(at_socket(&at))),
             // A host on the network is the person's own to name: nothing here can be swapped.
             None => Ok(None),
         };
@@ -225,25 +233,26 @@ pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String
         .chain(homes)
         .filter(|socket| std::fs::symlink_metadata(socket).is_ok())
         .collect();
-    let [first, others @ ..] = there.as_slice() else {
-        return Ok(None);
-    };
-    let mut socket = first;
-    if !others.is_empty() {
-        for at in &there {
-            // A link to nowhere: there is nothing to hold to anything, or to ask.
-            if at.try_exists().is_ok_and(|there| !there) {
-                continue;
+    let mut first_refused = None;
+    let mut first_silent = None;
+    for at in &there {
+        match trusted(at, places) {
+            // The only one there is named without being asked: docker says what it finds.
+            Ok(socket) if there.len() == 1 || !dead(&socket) => {
+                return Ok(Some(at_socket(&socket)));
             }
-            trusted(at, places)?;
-            if !dead(at) {
-                socket = at;
-                break;
+            Ok(socket) => {
+                first_silent.get_or_insert(socket);
+            }
+            Err(why) => {
+                first_refused.get_or_insert(why);
             }
         }
     }
-    trusted(socket, places)?;
-    Ok(Some(format!("unix://{}", socket.display())))
+    match first_refused {
+        Some(why) => Err(why),
+        None => Ok(first_silent.as_deref().map(at_socket)),
+    }
 }
 
 /// **Whether the engine a run is pointed at is on this machine** (#2050), and its socket if it
@@ -257,9 +266,7 @@ pub fn engine_on_this_machine(
 ) -> Result<PathBuf, String> {
     if let Some(host) = window.filter(|host| !host.is_empty()) {
         return match host.strip_prefix("unix://") {
-            Some(socket) => trusted(Path::new(socket), places)
-                .map(|_| PathBuf::from(socket))
-                .map_err(|why| why.0),
+            Some(socket) => trusted(Path::new(socket), places).map_err(|why| why.0),
             None => Err(format!(
                 "this machine's DOCKER_HOST is {}, an engine purlis cannot tell is on this \
                  machine",
@@ -290,17 +297,19 @@ fn named_by_scheme(host: &str) -> String {
     }
 }
 
-/// Whether `socket`, as it resolves, is where no chat can put another in its place: in a
+/// **`socket` as it resolves, where that is a place no chat can put another in**: in a
 /// folder only root writes, or under one of [`HELD_IN_HOME`], [`HELD_IN_TMP`] or
-/// [`HELD_IN_RUNTIME`] as they are themselves. Refused otherwise, with a sentence that names its folder.
+/// [`HELD_IN_RUNTIME`] as they are themselves. Refused otherwise, with a sentence that names its
+/// folder. **The path answered is the one judged**, and the one to use.
 pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
-    let resolved = socket
-        .canonicalize()
-        .unwrap_or_else(|_| socket.to_path_buf());
+    let led = leads_to(socket);
+    let resolved = led.as_deref().unwrap_or(socket);
     let folder = resolved.parent().unwrap_or(Path::new("/")).to_path_buf();
     let held = held_places(places);
-    if only_root_writes(&folder) || held.iter().any(|place| resolved.starts_with(place)) {
-        return Ok(socket.to_path_buf());
+    if let Some(judged) = &led
+        && (only_root_writes(&folder) || held.iter().any(|place| judged.starts_with(place)))
+    {
+        return Ok(judged.clone());
     }
     Err(refused(format!(
         "purlis points docker only at an engine whose socket is in a folder only root writes or \
@@ -310,6 +319,39 @@ pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
         socket.display(),
         folder.display()
     )))
+}
+
+/// The most links [`leads_to`] follows, as many as Linux itself does.
+const MOST_LINKS: usize = 40;
+
+/// **Where `socket` leads**: its path with every link followed, and, where nothing is at the end
+/// of them (an engine that is gone), the path it would be at. `None` where that can't be told.
+fn leads_to(socket: &Path) -> Option<PathBuf> {
+    let mut at = socket.to_path_buf();
+    'links: for _ in 0..MOST_LINKS {
+        let mut there = at.clone();
+        let mut missing = Vec::new();
+        loop {
+            if let Ok(resolved) = there.canonicalize() {
+                return Some(
+                    missing
+                        .iter()
+                        .rev()
+                        .fold(resolved, |at, name| at.join(name)),
+                );
+            }
+            let folder = there.parent()?;
+            if let Ok(next) = std::fs::read_link(&there) {
+                let next = folder.join(next);
+                at = missing.iter().rev().fold(next, |at, name| at.join(name));
+                continue 'links;
+            }
+            // A `..` past what isn't there has no name, and leads nowhere that can be told.
+            missing.push(there.file_name()?.to_owned());
+            there = folder.to_path_buf();
+        }
+    }
+    None
 }
 
 /// The places [`trusted`] takes a socket under, each as it resolves and only where it is the

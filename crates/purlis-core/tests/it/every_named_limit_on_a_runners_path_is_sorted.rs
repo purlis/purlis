@@ -848,6 +848,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/purlis-core/src/dockerpool/settings.rs",
+        "MOST_LINKS",
+        Internal,
+        "as many links as Linux follows",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/settings.rs",
         "MOST_READ",
         Security,
         "bounds what signed or untrusted input can claim",
