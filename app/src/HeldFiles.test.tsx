@@ -74,7 +74,7 @@ function draw(secrets: SecretAt[], over: Partial<Parameters<typeof HeldFiles>[0]
     saving: PUSH,
     stuck: false,
     waitsOn: [],
-    behind: 0,
+    beside: false,
     busy: false,
     onSaid: vi.fn(),
     ...over,
@@ -385,8 +385,11 @@ describe("a new file held back for its size", () => {
     [
       "Ignore",
       "ignore_large_file",
-      { outcome: "ignored-unsaved", lines: ["said by the core"] },
-      ["Added exports/dump.bin to .gitignore. The next save takes that change."],
+      { outcome: "ignored-unsaved", lines: ["Added it.", "Not saved: a merge is stopped."] },
+      [
+        "Added exports/dump.bin to .gitignore. The next save takes that change.",
+        "Not saved: a merge is stopped.",
+      ],
     ],
     [
       "Ignore",
@@ -461,13 +464,13 @@ describe("a new file held back for its size", () => {
 });
 
 describe("a held file an incoming commit changes too", () => {
-  const STUCK = { stuck: true, waitsOn: [NOTE.path], behind: 1 };
+  const STUCK = { stuck: true, waitsOn: [NOTE.path] };
 
   it("is red even for a guess, and says first that saves do not reach the team", () => {
     core();
     draw([NOTE], STUCK);
     expect(said(NOTE.path)).toBe(
-      "This project's saves are not reaching the team. An incoming commit changes notes/theme.md too, so a save still commits here, but nothing can be pushed until you settle this file. That commit waits. Held back: notes/theme.md, line 12, may hold a credential (token = ********). If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.",
+      "This project's saves are not reaching the team. An incoming commit changes notes/theme.md too, so a save still commits here, but nothing can be pushed until you settle this file. That commit and any after it wait. Held back: notes/theme.md, line 12, may hold a credential (token = ********). If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.",
     );
     expect(screen.getByRole("status").closest("[data-variant]")).toHaveAttribute(
       "data-variant",
@@ -475,10 +478,13 @@ describe("a held file an incoming commit changes too", () => {
     );
   });
 
-  it("says that the commits after it wait too, where more came in", () => {
+  it("does not say the file changed where only one that waits with it did", () => {
     core();
-    draw([NOTE], { ...STUCK, behind: 3 });
-    expect(said(NOTE.path)).toContain("That commit and those after it wait. Held back:");
+    draw([NOTE], { ...STUCK, beside: true });
+    expect(said(NOTE.path)).toContain(
+      "An incoming commit changes a file that waits with notes/theme.md, so a save",
+    );
+    expect(said(NOTE.path)).not.toContain("changes notes/theme.md too");
   });
 
   it("leaves the other held files as they are, and comes before them", () => {

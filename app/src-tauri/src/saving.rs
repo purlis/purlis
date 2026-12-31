@@ -184,6 +184,10 @@ pub struct PlaneSaving {
     /// `blocked` then says. Empty where nothing waits on one, and where something else blocks.
     #[specta(optional)]
     pub waits_on: Vec<String>,
+    /// Whether that commit changes none of them itself, only a file that waits with them: a
+    /// memory's index, or the old name of a file that was moved.
+    #[specta(optional)]
+    pub waits_beside: bool,
 }
 
 /// The person's choice for one settings key both machines changed (#5852).
@@ -409,6 +413,7 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
             crate::blockedsave::shown(root, &standing.held, &planegit::held_since(root))
         },
         waits_on: standing.waits_on,
+        waits_beside: standing.waits_beside,
         blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,
@@ -481,7 +486,7 @@ pub struct ProjectUpdate {
     /// `left`: the project was left as it was, and `reason` and `said` say why.
     pub outcome: String,
     /// Why it was left, as one word; `null` otherwise. `unsaved` is the one the view offers
-    /// Save, then update for.
+    /// Save for, or Save, then update where Save brings nothing in.
     pub reason: Option<String>,
     /// How it ended, as sentences for the person.
     pub said: String,

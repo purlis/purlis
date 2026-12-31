@@ -648,10 +648,10 @@ mod tests {
         assert!(planegit::standing(other.path()).held.is_empty());
     }
 
-    /// The remote refuses the push, so the line is committed here and nothing says it is saved.
+    /// A project whose saves push to a remote that refuses every push with the hook `hook`, with a
+    /// new file over 10 MB in it.
     #[cfg(unix)]
-    #[test]
-    fn ignore_whose_push_is_refused_is_not_said_to_be_saved() {
+    fn whose_remote_refuses(hook: &str) -> (tempfile::TempDir, tempfile::TempDir) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = with_a_large_file();
         let root = dir.path();
@@ -669,10 +669,19 @@ mod tests {
         let there = far.to_str().expect("a path");
         git(root, &["push", "-q", there, "HEAD:refs/heads/main"]);
         git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        let refuses = far.join("hooks/pre-receive");
+        let refuses = far.join("hooks").join(hook);
         std::fs::create_dir_all(far.join("hooks")).expect("made");
         std::fs::write(&refuses, "#!/bin/sh\nexit 1\n").expect("written");
         std::fs::set_permissions(&refuses, std::fs::Permissions::from_mode(0o755)).expect("set");
+        (dir, forge)
+    }
+
+    /// The line is committed here, and nothing says it is saved.
+    #[cfg(unix)]
+    #[test]
+    fn ignore_whose_push_is_refused_is_not_said_to_be_saved() {
+        let (dir, _forge) = whose_remote_refuses("update");
+        let root = dir.path();
 
         let done = ignore(root, "dump.bin");
 
@@ -681,6 +690,26 @@ mod tests {
         let after = planegit::standing(root);
         assert!(after.held.is_empty());
         assert!(after.push_failed.is_some(), "the premise: it was pushed");
+    }
+
+    /// Read as a protected branch, whose own branch the remote refuses too: the standing names no
+    /// failed push then, and only what the save said does.
+    #[cfg(unix)]
+    #[test]
+    fn ignore_whose_branch_is_refused_too_is_not_said_to_be_saved() {
+        let (dir, _forge) = whose_remote_refuses("pre-receive");
+        let root = dir.path();
+
+        let done = ignore(root, "dump.bin");
+
+        assert_eq!(done.outcome, "ignored-unpushed", "{:?}", done.lines);
+        git(root, &["cat-file", "-e", "HEAD:.gitignore"]);
+        assert!(
+            done.lines.iter().any(|line| line.contains("also failed")),
+            "the premise: the branch was pushed too: {:?}",
+            done.lines
+        );
+        assert!(planegit::standing(root).push_failed.is_none());
     }
 
     #[test]

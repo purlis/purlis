@@ -1281,7 +1281,7 @@ key refuses.
   - `charter/commands.py:1116` `_ensure_gitignore` (from `cmd_init`): writes
     `_GITIGNORE_BASELINE` verbatim when the file is absent (`charter/commands.py:1129`),
     otherwise appends only the missing whole lines through the one shared appender.
-  - `charter/util.py:472` `append_gitignore` — the single writer for additions
+  - `charter/util.py:472` `append_gitignore` — the single writer for purlis's own lines
     (`crates/purlis-core/src/scaffold/mod.rs` `append_gitignore` / `with_appended`). It appends
     only the lines git does not already read in the file: a line counts as present as git reads
     it (split on `\n`, one `\r` before it and trailing spaces taken off, leading whitespace
@@ -1293,6 +1293,11 @@ key refuses.
     (`charter/commands.py:1792`), ``added by `purlis reinit` — harness profiles stay on this machine``
     (`charter/commands.py:1821`), ``added by `purlis doctor --fix live-skills` — local skills
     stay on this machine`` (the `live-skills` fix, #2875; purlis's own).
+  - **Ignore**, on a new file a save holds back for its size — **purlis only** (ADR 0141, #10577;
+    `planegit::heldacts::ignore`): one line that names that file and no other, `/<path>` with
+    git's pattern marks escaped, as the last line. No blank line and no header go before it, and
+    it ends in `\n` whatever the lines above end in. It is committed alone, as the committed file
+    and that line.
   - `charter/workspace.py:1408` `_write_live_block` rewrites the managed live-workspace block
     (markers `charter/workspace.py:1338`, `charter/workspace.py:1339`) — **workspaces area**,
     noted here only because it splices at the `!/workspaces/.gitkeep` anchor.
@@ -1325,7 +1330,8 @@ key refuses.
     the plane's `.gitignore` (`init`, `reinit`, the LIVE block) is a temp file beside it and
     one rename, under the same `flock` on the plane root as `charter.toml`; a `.gitignore`
     that cannot be read as UTF-8 text is refused rather than rewritten from nothing. The
-    same holds for `.gitattributes`.
+    same holds for `.gitattributes`. **Ignore** writes the same way, under the save's own claim,
+    and keeps the file's other bytes as they are.
 
 #### The LIVE block's saved entries — Save with the project
 
@@ -10263,7 +10269,8 @@ rewritten.
   folder. Abort removes it and changes nothing at the root. A quit at any point leaves the
   root untouched, and the folder is found again on the next start. Chats go on writing at the
   root meanwhile; `reset --keep` refuses rather than overwrite a file one changed, and says
-  which. When a fetch finds the remote has moved, purlis makes the folder again in place while
+  which. It would write over a file git ignores, so purlis looks for one first and moves nothing
+  where one is in the way. When a fetch finds the remote has moved, purlis makes the folder again in place while
   nothing in it was edited and no chat started to settle it is open; otherwise the folder is kept
   as it is, and Continue commits
   that work before it brings the newer commits in (ADR 0141, #10581). Where a save made at the

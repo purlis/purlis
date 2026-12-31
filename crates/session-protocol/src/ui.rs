@@ -892,12 +892,12 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Not a secret, and taking it back (ADR 0141): the person's own acts on what a save lets
     // through, which no chat and no link may do.
     "mark_not_a_secret",
+    "remove_not_a_secret",
+    "dismiss_not_a_secret",
     // Include and Ignore on a new file too large to check: what a save takes unread, and what no
     // save takes.
     "include_large_file",
     "ignore_large_file",
-    "remove_not_a_secret",
-    "dismiss_not_a_secret",
     // The plane root's files (issue 1916): the project's own, listed and opened in the
     // person's window alone.
     "plane_tree",

@@ -1048,14 +1048,44 @@ describe("while every push waits on a held file (#10580)", () => {
     expect(screen.queryByRole("group", { name: "Ways out" })).toBeNull();
   });
 
-  it("names the file in the title bar, and says what the incoming commits wait on", () => {
+  it("offers no update while they wait, and offers it again once nothing is waited on", async () => {
+    core([standing(STUCK)]);
+    const drawn = render(<SavingView plane={PLANE} />);
+    await screen.findByRole("status", { name: "notes/theme.md" });
+    expect(screen.queryByTestId("saving-update")).toBeNull();
+    drawn.unmount();
+
+    core([standing({ ...STUCK, stage: "saved", blocked: null, waitsOn: [] })]);
+    render(<SavingView plane={PLANE} />);
+    expect(await screen.findByTestId("saving-update")).toHaveTextContent("Update");
+  });
+
+  it("offers no Save for an update that only held files stopped, though commits wait to go", async () => {
+    const said = "Save first, then update: 1 changed file here is not saved.";
+    const held = { stage: "committed", changed: [], ahead: 2, blocked: null, waitsOn: [] };
+    mockIPC((cmd) => {
+      if (cmd === "plane_saving") return standing({ ...STUCK, ...held });
+      if (cmd === "update_project")
+        return { outcome: "left", reason: "unsaved", said, files: [], whole: true, lines: [] };
+      return null;
+    });
+    render(<SavingView plane={PLANE} />);
+    const saves = () => screen.getAllByRole("button", { name: /^Save/ });
+    await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+    expect(await screen.findByText(said)).toBeVisible();
+    expect(saves().map((one) => one.textContent)).toEqual(["Save"]);
+  });
+
+  it("names the file in the title bar, and opens Saving from what the commits wait on", async () => {
+    const onOpen = vi.fn();
+    const onUpdate = vi.fn();
     render(
       <SaveIndicator
         saving={standing(STUCK)}
         busy={false}
-        onOpen={vi.fn()}
+        onOpen={onOpen}
         onSave={vi.fn()}
-        onUpdate={vi.fn()}
+        onUpdate={onUpdate}
       />,
     );
     const pill = screen.getByTestId("save-indicator-where");
@@ -1063,9 +1093,11 @@ describe("while every push waits on a held file (#10580)", () => {
     expect(tipOf(pill)).toBe(
       "This project's saves are not reaching the team. They stay on this machine until you settle notes/theme.md. Open Saving to settle it.",
     );
-    expect(
-      screen.getByRole("button", { name: "3 incoming, waiting on notes/theme.md" }),
-    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open Saving: 3 incoming, waiting on notes/theme.md" }),
+    );
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(onUpdate).not.toHaveBeenCalled();
   });
 
   it("says the file before a key held back elsewhere", () => {

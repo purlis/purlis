@@ -184,7 +184,7 @@ export const SavesNotShared: Story = {
     await userEvent.tab();
     await userEvent.tab();
     await expect(
-      canvas.getByRole("button", { name: "3 incoming, waiting on notes/theme.md" }),
+      canvas.getByRole("button", { name: "Open Saving: 3 incoming, waiting on notes/theme.md" }),
     ).toHaveFocus();
     await expectFocusInSight();
     // Its tooltip is wider than the picture, which would cut it.

@@ -246,17 +246,23 @@ pub(crate) fn holds(path: &str, one: &purlis_core::planegit::Finding) -> String 
     }
 }
 
-/// What the Inbox says of a held file an incoming commit changes too: every push waits on it.
-fn stops_said(one: &purlis_core::planegit::HeldFile) -> String {
+/// What the Inbox says of a held file every push waits on: an incoming commit changes it too, or,
+/// `beside`, a file that waits with it.
+fn stops_said(one: &purlis_core::planegit::HeldFile, beside: bool) -> String {
     let path = &one.path;
+    let it = if beside {
+        "a file that waits with it"
+    } else {
+        "it too"
+    };
     match one.found.as_slice() {
         [found] => format!(
-            "{}, and an incoming commit changes it too. Saves stay on this machine until you \
+            "{}, and an incoming commit changes {it}. Saves stay on this machine until you \
              settle it.",
             holds(path, found)
         ),
         _ => format!(
-            "{path} is held back, and an incoming commit changes it too. Saves stay on this \
+            "{path} is held back, and an incoming commit changes {it}. Saves stay on this \
              machine until you settle it."
         ),
     }
@@ -324,7 +330,7 @@ fn held_files(root: &Path) -> Vec<AlertRow> {
         return Vec::new();
     }
     let since = planegit::held_since(root);
-    let waits_on = planegit::resolve::resolving(root)
+    let continue_waits_on = planegit::resolve::resolving(root)
         .map(|open| open.waits_on)
         .unwrap_or_default();
     let stuck = standing.blocked.is_some();
@@ -349,9 +355,9 @@ fn held_files(root: &Path) -> Vec<AlertRow> {
             .to_owned(),
             subject: HELD_FILE.to_owned(),
             detail: if stops(one) {
-                stops_said(one)
+                stops_said(one, standing.waits_beside)
             } else {
-                held_said(one, waits_on.contains(&one.path), stuck)
+                held_said(one, continue_waits_on.contains(&one.path), stuck)
             },
             workspaces: Vec::new(),
             since: since.get(&one.path).copied(),

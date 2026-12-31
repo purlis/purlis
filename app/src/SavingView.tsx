@@ -261,6 +261,9 @@ export function SavingView({
   /** Whether the project has unsaved work a save could take before an update. */
   const savesFirst = (now: PlaneSaving) => now.changed.length > 0 && planeSavable(now);
 
+  /** Whether every push waits on a held file. */
+  const stuck = (saving?.waitsOn ?? []).length > 0;
+
   const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
@@ -287,7 +290,7 @@ export function SavingView({
             saving={saving}
             stuck={saving.stage === "blocked"}
             waitsOn={saving.waitsOn ?? []}
-            behind={saving.behind ?? 0}
+            beside={saving.waitsBeside ?? false}
             busy={busy}
             off={readOnly}
             onSaid={(lines) => {
@@ -296,7 +299,8 @@ export function SavingView({
               onSaved?.();
             }}
           />
-          {(saving.behind ?? 0) > 0 && !(savesFirst(saving) && saveBringsIn(saving)) && (
+          {/* Where they wait on a held file, Update could only refuse: its Notice is the way. */}
+          {(saving.behind ?? 0) > 0 && !stuck && !(savesFirst(saving) && saveBringsIn(saving)) && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
               updating={doing?.act === "update"}
@@ -310,7 +314,7 @@ export function SavingView({
             <UpdateLeftNotice
               left={left}
               busy={busy}
-              canSave={planeSavable(saving)}
+              canSave={savesFirst(saving)}
               bringsIn={saveBringsIn(saving)}
               onUpdate={() => void update()}
               onSave={() => void save()}
@@ -327,7 +331,7 @@ export function SavingView({
           {saving.stage === "blocked" &&
             saving.toResolve == null &&
             // Held files every push waits on have their own Notices.
-            (saving.waitsOn ?? []).length === 0 &&
+            !stuck &&
             saving.stoppedBy !== "rebase" &&
             saving.stoppedBy !== "merge" &&
             saving.stoppedBy !== "resolve" && (
@@ -880,8 +884,11 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // Words stay the pill's; only the mark takes the stage's colour.
   const tone = alarm ? "failed" : stage === "saved" && !busy ? "success" : "waiting";
   const waiting = stuckInTheBar(saving.waitsOn)?.waiting;
+  // Where they wait on a held file, Update could only refuse, so the count opens Saving.
   const bringIn =
-    waiting === undefined ? updateSaid(incoming) : `${incoming} incoming, waiting on ${waiting}`;
+    waiting === undefined
+      ? { said: updateSaid(incoming), press: onUpdate }
+      : { said: `Open Saving: ${incoming} incoming, waiting on ${waiting}`, press: onOpen };
   return (
     <span
       className="save-indicator"
@@ -924,11 +931,11 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
       {incoming > 0 && onUpdate !== undefined && (
         <StatusItem
           variant="pill"
-          aria-label={bringIn}
-          tooltip={bringIn}
+          aria-label={bringIn.said}
+          tooltip={bringIn.said}
           pending={updating}
           unavailable={busy}
-          onPress={onUpdate}
+          onPress={bringIn.press}
           className="save-indicator-incoming"
         >
           ↓{incoming}

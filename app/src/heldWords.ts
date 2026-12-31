@@ -86,10 +86,10 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
   return `Held back: ${one.path}, line ${found.line}, may hold a credential${shownAs(found)}.${rest} If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.`;
 }
 
-/** Said before why a file is held back, where an incoming commit changes it too: every push waits
- *  on it. `behind` is how many commits have not come in, that one included. */
-export const stuckSaid = (path: string, behind: number): string =>
-  `This project's saves are not reaching the team. An incoming commit changes ${path} too, so a save still commits here, but nothing can be pushed until you settle this file. ${behind > 1 ? "That commit and those after it wait." : "That commit waits."}`;
+/** Said before why a file is held back, where every push waits on it: an incoming commit changes it
+ *  too, or, `beside`, a file that waits with it. */
+export const stuckSaid = (path: string, beside: boolean): string =>
+  `This project's saves are not reaching the team. An incoming commit changes ${beside ? `a file that waits with ${path}` : `${path} too`}, so a save still commits here, but nothing can be pushed until you settle this file. That commit and any after it wait.`;
 
 /** One of several values in a file. */
 export const findingSaid = (found: SecretFound): string =>

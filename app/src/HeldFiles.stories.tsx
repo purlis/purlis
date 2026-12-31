@@ -59,7 +59,7 @@ const meta = {
     saving: { mode: "push", branch: "main", request: "pull request" },
     stuck: false,
     waitsOn: [],
-    behind: 0,
+    beside: false,
     busy: false,
     onSaid: fn(),
   },
@@ -204,11 +204,11 @@ export const OverTheForgesLimit: Story = {
 
 /** An incoming commit changes a held guess too: red, and first, above a file nothing waits on. */
 export const EveryPushWaits: Story = {
-  args: { secrets: [DUMP, THEME], stuck: true, waitsOn: [THEME.path], behind: 3 },
+  args: { secrets: [DUMP, THEME], stuck: true, waitsOn: [THEME.path] },
   play: async ({ canvasElement }) => {
     const [first] = within(canvasElement).getAllByRole("status");
     await expect(first).toHaveAccessibleName(THEME.path);
-    await expect(first).toHaveTextContent("That commit and those after it wait.");
+    await expect(first).toHaveTextContent("That commit and any after it wait.");
   },
 };
 
@@ -228,6 +228,7 @@ export const ManyFiles: Story = {
         file(`notes/${name}.md`, [GUESS], { since: NOW - 9 * DAY }),
       ),
       LINK,
+      DUMP,
       DEPLOY,
     ],
   },

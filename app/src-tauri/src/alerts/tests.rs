@@ -380,6 +380,22 @@ fn a_held_file_an_incoming_commit_changes_is_the_one_row_and_red() {
 }
 
 #[test]
+fn a_held_file_whose_index_an_incoming_commit_changes_is_not_said_to_be_changed() {
+    use purlis_core::planegit::{HeldFile, HeldFor};
+    let one = HeldFile {
+        path: "memory/a.md".to_owned(),
+        reason: HeldFor::Value,
+        found: Vec::new(),
+        was: None,
+    };
+    assert_eq!(
+        stops_said(&one, true),
+        "memory/a.md is held back, and an incoming commit changes a file that waits with it. \
+         Saves stay on this machine until you settle it."
+    );
+}
+
+#[test]
 fn a_held_file_says_why_and_whether_continue_waits_on_it() {
     use purlis_core::planegit::{Finding, HeldFile, HeldFor};
     let finding = |line| Finding {

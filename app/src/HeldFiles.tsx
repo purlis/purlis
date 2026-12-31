@@ -55,7 +55,7 @@ export function HeldFiles({
   saving,
   stuck,
   waitsOn,
-  behind,
+  beside,
   busy,
   off,
   onSaid,
@@ -66,10 +66,10 @@ export function HeldFiles({
   saving: Pick<PlaneSaving, "mode" | "branch" | "request">;
   /** While no save reaches the team: the Notices do not say that the rest is saved. */
   stuck: boolean;
-  /** The held files an incoming commit changes too, so every push waits on them. */
+  /** The held files every push waits on, since an incoming commit changes them too. */
   waitsOn: readonly string[];
-  /** How many commits have not come in. */
-  behind: number;
+  /** Whether it changes only files that wait with those, and not those. */
+  beside: boolean;
   /** While a save runs: an answer waits for it. */
   busy: boolean;
   /** Why the project's files are not written, when it is read-only. */
@@ -203,10 +203,15 @@ export function HeldFiles({
       return undefined;
     });
   const ignore = (path: string) =>
-    settle(path, "ignore", ({ outcome }) => {
+    settle(path, "ignore", ({ outcome, lines }) => {
       if (outcome === "ignored") return [`Added ${path} to .gitignore, and saved that.`];
       if (outcome === "ignored-unsaved")
-        return [`Added ${path} to .gitignore. The next save takes that change.`];
+        // The core says last why the line is not saved now.
+        return [
+          `Added ${path} to .gitignore. The next save takes that change.`,
+          ...lines.slice(-1),
+        ];
+      // `ignored-unpushed` too: what the save said is why it stopped.
       return undefined;
     });
 
@@ -299,7 +304,7 @@ export function HeldFiles({
       >
         {[
           words,
-          stops ? stuckSaid(one.path, behind) : undefined,
+          stops ? stuckSaid(one.path, beside) : undefined,
           heldSaid(one, stuck, gone.length),
           one.was === null ? undefined : `Until then it stays saved as ${one.was}.`,
           ago === undefined ? undefined : `${ago[0].toUpperCase()}${ago.slice(1)}.`,

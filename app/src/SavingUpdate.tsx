@@ -107,7 +107,7 @@ export function UpdateLeftNotice({
 }: {
   left: ProjectUpdate;
   busy: boolean;
-  /** Whether a save of the project could run now. */
+  /** Whether a save of the project has something to take: held files alone are nothing. */
   canSave: boolean;
   /** Whether that save brings the incoming commits in itself. */
   bringsIn: boolean;
