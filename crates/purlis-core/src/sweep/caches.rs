@@ -36,11 +36,11 @@ use crate::leftovers::{self, HOME_NOTE};
 use crate::reposmodel::Pressure;
 
 /// How long no chat of a project started before its caches may go.
-pub const IDLE_FOR: Duration = Duration::from_secs(28 * 24 * 60 * 60);
+pub const IDLE_FOR: Duration = leftovers::HOME_IDLE;
 
 /// How far below a home its last write is looked for: as deep as sccache keeps an entry, which is
 /// `sccache/<level>/<persona>/<a>/<b>/<c>/<entry>`. A write that adds one changes no folder above it.
-const WRITES_WITHIN: usize = 3;
+const WRITES_WITHIN: usize = 7;
 
 /// How far below a home its folders are deleted one at a time, so a stop is heard between them.
 const STOPS_WITHIN: usize = 3;
@@ -112,9 +112,11 @@ pub fn clear(
     room: &mut dyn FnMut() -> io::Result<Room>,
 ) -> Vec<Went> {
     let mut went = Vec::new();
-    let _ = pressure;
+    if !pressure.is_on() || !super::may_clear(pressure, super::ClearedBecause::Pressure) {
+        return went;
+    }
     let mut short = || match room() {
-        Ok(room) => room.size > 0 && Room { coming: 0, ..room }.is_short(with.limits),
+        Ok(room) => room.size > 0 && room.is_short(with.limits),
         Err(why) => {
             tracing::warn!("purlis: no caches go: the disk they are on was not read: {why}");
             false
@@ -124,6 +126,7 @@ pub fn clear(
         return went;
     }
     // What an earlier clearing left aside frees space, and costs nobody anything.
+    leftovers::finish_removals(&homes_in(with.data), with.stopped);
     for one in idle(with) {
         if (with.stopped)() || !short() {
             break;
@@ -181,20 +184,19 @@ fn idle(with: &Clears<'_>) -> Vec<Idle> {
         })
         .collect();
     idle.sort_by(|a, b| {
-        b.last_started
-            .cmp(&a.last_started)
+        a.last_started
+            .cmp(&b.last_started)
             .then(a.project.cmp(&b.project))
     });
     idle
 }
 
 fn is_idle(last_started: Timestamp, now: Timestamp) -> bool {
-    last_started > now
-        || u128::try_from(
-            now.as_nanosecond()
-                .saturating_sub(last_started.as_nanosecond()),
-        )
-        .is_ok_and(|idle| idle >= IDLE_FOR.as_nanos())
+    u128::try_from(
+        now.as_nanosecond()
+            .saturating_sub(last_started.as_nanosecond()),
+    )
+    .is_ok_and(|idle| idle >= IDLE_FOR.as_nanos())
 }
 
 /// **When a chat of `project`, whose caches are `home`, last started** (see the module).
@@ -204,7 +206,7 @@ fn last_started(home: &Path, project: &Path) -> io::Result<Timestamp> {
     }
     let noted = std::fs::symlink_metadata(home.join(HOME_NOTE))?.modified()?;
     let noted = Timestamp::try_from(noted).map_err(io::Error::other)?;
-    let closed = crate::chatrecords::last_started_or_refusal(project).unwrap_or(None);
+    let closed = crate::chatrecords::last_started_or_refusal(project)?;
     Ok(closed.map_or(noted, |closed| closed.max(noted)))
 }
 
@@ -214,11 +216,13 @@ fn take(with: &Clears<'_>, one: &Idle) -> Result<u64, String> {
     let aside = {
         // The look through the home takes a while, and a start may wait for what `nobody` answers,
         // so that is let go first: it only saves the look where a chat is open.
-        let _closed = (with.nobody)(&one.project).ok();
+        drop((with.nobody)(&one.project)?);
         let _cargo = unused(&one.home, with)?;
         // From here a start waits, and only for a last look and the rename. A chat that started
         // meanwhile is open, or has written its note.
-        let _no_start = filelock::beside(&one.home, Duration::ZERO, "this project's caches").ok();
+        let _closed = (with.nobody)(&one.project)?;
+        let _no_start = filelock::beside(&one.home, Duration::ZERO, "this project's caches")
+            .map_err(|why| why.to_string())?;
         let last = last_started(&one.home, &one.project).map_err(|why| why.to_string())?;
         if !is_idle(last, with.now) {
             return Err("a chat started meanwhile".to_owned());
@@ -239,10 +243,8 @@ fn take(with: &Clears<'_>, one: &Idle) -> Result<u64, String> {
 fn unused(home: &Path, with: &Clears<'_>) -> Result<Option<std::fs::File>, String> {
     let unread = |why: io::Error| format!("they could not be read: {why}");
     let since = super::clearing::before(with.now, with.limits.unused_after);
-    let Ok(top) = HeldDirectory::open_below(home, Path::new("")) else {
-        return Ok(None);
-    };
-    if written_since(&top, WRITES_WITHIN, since, with.stopped).unwrap_or(false) {
+    let top = HeldDirectory::open_below(home, Path::new("")).map_err(unread)?;
+    if written_since(&top, WRITES_WITHIN, since, with.stopped).map_err(unread)? {
         return Err("they were used in the last hour".to_owned());
     }
     let lock = top
@@ -269,7 +271,9 @@ fn written_since(
     since: i128,
     stopped: &dyn Fn() -> bool,
 ) -> io::Result<bool> {
-    let _ = stopped;
+    if stopped() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
     let mut folders = Vec::new();
     for name in dir.names()? {
         let read = dir.stat(&name)?;
@@ -307,7 +311,7 @@ pub(crate) fn deleted(aside: &Path, stopped: &dyn Fn() -> bool) -> Result<u64, (
         match go() {
             // Left as it is it would stay for good, and no later home of the project could be set
             // aside beside it.
-            Err(why) if why.kind() == io::ErrorKind::InvalidFilename => {
+            Err(why) if why.kind() == io::ErrorKind::InvalidData => {
                 let depth = Limits::default().manifest_depth;
                 named_plainly(&above.open_dir(name)?, dev, depth, stopped)?;
                 go()
@@ -386,7 +390,7 @@ pub fn nobody_has_open(data: &Path, config: Option<&Path>, project: &Path) -> Re
         // Let go of at once: this only asks whether an app holds it.
         Ok(file) => match file.try_lock_shared() {
             Ok(()) => drop(filelock::Held::locked(file)),
-            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::WouldBlock) => return Err("the project is open in purlis".to_owned()),
             Err(TryLockError::Error(why)) => return Err(not_known(&why)),
         },
         Err(why) if why.kind() == io::ErrorKind::NotFound => {}
@@ -395,20 +399,20 @@ pub fn nobody_has_open(data: &Path, config: Option<&Path>, project: &Path) -> Re
     match crate::reopen::read_strictly(project) {
         Ok(None) => {}
         Ok(Some(record)) if record.chats.is_empty() => {}
-        Ok(Some(_)) => {}
+        Ok(Some(_)) => return Err("chats of the project are open".to_owned()),
         Err(why) => return Err(not_known(&why)),
     }
-    let Some(config) = config else {
-        return Ok(());
-    };
-    let _ = crate::homeprojects::Homes::runs_in(config, project)?;
+    let config = config.ok_or_else(|| not_known(&"this account has no config folder"))?;
+    if crate::homeprojects::Homes::runs_in(config, project)? {
+        return Err("a chat of the project runs".to_owned());
+    }
     Ok(())
 }
 
 /// **Whether `open` says that nobody at all is open** in the project it was read of.
 pub fn nobody_is_open(open: &super::clearing::OpenNow) -> Result<(), String> {
     let chats = &open.open;
-    let Some(live) = chats.live.as_ref() else {
+    let Some(live) = chats.live.as_ref().filter(|_| !chats.unknown) else {
         return Err("who is open is not known".to_owned());
     };
     if !live.is_empty() || chats.unnamed || !chats.stand_at.is_empty() || !open.chats.is_empty() {

@@ -297,6 +297,9 @@ pub struct OfCaches<'a> {
 /// [`run`] cleared the build outputs on it (D-DISK-12, #10751). Only after a run that read every
 /// folder of the project on that disk: one of some folders cannot say that no build output is left.
 pub fn caches_after(with: &Clears<'_>, of: &OfCaches<'_>, now: Timestamp) -> Vec<caches::Went> {
+    if with.clocks != Clocks::Agree {
+        return Vec::new();
+    }
     let homes = caches::homes_in(of.data);
     if homes.symlink_metadata().is_err() {
         return Vec::new();
