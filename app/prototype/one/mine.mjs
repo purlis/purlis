@@ -46,12 +46,7 @@ await step("words", async () => {
 if (which === "folder") {
   await step("a change", async () => {
     check("it changes a file of the folder", await until(async () => (await chat()).edited === "essay.md" && (await chat()).state === "ended"), await chat()); await shot("4-done");
-    await button("Keep versions").click(); await wait(500);
-    const says = await page.getByRole("dialog").innerText(); check("Keep versions says first what it does", /Git repo in this folder/.test(says) && /Nothing leaves this Mac/.test(says), says); await shot("5-versions");
-    await wait(1600); await page.getByRole("dialog").getByRole("button", { name: "Keep versions" }).click(); await wait(700);
-    check("the project has a repo", await run(() => window.whole.get().first.code === "repo" && window.whole.get().first.repo === "notes")); await shot("6-kept");
-    await page.keyboard.press("Meta+t"); await wait(500); await page.keyboard.type("List my sources"); await page.keyboard.press("Enter"); await wait(700);
-    check("a new chat has a branch of its own at once", (await page.locator('[data-view="repos"] [data-row="notes/list-my-sources"]').count()) === 1); await shot("7-branch");
+    // What comes after it, versions and going back, is walked by writer.mjs (193).
   });
 } else {
   await step("an ask", async () => {

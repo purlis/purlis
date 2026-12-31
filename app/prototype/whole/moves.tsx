@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Work can be moved (160 M5): what a branch, a repo and a file let you do where they stand, and
 // "Hand to…", which gives a chat's branch and a summary you can change to another persona. And what a turn used (160 M4).
-import { clockOf, differs, goBack, keepVersion, linesOf, textsOf } from "./folder";
+import { alsoHere, clockOf, differs, goBack, linesOf, type Version } from "./folder";
 import { useState } from "react";
 import { Dialog } from "../../src/ui/dialog/Dialog";
 import { Button } from "../../src/ui/button/Button";
@@ -10,7 +10,7 @@ import { Select } from "../../src/ui/select/Select";
 import { PERSONAS, PROJECTS } from "../world";
 import { branchOf, worksOn, type Chat, type StartsAt } from "./data";
 import { byWords, wordsOf, type On } from "../one/ways";
-import { get, openChat, say, set, toTerminal } from "./store";
+import { get, openChat, say, set } from "./store";
 import { openPage } from "./pages";
 import { askFor, startWith } from "./dialogs";
 
@@ -51,36 +51,43 @@ export function menuAct(kind: Kind, says: string, id: string, on: On): void {
   byWords(kind, says, on);
 }
 
-// ---- Keep versions -------------------------------------------------------------------------------------------------
-/** A folder without a repo gets one, on this Mac alone (177 M2). It says before the yes what it does. */
-export function KeepVersions({ close }: { close: () => void }) {
-  const { first, project, versions } = useAll(), name = PROJECTS[project];
-  if (versions) return <Versions close={close} />;
-  const go = () => { close(); if (!first) set({ texts: textsOf([{ name: "refund.md" }]) }); keepVersion("When you began to keep versions", undefined, Object.keys(get().texts)); say(`Versions of ${name} are kept from now on`); toTerminal(); };
-  return (
-    <Dialog title={`Keep versions of ${name}?`} subtitle={first?.folder} onClose={close} main={{ children: "Keep versions", onPress: go }}>
-      <div className="dg-form">
-        <p className="dg-says">purlis makes a Git repo in this folder and keeps a version before each change. Chats go on working in the folder itself. Nothing leaves this Mac.</p>
-        <p className="dg-says">Your files stay as they are. You can look at each version, and go back to it.</p>
-      </div>
+// ---- Versions ------------------------------------------------------------------------------------------------------
+/** Every version of the folder, newest first: when, which chat, how many files. Going back says first which files change, keeps what
+ *  stands there, and is refused while a chat works. Nothing here is written into the person's folder. */
+export function Versions({ close, drop }: { close: () => void; drop?: boolean }) {
+  const s = useAll(), all = s.versions, name = PROJECTS[s.project], [look, setLook] = useState<string | null>(null), [to, setTo] = useState<Version | null>(null);
+  const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`, busy = alsoHere(s);
+  if (drop) return (
+    <Dialog title={`Delete ${all.length === 1 ? "the version" : `the ${all.length} versions`} of ${name}?`} onClose={close} main={{ children: all.length === 1 ? "Delete the version" : `Delete ${all.length} versions`, variant: "danger", onPress: () => { set({ versions: [] }); close(); say(`The versions of ${name} are deleted`); } }}>
+      <p className="dg-says">Your files stay as they are. You can't go back to a version after this. There is no undo.</p>
     </Dialog>
   );
-}
-/** Every version of the folder, newest first: when, which chat, how many files. Going back keeps what stands there first. */
-function Versions({ close }: { close: () => void }) {
-  const s = useAll(), all = s.versions ?? [], [look, setLook] = useState<string | null>(null);
+  if (to) {
+    const change = differs(to.texts, s.texts);
+    return busy.length > 0 ? (
+      <Dialog key="busy" title="Not while a chat works" onClose={() => setTo(null)} cancel={{ children: "Back" }}>
+        <p className="dg-says">“{busy[0].name}”{busy.length > 1 ? ` and ${busy.length - 1} more` : ""} {busy.length > 1 ? "work" : "works"} in this folder now. Go back when {busy.length > 1 ? "they are" : "it is"} done, or stop {busy.length > 1 ? "them" : "it"} first.</p>
+      </Dialog>
+    ) : (
+      <Dialog key="to" title={`Go back to ${clockOf(to.at)}?`} subtitle={to.says} onClose={() => setTo(null)} main={{ children: "Go back", byReturn: false, onPress: () => { goBack(to); setTo(null); } }}>
+        <p className="dg-says">{files(change.length)} {change.length === 1 ? "changes" : "change"}. What is here now is kept first.</p>
+        <ul className="vs-files">{change.map((file) => <li key={file}>{file}{to.texts[file] === undefined ? <small>goes, it was not there then</small> : s.texts[file] === undefined ? <small>comes back</small> : null}</li>)}</ul>
+      </Dialog>
+    );
+  }
   return (
-    <Dialog title={`Versions of ${PROJECTS[s.project]}`} subtitle={s.first?.folder} size="wide" onClose={close} cancel={{ children: "Close" }}>
+    <Dialog key="all" title={`Versions of ${name}`} subtitle={s.keeps ? "Versions are kept on this Mac. purlis sends them nowhere." : "Versions are off. You turn them on in Settings."} size="wide" onClose={close} cancel={{ children: "Close" }}>
+      {all.length === 0 && <p className="vs-none">No version yet. {s.keeps ? "One is kept before each turn that changes files." : ""}</p>}
       <ol className="vs">
         {all.map((one, at) => {
           // What came after it, up to the next version or to what stands there now.
-          const after = at === 0 ? s.texts : all[at - 1].texts, files = differs(one.texts, after), open = look === one.id;
+          const after = at === 0 ? s.texts : all[at - 1].texts, some = differs(one.texts, after), open = look === one.id, chat = one.chat && s.chats[one.chat]?.name;
           return (
             <li key={one.id}>
-              <div><time>{clockOf(one.at)}</time><span><b>{one.says}</b><small>{[one.chat && s.chats[one.chat] && !one.says.includes(s.chats[one.chat].name.replace(/…$/, "")) && `By ${s.chats[one.chat].name}`, files.length === 0 ? "Nothing changed after it" : `${files.length} ${files.length === 1 ? "file" : "files"} changed after it`].filter(Boolean).join(", ")}</small></span>
-                <Button size="sm" variant="ghost" isDisabled={files.length === 0} aria-expanded={open} aria-label={`Look at ${clockOf(one.at)}, ${one.says}`} onPress={() => setLook(open ? null : one.id)}>Look</Button>
-                <Button size="sm" isDisabled={differs(one.texts, s.texts).length === 0} aria-label={`Go back to ${clockOf(one.at)}, ${one.says}`} onPress={() => goBack(one)}>Go back</Button></div>
-              {open && files.map((file) => <section key={file} aria-label={file}><h3>{file}</h3>{linesOf(one.texts[file] ?? "", after[file] ?? "").map((hunk) => <ol key={hunk.id} className="pg-code">{hunk.lines.map((line, n) => <li key={n} data-is={line[0] === "+" ? "new" : line[0] === "-" ? "gone" : undefined}><i /><b>{line[0]}</b><code>{line.slice(2) || " "}</code></li>)}</ol>)}</section>)}
+              <div><time>{clockOf(one.at)}</time><span><b>{one.says}</b><small>{some.length === 0 ? "Nothing changed after it" : chat ? `${files(some.length)} changed while “${chat}” worked` : `${files(some.length)} changed after it`}</small></span>
+                <Button size="sm" variant="ghost" isDisabled={some.length === 0} aria-expanded={open} aria-label={`Look at ${clockOf(one.at)}, ${one.says}`} onPress={() => setLook(open ? null : one.id)}>Look</Button>
+                <Button size="sm" isDisabled={differs(one.texts, s.texts).length === 0} aria-label={`Go back to ${clockOf(one.at)}, ${one.says}`} onPress={() => setTo(one)}>Go back</Button></div>
+              {open && some.map((file) => <section key={file} aria-label={file}><h3>{file}</h3>{linesOf(one.texts[file] ?? "", after[file] ?? "").map((hunk) => <ol key={hunk.id} className="pg-code">{hunk.lines.map((line, n) => <li key={n} data-is={line[0] === "+" ? "new" : line[0] === "-" ? "gone" : undefined}><i /><b>{line[0]}</b><code>{line.slice(2) || " "}</code></li>)}</ol>)}</section>)}
             </li>
           );
         })}

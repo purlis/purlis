@@ -1,11 +1,11 @@
 // PROTOTYPE (#10909), throwaway: never merged. A folder without a repo (attack 28): chats work in the folder itself, purlis keeps a version
-// before each turn that changes files, and going back keeps one first, so it can be undone. Nothing here has a branch or a remote.
+// before each turn that changes files, always and in its own place (193), and going back keeps one first, so it can be undone. Nothing here has a branch or a remote.
 import type { Chat, File } from "./data";
 import type { Changed, Hunk } from "./finished";
 import { get, say, set, type S } from "./store";
 
 /** What a chat changed in the folder: the file as it was before its turn, and after it. */
-export type Edit = { chat: string; file: string; before: string; after: string; at: number };
+export type Edit = { chat: string; file: string; before: string; after: string; at: number; /** Versions were off: the text before is not known. */ blind?: boolean };
 /** The whole folder at one moment, and why it was kept. */
 export type Version = { id: string; at: number; says: string; chat?: string; files: string[]; texts: Record<string, string> };
 
@@ -29,18 +29,18 @@ function rewritten(text: string, words: string): string {
   if (/title|name|heading/i.test(words)) return ["# Three boxes I never opened", ...lines.slice(1)].join("\n");
   return `${text}\n\nThat is all I would add today.`;
 }
-/** The turn of a chat in this folder changes one file. A version of what stood there is kept first, once the person asked for versions. */
+/** The turn of a chat in this folder changes one file. A version of what stood there is kept first, unless versions are off in Settings. */
 export function editIn(id: string, file: string, words: string): Edit {
   const s = get(), before = s.texts[file] ?? "", apart = s.chats[id]?.at?.own === true, from = apart ? s.edits.filter((one) => one.chat === id && one.file === file).at(-1)?.after ?? before : before;
-  const edit: Edit = { chat: id, file, before: from, after: rewritten(from, words), at: Date.now() };
-  if (s.versions && !apart) keepVersion(`Before "${words.length > 40 ? `${words.slice(0, 39)}…` : words}"`, id, [file]);
+  const edit: Edit = { chat: id, file, before: from, after: rewritten(from, words), at: Date.now(), blind: !s.keeps };
+  if (s.keeps && !apart) keepVersion(`Before "${words.length > 40 ? `${words.slice(0, 39)}…` : words}"`, id, [file]);
   // A branch of its own holds the change; the folder has it once it is merged.
   set((now) => ({ edits: [...now.edits, edit], ...(apart ? {} : { texts: { ...now.texts, [file]: edit.after } }) }));
   return edit;
 }
 let made = 0;
 export function keepVersion(says: string, chat?: string, files: string[] = []) {
-  set((s) => ({ versions: [{ id: `v${++made}`, at: Date.now(), says, chat, files, texts: s.texts }, ...(s.versions ?? [])] }));
+  set((s) => ({ versions: [{ id: `v${++made}`, at: Date.now(), says, chat, files, texts: s.texts }, ...s.versions] }));
 }
 export function goBack(version: Version) {
   const s = get(), differ = differs(version.texts, s.texts);
@@ -69,10 +69,10 @@ export function linesOf(before: string, after: string): Hunk[] {
   all.forEach((one, at) => { if (!near[at]) return; if (at === 0 || !near[at - 1]) out.push({ id: `w${at}`, at: "", from: one.at, lines: [] }); out.at(-1)!.lines.push(one.text); });
   return out;
 }
-/** What this chat changed here, from before its first edit to after its last. */
+/** What changed here while this chat worked, from before its first edit to after its last. */
 export function changedHere(s: S, chat: Chat): Changed[] {
   const mine = s.edits.filter((one) => one.chat === chat.id);
-  return [...new Set(mine.map((one) => one.file))].map((file) => { const all = mine.filter((one) => one.file === file); return { file, note: all[0].before === "" ? "New" : undefined, hunks: linesOf(all[0].before, all.at(-1)!.after) }; }).filter((one) => one.hunks.length > 0);
+  return [...new Set(mine.map((one) => one.file))].map((file) => { const all = mine.filter((one) => one.file === file); return { file, note: all[0].blind ? "No version before this turn: versions are off" : all[0].before === "" ? "New" : undefined, hunks: all[0].blind ? [{ id: "w0", at: "", from: 1, lines: all.at(-1)!.after.split("\n").map((line) => `  ${line}`) }] : linesOf(all[0].before, all.at(-1)!.after) }; }).filter((one) => one.hunks.length > 0);
 }
 /** Who works in the same folder now: nothing keeps two of them apart. */
 export const alsoHere = (s: S, but?: string) => Object.values(s.chats).filter((one) => one.id !== but && one.project === s.project && one.here && ["working", "needs"].includes(one.state));

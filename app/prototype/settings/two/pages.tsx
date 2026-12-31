@@ -19,7 +19,9 @@ import { THEME_PAGES } from "./theme";
 import { Placed } from "../../one/placed";
 import { askFor } from "../../whole/dialogs";
 import { way } from "../../one/ways";
-import { say } from "../../whole/store";
+import { get, say, set as setWindow } from "../../whole/store";
+import { useAll } from "../../whole/ui";
+import { Switch } from "../../../src/ui/choice/Switch";
 
 export type RowDef = {
   id: string;
@@ -63,6 +65,19 @@ function Looser() {
     </Row>
   );
 }
+/** For chats that work in the folder itself. Off keeps no more; what is kept goes only by its own button. */
+const versionsRow: RowDef = { id: "versions", words: "versions of files keep go back delete versions folder without a repo", set: () => !get().keeps, draw: () => <VersionsRow /> };
+function VersionsRow() {
+  const { keeps, versions } = useAll();
+  return (
+    <Row id="versions" name="Keep versions of files" help="Before each turn of a chat that works in the folder itself. Versions are kept on this Mac. purlis sends them nowhere.">
+      <div className="r2-pair">
+        <Switch aria-label="Keep versions of files" isSelected={keeps} onChange={(on) => { setWindow({ keeps: on }); say(on ? "Versions are kept" : "No more versions are kept. Those you have stay"); }} />
+        {versions.length > 0 && <Button size="sm" variant="ghost" onPress={() => askFor({ is: "versions", drop: true })}>Delete versions…</Button>}
+      </div>
+    </Row>
+  );
+}
 const drawn = PAGES.map((page): Page2 => ({
   id: page.id, label: page.label, level: page.level,
   // Every ceiling is on its own limit's row, so a list of them again says nothing.
@@ -70,7 +85,7 @@ const drawn = PAGES.map((page): Page2 => ({
     title: one.title, says: one.says,
     rows: one.blocks.flatMap((block) => (block.kind === "setting" ? [setting(block.id)] : OWN[block.kind](s))),
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,
-  })), ...(page.id === "project.sandbox" ? [{ title: "Looser rules this project asks for", rows: [looser] }, { title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
+  })), ...(page.id === "project.general" ? [{ title: "Versions", rows: [versionsRow] }] : []), ...(page.id === "project.sandbox" ? [{ title: "Looser rules this project asks for", rows: [looser] }, { title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
 }));
 /** One list, one Revoke. A revoked row stays until Settings closes or its Undo, so nothing under the pointer moves. */
 const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children rule`, set: () => true, draw: () => (

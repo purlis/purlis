@@ -1036,6 +1036,7 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 [data-few-edges] .w-window .w-seg[aria-pressed="true"], [data-few-edges] .w-window .w-view-icon[data-lit="open"] > [data-scope="button"] { background: var(--step-3) !important; }
 [data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--step-3); box-shadow: none; }
 /* The versions of a folder. */
+.vs-none { margin: 0; color: var(--text-muted); }
 .vs { margin: 0; padding: 0; list-style: none; } .vs > li + li { border-block-start: 1px solid var(--border-subtle); }
 .vs > li > div { display: flex; align-items: center; gap: var(--d8); min-block-size: 52px; } .vs time { flex: none; inline-size: 48px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .vs > li > div > span { flex: 1 1 0; min-inline-size: 0; } .vs span > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vs span > b { font-weight: var(--w4); } .vs small { color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
@@ -1044,3 +1045,4 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .n-below[data-from="chats"] > button { inline-size: calc(100% - 3px); }
 .fw-foot { align-items: center; }
 .fw-foot:has(textarea:not(:placeholder-shown)) { align-items: end; }
+.vs-files { margin: var(--d8) 0 0; padding: 0; list-style: none; } .vs-files > li { display: flex; gap: var(--d8); align-items: baseline; min-block-size: 28px; } .vs-files small { color: var(--text-muted); }

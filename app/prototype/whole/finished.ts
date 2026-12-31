@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work, its rules (finished-work-grilled.md): what purlis can say of the proof, which
 // piece comes next, and what becomes of a comment. "Done" means "I have read it": it merges, pushes and removes nothing.
-import { changedHere, isFolder, mergeApart } from "./folder";
+import { changedHere, isFolder, mergeApart, textsOf } from "./folder";
 import { branchOf, type Chat } from "./data";
 import { frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
 
@@ -69,12 +69,13 @@ const fiveOn = (branch: string) => Object.entries(FIVE).find(([id, one]) => !one
 /** The forge or git says no: nothing was merged. */
 export const mergeOf = (id: string): boolean => { const one = FIVE[id]; if (isFolder(get())) { mergeApart(id); putFin(id, { merged: true }); return true; } if (!one) return true; const no = (one.clash || one.loose !== undefined) && finOf(get(), id).since === undefined; putFin(id, no ? { clash: true } : { merged: true, clash: false }); return !no; };
 export const isFive = (id: string) => id in FIVE;
+const REFUND = textsOf([{ name: "refund.md" }]);
 export function fiveFinished() {
   set((s) => {
     const at = s.order.findIndex((id) => /search index/.test(s.chats[id]?.name ?? "")), ids = Object.keys(FIVE).filter((id) => !s.chats[id]);
     if (at < 0 || ids.length === 0) return {};
     const chats = Object.fromEntries(ids.map((id, n): [string, Chat] => [id, { id, project: 0, name: FIVE[id].name, who: FIVE[id].who, ws: "checkout-flow", state: "ended", news: true, doing: `Finished ${6 + n * 4} min ago`, context: 31 + n * 6, ...(FIVE[id].bare ? { here: true } : { edited: FIVE[id].files[0].file, committed: true }) }]));
-    return { chats: { ...s.chats, ...chats }, order: [...s.order.slice(0, at), ...ids, ...s.order.slice(at)] };
+    return { texts: REFUND, versions: [{ id: "five", at: Date.now() - 24 * 60_000, says: "Before \"Write down how a refund works\"", chat: "0:9105", files: ["refund.md"], texts: {} }], chats: { ...s.chats, ...chats }, order: [...s.order.slice(0, at), ...ids, ...s.order.slice(at)] };
   });
 }
 

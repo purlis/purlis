@@ -44,12 +44,11 @@ export function StartsAtChoice({ value, onChange }: { value: StartsAt; onChange:
 }
 /** In a folder without a repo a chat works in the folder itself; a branch of its own is there for who picks it. */
 function InFolder({ value, onChange }: { value: StartsAt; onChange: (to: StartsAt) => void }) {
-  const s = get(), [open, setOpen] = useState(false), others = alsoHere(s), apart = value.apart === true && s.versions !== null;
+  const s = get(), [open, setOpen] = useState(false), others = alsoHere(s), apart = value.apart === true;
   const says = apart ? "On a branch of its own" : "In the folder itself";
   return (
     <div className="dg-place">
-      {s.versions === null ? <p>In the folder itself. There are no versions to go back to.</p>
-        : <Button inline variant="ghost" aria-expanded={open} aria-label={`${says}. Change`} onPress={() => setOpen(!open)}><span className="dg-place-says">{says}</span><ChevronDown aria-hidden="true" /></Button>}
+      <Button inline variant="ghost" aria-expanded={open} aria-label={`${says}. Change`} onPress={() => setOpen(!open)}><span className="dg-place-says">{says}</span><ChevronDown aria-hidden="true" /></Button>
       {open && <div className="dg-field"><Select aria-label="Where it works" value={apart ? "apart" : "here"} options={[{ value: "here", label: "In the folder itself" }, { value: "apart", label: "On a branch of its own" }]} onValueChange={(to) => onChange({ ...value, own: to === "apart", from: "main", apart: to === "apart" })} /></div>}
       {apart ? <small>Your folder gets its change when you merge it.</small> : others.length > 0 && <small role="status">“{others[0].name}”{others.length > 1 ? ` and ${others.length - 1} more` : ""} {others.length > 1 ? "work" : "works"} in this folder now. Two at once can write over each other.</small>}
     </div>

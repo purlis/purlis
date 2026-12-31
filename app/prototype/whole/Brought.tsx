@@ -126,7 +126,7 @@ export function FinishedWork({ id }: { id: string }) {
         {files.length > 0 || back ? (
           <div className="fw-bar">
             {back && <Parts label="Which changes" parts={[["since", "Since you looked"], ["all", "Everything"]] as const} now={since ? "since" : "all"} choose={(to) => putFin(id, { all: to === "all" })} />}
-            {files.length > 0 ? <More label={`${some(files.length, "file")}, go to one`} className="fw-files" icon={<><span>{some(files.length + (since ? 0 : piece.rest?.length ?? 0), "file")}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
+            {files.length > 0 ? <More label={`${some(files.length, "file")}, go to one`} className="fw-files" icon={<><span>{some(files.length + (since ? 0 : piece.rest?.length ?? 0), "file")}{piece.bare ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : <span className="fw-n">No file changed since you looked</span>}
           </div>
         ) : <p className="fw-none">What it found is in the terminal. <Button size="sm" variant="ghost" onPress={() => { putFin(id, { on: "terminal" }); toTerminal(); }}>Show the terminal</Button></p>}
         {files.map((one) => {
@@ -172,7 +172,7 @@ export function FinishedWork({ id }: { id: string }) {
         <span className="fw-acts">
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
           {state === "failed" ? <Button variant="ghost" onPress={() => go(() => setNote(doneWith(id, piece) ?? ""))}>{next ? "Done, next" : "Done"}</Button>
-            : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>{s.versions ? "Versions" : "Keep versions"}</Button>
+            : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
               : files.length > 0 && !fin.merged && branch && <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 70, name: branch, chat: id })}>Merge…</Button>}
           <Button variant="primary" data-main="" onPress={() => go(main[1])}>{main[0]}</Button>
         </span>

@@ -4,7 +4,7 @@
 import { mergeOf } from "./finished";
 import { branchOf } from "./data";
 import { ChevronDown } from "lucide-react";
-import { HandTo, Help, KeepVersions } from "./moves";
+import { HandTo, Help, Versions } from "./moves";
 import { real } from "../one/real";
 import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import type { StartsAt } from "./data";
@@ -32,7 +32,7 @@ import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 
-export type Asked = { is: "help" } | { is: "versions" } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -89,7 +89,7 @@ export function startWith(says: string, name = "", at: StartsAt = placeInHand(),
   startChat(who);
   const id = tabOf(get())?.focus;
   if (!id) return id;
-  if (!get().first || (at.apart && get().versions)) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
+  if (!get().first || at.apart) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
   if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
   if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
   return id;
@@ -351,7 +351,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <KeepVersions close={close} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

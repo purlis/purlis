@@ -66,7 +66,7 @@ await step("41 files", async () => {
 });
 await step("no repo", async () => {
   const now = await state(); await shot("12-no-repo");
-  check("no repo: No tests ran, without a triangle, Keep versions", now.front === "0:9105" && now.proof === "No tests ran" && !now.warn && await fw.getByRole("button", { name: "Keep versions" }).count() === 1 && /1 file/.test(await fw.locator(".fw-files").innerText()), now);
+  check("no repo: No tests ran, without a triangle, Versions", now.front === "0:9105" && now.proof === "No tests ran" && !now.warn && await fw.getByRole("button", { name: "Versions", exact: true }).count() === 1 && /1 file/.test(await fw.locator(".fw-files").innerText()), now);
   await page.keyboard.press("Meta+Shift+D"); await wait(800); const on = await state();
   await page.keyboard.press("Meta+z"); await wait(700); const undone = await state(); check("⌘Z brings it back to read, in its place", undone.front === "0:9105" && /^Done/.test(undone.main), { on, undone });
   const text = await fw.innerText(); check("never Accept, Approve, Done at or a score", !/Accept|Approve|Done at|score/i.test(text), text.slice(0, 200));

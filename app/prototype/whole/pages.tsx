@@ -82,14 +82,14 @@ export function changedIn(key: string, discarded: string[]): Changed[] {
   if (five) return five;
   return (branchNamed(key) || ["keep.ts", "this file"].includes(key) ? [...CHANGED, ...MORE] : THEME).slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
 }
-/** "3 files" while the person has not looked at what the chat changed; nothing when there is nothing new. */
+/** "3 files" while the person has not looked at what changed while the chat worked; nothing when there is nothing new. */
 export function NewFiles({ id, front }: { id: string; front: boolean }) {
   const s = useAll(), { chats, discarded, sawFiles, fin } = s;
   if (fin[id]?.on === "changes") return null;
   const branch = branchOf(chats[id]);
   const n = sawFiles.includes(id) || kindOf(id) ? 0 : branch ? changedIn(branch.name, discarded).length : chats[id].here ? changedHere(s, chats[id]).length : 0;
   if (n === 0) return null;
-  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => (isFinished(chats[id]) || !branch ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
+  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed while this chat worked`} onPress={() => (isFinished(chats[id]) || !branch ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
 }
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 

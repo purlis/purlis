@@ -20,7 +20,7 @@ await step("short", async () => {
   await form.getByRole("button", { name: /^More:/ }).click(); await wait(300); await form.getByText("runner-1", { exact: true }).click(); await wait(200);
   check("on a runner the sandbox stays on, and the line says so", await form.getByRole("checkbox", { name: /without the sandbox/ }).isDisabled() && (await form.getByRole("button", { name: /^More:/ }).innerText()) === "More: on runner-1");
   await page.keyboard.press("Escape"); await wait(400); await page.keyboard.press("Meta+n"); await wait(500);
-  check("without the sandbox is not carried over", (await form.getByRole("button", { name: /^More:/ }).innerText()) === "More: model, name, where it runs, sandbox");
+  check("without the sandbox is not carried over", (await form.getByRole("button", { name: /^More:/ }).innerText()) === "More: persona, harness, model, name, where it runs, sandbox");
 });
 await step("repo and branch", async () => {
   await form.getByRole("button", { name: /^New branch from main, in/ }).click(); await wait(300);

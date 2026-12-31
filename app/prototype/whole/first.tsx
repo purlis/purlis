@@ -2,7 +2,7 @@
 // the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
-import { textsOf } from "./folder";
+import { keepVersion, textsOf } from "./folder";
 import { ownWs, ROWS } from "../settings/data";
 import { put as putSettings } from "../settings/state";
 import { askFor } from "./dialogs";
@@ -163,7 +163,8 @@ function Trust({ enter }: { enter: In }) {
   const own = runs.length + hosts.length > 0;
   const small = (says: string) => <small><code>{says}</code></small>;
   const facts: [string, ReactNode][] = [
-    ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac.` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself. No version is kept to go back to, until you ask for it."],
+    ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac.` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself."],
+    ...(isRepo || repos.length ? [] : [["Versions", "Versions are kept on this Mac. purlis sends them nowhere."] as [string, ReactNode]]),
     // What a yes lets happen, in plain words; the file's own words small below.
     ...(!own ? [] : [
       ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],
@@ -211,7 +212,8 @@ export function WayIn({ begin }: { begin: () => void }) {
     ownWs.is = names.workspace; putSettings({ rows: ROWS.filter((one) => one.scope !== "workspace"), limits: ROWS.filter((one) => one.scope !== "workspace"), grants: [] });
     forget();
     begin();
-    set({ way: null, local, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], versions: null });
+    set({ way: null, local, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], versions: [], keeps: true });
+    if (first.code === "folder") keepVersion("When you opened it");
     startChat();
     const chat = tabOf(get())!.focus;
     set((s) => ({ first: { ...first, chat, harness: harness.is }, chats: { ...s.chats, [chat]: { ...s.chats[chat], doing: first.code === "repo" ? "New branch from main" : "New" } } }));

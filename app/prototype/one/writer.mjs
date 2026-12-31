@@ -22,14 +22,10 @@ const palette = async (words) => { await page.keyboard.press("Meta+k"); await wa
 
 await step("way in", async () => {
   check("Welcome says files, not code", !/your code/i.test(await all()) && /your files/i.test(await all()), await all());
-  await button(/^Open a folder/).click(); await wait(300); await page.locator(".wi").getByRole("button", { name: /^notes/ }).click(); await wait(400); await shot("1-trust");
+  await button(/^Open a folder/).click(); await wait(300); await page.locator(".wi").getByRole("button", { name: /^notes/ }).click(); await wait(400); await shot("1-trust"); check("the trust page says what is kept", /Versions are kept on this Mac\. purlis sends them nowhere\./.test(await all()));
   await page.mouse.move(Number(w) / 2, Number(h) / 2); await page.mouse.wheel(0, 2000); await wait(1800); await button("Open project").click(); await wait(900);
-  check("the prompt says there are no versions", /There are no versions to go back to/.test(await all()));
-  await button("Keep versions").click(); await wait(500); await shot("2-keep");
-  const says = await page.getByRole("dialog").innerText();
-  check("the question says chats stay in the folder", /keeps a version before each change/.test(says) && /Chats go on working in the folder itself/.test(says) && !/branch/.test(says), says);
-  await wait(1700); await page.getByRole("dialog").getByRole("button", { name: "Keep versions" }).click(); await wait(500);
-  check("the prompt says a version is kept", /A version is kept before each change/.test(await all()));
+  check("the prompt says where it works, and asks nothing", /It works in this folder itself/.test(await all()) && (await page.getByRole("button", { name: /Keep versions/ }).count()) === 0);
+  check("a version is there from the start", await run(() => window.whole.get().versions.length === 1)); await shot("2-prompt");
 });
 await step("first chat", async () => {
   await page.keyboard.type("Give my essay a better title"); await page.keyboard.press("Enter");
@@ -43,12 +39,14 @@ await step("first chat", async () => {
   check("no push, no merge, no pull request", !/Push|Merge|pull request/i.test(await all()));
   await fw.getByRole("button", { name: "Versions", exact: true }).click(); await wait(500);
   const box = page.getByRole("dialog"); await shot("5-versions");
-  check("a version stands before the turn", /Before "Give my essay a better title"/.test(await box.innerText()) && /1 file changed after it/.test(await box.innerText()), await box.innerText());
+  check("a version stands before the turn", /Before "Give my essay a better title"/.test(await box.innerText()) && /1 file changed while “Give my essay a better title” worked/.test(await box.innerText()), await box.innerText());
   await box.getByRole("button", { name: /^Look at/ }).first().click(); await wait(300); await shot("6-look");
   check("Look shows the lines", /Three boxes I never opened/.test(await box.innerText()));
-  await wait(1700); await box.getByRole("button", { name: /^Go back to .*Before "Give/ }).click(); await wait(500);
+  await box.getByRole("button", { name: /^Go back to .*Before "Give/ }).click(); await wait(400); await shot("6b-back");
+  check("the question lists the files", /1 file changes\. What is here now is kept first\./.test(await box.innerText()) && /essay\.md/.test(await box.innerText()), await box.innerText());
+  await wait(1700); await box.getByRole("button", { name: "Go back", exact: true }).click(); await wait(500);
   check("going back puts the text back and keeps a version first", (await run(() => window.whole.get().texts["essay.md"].startsWith("# Moving house"))) && /Before you went back/.test(await box.innerText()), await box.innerText());
-  await box.getByRole("button", { name: /^Go back to .*Before you went back/ }).click(); await wait(400);
+  await box.getByRole("button", { name: /^Go back to .*Before you went back/ }).click(); await wait(1900); await box.getByRole("button", { name: "Go back", exact: true }).click(); await wait(400);
   check("going back is undone the same way", await run(() => window.whole.get().texts["essay.md"].startsWith("# Three boxes")));
   await box.getByRole("button", { name: "Close", exact: true }).last().click(); await wait(400);
 });
@@ -67,6 +65,8 @@ await step("second chat", async () => {
   await page.keyboard.type("Make my essay shorter still"); await wait(1700); await page.keyboard.press("Meta+Enter"); await wait(900);
   await page.keyboard.press("Meta+n"); await wait(500);
   check("two at once in one folder is said before it starts", /in this folder now\. Two at once can write over each other/.test(await form.innerText()), await form.innerText()); await shot("9-two");
+  await page.keyboard.press("Escape"); await wait(300); await run(() => window.whole.set({ dialog: { is: "versions" } })); await wait(400);
+  if ((await chat(0)).state === "working") { await page.getByRole("dialog").getByRole("button", { name: /^Go back to .*When you opened it/ }).click(); await wait(300); check("no going back while a chat works, and it is named", /“Make my essay shorter still” works in this folder now/.test(await page.getByRole("dialog").innerText()), await page.getByRole("dialog").innerText()); await shot("9b-busy"); await page.keyboard.press("Escape"); await wait(300); } else check("the chat still worked when going back was tried", false);
   await page.keyboard.press("Escape"); await wait(300); await until(async () => (await chat(0)).state === "ended");
   check("the second one worked in the folder too", (await chat(0)).here === true && (await chat(0)).edited === "essay.md", JSON.stringify(await chat(0)));
 });
@@ -79,7 +79,8 @@ await step("views", async () => {
     if (view === "search") { await page.getByRole("textbox", { name: "Search files" }).or(page.getByRole("searchbox", { name: "Search files" })).first().fill("boxes"); await wait(300); check("Search finds a word of the essay", /essay\.md/.test(await page.locator('[data-view="search"]').innerText())); await shot("10-search"); }
     if (view === "explorer") { await page.locator('[data-view="explorer"]').getByText("essay.md").first().click(); await wait(500); check("the essay opens with its words", /boxes/.test(await run(() => document.querySelector(".cm-content")?.textContent ?? ""))); check("its head says where it is", !SAMPLE.test(await page.locator('.w-tab[data-front], .w-tab[aria-selected="true"], [role="tab"][aria-selected="true"]').first().innerText())); await shot("11-file"); }
   }
-  await page.keyboard.press("Meta+,"); await wait(900); const says = await all(); check("Settings names no sample project", !/Project lantern|checkout-flow/.test(says), (says.match(/.{30}(Project lantern|checkout-flow).{20}/s) ?? [""])[0]); await shot("12-settings");
+  await page.keyboard.press("Meta+,"); await wait(900); const says = await all(); check("Settings names no sample project", !/lantern|checkout-flow/.test(says), (says.match(/.{30}(Project lantern|checkout-flow).{20}/s) ?? [""])[0]); await shot("12-settings");
+  await page.getByRole("switch", { name: "Keep versions of files" }).scrollIntoViewIfNeeded(); await page.getByRole("button", { name: "Delete versions…" }).click(); await wait(500); await shot("12b-delete"); check("Delete versions asks", /There is no undo/.test(await page.getByRole("dialog").last().innerText())); await page.keyboard.press("Escape"); await wait(300);
   await page.keyboard.press("Escape"); await wait(400);
 });
 await step("help", async () => {
@@ -87,6 +88,7 @@ await step("help", async () => {
   const found = await palette("push"); check("⌘K offers no push without a remote", !/Push/.test(found), found); await page.keyboard.press("Escape"); await wait(200);
   await palette("help"); await page.keyboard.press("Enter"); await wait(400); check("Help opens", (await page.getByRole("dialog", { name: "Help" }).count()) === 1); await shot("13-help"); await page.keyboard.press("Escape");
 });
+check("no false word anywhere", await run(() => !/Nothing leaves this Mac|Every change is kept|Backup|this chat changed|makes a Git repo/i.test(document.body.innerText)));
 check("no error in the console", errors.length === 0, errors.join(" | "));
 console.log(bad === 0 ? "PASS" : `${bad} not as it should be`);
 await browser.close();

@@ -74,8 +74,8 @@ export const SETTINGS: readonly Setting[] = [
     more: "Members can still read and file them.", beneath: true, beneathSays: "on",
   },
   {
-    id: "worktrees", key: "plane.worktrees", label: "Branch folders", kind: "text", placeholder: "../lantern.worktrees",
-    help: "Under the project or one folder beside it, such as ../lantern.worktrees.", beneath: "", beneathSays: "its own place",
+    id: "worktrees", key: "plane.worktrees", label: "Branch folders", kind: "text", get placeholder() { return `../${PROJECTS[0]}.worktrees`; },
+    get help() { return `Under the project or one folder beside it, such as ../${PROJECTS[0]}.worktrees.`; }, beneath: "", beneathSays: "its own place",
     refuses: (to) => (to.startsWith("/") || to.startsWith("../../") ? "That is outside the project. Name a folder under it, or one beside it." : undefined),
   },
   // ---- Project › Dispatch

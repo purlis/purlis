@@ -71,9 +71,9 @@ if (which === "start") {
   });
   await step("changes", async () => {
     await button(/^1 file changed/).click(); await wait(500);
-    const says = await run(() => document.querySelector(".pg")?.innerText ?? "");
-    check("Changes says where it is kept", /Kept on the branch add-a-dark-mode-switch. Not committed yet. Your folder stays as it is/.test(says.replace(/\s+/g, " ")), says.slice(0, 200)); await shot("changes");
-    await button("Ask the chat to commit").click(); await wait(900); await page.keyboard.press("Enter");
+    const says = await run(() => document.querySelector(".fw")?.innerText ?? "");
+    check("the finished page says what ran and where it is", /src\/theme\.ts/.test(says) && /add-a-dark-mode-switch/.test(says), says.slice(0, 260)); await shot("changes");
+    await page.locator(".fw-foot textarea").first().fill("Commit it"); await wait(200); await page.locator(".fw-foot [data-main]").first().click();
     check("the chat commits", await until(async () => (await run(() => Object.values(window.whole.get().chats).some((one) => one.committed)))));
   });
   await step("second chat", async () => {

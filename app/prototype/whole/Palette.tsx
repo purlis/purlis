@@ -46,7 +46,7 @@ export function Palette() {
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["Start a chat…", "⌘N", () => askFor({ is: "start" })], ["New tab", "⌘T", emptyTab],
     ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
-    ...(isFolder(s) ? [[s.versions ? "Versions of this folder…" : "Keep versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
+    ...(isFolder(s) ? [["Versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })],
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
