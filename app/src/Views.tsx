@@ -48,7 +48,6 @@ import {
   Save,
   Send,
   Sparkles,
-  Settings2,
   UserRound,
 } from "lucide-react";
 import { PersonaMark } from "./PersonaMark";
@@ -64,7 +63,6 @@ import { PanelList } from "./PanelList";
 import { HarnessSetupTab } from "./HarnessSetupTab";
 import { RepoInstructionsTab } from "./RepoInstructionsTab";
 import { FirstTaskTab, type FirstTaskDoes } from "./FirstTaskTab";
-import { SettingsTab } from "./settings/SettingsTab";
 import { DispatchLimitsTable } from "./settings/dispatch";
 import {
   commands,
@@ -82,7 +80,6 @@ import {
 } from "./bindings";
 import { MemoryTab } from "./MemoryTab";
 import { MemoryArchiveTab } from "./MemoryArchiveTab";
-import { PoolSetupTab } from "./PoolSetupTab";
 import { catalogueMenu } from "./Menus";
 import {
   ARCHIVE_VIEW,
@@ -129,28 +126,20 @@ import { TASK_CHANGES_VIEW, taskChangesOf, taskChangesTitle, taskChangesView } f
 import { PROPOSED_CHANGE_VIEW } from "./proposedChangeOpen";
 import { ProposedChangeTab } from "./ProposedChangeTab";
 import { RUNNER_WRITE_VIEW } from "./runnerWriteOpen";
-import { RUNNER_DISPATCH_VIEW } from "./runnerDispatchOpen";
-import { RunnerDispatchTab } from "./RunnerDispatchTab";
 import { RunnerWriteTab } from "./RunnerWriteTab";
 import { DISPATCHES_VIEW, isDispatches } from "./dispatches";
 import { SKILL_STUDIO_VIEW, isSkillStudio } from "./skillStudio";
 import { SkillStudioTab } from "./SkillStudioTab";
 import {
-  POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
   SHORTCUTS_VIEW,
   AGENT_IDENTITY_VIEW,
   GITLAB_ACCESS_VIEW,
   DEVICES_VIEW,
-  SETTINGS_TAB_TITLE,
-  settingsLevelOf,
-  settingsView,
   viewKey,
   WORK_VIEW,
   workOf,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
   type ViewRef,
 } from "./tabs";
 import { WorkView } from "./WorkView";
@@ -185,9 +174,6 @@ import {
   TableHeader,
   TableRow,
 } from "./ui/table/Table";
-
-/** What `workspaceSettingsView` names Settings at a workspace's level (SE-20). */
-const WORKSPACE_SETTINGS = "workspace-settings";
 
 /** What `repoInstructionsView` names a workspace's repo instructions view (FR-18a). */
 const REPO_INSTRUCTIONS = "repo-instructions";
@@ -378,7 +364,6 @@ export function aboutOf(view: ViewRef, offered: readonly ExtensionView[]): strin
 export const OWN_MARKS: Record<string, React.ComponentType<{ className?: string }>> = {
   persona: UserRound,
   vault: KeyRound,
-  settings: Settings2,
   saving: Save,
   changes: GitPullRequest,
   [SESSION_VIEW]: History,
@@ -398,7 +383,6 @@ export const OWN_MARKS: Record<string, React.ComponentType<{ className?: string 
   [TODO_VIEW]: CircleDashed,
   [SHARED_MEMORY_VIEW.view]: Brain,
   [ARCHIVE_VIEW]: Archive,
-  [WORKSPACE_SETTINGS]: Settings2,
   [REPO_INSTRUCTIONS]: FileText,
   [FIRST_TASK]: ListChecks,
   /** A workspace's Work view (W6, `WorkView.tsx`). */
@@ -420,8 +404,6 @@ export const OWN_MARKS: Record<string, React.ComponentType<{ className?: string 
   [PROPOSED_CHANGE_VIEW]: GitCompare,
   /** A runner chat's change to the project, whole (#2046, `runnerWriteOpen.ts`). */
   [RUNNER_WRITE_VIEW]: GitCompare,
-  /** A runner chat's held open or dispatch, whole (`runnerDispatchOpen.ts`). */
-  [RUNNER_DISPATCH_VIEW]: GitCompare,
   /** A browser, drawn live (#2012, `browsers.ts`). */
   [BROWSER_VIEW]: Globe,
   /** Every browser in scope, live (#2027, `browsersGrid.ts`). */
@@ -485,7 +467,6 @@ export function ViewPane({
   onMemorySaved,
   onCloseView,
   firstTask,
-  onNewChatOn,
   split,
   onSplit,
   onShowInstead,
@@ -529,8 +510,6 @@ export function ViewPane({
   onCloseView?: (view: ViewRef) => void;
   /** What the first task's tab asks the plane to do: start a run, show a run's diff (FR-28). */
   firstTask?: FirstTaskDoes;
-  /** Asks for a new chat on pool `pool`: Pool setup's last screen (#4483). */
-  onNewChatOn?: (pool: string, workspace?: string) => void;
   /** Where this view's divider was, as its first side's share in percent (FM-2). */
   split?: number;
   /** The operator moved this view's divider. */
@@ -550,8 +529,6 @@ export function ViewPane({
   // redraws this pane and not everything around it — and only what it shows, where the tab
   // says (`followed`, #1160 L3), so a todo closed does not read every memory tab again.
   const onDisk = useViewChanged([plane], followed(view));
-  /** The level this is the Settings tab at, when it is that tab (SE-16, SE-17). */
-  const settingsLevel = settingsLevelOf(view);
   // **What charter can do to the thing this tab is about, on its first row** (SI-3): a persona's
   // `persona.md` handed to the operator's editor and the persona deleted, a vault deleted. The
   // catalogue's rows, so the first row, the palette and a row's menu cannot disagree, and each
@@ -704,8 +681,7 @@ export function ViewPane({
   /** Whether the view draws its own first row, with nothing above it (#3147). */
   const ownFirstRow =
     !holding &&
-    (settingsLevel !== undefined ||
-      piece?.path !== undefined ||
+    (piece?.path !== undefined ||
       outside !== undefined ||
       pieceDiff !== undefined ||
       // A browser's site and secrets are its first row (#6937), beside the pane's grip and actions.
@@ -781,14 +757,6 @@ export function ViewPane({
           /* A runner chat's change to the project, whole, with Apply where it may be applied
              (#2046). Keyed by the held change, which is the project's. */
           <RunnerWriteTab key={`${plane}\u0000${view.key}`} plane={plane} id={Number(view.key)} />
-        ) : view.from === null && view.view === RUNNER_DISPATCH_VIEW ? (
-          /* A runner chat's held open or dispatch, whole, with Approve. Keyed by the held ask,
-             which is the project's. */
-          <RunnerDispatchTab
-            key={`${plane}\u0000${view.key}`}
-            plane={plane}
-            id={Number(view.key)}
-          />
         ) : isBrowsersGrid(view) ? (
           /* Every browser in scope, live (#2027): its Workspace is the strip's it is on. */
           <BrowsersGridTab key={plane} plane={plane} workspace={workspace} />
@@ -830,15 +798,6 @@ export function ViewPane({
             plane={plane}
             cwd={view.key}
             workspace={workspace ?? ""}
-          />
-        ) : viewKey(view) === viewKey(POOL_SETUP_VIEW) ? (
-          /* Pool setup (spec #4469), keyed by the plane, whose personas it reads. */
-          <PoolSetupTab
-            key={plane}
-            plane={plane}
-            workspace={workspace}
-            onOpenChat={onNewChatOn}
-            onOpenPools={() => onOpenView(settingsView("you"), SETTINGS_TAB_TITLE)}
           />
         ) : isSaving(view) ? (
           /* The plane's save standing and its save button (charter-app#294). Keyed by the
@@ -1047,22 +1006,6 @@ export function ViewPane({
             plane={plane}
             scope={archiveAt}
             changed={changed + onDisk}
-          />
-        ) : settingsLevel !== undefined ? (
-          /* Settings (SE-16, SE-17, SE-20), at the level the tab is keyed by. Its switcher moves
-             this tab to another level, or brings forward the tab already there (D-SE17a). The
-             workspace it offers is the one it is at, else the one whose strip it is on. */
-          <SettingsTab
-            plane={plane}
-            workspace={settingsLevel === "workspace" ? view.key : workspace}
-            level={settingsLevel}
-            onLevelChange={(to) => {
-              const at = settingsLevel === "workspace" ? view.key : workspace;
-              if (to === "you" || to === "project")
-                onShowInstead?.(view, settingsView(to), SETTINGS_TAB_TITLE);
-              else if (to === "workspace" && at !== undefined)
-                onShowInstead?.(view, workspaceSettingsView(at), workspaceSettingsTitle(at));
-            }}
           />
         ) : (
           /* Keyed by the view, so a pane that comes to show another view starts from "asking"
@@ -1419,9 +1362,10 @@ function Answer({
             : (row, action) => {
                 if (action.asks_first) {
                   setAsking({ row, action });
-                  return;
+                  return undefined;
                 }
-                void act(row, action, false).then((refused) => {
+                // Handed back, so its button holds until the program has answered (#10930).
+                return act(row, action, false).then((refused) => {
                   if (refused !== undefined) setActed({ said: refused });
                 });
               }
@@ -1562,7 +1506,7 @@ export function AnsweredBlocks({
   /** A refusal to say beside a row, in the core's words: a Land's (#474). */
   besideRow?: (row: PanelRow) => string | undefined;
   /** Run one of the extension's actions a row offers; `undefined` for charter's own views. */
-  onAct?: (row: PanelRow, action: RowAction) => void;
+  onAct?: (row: PanelRow, action: RowAction) => void | Promise<void>;
   /** Why an extension's row actions are off: a read-only project's sentence (#826). */
   actsOff?: string;
   /** The catalogue, for charter's own views only: an extension's rows run no charter verb. */

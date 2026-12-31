@@ -70,6 +70,7 @@ const answered = (
   },
   ran_this_week: ranThisWeek,
   held: false,
+  not_carried: [],
 });
 
 const LIMITS = { cpus: "1.5", memory_mib: 2048, processes: 512, tmp_mib: 512 };
@@ -401,14 +402,23 @@ describe("diskSaid", () => {
   const read = {
     state: "read" as const,
     pools: [
-      { pool: "builds", kilobytes: 1_750_000, not_listed: 0 },
-      { pool: "qa", kilobytes: 2_000, not_listed: 1 },
+      { pool: "builds", kilobytes: 1_750_000, not_listed: 0, size_not_known: 0 },
+      { pool: "qa", kilobytes: 2_000, not_listed: 1, size_not_known: 0 },
+      { pool: "docs", kilobytes: 2_000, not_listed: 1, size_not_known: 2 },
+      { pool: "unsized", kilobytes: 0, not_listed: 0, size_not_known: 1 },
+      { pool: "empty", kilobytes: 0, not_listed: 0, size_not_known: 0 },
     ],
   };
 
   it("says the disk a pool's runners hold, and those whose home Docker did not list apart", () => {
     expect(diskSaid(read, "builds")).toBe("1.8 GB");
     expect(diskSaid(read, "qa")).toBe("2.0 MB, 1 not listed");
+    expect(diskSaid(read, "empty")).toBe("0 B");
+  });
+
+  it("says a home listed with no size apart from one not listed, and never as 0 B (#3856)", () => {
+    expect(diskSaid(read, "docs")).toBe("2.0 MB, 1 not listed, 2 with size not known");
+    expect(diskSaid(read, "unsized")).toBe("1 with size not known");
   });
 
   it("says it is reading until Docker answers, and not read where it could not", () => {

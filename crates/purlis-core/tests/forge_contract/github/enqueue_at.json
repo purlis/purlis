@@ -44,7 +44,7 @@
           {
             "text": [
               "query",
-              "# Put a pull request in its base branch's merge queue, only while its head is still $head.\nmutation Enqueue($id: ID!, $head: GitObjectID!) {\n  enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) {\n    mergeQueueEntry {\n      state\n      headCommit {\n        oid\n      }\n    }\n  }\n}\n"
+              "# Put a pull request in its base branch's merge queue, only while its head is still $head.\nmutation Enqueue($id: ID!, $head: GitObjectID!) {\n  enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) {\n    mergeQueueEntry {\n      position\n      state\n      headCommit {\n        oid\n      }\n    }\n  }\n}\n"
             ]
           },
           {
@@ -63,7 +63,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"data\": {\"enqueuePullRequest\": {\"mergeQueueEntry\": {\"state\": \"QUEUED\", \"headCommit\": {\"oid\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\"}}}}}",
+        "out": "{\"data\": {\"enqueuePullRequest\": {\"mergeQueueEntry\": {\"position\": 1, \"state\": \"QUEUED\", \"headCommit\": {\"oid\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\"}}}}}",
         "err": ""
       }
     }

@@ -58,7 +58,7 @@ async fn a_phone_that_holds_the_homes_key_is_known_by_its_own_and_carries_bytes_
         at_home.admit(Liveness::default()),
         at_phone.admitted(Liveness::default())
     );
-    let (mut home_side, mut phone_side) = (home_side.unwrap(), phone_side.unwrap());
+    let ((mut home_side, _heard), mut phone_side) = (home_side.unwrap(), phone_side.unwrap());
     phone_side.write_all(b"hello").await.unwrap();
     let mut heard = [0u8; 5];
     home_side.read_exact(&mut heard).await.unwrap();
@@ -237,4 +237,26 @@ fn a_subprotocol_names_one_purpose() {
         );
     }
     assert_eq!(Purpose::of_subprotocol("purlis-phone.2"), None);
+}
+
+#[tokio::test]
+async fn the_home_hears_a_phone_that_sends_nothing_but_the_links_own_pings() {
+    let (ours, home) = a_home();
+    let phone = LinkKey::generate().unwrap();
+    let (at_home, at_phone) = both(&ours, &home, &phone, None, None).await;
+    let quick = Liveness {
+        ping_every: std::time::Duration::from_millis(20),
+        deadline: std::time::Duration::from_secs(10),
+        renew_after: None,
+    };
+
+    let (home_side, phone_side) = tokio::join!(
+        at_home.unwrap().admit(quick),
+        at_phone.unwrap().admitted(quick)
+    );
+    let ((_inside, heard), _phone_side) = (home_side.unwrap(), phone_side.unwrap());
+    let admitted = heard.last();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    assert!(heard.last() > admitted);
 }

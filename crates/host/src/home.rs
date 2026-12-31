@@ -1,0 +1,93 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which projects this host is the home of (#10618, ADR 0134): the binary's, built on the core,
+//! as [`crate::Decide`] is, so this crate links none of it.
+//!
+//! **The binary decides whether a project may open, and the host holds what it says is open.** A
+//! project this host is the home of is held with no window, and past any grace period.
+
+use std::path::{Path, PathBuf};
+
+use purlis_session_protocol::session::{AtHome, ProgramKind, RunSandbox};
+
+/// What became of taking a project off the list ([`Homes::leave`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// The project's root: as it was kept, where it was on the list, else as its folder says now.
+    pub root: PathBuf,
+    /// Whether it was on the list, and is off it now; or why the list stays as it was.
+    pub was: Result<bool, String>,
+}
+
+/// **A chat this host starts as its project's home**, by its names alone: what is kept of it, so a
+/// window that comes later can take it back ([`Homes::starts`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChatAtHome {
+    /// The id it runs under.
+    pub id: String,
+    pub number: u32,
+    /// The run its start began.
+    pub run: Option<String>,
+    pub kind: ProgramKind,
+    pub harness: Option<String>,
+    pub profile: Option<String>,
+    pub workspace: Option<String>,
+    pub persona: Option<String>,
+    pub cwd: Option<PathBuf>,
+    /// How its program is sandboxed, as it was composed.
+    pub sandbox: RunSandbox,
+    /// Whether whoever started it chose no sandbox.
+    pub without_sandbox: bool,
+}
+
+/// Which chat it is: where it runs and as whom is nobody's to read in a log.
+impl std::fmt::Debug for ChatAtHome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatAtHome")
+            .field("id", &self.id)
+            .field("number", &self.number)
+            .field("sandbox", &self.sandbox)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What keeps the projects a host is the home of, and says whether each may open.
+pub trait Homes: Send + Sync + 'static {
+    /// Whether this host is the one home on this machine, which it is from the first time this
+    /// says so until it ends. False while a host of another version is, whose chats' hooks are
+    /// heard at the very sockets this one would take; or why it can be none.
+    fn is_the_home(&self) -> Result<bool, String>;
+    /// Whether this machine is a desktop's runner now, whose projects are that desktop's: a host
+    /// paired while it runs is the home of none from then on.
+    fn is_a_runners(&self) -> Result<bool, String>;
+    /// Whether `one`, which may open, is still the project it was judged as, at the folder it was
+    /// approved at: asked as its hook channel is about to open. Reads its folder, so it blocks.
+    fn still_there(&self, one: &AtHome) -> Result<(), String>;
+    /// Each project this host is the home of, in the order they were kept, and whether it may
+    /// open as it is on this disk now ([`purlis_session_protocol::session::HomeStands::Closed`]
+    /// where it may not), or why they cannot be told.
+    fn kept(&self) -> Result<Vec<AtHome>, String>;
+    /// The project at `path`, kept from now on where it may open. One that must be approved
+    /// first is neither kept nor opened, and says what is asked; `approving` is that ask's
+    /// digest, sent back as the person's yes.
+    fn open(&self, path: &Path, approving: Option<&str>) -> Result<AtHome, String>;
+    /// The highest number ever dealt in the project at `path`, by a window or a home, or why it
+    /// cannot be told, and then no chat starts in it. Reads the project's folder, so it blocks.
+    fn dealt(&self, path: &Path) -> Result<u32, String>;
+    /// Keeps `number` as dealt in the project at `path`, before the program it is for starts, or
+    /// says why it could not, and then that one does not start. `chat` is the id that program runs
+    /// under, where it has one yet: a number a closed chat had is that chat's alone. Writes a file,
+    /// so it blocks.
+    fn deals(&self, path: &Path, number: u32, chat: Option<&str>) -> Result<(), String>;
+    /// Keeps `chat` as one about to start in the project at `path`, or says why it could not, and
+    /// then it does not start. Writes a file, so it blocks, as the two below do.
+    fn starts(&self, path: &Path, chat: &ChatAtHome) -> Result<(), String>;
+    /// The program of run `run` of the chat `id`, kept as about to start, was started.
+    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
+    /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. One
+    /// kept in another run stays.
+    fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
+    /// This host is the home of the project at `path`, or that `path` is in, no more.
+    fn leave(&self, path: &Path) -> Left;
+}

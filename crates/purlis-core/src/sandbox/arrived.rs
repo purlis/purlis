@@ -60,6 +60,12 @@
 //! `<state>/app/arrived/<chat>.json`, by the chat's own id, so it outlives a restart. Every harness
 //! is compiled to deny a chat reading or writing it: no chat learns what is recorded, or holds the
 //! folder's lock.
+//!
+//! # A chat on another machine
+//!
+//! Each look is taken in the process that runs the chat ([`looks`]): the desktop app, or a runner's
+//! or a native host's own. What a host finds crosses in its event log, and is kept here in the
+//! chat's record, apart from what this machine's look found ([`relayed`], #10542).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read};
@@ -67,6 +73,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{PLANTED, Reach};
+use crate::casefold::folded;
+
+pub mod looks;
+pub mod relayed;
 
 /// The name of the folder of the records, in the app's folder of the state.
 pub const DIR: &str = "arrived";
@@ -136,6 +146,16 @@ const SKIPPED: [&str; 2] = ["node_modules", "target"];
 pub struct Watched {
     /// The folders walked: what the chat may write, never a temp folder or a cache.
     pub folders: Vec<PathBuf>,
+    /// Where a sandboxed chat may write these names ([`super::caches::UNPACKED`]). Not
+    /// walked: a link in the folders above that leads into one is told, as it puts what a chat
+    /// wrote there at a path of the project's (#10320).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpacked: Vec<PathBuf>,
+    /// Whether the chat may write these names in a `node_modules` too
+    /// ([`super::seatbelt::Own::packages`]): a link outside one that leads into one, wherever it
+    /// is, is then told, for the same reason (#10344).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub packages: bool,
     /// The home whose own names are asked for, for a chat at the floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
@@ -434,6 +454,18 @@ struct Record {
     /// Notice's age, so a card read hours after it was first drawn says when it was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     told_at: Option<u64>,
+    /// What the looks of the hosts that ran this chat found, by what the window calls each
+    /// ([`relayed`]), until it is put away. Text alone: none is a path of this machine's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    elsewhere: BTreeMap<String, Elsewhere>,
+}
+
+/// What looks on another machine found in a chat's folders there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Elsewhere {
+    pub paths: BTreeSet<String>,
+    pub unread: BTreeSet<String>,
+    pub cut_short: bool,
 }
 
 /// What one look found, for the audit: paths and no contents.
@@ -480,6 +512,8 @@ pub struct Told {
     pub cut_short: bool,
     /// When a look last put something on it, in seconds since the epoch, where one has (#5702).
     pub at: Option<u64>,
+    /// What was found on each other machine that ran the chat, by what the window calls it.
+    pub elsewhere: BTreeMap<String, Elsewhere>,
 }
 
 impl Told {
@@ -490,7 +524,7 @@ impl Told {
             .name
             .as_deref()
             .map_or_else(|| "A chat".to_owned(), crate::shown::line);
-        let list = |paths: &[String]| {
+        let list = |paths: &[&String]| {
             let shown: Vec<String> = paths
                 .iter()
                 .take(MOST_SHOWN)
@@ -508,23 +542,44 @@ impl Told {
             format!("{}{rest}", shown.join(", "))
         };
         let mut out = format!("{chat}:");
-        if !self.paths.is_empty() {
-            out.push_str(&format!(
-                " these appeared in a folder it can write: {}. They can run outside the sandbox \
-                 if you or a tool work in that folder. purlis changed nothing.",
-                list(&self.paths)
-            ));
-        }
-        if !self.unread.is_empty() {
-            out.push_str(&format!(
-                " purlis could not read {}, so it can't say what they hold.",
-                list(&self.unread)
-            ));
-        }
-        if self.cut_short {
-            out.push_str(
-                " purlis stopped before it had looked through all of this chat's folders, so \
-                 this check is incomplete.",
+        let mut say = |on: &str, paths: &[&String], unread: &[&String], cut_short: bool| {
+            if !paths.is_empty() {
+                out.push_str(&format!(
+                    " these appeared{on} in a folder it can write: {}. They can run outside the \
+                     sandbox if you or a tool work in that folder. purlis changed nothing.",
+                    list(paths)
+                ));
+            }
+            if !unread.is_empty() {
+                out.push_str(&format!(
+                    " purlis could not read {}{on}, so it can't say what they hold.",
+                    list(unread)
+                ));
+            }
+            if cut_short && on.is_empty() {
+                out.push_str(
+                    " purlis stopped before it had looked through all of this chat's folders, so \
+                     this check is incomplete.",
+                );
+            } else if cut_short {
+                out.push_str(&format!(
+                    " purlis can't say all that appeared in this chat's folders{on}: this check \
+                     is incomplete."
+                ));
+            }
+        };
+        say(
+            "",
+            &self.paths.iter().collect::<Vec<_>>(),
+            &self.unread.iter().collect::<Vec<_>>(),
+            self.cut_short,
+        );
+        for (place, found) in &self.elsewhere {
+            say(
+                &format!(" on {}", crate::shown::line(place)),
+                &found.paths.iter().collect::<Vec<_>>(),
+                &found.unread.iter().collect::<Vec<_>>(),
+                found.cut_short,
             );
         }
         out
@@ -601,6 +656,8 @@ pub fn begin_since(
         .collect();
     let mut walked = walk(&Watched {
         folders: new_folders.clone(),
+        unpacked: watched.unpacked.clone(),
+        packages: watched.packages,
         home: watched.home.clone().filter(|_| had.watched.home.is_none()),
         contents: watched.contents,
         lifted: watched.lifted.clone(),
@@ -618,6 +675,8 @@ pub fn begin_since(
                 record.watched.folders.push(folder.clone());
             }
         }
+        record.watched.unpacked.clone_from(&watched.unpacked);
+        record.watched.packages = watched.packages;
         record.watched.home = watched.home.clone().or(record.watched.home);
         record.watched.contents = watched.contents;
         record.watched.lifted.clone_from(&watched.lifted);
@@ -1087,6 +1146,7 @@ pub fn told(plane: &Path) -> Vec<Told> {
         .filter(|(_, record)| {
             !record.arrived.is_empty()
                 || !record.unread.is_empty()
+                || !record.elsewhere.is_empty()
                 || (record.cut_short && !cut_short_told_for.contains(&record.watched.folders))
         })
         .map(|(chat, record)| Told {
@@ -1096,6 +1156,7 @@ pub fn told(plane: &Path) -> Vec<Told> {
             unread: record.unread.into_iter().collect(),
             cut_short: record.cut_short,
             at: record.told_at,
+            elsewhere: record.elsewhere,
         })
         .collect()
 }
@@ -1119,6 +1180,8 @@ pub fn put_away(plane: &Path, chat: &str) -> io::Result<()> {
         }
         record.cut_short_told = record.cut_short_told || record.cut_short;
         record.told_at = None;
+        // The host that found it told it once, and tells what takes its place.
+        record.elsewhere.clear();
         write(plane, &path, &record)
     })
 }
@@ -1133,16 +1196,6 @@ fn seconds_now() -> u64 {
 /// A path as a record keeps it.
 fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-/// `name` as a disk that folds case compares it, Unicode's folding and not ASCII's: such a disk
-/// opens `.vſcode` as `.vscode`.
-fn folded(name: &str) -> String {
-    if name.is_ascii() {
-        name.to_ascii_lowercase()
-    } else {
-        name.to_uppercase().to_lowercase()
-    }
 }
 
 /// The names a look asks for: every name of [`PLANTED`] that holds what is below it, and `.git`
@@ -1161,31 +1214,39 @@ fn names(lifted: &[String]) -> impl Iterator<Item = &'static str> + '_ {
         .filter(|path| !lifted.iter().any(|name| name.eq_ignore_ascii_case(path)))
 }
 
-/// [`names`], by its last part folded, each as folded parts.
+/// [`names`], by its last part folded, each as folded parts; one whose last part is a pattern under
+/// [`PATTERNS`].
 fn by_last_part(lifted: &[String]) -> HashMap<String, Vec<Vec<String>>> {
     let mut out: HashMap<String, Vec<Vec<String>>> = HashMap::new();
     for name in names(lifted) {
         let parts: Vec<String> = name.split('/').map(folded).collect();
         let last = parts.last().cloned().unwrap_or_default();
+        let last = if last.contains('*') {
+            PATTERNS.to_owned()
+        } else {
+            last
+        };
         out.entry(last).or_default().push(parts);
     }
     out
 }
 
+/// Where [`by_last_part`] keeps the names whose last part is a pattern, which are few.
+const PATTERNS: &str = "*";
+
 /// Whether `path`, whose last part folded is `last`, is one of `asked`.
 fn is_asked(path: &Path, last: &str, asked: &HashMap<String, Vec<Vec<String>>>) -> bool {
-    let Some(wanted) = asked.get(last) else {
-        return false;
+    let on_disk = |wanted: &[String]| {
+        path.iter().count() >= wanted.len()
+            && wanted
+                .iter()
+                .rev()
+                .zip(path.iter().rev())
+                .all(|(part, name)| super::is_part(part, &folded(&name.to_string_lossy())))
     };
-    wanted.iter().any(|parts| {
-        parts.len() == 1
-            || (path.iter().count() >= parts.len()
-                && parts
-                    .iter()
-                    .rev()
-                    .zip(path.iter().rev())
-                    .all(|(part, on_disk)| folded(&on_disk.to_string_lossy()) == *part))
-    })
+    let of = |key: &str| asked.get(key).into_iter().flatten();
+    of(last).any(|parts| parts.len() == 1 || on_disk(parts))
+        || of(PATTERNS).any(|parts| on_disk(parts))
 }
 
 /// One name a walk found.
@@ -1234,10 +1295,39 @@ impl Walked {
 
 /// **The walk**: the home's own names, then shallowest first, each folder in name order so that one
 /// bound stops at the same place twice. No link is followed: one named as a name is itself found,
-/// and one that isn't says nothing. A watched folder that is a link or isn't there is not read, and
-/// says so.
+/// and so is one that leads to where a chat may write the names ([`Watched::unpacked`],
+/// [`Watched::packages`]). Any other says nothing. A watched folder that is a link or isn't there is
+/// not read, and says so.
 fn walk(watched: &Watched) -> Walked {
     let asked = by_last_part(&watched.lifted);
+    let unpacked: Vec<PathBuf> = watched
+        .unpacked
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
+    // Whether a link at `path` leads to where a chat may write the names. A `node_modules` counts
+    // wherever it is: a temp folder's, a cache's and another branch's are written too. A link that
+    // is itself a `node_modules` and leads to one is an install shared, and no other path of the
+    // project's. In a watched folder, only what is below it counts: a project may itself lie below
+    // a `node_modules`.
+    let folders: Vec<PathBuf> = watched
+        .folders
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
+    let modules = std::ffi::OsStr::new(super::seatbelt::NODE_MODULES);
+    let leads_to_names = |path: &Path| {
+        path.canonicalize().is_ok_and(|to| {
+            let below = folders
+                .iter()
+                .find_map(|folder| to.strip_prefix(folder).ok())
+                .unwrap_or(&to);
+            unpacked.iter().any(|folder| to.starts_with(folder))
+                || watched.packages
+                    && below.iter().any(|part| part == modules)
+                    && !(path.file_name() == Some(modules) && to.file_name() == Some(modules))
+        })
+    };
     let mut walked = Walked::default();
     if let Some(home) = &watched.home {
         for name in names(&watched.lifted) {
@@ -1290,7 +1380,16 @@ fn walk(watched: &Watched) -> Walked {
                     }
                     continue;
                 }
-                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                let kind = entry.file_type();
+                // Asked where it leads, and nothing there is read.
+                if (watched.packages || !unpacked.is_empty())
+                    && kind.as_ref().is_ok_and(std::fs::FileType::is_symlink)
+                    && leads_to_names(&path)
+                {
+                    walked.keep(path, depth, false);
+                    continue;
+                }
+                let is_dir = kind.is_ok_and(|kind| kind.is_dir());
                 if is_dir && !SKIPPED.iter().any(|skipped| entry.file_name() == *skipped) {
                     next.push(path);
                 }
@@ -1351,6 +1450,17 @@ fn small_file(path: &Path) -> Option<String> {
 /// file once it is open, with no link followed and no wait, so swapping a name for a link or a pipe
 /// after a look at it reaches nothing and holds no look up.
 pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular(path)?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// The regular file at `path`, open to be read as [`read_regular`] reads it, or `None` for anything
+/// else: for a caller that brings a buffer of its own.
+pub(crate) fn open_regular(path: &Path) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1363,12 +1473,7 @@ pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
         return None;
     }
     let file = options.open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.metadata().ok()?.is_file().then_some(file)
 }
 
 /// **A repository this look may read**, known by what no chat can write, and what vouches for a
@@ -1713,4 +1818,32 @@ fn blob_of(path: &Path) -> Option<gix::ObjectId> {
         return None;
     };
     gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, &bytes).ok()
+}
+
+#[cfg(test)]
+mod patterns {
+    use super::*;
+
+    /// A name that is a pattern (#10543) is found as each it fits, and no other.
+    #[test]
+    fn a_look_finds_the_names_a_pattern_fits() {
+        let asked = by_last_part(&[]);
+        let finds = |path: &str| {
+            let path = Path::new(path);
+            let last = folded(&path.file_name().unwrap().to_string_lossy());
+            is_asked(path, &last, &asked)
+        };
+        for path in [
+            "/p/web/mise.toml",
+            "/p/web/Mise.Production.toml",
+            "/p/web/.mise.local.toml",
+            "/p/web/mise/config.production.toml",
+            "/p/web/.config/mise.production.toml",
+        ] {
+            assert!(finds(path), "{path}");
+        }
+        for path in ["/p/web/promise.a.toml", "/p/web/x/config.production.toml"] {
+            assert!(!finds(path), "{path}");
+        }
+    }
 }

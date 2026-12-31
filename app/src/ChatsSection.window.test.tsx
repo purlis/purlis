@@ -1307,6 +1307,40 @@ describe("how the tree reads to a screen reader (#1448)", () => {
     expect(fold.getAttribute("tabindex")).toBe("-1");
   });
 
+  it("says a task waits on its request, and what that means, on its row and in its card (#10654)", async () => {
+    const waits = {
+      reported: true,
+      request: 12,
+      waiting: { id: "01M", repo: "app", reported: null },
+    };
+    const { move } = core(
+      threeDeep().map((one) =>
+        one.session === 3 && one.from ? { ...one, from: { ...one.from, ...waits } } : one,
+      ),
+    );
+    render(<App />);
+    const tree = await section();
+    await waitFor(() => expect(shape(tree)).toHaveLength(4));
+    move(3, "waiting", 10, []);
+    const SAYS =
+      "Waiting on request 12 of `app`. Its asking chat can still send it fixes. It ends when " +
+      "the request merges or closes.";
+    const task = row(tree, "devops 3");
+    await waitFor(() =>
+      expect(task.getAttribute("aria-description")).toContain("waiting on request 12"),
+    );
+    expect(task.getAttribute("aria-description")).toContain(SAYS);
+    expect(task.getAttribute("aria-description")).not.toMatch(/done/);
+    expect(task.querySelector('[data-scope="chat-mark"][data-part="root"]')).toHaveAttribute(
+      "data-variant",
+      "waiting",
+    );
+
+    await userEvent.keyboard("{Shift}");
+    act(() => task.focus());
+    expect(await theCard()).toHaveTextContent(SAYS);
+  });
+
   // #3886: the card's `aria-describedby` overrides the row's `aria-description`, so what the
   // row says has to be in the card too; and the memory hint was on the line's hover alone.
   it("says what a row says with its card up as well as down, and draws it in the card (#3886)", async () => {
@@ -1719,6 +1753,9 @@ describe("a chat's state, as a word and a shape (#1484)", () => {
     fireEvent.click(within(note).getByRole("button", { name: CHANGE }));
 
     expect(await screen.findByText("Where you answer")).toBeVisible();
+    // The question band is hidden while Settings shows (spec #9987 story 44): the work under
+    // Settings is out of the document, its bands with it.
+    expect(screen.queryByTestId("task-quiz")).toBeNull();
   });
 
   it("puts the note about where questions come away for good with its × (#5213)", async () => {
@@ -2612,6 +2649,36 @@ describe("a chat's row is one line, with a hover card (#1675)", () => {
     act(() => row(tree, "devops 3").focus());
     expect(facts(await theCard())).toMatchObject({ Workspace: "beta" });
   });
+
+  it.each([
+    ["a right-click, before the card is up", "right-click", false],
+    ["its ⋯, before the card is up", "⋯", false],
+    ["a right-click, with the card up", "right-click", true],
+    ["its ⋯, with the card up", "⋯", true],
+  ] as const)(
+    "brings up no card beside the row's menu, opened by %s (#10826)",
+    async (_, by, up) => {
+      core(threeTasks());
+      render(<App />);
+      const tree = await section();
+      await waitFor(() => expect(shape(tree)).toHaveLength(4));
+
+      const one = row(tree, "devops 2");
+      await userEvent.hover(one);
+      if (up) expect(await theCard()).toHaveTextContent("devops 2");
+      if (by === "⋯") {
+        await userEvent.click(one.querySelector(".chat-more button") as HTMLElement);
+      } else {
+        await userEvent.pointer({ keys: "[MouseRight]", target: one });
+      }
+      await screen.findByRole("menu");
+
+      // Longer than a rest: a wait the press did not end would have brought the card up by now.
+      await act(() => new Promise((done) => setTimeout(done, CARD_DELAY_MS + 200)));
+      expect(card()).toBeNull();
+      expect(screen.getByRole("menu")).toBeInTheDocument();
+    },
+  );
 
   it("has one card up at a time: the keyboard's goes when the pointer brings up another (#1687)", async () => {
     core(threeTasks());

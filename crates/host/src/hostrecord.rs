@@ -177,10 +177,10 @@ impl HostRecord {
         }
     }
 
-    /// **What the last host left running**, read and then forgotten: every program with a
-    /// `started` line and no `ended` one, in the order they started. From here on the record is
-    /// this host's, and empty. Called once, before the host serves, under its lock, so no other
-    /// host is writing it.
+    /// **What the last host left running**: every program with a `started` line and no `ended`
+    /// one, in the order they started. Each stays noted until it is said to have ended
+    /// ([`Self::ended`]), so a host killed on the way leaves the rest to the next. Called once,
+    /// before the host serves, under its lock, so no other host is writing it.
     pub(crate) fn take_over(&self) -> Vec<Started> {
         let left = match read_private(&self.path) {
             Ok(lines) => left_running(&lines),
@@ -194,7 +194,10 @@ impl HostRecord {
                 Vec::new()
             }
         };
-        self.empty();
+        let mut kept = self.kept();
+        kept.running.clone_from(&left);
+        self.start_again(&mut kept, &left);
+        drop(kept);
         left
     }
 
@@ -223,6 +226,13 @@ impl HostRecord {
         let mut kept = self.kept();
         kept.running.clear();
         self.start_again(&mut kept, &[]);
+    }
+
+    /// The file holds only the programs that run now: once what the last host left is settled.
+    pub(crate) fn write_again(&self) {
+        let mut kept = self.kept();
+        let running = kept.running.clone();
+        self.start_again(&mut kept, &running);
     }
 
     fn write(&self, kept: &mut Kept, line: &Line) {
@@ -334,10 +344,18 @@ fn open(path: &Path, fresh: bool) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Each line of `path` that is text, read only when it is a regular file, not a link, owned by
-/// this user, that nobody else may read or write, and no longer than [`READ_AT_MOST`]. A line
-/// that is not text, a torn last one among them, is passed over alone.
-fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
+/// Each line of `path` that is text, read as [`read_private_bytes`] reads it. A line that is not
+/// text, a torn last one among them, is passed over alone.
+pub(crate) fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
+    Ok(read_private_bytes(path)?
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| String::from_utf8(line.to_vec()).ok())
+        .collect())
+}
+
+/// What `path` holds, read only when it is a regular file, not a link, owned by this user, that
+/// nobody else may read or write, and no longer than [`READ_AT_MOST`].
+pub(crate) fn read_private_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     let refused = |why: &str| std::io::Error::other(format!("{} {why}", path.display()));
     let mut opened = File::options()
         .read(true)
@@ -360,10 +378,7 @@ fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
     if bytes.len() as u64 > READ_AT_MOST {
         return Err(refused("is larger than a host record is"));
     }
-    Ok(bytes
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| String::from_utf8(line.to_vec()).ok())
-        .collect())
+    Ok(bytes)
 }
 
 /// Every program `lines` say started and do not say ended, in the order they started. A line
@@ -445,12 +460,27 @@ mod tests {
     }
 
     #[test]
-    fn what_was_left_is_taken_over_once() {
+    fn what_was_left_stays_noted_until_each_is_settled() {
         let folder = tempfile::tempdir().unwrap();
-        HostRecord::in_folder(folder.path()).started(started("a", 1));
-        assert_eq!(HostRecord::in_folder(folder.path()).take_over().len(), 1);
+        let last = HostRecord::in_folder(folder.path());
+        last.started(started("a", 1));
+        last.started(started("b", 2));
+        let record = HostRecord::in_folder(folder.path());
+        assert_eq!(record.take_over().len(), 2);
 
-        assert!(HostRecord::in_folder(folder.path()).take_over().is_empty());
+        // Killed here, it leaves the next host what it had not come to.
+        record.ended("a");
+
+        let next = HostRecord::in_folder(folder.path());
+        assert_eq!(next.take_over(), [started("b", 2)]);
+
+        next.ended("b");
+        next.write_again();
+        assert_eq!(
+            std::fs::read(folder.path().join(HOST_RECORD)).unwrap(),
+            b"",
+            "nothing is left once each is settled"
+        );
     }
 
     #[test]
@@ -470,6 +500,7 @@ mod tests {
         HostRecord::in_folder(folder.path()).started(started("old", 1));
         let record = HostRecord::in_folder(folder.path());
         record.take_over();
+        record.ended("old");
 
         record.started(started("new", 2));
 

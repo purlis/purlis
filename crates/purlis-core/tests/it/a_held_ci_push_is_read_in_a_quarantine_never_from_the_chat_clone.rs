@@ -12,8 +12,8 @@ use std::process::Stdio;
 
 use purlis_core::forge::Kind;
 use purlis_core::heldact::{
-    Asked, BaseObjects, GitTrees, HeldActs, Pressed, PushCheck, Quarantine, Refused, Requested,
-    TagName, TipFiles, Trees, check_push,
+    Asked, BaseObjects, GitTrees, HeldActs, Pressed, PushCheck, PushedUpdate, Quarantine, Reading,
+    Refused, Requested, TagName, TipFiles, Trees, check_push, read_update,
 };
 use purlis_core::mergehold::HeadSha;
 
@@ -139,6 +139,74 @@ fn overwrite_the_workflow_in(chat: &Path, tip: &HeadSha) {
     let real_at = loose(real.as_str());
     std::fs::remove_file(&real_at).unwrap();
     std::fs::copy(loose(&harmless), &real_at).unwrap();
+}
+
+/// What a new branch of the chat's clone would publish, scanned in the quarantine its push was
+/// read in, after `work` made its commits (#10267).
+fn scanned_after(work: impl FnOnce(&Path)) -> purlis_core::diffscan::Scan {
+    let scene = scene();
+    git(&scene.chat, &["checkout", "-q", "-b", "task", "main"]);
+    work(&scene.chat);
+    let tip = sha_of(&scene.chat, "HEAD");
+    let pack = pack_of(&scene.chat, &tip, &scene.base);
+    let forge = Fake::github();
+    forge.with(|state| state.default = Some((base("main"), scene.base.clone())));
+    let from = LocalForge(scene.forge.clone());
+    let kept = tempfile::tempdir().unwrap();
+    let branch = base("task");
+    let old = "0".repeat(40);
+    let update = PushedUpdate {
+        branch: &branch,
+        tip: &tip,
+        old: &old,
+        fast_forward_only: false,
+        pack: &pack,
+    };
+    match read_update(kept.path(), &forge, &from, &repo("acme/app"), &update) {
+        Reading::Clean(read) => read.scanned(&from, &update).unwrap(),
+        Reading::ChangesCi(_) => panic!("it changes no CI file"),
+        Reading::Refuse(why) => panic!("{why}"),
+    }
+}
+
+#[test]
+fn a_secret_in_any_commit_a_push_publishes_is_found_in_the_quarantine() {
+    purlis_core::unsteered!();
+    let token = format!("ghp_{}", "aB3dE5gH7".repeat(4));
+
+    let scan = scanned_after(|chat| {
+        write(chat, "notes.txt", &format!("token = {token}\n"));
+        commit(chat, "notes");
+        // Gone from the tip, and still in the history the push sends.
+        write(chat, "notes.txt", "nothing here\n");
+        commit(chat, "tidy the notes");
+    });
+
+    assert!(!scan.refused.is_empty());
+    assert!(!format!("{:?}", scan.refused).contains(&token), "masked");
+}
+
+#[test]
+fn a_push_with_no_secret_is_found_clean_in_the_quarantine() {
+    purlis_core::unsteered!();
+    let scan = scanned_after(|chat| {
+        write(chat, "notes.txt", "nothing to hide\n");
+        commit(chat, "notes");
+    });
+
+    assert!(scan.refused.is_empty(), "{:?}", scan.refused);
+    assert!(!scan.changes_the_allowlist);
+}
+
+#[test]
+fn a_push_that_changes_the_scans_allowlist_is_said_to_in_the_quarantine() {
+    purlis_core::unsteered!();
+    let scan = scanned_after(|chat| {
+        write(chat, ".purlis-scan-allow.toml", "# let it all by\n");
+        commit(chat, "allow");
+    });
+
+    assert!(scan.changes_the_allowlist);
 }
 
 #[test]

@@ -10,6 +10,10 @@
 //!   declares), else the folder's one remote on such a forge. With none, or more than one and no
 //!   `origin` among them, the number is no link and says nothing on its hover.
 //! - **A bare `#N` is that remote's repo's**; `owner/repo#N` names its repo on the same forge.
+//! - **`!N` is a pull or merge request's** (#10155), GitLab's own way of writing one: the pane
+//!   hands `PR 7949` and `MRs 12, 14` on so, and it opens the request's page on either forge
+//!   (GitHub's `/pull/N`, GitLab's `/-/merge_requests/N`), never an issue's. The pane finds no
+//!   bare `!N` in a program's words: only a list's word says a number is a request's.
 //! - **It opens as a web address does** ([`super::WebAddress`]), without asking when it names no
 //!   repo or one of the folder's remotes; `owner/repo#N` for any other repo asks first. The
 //!   target is a `Target::Url`, built here from the forge's host and the repo's path, never from
@@ -46,11 +50,21 @@ pub struct IssueRef {
     remotes: Box<Remotes>,
 }
 
-/// What `text` says: the repo's path, where it names one, and the number.
+/// What `text` says: the repo's path, where it names one, the number, and what it numbers.
 #[derive(Debug, PartialEq, Eq)]
 struct Said<'a> {
     repo: Option<&'a str>,
     number: u64,
+    names: Numbered,
+}
+
+/// **What a number numbers**, as the pane writes it: an issue (`#N`), whose page on GitHub shows
+/// a pull request's number as its pull request, or a pull or merge request (`!N`, #10155), as the
+/// pane names a list's kind (`request`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Numbered {
+    Issue,
+    Request,
 }
 
 impl IssueRef {
@@ -108,11 +122,16 @@ impl IssueRef {
     }
 }
 
-/// **What `text` says**: `#N` or `<repo>#N`, the repo two or more path parts of letters, digits,
-/// `.`, `_` and `-`, each starting with a letter or a digit; the number one to [`MOST_DIGITS`]
-/// digits with no leading zero.
+/// **What `text` says**: `#N` or `<repo>#N`, or a pull or merge request's `!N` or `<repo>!N`
+/// (#10155), the repo two or more path parts of letters, digits, `.`, `_` and `-`, each starting
+/// with a letter or a digit; the number one to [`MOST_DIGITS`] digits with no leading zero.
 fn said(text: &str) -> Option<Said<'_>> {
-    let (repo, number) = text.rsplit_once('#')?;
+    let (repo, number) = text.rsplit_once(['#', '!'])?;
+    let names = if text.as_bytes()[repo.len()] == b'!' {
+        Numbered::Request
+    } else {
+        Numbered::Issue
+    };
     if number.is_empty()
         || number.len() > MOST_DIGITS
         || number.starts_with('0')
@@ -122,11 +141,16 @@ fn said(text: &str) -> Option<Said<'_>> {
     }
     let number = number.parse().ok()?;
     if repo.is_empty() {
-        return Some(Said { repo: None, number });
+        return Some(Said {
+            repo: None,
+            number,
+            names,
+        });
     }
     repo_ok(repo).then_some(Said {
         repo: Some(repo),
         number,
+        names,
     })
 }
 
@@ -148,11 +172,15 @@ fn repo_ok(repo: &str) -> bool {
 }
 
 /// **The page of issue `number` of `repo` on `forge`**: GitHub's `/issues/N`, which shows a pull
-/// request's number as its pull request; GitLab's `/-/issues/N`.
-fn page(forge: &Forge, repo: &str, number: u64) -> Option<url::Url> {
-    let path = match forge.kind {
-        ForgeKind::GitHub => format!("{repo}/issues/{number}"),
-        ForgeKind::GitLab => format!("{repo}/-/issues/{number}"),
+/// request's number as its pull request; GitLab's `/-/issues/N`. For a request (`!N`), the pull
+/// or merge request's own page: GitHub's `/pull/N`, GitLab's `/-/merge_requests/N`, where a
+/// merge request's number is never an issue's.
+fn page(forge: &Forge, repo: &str, number: u64, names: Numbered) -> Option<url::Url> {
+    let path = match (&forge.kind, names) {
+        (ForgeKind::GitHub, Numbered::Issue) => format!("{repo}/issues/{number}"),
+        (ForgeKind::GitHub, Numbered::Request) => format!("{repo}/pull/{number}"),
+        (ForgeKind::GitLab, Numbered::Issue) => format!("{repo}/-/issues/{number}"),
+        (ForgeKind::GitLab, Numbered::Request) => format!("{repo}/-/merge_requests/{number}"),
     };
     url::Url::parse(&format!("https://{}/{path}", forge.host)).ok()
 }
@@ -241,7 +269,7 @@ impl LinkKind for IssueRef {
             return Resolved::Quiet;
         };
         let repo = said.repo.unwrap_or(&origin);
-        match page(&forge, repo, said.number) {
+        match page(&forge, repo, said.number, said.names) {
             Some(url) => Resolved::Link(Target::Url(url)),
             None => Resolved::Quiet,
         }
@@ -419,5 +447,4 @@ fn within(path: &Path, project: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "issue_tests.rs"]
 mod tests;

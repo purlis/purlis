@@ -13,6 +13,7 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
+use purlis_core::commitsign::Signer;
 use purlis_core::hookwire::UpdateStep;
 use purlis_core::pieces::Who;
 use purlis_core::pieceupdate::{self, CloneAt, Piece, Reach};
@@ -22,8 +23,11 @@ use purlis_core::worktree::git;
 use support::git;
 
 mod a_base_only_the_remote_has;
+mod after_a_held_push;
 mod by_a_merge;
 mod continue_commits_the_whole_resolution;
+mod from_a_runner;
+mod from_a_shallow_tip;
 mod hostile_record;
 mod sign_and_retry;
 mod signed;
@@ -126,6 +130,13 @@ fn brokered<T>(then: impl FnOnce() -> T) -> T {
         &git::Isolated::identity(Some("Tester"), Some("t@e.invalid")),
         then,
     )
+}
+
+/// The key a test here signs with, the same one on every run. A random one made about one run in
+/// 512 fail (#10253): the push scan reads a commit's signature with its header, and such a key
+/// puts what reads as a Square token there. This one does not.
+fn known_signer() -> Signer {
+    Signer::from_seed([7; 32]).expect("a key is made")
 }
 
 fn said(lines: &[Say]) -> String {

@@ -24,9 +24,6 @@ const verdictOf = (check: PoolSetupCheck): CheckVerdict =>
 /** What went wrong on a try, in the core's words, and where to go about it. */
 type Failed = { why: string; step: string | null };
 
-/** Every word Try it's main button can say, so the button doesn't move as it changes. */
-const START_WORDS = ["Start a test chat", "Starting a test chat"] as const;
-
 /**
  * **Whether this workspace's code fits the pool** (#9925): measured as Try it opens, and, where its
  * largest clone is over the pool's Largest code sent to a runner, the limit that holds it offered,
@@ -45,7 +42,6 @@ export function CodeOverTheLimit({
   workspace?: string;
 }) {
   const [measured, setMeasured] = useState<PoolSetupCodeSize | null>(null);
-  const [raising, setRaising] = useState(false);
   /** What the last press of Raise came to: the limit it is now, or why it isn't. */
   const [said, setSaid] = useState<{ text: string; raised: boolean }>();
   const saying = useRef<HTMLParagraphElement>(null);
@@ -78,19 +74,16 @@ export function CodeOverTheLimit({
             raiseTo !== null && (
               <Button
                 variant="primary"
-                isDisabled={raising}
-                onPress={() => {
-                  setRaising(true);
-                  void saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
-                    setRaising(false);
+                onPress={() =>
+                  saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
                     setSaid(
                       why === undefined
                         ? { text: `${pool}'s code limit is now ${raiseTo} MiB.`, raised: true }
                         : { text: ended(why), raised: false },
                     );
                     measure();
-                  });
-                }}
+                  })
+                }
               >
                 {`Raise the limit to ${raiseTo} MiB`}
               </Button>
@@ -156,8 +149,7 @@ export function TryStep({
   const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
-  // The proof is kept now, so Pools, open in another tab or not, reads its rows again: the pool's
-  // offers no Finish setup (#9925).
+  // The proof is kept now, so Pools reads its rows again: the pool's no longer says that no chat has started on it (#9925).
   useEffect(() => {
     if (passed) void rereadPools();
   }, [passed]);
@@ -234,8 +226,8 @@ export function TryStep({
         </ButtonRow>
         <p className="pool-setup-does">
           {except
-            ? `Finish the rest any time: Open setup on ${pool}, in Settings under Pools, comes back to it.`
-            : `Change anything later from Open setup on ${pool}, in Settings under Pools.`}
+            ? `Finish the rest any time on ${pool}'s own page, in Settings under Pools.`
+            : `Change anything later on ${pool}'s own page, in Settings under Pools.`}
         </p>
       </>
     );
@@ -286,9 +278,9 @@ export function TryStep({
       {!failed && (
         <Action
           does={step.next?.does}
-          main={trying ? START_WORDS[1] : (step.next?.label ?? START_WORDS[0])}
-          reserve={START_WORDS}
-          busy={trying}
+          main={step.next?.label ?? "Start a test chat"}
+          pressing={trying}
+          pressingSays="Starting a test chat"
           onMain={() => void run()}
         >
           {trying && (

@@ -34,6 +34,39 @@ pub struct PhoneShown {
     /// In seconds since 1970, where it ever was linked.
     pub last_seen: Option<u32>,
     pub linked: bool,
+    /// What it approves with; none where the host does not say.
+    pub approves: Option<PhoneApprovesShown>,
+    /// The new key it made and that waits for the person's press here.
+    pub waiting_key: Option<PhoneWaitingKeyShown>,
+}
+
+/// What a phone approves with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhoneApprovesShown {
+    pub with: PhoneApprovesWith,
+    /// The last day of the key it was paired with before, in seconds since 1970.
+    pub until: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneApprovesWith {
+    FaceId,
+    TouchId,
+    /// The key it was paired with before there were approval keys.
+    OldKey,
+    /// It is reading only.
+    Nothing,
+}
+
+/// A phone's new key that waits for the person's press.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhoneWaitingKeyShown {
+    /// The key's hash, which the press names.
+    pub key: String,
+    pub with: PhoneApprovesWith,
+    /// When the phone gave it, in seconds since 1970.
+    pub given_at: u32,
 }
 
 /// The route phones come in on.
@@ -93,6 +126,8 @@ pub struct PhonePairingShown {
     pub used: bool,
     /// The name of the phone that waits for its number to be typed.
     pub waiting: Option<String>,
+    /// Whether that phone can't approve, so it would be paired as reading only.
+    pub reads_only: bool,
     /// How many connections failed while this code was live.
     pub tried: u32,
     pub ended: Option<PhonePairingEnded>,
@@ -153,6 +188,7 @@ fn pairing(one: said::PairingNow) -> PhonePairingShown {
         seconds_left: one.seconds_left.map(seconds),
         used: one.used,
         waiting: one.waiting,
+        reads_only: one.reads_only,
         tried: one.tried,
         ended: one.ended.map(|how| match how {
             said::PairingEnded::Paired { .. } => PhonePairingEnded::Paired,
@@ -167,6 +203,22 @@ fn pairing(one: said::PairingNow) -> PhonePairingShown {
     }
 }
 
+fn unlocks_with(unlock: said::PhoneUnlock) -> PhoneApprovesWith {
+    match unlock {
+        said::PhoneUnlock::Face => PhoneApprovesWith::FaceId,
+        said::PhoneUnlock::Touch => PhoneApprovesWith::TouchId,
+    }
+}
+
+fn approves(one: said::PhoneApproves) -> PhoneApprovesShown {
+    let (with, until) = match one {
+        said::PhoneApproves::ApprovalKey { unlock } => (unlocks_with(unlock), None),
+        said::PhoneApproves::OldKey { until } => (PhoneApprovesWith::OldKey, Some(seconds(until))),
+        said::PhoneApproves::Nothing => (PhoneApprovesWith::Nothing, None),
+    };
+    PhoneApprovesShown { with, until }
+}
+
 /// What the host said of its phones, as Settings draws it.
 pub(crate) fn shown(now: said::PhonesNow) -> PhonesShown {
     PhonesShown {
@@ -179,6 +231,12 @@ pub(crate) fn shown(now: said::PhonesNow) -> PhonesShown {
                 paired_at: seconds(one.paired_at),
                 last_seen: one.last_seen.map(seconds),
                 linked: one.linked,
+                approves: one.approves.map(approves),
+                waiting_key: one.waiting_key.map(|new| PhoneWaitingKeyShown {
+                    key: new.key,
+                    with: unlocks_with(new.unlock),
+                    given_at: seconds(new.given_at),
+                }),
             })
             .collect(),
         route: now.route.map(route),
@@ -189,6 +247,25 @@ pub(crate) fn shown(now: said::PhonesNow) -> PhonesShown {
 /// What every command here says where no session host runs: Windows has none yet.
 #[cfg(not(unix))]
 const NO_HOST: &str = "phones are not supported on this computer yet";
+
+/// The event every window hears once something of the paired phones changed.
+pub const PHONES_CHANGED: &str = "phones-changed";
+
+/// Tells every window, once the app has one.
+static TELLS: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Calls `tells` each time the host says that something of the paired phones changed.
+pub(crate) fn telling_of_changes(tells: Box<dyn Fn() + Send + Sync>) {
+    let _ = TELLS.set(tells);
+}
+
+/// The host said that something of the paired phones changed.
+#[cfg(unix)]
+pub(crate) fn changed() {
+    if let Some(tells) = TELLS.get() {
+        tells();
+    }
+}
 
 /// The link to the window's own host, which keeps the phones.
 #[cfg(unix)]
@@ -233,6 +310,32 @@ pub async fn remove_phone(app: tauri::AppHandle, device: String) -> Result<(), S
     #[cfg(not(unix))]
     {
         let _ = (app, device);
+        Err(NO_HOST.into())
+    }
+}
+
+/// **The person's press on the new key `key` the phone `device` made** (ADR 0136 as amended
+/// 2026-12-26, §4): `use_it` puts it in the old one's place, and otherwise it is dropped. Refused
+/// where that phone's waiting key is another by now.
+#[tauri::command]
+#[specta::specta]
+pub async fn settle_phone_key(
+    app: tauri::AppHandle,
+    device: String,
+    key: String,
+    use_it: bool,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("settle_phone_key", "the phone's new key", move || {
+            host.settle_phone_key(device, key, use_it)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, device, key, use_it);
         Err(NO_HOST.into())
     }
 }
@@ -287,7 +390,13 @@ pub async fn confirm_phone(app: tauri::AppHandle, number: String) -> Result<(), 
     {
         let host = host(&app)?;
         crate::answer("confirm_phone", "pairing the phone", move || {
-            host.confirm_phone(number)
+            use tauri::Manager as _;
+            host.confirm_phone(number)?;
+            // The host has written the phone's record by now, for Usage data (#10710).
+            if let Some(planes) = app.try_state::<crate::planes::Planes>() {
+                planes.tell_usage_data(purlis_core::usagedata::Milestone::PhonePaired);
+            }
+            Ok(())
         })
         .await
     }
@@ -360,6 +469,46 @@ impl purlis_host::phones::route::OnThisMachine for Here {
     fn unhidden(&self, line: &str) -> String {
         unhidden(line)
     }
+
+    /// The name the person gave this computer in its own settings (#10098): macOS's computer
+    /// name, or a Linux machine's pretty host name and else its static host name.
+    fn computer_name(&self) -> Option<String> {
+        computer_name()
+    }
+}
+
+/// This computer's name, as its Sharing settings show it.
+#[cfg(target_os = "macos")]
+fn computer_name() -> Option<String> {
+    let mut scutil = std::process::Command::new("/usr/sbin/scutil");
+    scutil.args(["--get", "ComputerName"]);
+    let out = purlis_core::forklock::output(&mut scutil).ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !name.is_empty()).then_some(name)
+}
+
+/// This computer's pretty host name (`/etc/machine-info`, as `hostnamectl` sets it), and else
+/// its static host name (`/etc/hostname`).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn computer_name() -> Option<String> {
+    let pretty = std::fs::read_to_string("/etc/machine-info")
+        .ok()
+        .and_then(|info| pretty_host_name(&info));
+    pretty.or_else(|| {
+        let name = std::fs::read_to_string("/etc/hostname").ok()?;
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+/// `PRETTY_HOSTNAME` of a `machine-info` file, its quotes taken off.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn pretty_host_name(info: &str) -> Option<String> {
+    let value = info
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PRETTY_HOSTNAME="))?;
+    let name = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// A phone's own name without what a reader would not see in it.
@@ -391,6 +540,14 @@ mod tests {
                 paired_at: 1_797_000_000,
                 last_seen: None,
                 linked: true,
+                approves: Some(said::PhoneApproves::OldKey {
+                    until: 1_799_592_000,
+                }),
+                waiting_key: Some(said::WaitingKey {
+                    key: "c0ffee".into(),
+                    unlock: said::PhoneUnlock::Touch,
+                    given_at: 1_797_000_100,
+                }),
             }],
             route: Some(said::RouteNow {
                 on: true,
@@ -404,6 +561,7 @@ mod tests {
                 seconds_left: None,
                 used: false,
                 waiting: None,
+                reads_only: false,
                 tried: 3,
                 ended: Some(said::PairingEnded::Paired {
                     device: "01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
@@ -414,6 +572,14 @@ mod tests {
         let shown = serde_json::to_value(shown(now)).unwrap();
 
         assert_eq!(shown["phones"][0]["name"], "Sam's iPhone");
+        assert_eq!(
+            shown["phones"][0]["approves"],
+            serde_json::json!({ "with": "old_key", "until": 1_799_592_000 })
+        );
+        assert_eq!(
+            shown["phones"][0]["waiting_key"],
+            serde_json::json!({ "key": "c0ffee", "with": "touch_id", "given_at": 1_797_000_100 })
+        );
         assert_eq!(shown["route"]["trouble"], "port_taken");
         assert_eq!(shown["pairing"]["ended"], "paired");
         assert_eq!(shown["pairing"]["tried"], 3);

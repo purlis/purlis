@@ -384,3 +384,128 @@
 {"call":{"id":266,"command":"message_delivered","question":1,"outcome":{"done":{}}}}
 {"reply":{"re":266,"ok":"done"}}
 {"call":{"id":267,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"checkout":"refs/heads/fix-login","shallow":["4e90af629364f93a93f7ad38f3c4d02189bc5dcc"]}}
+{"call":{"id":268,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":3,"name":"Fix the flaky test"}],"finished":[{"chat":3,"says":"All tests pass.","at":1797500008}],"quiet":{"until":1797503600},"away_since":1797500000}}}
+{"reply":{"re":268,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"changes"}}}
+{"call":{"id":269,"command":"phone_read","question":2,"read":{"too_large":{}}}}
+{"reply":{"re":269,"ok":"done"}}
+{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
+{"reply":{"re":270,"ok":"done"}}
+{"call":{"id":271,"command":"phone_read","question":4,"read":{"report":{"text":"All tests pass."}}}}
+{"reply":{"re":271,"ok":"done"}}
+{"call":{"id":272,"command":"phone_read","question":5,"read":{"open_on_your_computer":{}}}}
+{"reply":{"re":272,"ok":"done"}}
+{"call":{"id":273,"command":"phone_read","question":6,"read":{"gone":{}}}}
+{"reply":{"re":273,"ok":"done"}}
+{"pushed":{"at_a_phone":{"at":true}}}
+{"call":{"id":274,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"snoozed":[{"chat":3,"ask":"01J9ASK0000000000000000001","until":1797503600},{"chat":4,"ask":"01J9ASK0000000000000000002"}],"seen":[{"chat":3,"ask":"01J9ASK0000000000000000001"}]}}}
+{"reply":{"re":274,"ok":"done"}}
+{"pushed":{"mark_for_a_phone":{"question":7,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01J9ASK0000000000000000001","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","mark":{"snoozed":{"until":1797503600}}}}}
+{"call":{"id":275,"command":"phone_marked","question":7,"outcome":{"done":{}}}}
+{"reply":{"re":275,"ok":"done"}}
+{"call":{"id":276,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":4,"name":"Fix the flaky test"}],"about":[{"chat":3,"workspace":"smart-ide","workspace_name":"smart-ide","persona":"steward","harness":"claude"},{"chat":4,"workspace":"smart-ide","workspace_name":"smart-ide","parent":3,"task":true,"chat_state":"working","last":1797500008,"line":"All tests pass.","persona":"coder","harness":"codex","branch":"fix-the-flaky-test","changed":{"files":2,"added":14,"removed":3}}]}}}
+{"reply":{"re":276,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":8,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation"}}}
+{"call":{"id":277,"command":"phone_read","question":8,"read":{"conversation":{"entries":[{"id":71,"at":1797500001,"kind":{"sent":{"text":"Fix the flaky test.","from_a_phone":false,"delivered":true}}},{"id":72,"at":1797500002,"turn":1,"kind":{"asked":{"text":"Use the token ***."}}},{"id":73,"at":1797500003,"turn":1,"kind":{"ran":{"line":"cargo test","exit":101,"failed":true}}},{"id":74,"at":1797500004,"turn":1,"kind":{"ran":{"line":"Read src/a.rs","failed":false}}},{"id":75,"at":1797500005,"turn":1,"kind":{"ask":{"ask":"01J9ASK0000000000000000001","title":"Run npm install"}}},{"id":76,"at":1797500006,"turn":1,"kind":{"ask":{"ask":"01J9ASK0000000000000000002","title":"Run git push","outcome":"allowed"}}},{"id":77,"at":1797500007,"turn":1,"kind":{"task":{"chat":5,"name":"Review the change"}}},{"id":78,"at":1797500008,"turn":1,"kind":{"task":{"chat":6,"name":"Check the docs","ended":{"outcome":"done","says":"Nothing to change."}}}},{"id":79,"at":1797500009,"turn":1,"kind":{"withheld":{}}},{"id":80,"at":1797500010,"turn":1,"kind":{"answered":{"text":"All tests pass."}}},{"id":81,"at":1797500011,"turn":1,"kind":{"sent":{"text":"Carry on.","from_a_phone":true,"act":9,"delivered":false}}}],"earlier":71,"from_start":false}}}}
+{"reply":{"re":277,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":9,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"before":71}}}}
+{"pushed":{"read_for_a_phone":{"question":10,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"after":81}}}}
+{"pushed":{"watch_for_a_phone":{"watch":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}
+{"call":{"id":278,"command":"phone_screen","watch":1,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80,"cursor":{"row":2,"column":0}}}}}
+{"reply":{"re":278,"ok":"done"}}
+{"call":{"id":279,"command":"phone_screen","watch":1,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80}}}}
+{"reply":{"re":279,"ok":"done"}}
+{"call":{"id":280,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{}}}}
+{"reply":{"re":280,"ok":"done"}}
+{"call":{"id":281,"command":"phone_screen","watch":1,"screen":{"too_large":{}}}}
+{"reply":{"re":281,"ok":"done"}}
+{"call":{"id":282,"command":"phone_screen","watch":1,"screen":{"gone":{}}}}
+{"reply":{"re":282,"refused":{"code":"not_watched","why":"no phone watches this screen any more"}}}
+{"pushed":{"unwatch_for_a_phone":{"watch":1}}}
+{"pushed":{"read_for_a_phone":{"question":11,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"history"}}}
+{"call":{"id":283,"command":"phone_read","question":11,"read":{"history":{"rows":["$ export TOKEN=***","$ cargo test"],"earlier":50}}}}
+{"reply":{"re":283,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":12,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"history","page":{"before":50}}}}
+{"call":{"id":284,"command":"phone_read","question":12,"read":{"history":{"rows":["$ ls"]}}}}
+{"reply":{"re":284,"ok":"done"}}
+{"call":{"id":285,"command":"phone_screen","watch":1,"screen":{"shown":{"rows":["$ export TOKEN=***"],"columns":80,"learned":1}}}}
+{"reply":{"re":285,"ok":"done"}}
+{"call":{"id":286,"command":"phone_screen","watch":1,"screen":{"unchanged":{}}}}
+{"reply":{"re":286,"ok":"done"}}
+{"pushed":{"start_for_a_phone":{"question":8,"project":"01J9PRJCT00000000000000000","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","words":"Fix the broken links in the footer."}}}
+{"call":{"id":287,"command":"phone_started","question":8,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","outcome":{"done":{}},"chat":9}}
+{"reply":{"re":287,"ok":"done"}}
+{"call":{"id":288,"command":"phone_started","question":9,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1G","outcome":{"refused":{"why":"this project's profile isn't approved yet"}}}}
+{"reply":{"re":288,"ok":"done"}}
+{"pushed":{"follow_for_a_phone":{"follow":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}
+{"call":{"id":289,"command":"phone_conversation","follow":1,"shown":{"start":{"cursor":{"epoch":"01J9ZQ4B000000000000000001","count":1},"entries":[{"id":1,"at":1797500000,"turn":1,"kind":{"asked":{"text":"Fix the flaky test."}},"at_ms":1797500000250}],"from_start":true}}}}
+{"reply":{"re":289,"ok":"done"}}
+{"pushed":{"deliver_message":{"question":10,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","words":"Carry on.","action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}}}
+{"call":{"id":290,"command":"phone_conversation","follow":1,"shown":{"moved":{"cursor":{"epoch":"01J9ZQ4B000000000000000001","count":2},"entries":[{"id":2,"at":1797500010,"turn":1,"kind":{"sent":{"text":"Carry on.","from_a_phone":true,"delivered":false,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}},"at_ms":1797500010500}]}}}}
+{"reply":{"re":290,"ok":"done"}}
+{"call":{"id":291,"command":"phone_conversation","follow":1,"shown":{"unchanged":{}}}}
+{"reply":{"re":291,"ok":"done"}}
+{"call":{"id":292,"command":"forget_phone_conversations"}}
+{"reply":{"re":292,"ok":"done"}}
+{"call":{"id":293,"command":"phone_conversation","follow":1,"shown":{"open_on_your_computer":{}}}}
+{"reply":{"re":293,"ok":"done"}}
+{"call":{"id":294,"command":"phone_conversation","follow":1,"shown":{"refused":{"why":"This chat cannot be read now."}}}}
+{"reply":{"re":294,"ok":"done"}}
+{"pushed":{"follow_for_a_phone":{"follow":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","since":{"epoch":"01J9ZQ4B000000000000000001","count":2}}}}
+{"pushed":{"unfollow_for_a_phone":{"follow":2}}}
+{"call":{"id":295,"command":"phone_conversation","follow":2,"shown":{"gone":{}}}}
+{"reply":{"re":295,"refused":{"code":"not_watched","why":"no phone follows this conversation any more"}}}
+{"pushed":{"read_for_a_phone":{"question":13,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"before":4}}}}
+{"call":{"id":296,"command":"phone_read","question":13,"read":{"conversation":{"entries":[{"id":1,"at":1797500000,"turn":1,"kind":{"asked":{"text":"Fix the flaky test."}},"at_ms":1797500000250},{"id":2,"at":1797500010,"turn":1,"kind":{"sent":{"text":"Carry on.","from_a_phone":true,"delivered":true,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}},"at_ms":1797500010500}],"earlier":1,"from_start":false,"cursor":{"epoch":"01J9ZQ4B000000000000000002","count":6}}}}}
+{"reply":{"re":296,"ok":"done"}}
+{"call":{"id":297,"command":"stand_down"}}
+{"reply":{"re":297,"ok":"done"}}
+{"call":{"id":298,"command":"stand_down"}}
+{"reply":{"re":298,"refused":{"code":"in_use","why":"chats or a project are still open in this session host, so it goes on"}}}
+{"reply":{"re":256,"ok":{"phones":{"phones":[{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","name":"Sam's iPhone","paired_at":1797500000,"linked":true,"approves":{"with":"old_key","until":1800092041},"waiting_key":{"key":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","unlock":"face","given_at":1797500100}},{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B","name":"Ana's iPhone","paired_at":1797500000,"linked":false,"approves":{"with":"approval_key","unlock":"touch"}},{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2C","name":"Reader","paired_at":1797500000,"linked":false,"approves":{"with":"nothing"}}],"pairing":{"seconds_left":90,"used":true,"waiting":"Kim's iPhone","reads_only":true,"tried":0}}}}}
+{"call":{"id":299,"command":"settle_phone_key","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","key":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","use_it":true}}
+{"reply":{"re":299,"ok":"done"}}
+{"call":{"id":300,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"chats":[],"gone":[7]}}}
+{"reply":{"re":300,"ok":{"home_holds":{"unattended":[3]}}}}
+{"call":{"id":301,"command":"open_at_home","path":"/home/dev/ledger"}}
+{"reply":{"re":301,"ok":{"at_home":{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":{"asks":{"digest":"ab12","first":true,"contributes":{"grants":{"ops":"{\"gh\":\"\"}"}}}}}}}}
+{"call":{"id":302,"command":"open_at_home","path":"/home/dev/ledger","approving":"ab12"}}
+{"reply":{"re":302,"ok":{"at_home":{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":"open"}}}}
+{"call":{"id":303,"command":"home_projects"}}
+{"reply":{"re":303,"ok":{"home_projects":[{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":{"closed":{"why":"it is not there"}}}]}}}
+{"call":{"id":304,"command":"leave_home","path":"/home/dev/ledger"}}
+{"reply":{"re":304,"ok":"done"}}
+{"call":{"id":305,"command":"write","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","whose":"person_as_it_woke"}}
+{"reply":{"re":305,"ok":"done"}}
+{"call":{"id":306,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{},"masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}
+{"call":{"id":307,"command":"which_host"}}
+{"reply":{"re":307,"ok":{"this_host":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0"}}}}
+{"call":{"id":308,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
+{"reply":{"re":308,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"starting":{}}}}}}
+{"call":{"id":309,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
+{"reply":{"re":309,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"ran":{"sandbox":{"by":"landlock"}}}}}}}
+{"call":{"id":310,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
+{"reply":{"re":310,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"nothing":{}}}}}}
+{"call":{"id":311,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
+{"reply":{"re":311,"ok":{"start_came_to":{"host":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c4b5a69788796a5b4c3d2e1f0","came_to":{"not_known":{}}}}}}
+{"call":{"id":312,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"presses":[{"id":"01MB1GZEQ4CXGHDTYHMTBXFYGE","chats":[{"chat":7,"id":"20261229-100007-abcd","program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}],"way":"report","whose":{"whose":"person"}}]}}}
+{"reply":{"re":312,"ok":{"home_holds":{"unattended":[],"stops":{"home":"01MB1GZF2RHQZEVMK7Q23G4PTY","answers":[["01MB1GZEQ4CXGHDTYHMTBXFYGE",[[7,"here"]]]],"under_way":[{"chat":7,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}]}}}}}
+{"pushed":{"home_moved":{"project":"01J9PRJCT00000000000000000"}}}
+{"call":{"id":313,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":313,"ok":"done"}}
+{"call":{"id":314,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":314,"ok":"done"}}
+{"call":{"id":315,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":315,"ok":{"prompt":{"holds":"nothing"}}}}
+{"call":{"id":316,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":316,"ok":{"prompt":{"holds":"not_known"}}}}
+{"call":{"id":317,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":true}}
+{"reply":{"re":317,"ok":{"typed_if_empty":{"typed":false}}}}
+{"call":{"id":318,"command":"prompt_of","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}}
+{"reply":{"re":318,"ok":{"prompt":{"holds":"something"}}}}
+{"call":{"id":319,"command":"type_if_empty","project":"01J9PRJCT00000000000000000","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","known_empty":false}}
+{"reply":{"re":319,"ok":{"typed_if_empty":{"typed":true}}}}
+{"call":{"id":320,"command":"home_masks","project":"01J9PRJCT00000000000000000","list":"01MAYKZ4G0T7Q2N8R5V3X6B9CD","at":0}}
+{"reply":{"re":320,"ok":{"home_masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}}
+{"reply":{"re":229,"refused":{"code":"no_room","why":"there is no room for the bundle: it needs 432013312 bytes and 94371840 are free","data":{"needs":432013312,"free":94371840,"holders":[{"kind":"branch_folders","bytes":310000000000},{"kind":"caches","bytes":12000000000},{"kind":"repositories","bytes":4000000000}]}}}}
+{"pushed":{"making_room":{"going":true}}}

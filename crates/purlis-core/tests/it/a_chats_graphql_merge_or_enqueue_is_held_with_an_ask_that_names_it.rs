@@ -526,6 +526,28 @@ fn a_raw_enqueue_with_its_values_as_variables_raises_one_ask_that_names_it() {
     );
 }
 
+/// #10668: where every merge is the person's, one that sets `jump` is asked about as any other is.
+/// What the press sends is purlis's own enqueue, which names no `jump`.
+#[test]
+fn a_raw_enqueue_that_jumps_the_queue_is_the_persons_to_press_under_enforce() {
+    purlis_core::unsteered!();
+    let (s, asked) = scene();
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            RAW_ENQUEUE,
+            serde_json::json!({ "id": "PR_kwDO_1", "head": HEAD, "jump": true }),
+        ),
+    );
+    assert!(
+        matches!(&out, Outcome::Held(held) if held.said.contains("Ask 41")),
+        "{out:?}"
+    );
+    assert_eq!(*asked.0.lock().unwrap(), [seven_by(LandAs::Enqueue)]);
+}
+
 #[test]
 fn a_raw_enqueue_of_a_pull_request_the_forge_does_not_number_is_told_why() {
     purlis_core::unsteered!();
@@ -641,7 +663,15 @@ impl purlis_core::forge::mergestance::MergeStance for Unaccepted {
         purlis_core::enforcement::Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+    fn forwarded(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &purlis_core::forge::proxy::Merging,
+    ) -> Result<(), purlis_core::forge::proxy::MergeHeldBy> {
+        Ok(())
+    }
 
     fn unaccepted(&self) -> bool {
         true

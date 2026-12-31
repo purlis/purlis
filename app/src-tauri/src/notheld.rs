@@ -87,7 +87,7 @@ pub fn held(root: &Path) {
 /// forgotten on this machine, or none of whose workspaces runs its chats on a pool this
 /// machine keeps. What `config` keeps is read; nothing goes where it cannot be.
 pub fn recheck(config: &Path) {
-    let Ok(pools) = purlis_core::runners::pools(config) else {
+    let Ok(pools) = purlis_core::runners::pool_names(config) else {
         return;
     };
     let store = purlis_core::machine::read(config).store;
@@ -103,17 +103,13 @@ pub fn recheck(config: &Path) {
 
 /// The pools this machine keeps that `root`'s workspaces run their chats on: the project's only
 /// while a workspace follows it (#4591).
-fn pools_of(
-    store: &purlis_core::machine::Store,
-    pools: &[purlis_core::runners::Pool],
-    root: &Path,
-) -> Vec<String> {
+fn pools_of(store: &purlis_core::machine::Store, pools: &[String], root: &Path) -> Vec<String> {
     let workspaces = purlis_core::workspaces::Plane::open(root).workspaces().ok();
     let mut named: Vec<String> = store
         .pools_named(root, workspaces.as_deref())
         .into_iter()
         .collect();
-    named.retain(|pool| pools.iter().any(|kept| kept.name() == pool));
+    named.retain(|pool| pools.contains(pool));
     named
 }
 
@@ -123,7 +119,7 @@ pub fn now(config: Option<&Path>) -> Vec<ProjectNotHeld> {
     let (store, pools) = config.map_or((None, Vec::new()), |config| {
         (
             Some(purlis_core::machine::read(config).store),
-            purlis_core::runners::pools(config).unwrap_or_default(),
+            purlis_core::runners::pool_names(config).unwrap_or_default(),
         )
     });
     kept()

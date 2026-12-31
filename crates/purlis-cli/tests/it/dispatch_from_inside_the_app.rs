@@ -524,6 +524,36 @@ fn a_dispatch_held_because_the_chat_runs_on_a_pool_says_so() {
 }
 
 #[test]
+fn a_dispatch_still_being_started_says_so_with_its_number_and_never_that_it_started() {
+    // #10245: let through, and its start takes longer than the command waits. Stdout, exit 0.
+    let tmp = daily();
+    let (app, _reading, _asked) = an_app(&tmp, |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |_| Answer::Starting {
+            chat: 7,
+            name: "check the queue".to_owned(),
+            persona: Some("qa".to_owned()),
+        })
+    });
+
+    let out = dispatch(
+        &root(&tmp),
+        Some(&app),
+        &["--to", "qa", "--name", "check the queue"],
+    );
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' as qa is being started (chat 7), and has not started \
+         yet. This chat is told each stage, and then that it started or why it did not, as \
+         context on later turns; `purlis dispatch list` says where it has got to. Its report \
+         reaches this chat as any task's does. Carry on with other work, and do not dispatch it \
+         again.\n"
+    );
+}
+
+#[test]
 fn a_dispatch_waiting_on_memory_is_held_and_says_what_happens_next() {
     // #1467: every check let it through, and the machine is short on memory. Held, not
     // refused: stdout, exit 0, and the bound it waits within.
@@ -1306,6 +1336,7 @@ impl StandIn {
             // Asked for by the asking chat, through the chain its record keeps (#2071).
             purlis_core::sandbox::Made::Asked {
                 how: purlis_core::sandbox::Asking::Dispatch,
+                from_a_phone: false,
                 above: asked.above.clone(),
             },
         );
@@ -1814,6 +1845,58 @@ fn a_wait_that_runs_out_says_the_task_is_still_running_and_how_to_check() {
 }
 
 #[test]
+fn a_dispatch_waiting_for_disk_says_its_number_and_a_wait_on_it_what_it_needs() {
+    // #8208, R-264. Held, not refused: stdout, exit 0.
+    let tmp = daily();
+    let (app, _reading, _asked) = an_app(&tmp, |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |_| Answer::WaitingForDisk {
+            chat: 7,
+            name: "check the queue".to_owned(),
+            persona: Some("qa".to_owned()),
+        })
+    });
+    let out = dispatch(
+        &root(&tmp),
+        Some(&app),
+        &["--to", "qa", "--name", "check the queue"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' as qa is waiting for disk (chat 7), and has not started \
+         yet. It starts by itself once the disk its folder goes on has room. `purlis dispatch wait \
+         7` and `purlis dispatch list` say what it needs, and its report reaches this chat as any \
+         task's does. Carry on with other work, and do not dispatch it again.\n"
+    );
+
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| {
+        waited(Waited::ForDisk {
+            needs: "needs 20 GB free; 12 GB now. The person can start it from the Chats list."
+                .to_owned(),
+        })
+    });
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "wait", "9"],
+        "",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' (chat 9) is waiting for disk, and has not started yet: \
+         needs 20 GB free; 12 GB now. The person can start it from the Chats list. It starts by \
+         itself, and its report reaches this chat as context when it lands. Carry on with other \
+         work, and do not dispatch it again.\n"
+    );
+    assert_eq!(the_task_asks(&asked).len(), 1, "nothing was read");
+}
+
+#[test]
 fn a_wait_is_held_no_longer_than_a_wait_may_be() {
     let tmp = daily();
     let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| waited(Waited::Ended));
@@ -1860,6 +1943,8 @@ fn the_list_prints_each_task_s_persona_name_place_state_and_age() {
                 last_note: None,
                 noted_secs: None,
                 waits_to_start: false,
+                was: None,
+                waiting: None,
                 finished: false,
                 liveness: None,
             }],
@@ -2010,6 +2095,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         What::Close { of: 9 } => Answer::Task(Box::new(Answered::Closed {
             of: 9,
             name: "check the queue".to_owned(),
+            left: Some("Request 12 is still open; this chat can still merge it.".to_owned()),
         })),
         What::Close { of } => Answer::No {
             why: purlis_core::dispatched::not_yours(*of),
@@ -2029,6 +2115,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         "{}",
         text(&out.stdout)
     );
+    assert!(text(&out.stdout).contains("shows it. Request 12 is still open; this chat can still"));
     let out = purlis_as(
         &root(&tmp),
         Some(&app),
@@ -2153,6 +2240,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -2416,6 +2504,8 @@ fn the_list_marks_a_task_the_person_asked_for_as_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -3276,6 +3366,7 @@ fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
         Answer::Task(Box::new(Answered::Closed {
             of: 77,
             name: "tidy up".to_owned(),
+            left: None,
         }))
     });
 
@@ -3434,6 +3525,269 @@ fn a_report_reaches_its_asking_chat_though_the_app_takes_it_and_answers_late() {
     assert!(!told_by_the_app_on_its_next_turn(&root, &app, ASKING).contains("Forty are stuck."));
 }
 
+/// A report kept for a workspace, where the app did not answer the start of the chat it is for: that
+/// chat's next turn asks for it in words of its own, and is handed it once.
+#[test]
+fn a_report_kept_for_a_workspace_reaches_a_chat_whose_start_the_app_did_not_answer_in_time() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    handback::leave(&root, For::Place(&kept.to_workspace), &kept).expect("left");
+    let at = root.clone();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::LateHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        What::OwnHandbacks { .. } => {
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::Noted))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+    let of_alpha = |word: &str, payload: &str| {
+        let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", word], None);
+        command.env("CHARTER_WORKSPACE", "alpha");
+        let out = finished(command, payload);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+
+    let started = of_alpha("sessionstart", r#"{"session_id":"s-1","source":"startup"}"#);
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    let prompt = r#"{"session_id":"s-1","prompt":"carry on"}"#;
+    let next = of_alpha("userpromptsubmit", prompt);
+    assert!(next.contains("Forty are stuck."), "{next}");
+    let after = of_alpha("userpromptsubmit", prompt);
+    assert!(!after.contains("Forty are stuck."), "{after}");
+
+    let late = the_task_asks(&asked)
+        .into_iter()
+        .filter(|(_, ask)| matches!(ask.what, What::LateHandbacks { .. }));
+    assert_eq!(late.count(), 1, "none is asked for where none waits");
+}
+
+/// A chat whose hook takes it to be at a place that the app did not start it at is handed none of the
+/// reports kept there, and is told so as it starts, not at each turn.
+#[test]
+fn a_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    let place = For::Place(&kept.to_workspace);
+    handback::leave(&root, place, &kept).expect("left");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
+        why: handback::NOT_ITS_PLACE.to_owned(),
+    });
+    let of_alpha = |word: &str, payload: &str| {
+        let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", word], None);
+        command.env("CHARTER_WORKSPACE", "alpha");
+        let out = finished(command, payload);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let says_so = "Reports are kept for workspace 'alpha'";
+
+    let started = of_alpha("sessionstart", r#"{"session_id":"s-1","source":"startup"}"#);
+    assert!(started.contains(says_so), "{started}");
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    let next = of_alpha(
+        "userpromptsubmit",
+        r#"{"session_id":"s-1","prompt":"carry on"}"#,
+    );
+    assert!(!next.contains(says_so), "{next}");
+    assert!(!next.contains("Forty are stuck."), "{next}");
+    assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
+}
+
+/// Any other refusal says nothing of where the chat is, so neither does its start.
+#[test]
+fn a_chat_refused_its_places_reports_for_another_reason_is_told_nothing_of_its_place() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    let place = For::Place(&kept.to_workspace);
+    handback::leave(&root, place, &kept).expect("left");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
+        why: "this chat is not one the app has open".to_owned(),
+    });
+    let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", "sessionstart"], None);
+    command.env("CHARTER_WORKSPACE", "alpha");
+
+    let out = finished(command, r#"{"session_id":"s-1","source":"startup"}"#);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let started = text(&out.stdout);
+    assert!(!started.contains("Reports are kept for"), "{started}");
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
+}
+
+/// A turn of chat [`ASKING`], whose hooks run inside its sandbox, in workspace `alpha`: what it is told.
+fn a_sandboxed_turn(root: &Path, app: &App, word: &str) -> String {
+    let mut command = purlis_command(root, Some(app), ASKING, &["hook", word], None);
+    command
+        .env("CHARTER_WORKSPACE", "alpha")
+        .env(purlis_core::hookwire::HARNESS_ENV, "codex")
+        .env(purlis_core::hookwire::SANDBOXED_ENV, "1")
+        .env_remove(purlis_core::hookwire::WRAPPED_ENV);
+    let payload = r#"{"session_id":"s-1","prompt":"carry on","source":"startup"}"#;
+    let out = finished(command, payload);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    text(&out.stdout)
+}
+
+/// #10619: a hook inside its chat's sandbox reads no folder that reports and messages wait in, so the
+/// app hands it both, and takes what the turn was told.
+#[test]
+fn a_sandboxed_hook_is_handed_by_the_app_what_waits_where_it_cannot_read() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    // Where the app keeps them: nothing of it is in the project the hook reads.
+    let kept = tempfile::tempdir().expect("the app's own");
+    let at = kept.path().to_path_buf();
+    let report = the_report();
+    handback::leave(&at, For::Chat(ASKING), &report).expect("left");
+    dispatchtalk::leave(
+        &at,
+        ASKING,
+        &Message {
+            kind: Kind::Note,
+            from: "check the queue".to_owned(),
+            chat: STARTED,
+            text: "Half way there.".to_owned(),
+            instruction: None,
+        },
+    )
+    .expect("left");
+    let place = report.to_workspace.clone();
+    let mut of_its_place = report;
+    of_its_place.summary = "Kept for whoever starts here.".to_owned();
+    handback::leave(&at, For::Place(&place), &of_its_place).expect("left");
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::WaitingReports { of_its_place, .. } => {
+            let whose = if *of_its_place {
+                For::Place(&place)
+            } else {
+                For::Chat(ASKING)
+            };
+            let (waiting, _) = handback::waiting_in_one_answer(&at, whose, |_| true);
+            Answer::Task(Box::new(Answered::WaitingReports { waiting }))
+        }
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        What::Messages => Answer::Task(Box::new(Answered::Messages {
+            waiting: dispatchtalk::waiting_in_one_answer(&at, ASKING),
+        })),
+        What::TookMessages { names } => Answer::Task(Box::new(Answered::TookMessages {
+            taken: dispatchtalk::took(&at, ASKING, names),
+        })),
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    // The hook that tells a Codex chat what others said, as it starts.
+    let word = purlis_core::harness::codex::QUOTED_WORD;
+    let started = a_sandboxed_turn(&root, &app, word);
+    assert!(started.contains("Kept for whoever"), "{started}");
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(turn.contains("Forty are stuck."), "{turn}");
+    assert!(turn.contains("Half way there."), "{turn}");
+    let next = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(
+        !next.contains("Forty are stuck.") && !next.contains("Half way there."),
+        "{next}"
+    );
+    let names_files = |ask: &TaskAsked| {
+        matches!(
+            ask.what,
+            What::OwnHandbacks { .. } | What::LateHandbacks { .. }
+        )
+    };
+    assert!(
+        !the_task_asks(&asked)
+            .iter()
+            .any(|(_, ask)| names_files(ask))
+    );
+}
+
+/// #10619: a hook that cannot read what is kept for the place it takes its chat to be at tells it that
+/// reports wait there, as the app says, as it starts and not at each turn.
+#[test]
+fn a_sandboxed_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |what| match what {
+        What::WaitingReports { taken_to_be_at, .. } => {
+            let waiting = handback::HandedOver {
+                kept_elsewhere: taken_to_be_at.is_some(),
+                ..handback::HandedOver::default()
+            };
+            Answer::Task(Box::new(Answered::WaitingReports { waiting }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+    let says_so = "Reports are kept for workspace 'alpha'";
+
+    let word = purlis_core::harness::codex::QUOTED_WORD;
+    let started = a_sandboxed_turn(&root, &app, word);
+    assert!(started.contains(says_so), "{started}");
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(!turn.contains(says_so), "{turn}");
+
+    let named: std::collections::BTreeSet<(bool, Option<String>)> = the_task_asks(&asked)
+        .into_iter()
+        .filter_map(|(_, ask)| match ask.what {
+            What::WaitingReports {
+                of_its_place,
+                taken_to_be_at,
+            } => Some((of_its_place, taken_to_be_at)),
+            _ => None,
+        })
+        .collect();
+    let of_alpha = Some("workspace-alpha".to_owned());
+    assert_eq!(named, [(false, None), (true, of_alpha)].into());
+}
+
+/// #10619: an update leaves a chat that may still read the folder its reports, with an app that does not
+/// know the new word.
+#[test]
+fn a_sandboxed_hook_asks_an_older_app_in_the_words_it_knows() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    handback::leave(&root, For::Chat(ASKING), &the_report()).expect("left");
+    let at = root.clone();
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::OwnHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        _ => Answer::No {
+            why: "this app does not know that".to_owned(),
+        },
+    });
+
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(turn.contains("Forty are stuck."), "{turn}");
+    assert!(handback::waiting(&root, For::Chat(ASKING)).is_empty());
+}
+
 /// #8368: a cancel the app answers late is asked again, and says what happened. A cancel
 /// asked twice is one cancel.
 #[test]
@@ -3467,4 +3821,48 @@ fn a_cancel_a_busy_app_answers_late_is_asked_again_and_says_it_is_cancelling() {
         "{}",
         text(&out.stdout)
     );
+}
+
+// ----- a chat on a pool's runner is handed its messages by the app (#9718) ------------------
+
+/// A project with a manifest and nothing else: what a hook that is handed messages reads.
+fn a_bare_project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let plane = root(&dir);
+    std::fs::create_dir_all(&plane).expect("a project");
+    std::fs::write(plane.join("charter.toml"), "schema = 1\n").expect("a manifest");
+    dir
+}
+
+/// #9718: the app leaves a follow-up in the project on its own machine, and a chat on a pool's
+/// runner works in that runner's copy, where nothing was left. Its turn is handed the whole
+/// text all the same, once.
+#[test]
+fn a_chat_on_a_runner_is_handed_a_follow_up_s_full_text_though_it_waits_on_the_app_s_machine() {
+    purlis_core::unsteered!();
+    let (here, runner) = (a_bare_project(), a_bare_project());
+    a_follow_up_waits(&root(&here));
+    let at = root(&here);
+    let (app, _reading, _asked) = an_app_answering_tasks(&runner, move |what| match what {
+        What::Messages => Answer::Task(Box::new(Answered::Messages {
+            waiting: dispatchtalk::waiting_in_one_answer(&at, STARTED),
+        })),
+        What::TookMessages { names } => Answer::Task(Box::new(Answered::TookMessages {
+            taken: dispatchtalk::took(&at, STARTED, names),
+        })),
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+
+    assert!(told.contains("> Check your build."), "{told:?}");
+    assert!(told.contains("instruction 496"), "{told:?}");
+    assert!(
+        dispatchtalk::waiting(&root(&here), STARTED).is_empty(),
+        "the app took it once the turn had it"
+    );
+    let after = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+    assert!(!after.contains("Check your build."), "{after:?}");
 }

@@ -71,6 +71,18 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "reveal_set_aside",
         "reveal_set_aside",
     ),
+    // `folders_apply`'s core entry's definition (F2.2, #8164).
+    (
+        "crates/purlis-core/src/sweep/sweeper/applying.rs",
+        "apply_the_list",
+        "apply_the_list",
+    ),
+    // `task_start_anyway`'s entry's definition (D5, #8208).
+    (
+        "app/src-tauri/src/diskwait.rs",
+        "start_anyway",
+        "start_anyway",
+    ),
     // The reader's definition, `Records::kept_manifest` (the trait, its stand-ins, and the
     // records that keep them).
     (

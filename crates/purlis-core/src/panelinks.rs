@@ -22,7 +22,8 @@
 //! - **A runner chat's file path** ([`RunnerFile`], #6387) is looked for on its runner, through
 //!   the adapter of that runner's kind ([`RunnerFiles`]), and opens read-only, read from there.
 //! - **An issue or pull request's number** ([`Kind::Issue`], [`IssueRef`], #6223): `#6223` or
-//!   `owner/repo#6223`, on the forge of the chat's folder's remote, opened as a web address is.
+//!   `owner/repo#6223`, or a pull or merge request's `!7949` (#10155), on the forge of the
+//!   chat's folder's remote, opened as a web address is.
 //! - **A link a program marked** ([`Kind::Osc8`], #6218): its target, as the pane was handed it,
 //!   is read again here by its scheme's kind, and words that read as another address or path ask
 //!   first, showing both ([`Asking::Misleading`]).

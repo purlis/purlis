@@ -7,23 +7,29 @@
 //! Every rule a phone is held to is held here and in the book of asks, from the keys its link
 //! proved and from what the host holds, never from what the phone says of itself.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
+use purlis_client_protocol::signed::PhoneKey;
+use purlis_client_protocol::{self as client, Act, Doing, KeyIs, Outcome, Unlock, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver, PairingText};
+use purlis_session_protocol::phones::{
+    CHAT_STATES, ChatAbout, MOST_ABOUT_LINE_BYTES, MOST_ABOUT_NAME_BYTES, MOST_MESSAGE_BYTES,
+    MessageToDeliver, PairingText, PhoneSummary,
+};
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
+use super::of_phone_starts::takes_a_start;
 use super::{AtWork, HeldAt, Hosting, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
 use crate::phones::route::Route;
 use crate::phones::view::View;
-use crate::phones::{Phones, from_hex};
+use crate::phones::{NotHeld, Phones, RanOut, from_hex, key_is, words_of};
 use crate::recording::{Choice, NotWorkedOn, PhoneEvent, RemovedBy, Stopped};
 
 /// What a host that pairs no phone says.
@@ -37,7 +43,7 @@ impl Hosting {
         let _ = self
             .inner
             .phones
-            .set(Arc::new(Phones::kept_in(folder, home)));
+            .set(Arc::new(Phones::kept_in(folder, home, self.phones_clock())));
         self
     }
 
@@ -57,6 +63,7 @@ impl Hosting {
     /// networks.
     pub(super) async fn phones_now(&self) -> Result<Answer, Refusal> {
         let phones = Arc::clone(self.its_phones()?);
+        self.what_ran_out_ends().await;
         let route = self.route().cloned();
         let read = tokio::task::spawn_blocking(move || {
             let mut now = phones.now()?;
@@ -140,8 +147,17 @@ impl Hosting {
         let hosting = self.clone();
         let paired = tokio::task::spawn_blocking(move || {
             let paired = route.pairing().confirmed(&number, route.phones());
-            if let Ok(device) = &paired {
-                hosting.recorded(&PhoneEvent::Paired { device });
+            if let Ok(paired) = &paired {
+                hosting.recorded(&PhoneEvent::Paired {
+                    device: &paired.device,
+                });
+                if let Some(device) = &paired.replaced {
+                    hosting.phone_forgotten(device);
+                    hosting.recorded(&PhoneEvent::Removed {
+                        device,
+                        by: RemovedBy::PairedAgain,
+                    });
+                }
             }
             // A phone more, or no code any more: what it listens for may have changed.
             route.look_again();
@@ -162,6 +178,69 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
+    /// **Settles the new key named `key` that the phone `device` waits with**, as the person
+    /// presses (ADR 0136 as amended 2026-12-26, §4): written first, and only then answered. A press
+    /// on a key that waits no more is refused, and changes nothing.
+    pub(crate) async fn settle_phone_key(
+        &self,
+        device: String,
+        key: String,
+        use_it: bool,
+    ) -> Result<Answer, Refusal> {
+        let phones = Arc::clone(self.its_phones()?);
+        let hosting = self.clone();
+        let settled = tokio::task::spawn_blocking(move || {
+            let settled = phones.settles(&device, &key, use_it, hosting.phones_clock())?;
+            if settled {
+                hosting.recorded(&PhoneEvent::KeySettled {
+                    device: &device,
+                    used: use_it,
+                });
+            }
+            // Also where it was not: whoever pressed is looking at a list that is no longer so.
+            hosting.phones_changed();
+            Ok(settled)
+        })
+        .await
+        .unwrap_or_else(|why| Err(why.to_string()));
+        match settled {
+            Ok(true) => Ok(Answer::Done),
+            Ok(false) => Err(Refusal {
+                code: session::NOT_STARTED.into(),
+                why: "this phone no longer waits with that key, so nothing was changed".into(),
+                data: None,
+            }),
+            Err(why) => Err(Refusal {
+                code: session::NOT_RECORDED.into(),
+                why: format!("nothing was changed: {why}"),
+                data: None,
+            }),
+        }
+    }
+
+    /// **Deletes each old key past its last day and each new one that waited too long**, off the
+    /// runtime, and records whose. Nothing waits on it: none is taken from that moment on, whether
+    /// or not it is deleted yet.
+    pub(crate) async fn what_ran_out_ends(&self) {
+        let (Some(phones), now) = (self.phones().cloned(), self.phones_clock()) else {
+            return;
+        };
+        if !phones.any_ran_out(now) {
+            return;
+        }
+        let hosting = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for ran_out in phones.ends_what_ran_out(now) {
+                hosting.recorded(&match &ran_out {
+                    RanOut::OldKey(device) => PhoneEvent::KeyPastItsDay { device },
+                    RanOut::Wait(device) => PhoneEvent::KeyWaitOver { device },
+                });
+            }
+            hosting.phones_changed();
+        })
+        .await;
+    }
+
     /// **Takes the phone `device` out of those paired**: its record first, then its links, and
     /// only then is it answered. `scope` is who asked.
     pub(super) async fn remove_phone(
@@ -174,7 +253,7 @@ impl Hosting {
             Scope::Terminal => RemovedBy::Terminal,
             _ => RemovedBy::Window,
         };
-        match self.removed(device, by).await {
+        match self.removed(device, by, Phones::remove).await {
             Ok(()) => Ok(Answer::Done),
             Err(why) => Err(Refusal {
                 code: session::NOT_RECORDED.into(),
@@ -184,11 +263,19 @@ impl Hosting {
         }
     }
 
-    async fn removed(&self, device: String, by: RemovedBy) -> Result<(), String> {
+    /// The phone `device`, taken out by `take`, is forgotten, recorded as removed by `by`, and
+    /// told of.
+    async fn removed(
+        &self,
+        device: String,
+        by: RemovedBy,
+        take: impl FnOnce(&Phones, &str) -> Result<bool, String> + Send + 'static,
+    ) -> Result<(), String> {
         let phones = self.phones().cloned().ok_or(PAIRS_NONE)?;
         let hosting = self.clone();
         tokio::task::spawn_blocking(move || {
-            if phones.remove(&device)? {
+            if take(&phones, &device)? {
+                hosting.phone_forgotten(&device);
                 hosting.recorded(&PhoneEvent::Removed {
                     device: &device,
                     by,
@@ -227,9 +314,102 @@ impl Hosting {
         self.phones()?.while_paired(device, work)
     }
 
+    /// **Does `work` for the phone `by` names while it is paired and the key that signed is still
+    /// taken**, under the lock its removal and its key's end take; or what it comes to instead.
+    pub(super) fn while_signed<T>(
+        &self,
+        by: &By,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, AskOutcome> {
+        let (Some(phones), Some(device)) = (self.phones(), by.phone.as_deref()) else {
+            return Err(no_longer_paired());
+        };
+        let (signed_by, now) = (by.signed_by.as_deref(), self.phones_clock());
+        phones
+            .while_held(device, signed_by, now, work)
+            .map_err(not_held)
+    }
+
+    /// **Holds the approval key the phone gave until the person's press** (ADR 0136 as amended
+    /// 2026-12-26, §4), where the new key signed for itself too: done means held.
+    async fn given_an_approval_key(
+        &self,
+        by: &By,
+        action: &str,
+        key: &str,
+        unlock: Unlock,
+        proof: &str,
+    ) -> AskOutcome {
+        let (Some(phones), Some(device)) = (self.phones().cloned(), by.phone.clone()) else {
+            return no_longer_paired();
+        };
+        let new = from_hex(key)
+            .and_then(|key| PhoneKey::read(&key))
+            .filter(|new| {
+                let bytes = signed::approval_key_bytes(phones.home(), &device, action, new);
+                from_hex(proof).is_some_and(|der| new.signed(&bytes, &der))
+            });
+        let Some(new) = new else {
+            return AskOutcome::Refused {
+                why: "this phone did not prove the new key it made, so it was not taken".into(),
+            };
+        };
+        let (signed_by, now) = (by.signed_by.clone(), self.phones_clock());
+        let held = tokio::task::spawn_blocking(move || {
+            phones.waits_with(&device, signed_by.as_deref(), now, &new, unlock)
+        })
+        .await;
+        match held {
+            Ok(Ok(Ok(()))) => {
+                self.phones_changed();
+                AskOutcome::Done {}
+            }
+            Ok(Ok(Err(why))) => AskOutcome::Refused { why },
+            Ok(Err(why)) => not_held(why),
+            Err(_) => AskOutcome::NotKnown {},
+        }
+    }
+
+    /// **Forgets the key named `key` that the phone `device` says is gone**, durably. Done also
+    /// where this host holds it no more: a late word ends no newer key.
+    async fn an_approval_key_gone(&self, device: &str, key: &str) -> AskOutcome {
+        let Some(phones) = self.phones().cloned() else {
+            return no_longer_paired();
+        };
+        let (device, key) = (device.to_owned(), key.to_owned());
+        let forgot = tokio::task::spawn_blocking(move || phones.forgets_a_key(&device, &key)).await;
+        match forgot {
+            Ok(Ok(_)) => {
+                self.phones_changed();
+                AskOutcome::Done {}
+            }
+            Ok(Err(why)) => AskOutcome::Refused { why },
+            Err(_) => AskOutcome::NotKnown {},
+        }
+    }
+
     /// The time the host tells its phones, and judges their actions by.
     pub(crate) fn phones_clock(&self) -> u64 {
         self.asks_now()
+    }
+
+    /// That time in milliseconds, for a frame that says how old what is in it is.
+    pub(crate) fn phones_clock_ms(&self) -> u64 {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now_ms()
+    }
+
+    /// Moves the phones' clock on by `secs`: for a test of what lapses.
+    #[cfg(test)]
+    pub(crate) fn phones_clock_moves_on(&self, secs: u64) {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .moves_on(secs);
     }
 
     /// The id of the store of outcomes, which a phone's actions name.
@@ -254,30 +434,110 @@ impl Hosting {
             .map(|(id, hosted)| (id.clone(), (hosted.at.clone(), hosted.number)))
             .collect();
         let epoch = view.epoch().to_owned();
-        let chats = listed
+        // What each window said its project's screens show (#9913).
+        let (summaries, marks) = {
+            let state = self.state();
+            let summaries: HashMap<String, PhoneSummary> = listed
+                .iter()
+                .filter_map(|chat| {
+                    let summary = state.phone_reads.summary_of(&chat.project)?;
+                    Some((chat.project.clone(), summary.clone()))
+                })
+                .collect();
+            let marks = state
+                .phone_reads
+                .marks(|project, ask| state.asks.holds(project, ask));
+            (summaries, marks)
+        };
+        // The action of a phone that started each chat, where one did (#9914).
+        let actions: HashMap<(String, u32), String> = {
+            let state = self.state();
+            listed
+                .iter()
+                .filter_map(|chat| {
+                    let number = chat.number?;
+                    let action = state.phone_starts.action_of(&chat.project, number)?;
+                    Some(((chat.project.clone(), number), action.to_owned()))
+                })
+                .collect()
+        };
+        let mut finished = Vec::new();
+        let listed: Vec<_> = listed
             .into_iter()
             .filter(|chat| chat.kind != Some(ProgramKind::Browser))
-            .map(|chat| client::ChatShown {
-                turn: places
-                    .get(&chat.chat)
-                    .and_then(|(at, number)| self.turns_begun(at, *number))
-                    .map(|turns| turn_word(&epoch, turns)),
-                chat: chat.chat,
-                project: chat.project,
-                number: chat.number,
-                run: chat.run,
-                state: chat.state,
+            .collect();
+        // The id each chat is listed by, by its project and its number: what names the chat that
+        // started another, and the chat that asks (#10098).
+        let ids: HashMap<(String, u32), String> = listed
+            .iter()
+            .filter_map(|chat| Some(((chat.project.clone(), chat.number?), chat.chat.clone())))
+            .collect();
+        let chats = listed
+            .into_iter()
+            .map(|chat| {
+                let summary = summaries.get(&chat.project);
+                let about = summary.zip(chat.number).and_then(|(summary, number)| {
+                    summary.about.iter().find(|one| one.chat == number)
+                });
+                let named = |number: u32| {
+                    summary?
+                        .chats
+                        .iter()
+                        .find(|one| one.chat == number)
+                        .map(|one| clipped(&one.name, MOST_ABOUT_NAME_BYTES))
+                };
+                if let (Some(summary), Some(number)) = (summary, chat.number)
+                    && chat.state != "ended"
+                    && let Some(done) = summary.finished.iter().find(|one| one.chat == number)
+                {
+                    finished.push(client::FinishedShown {
+                        chat: chat.chat.clone(),
+                        says: done.says.clone(),
+                        at: done.at,
+                    });
+                }
+                let shown = client::ChatShown {
+                    action: chat
+                        .number
+                        .and_then(|number| actions.get(&(chat.project.clone(), number)).cloned()),
+                    turn: places
+                        .get(&chat.chat)
+                        .and_then(|(at, number)| self.turns_begun(at, *number))
+                        .map(|turns| turn_word(&epoch, turns)),
+                    name: chat.number.and_then(named),
+                    project_name: summary
+                        .and_then(|summary| summary.name.as_deref())
+                        .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES)),
+                    chat: chat.chat,
+                    project: chat.project,
+                    number: chat.number,
+                    run: chat.run,
+                    state: chat.state,
+                    ..client::ChatShown::default()
+                };
+                match about {
+                    Some(about) => as_told(shown, about, &ids),
+                    None => shown,
+                }
             })
             .collect();
         {
             let state = self.state();
-            let asks = state
+            let asks: Vec<client::AskShown> = state
                 .asks
                 .shown_to(Scope::Phone)
                 .into_iter()
-                .map(|(ask, left_out)| as_shown(ask, left_out))
+                .map(|(ask, left_out)| as_shown(ask, left_out, &ids))
                 .collect();
-            view.refreshed(chats, asks, |project, ask| {
+            let chats = most_shown(chats, &asks, MOST_CHATS_SHOWN);
+            // Finished work of a chat that is not sent would open nothing.
+            let shown: HashSet<&str> = chats.iter().map(|chat| chat.chat.as_str()).collect();
+            finished.retain(|one| shown.contains(one.chat.as_str()));
+            let stopped = self.is_stopped();
+            let projects = state
+                .phone_reads
+                .projects(|project| !stopped && takes_a_start(&state, project));
+            view.refreshed(chats, asks, finished, marks, projects, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
         }
@@ -286,16 +546,20 @@ impl Hosting {
 
     /// **What the action `said` by the phone `device` comes to**, done at most once. `too_soon`
     /// says whether an ask of a digest was sent to that phone only just now. One refused before it
-    /// is worked on is recorded as that, with none of what it said.
+    /// is worked on is recorded as that, with none of what it said. `kept` is told as the action is on
+    /// disk, before it is done, and never of one refused before that.
     pub(crate) async fn act_of_a_phone(
         &self,
         device: &str,
         said: serde_json::Value,
         too_soon: impl Fn(&str) -> bool,
+        kept: tokio::sync::oneshot::Sender<()>,
     ) -> Outcome {
-        let (act, bytes, unlocked) = match self.may_be_worked_on(device, said) {
+        self.what_ran_out_ends().await;
+        let read = match self.may_be_worked_on(device, said) {
             Ok(read) => read,
-            Err((why, outcome)) => {
+            Err((None, outcome)) => return outcome,
+            Err((Some(why), outcome)) => {
                 let (hosting, device) = (self.clone(), device.to_owned());
                 let _ = tokio::task::spawn_blocking(move || {
                     let Some(phones) = hosting.phones() else {
@@ -313,36 +577,70 @@ impl Hosting {
                 return outcome;
             }
         };
+        let MayBeWorkedOn {
+            act,
+            bytes,
+            signed_by,
+        } = read;
         let by = By {
             scope: Scope::Phone,
             phone: Some(device.to_owned()),
-            unlocked,
+            signed_by,
             too_soon: matches!(&act.doing, Doing::Answer { digest, .. } if too_soon(digest)),
         };
-        let words = self
-            .inner
-            .answers
-            .words(&[&by.word(), &crate::asks::answers::hex(&bytes)]);
+        let words = self.words_of_a_phones(&by, &bytes);
         let action = act.action.clone();
         let outcome = self
-            .worked_once(action, words, move |mut working, words| async move {
-                let outcome = working.carry_an_act_through(&by, &act, &words).await;
-                (working, outcome)
-            })
+            .worked_once(
+                action,
+                words,
+                Some(kept),
+                move |mut working, words| async move {
+                    let outcome = working.carry_an_act_through(&by, &act, &words).await;
+                    (working, outcome)
+                },
+            )
             .await;
         self.for_a_phone(outcome)
     }
 
+    /// What an action of the phone `by`, whose signed bytes are `bytes`, is known again by.
+    fn words_of_a_phones(&self, by: &By, bytes: &[u8]) -> String {
+        self.inner
+            .answers
+            .words(&[&by.word(), &crate::asks::answers::hex(bytes)])
+    }
+
+    /// What `act` of the phone `device` came to when it was worked on before, where it was. Its
+    /// phone may ask again once the key that signed it is taken no more, and nothing is done for it.
+    fn came_to_before(&self, device: &str, act: &Act, bytes: &[u8]) -> Option<Outcome> {
+        let by = By {
+            phone: Some(device.to_owned()),
+            ..By::scope(Scope::Phone)
+        };
+        let known = self.inner.answers.known(Named {
+            action: &act.action,
+            by: &by.word(),
+            words: &self.words_of_a_phones(&by, bytes),
+        });
+        match known {
+            Known::Ended(outcome) => Some(self.for_a_phone(outcome)),
+            Known::Begun => Some(Outcome::NotKnown {}),
+            Known::New | Known::ForOthers => None,
+        }
+    }
+
     /// **The action `said` by the phone `device`, where it may be worked on**: with the bytes it
-    /// signs and whether its phone's signing key signed them; or why not, and what it comes to.
+    /// signs and the key of its phone's that signed them; or why not, and what it comes to. The
+    /// reason is none where the action was worked on before, which is no refusal.
     fn may_be_worked_on(
         &self,
         device: &str,
         said: serde_json::Value,
-    ) -> Result<(Act, Vec<u8>, bool), (NotWorkedOn, Outcome)> {
+    ) -> Result<MayBeWorkedOn, (Option<NotWorkedOn>, Outcome)> {
         let refused = |why, words: &str| {
             Err((
-                why,
+                Some(why),
                 Outcome::Refused {
                     why: words.to_owned(),
                 },
@@ -365,29 +663,53 @@ impl Hosting {
             );
         }
         if act.store != self.outcomes_store() {
-            return Err((NotWorkedOn::AnotherStore, Outcome::NotKnown {}));
+            return Err((Some(NotWorkedOn::AnotherStore), Outcome::NotKnown {}));
         }
         let Some(phones) = self.phones() else {
             return refused(NotWorkedOn::NotPaired, PAIRS_NONE);
         };
         // Read now and not as the link began: a phone removed since has none.
-        let Some(key) = phones.signing_key(device) else {
-            return refused(NotWorkedOn::NotPaired, crate::phones::NO_LONGER_PAIRED);
+        let key = match phones.signing_key(device, self.phones_clock()) {
+            Err(NotHeld::NotPaired) => {
+                return refused(NotWorkedOn::NotPaired, crate::phones::NO_LONGER_PAIRED);
+            }
+            Err(NotHeld::Key(is)) => Err(is),
+            Ok(key) => Ok(key),
         };
         let bytes = signed::bytes(phones.home(), &act);
-        let unlocked = match &act.signature {
-            None => false,
-            Some(signature) => {
-                if !from_hex(signature).is_some_and(|der| key.signed(&bytes, &der)) {
-                    return refused(
-                        NotWorkedOn::Signature,
-                        "this action's signature is not this phone's for it",
-                    );
-                }
-                true
-            }
+        let Some(signature) = &act.signature else {
+            return Ok(MayBeWorkedOn::unsigned(act, bytes));
         };
-        Ok((act, bytes, unlocked))
+        let is = match key {
+            Ok(key) if from_hex(signature).is_some_and(|der| key.key.signed(&bytes, &der)) => {
+                return Ok(MayBeWorkedOn {
+                    act,
+                    bytes,
+                    signed_by: Some(key.written),
+                });
+            }
+            Ok(key) if !key.is_approval => {
+                return refused(
+                    NotWorkedOn::Signature,
+                    "this action's signature is not this phone's for it",
+                );
+            }
+            Ok(_) => KeyIs::Retired,
+            // What needs no signature is done without one.
+            Err(_) if !act.doing.needs_the_unlock(true) => {
+                return Ok(MayBeWorkedOn::unsigned(act, bytes));
+            }
+            Err(is) => is,
+        };
+        if let Some(outcome) = self.came_to_before(device, &act, &bytes) {
+            return Err((None, outcome));
+        }
+        let why = match is {
+            KeyIs::Missing => NotWorkedOn::NoKey,
+            KeyIs::Retired => NotWorkedOn::RetiredKey,
+            KeyIs::PastItsDay => NotWorkedOn::KeyPastItsDay,
+        };
+        Err((Some(why), no_approval_key(is)))
     }
 
     /// `outcome` in the client protocol's words.
@@ -400,7 +722,10 @@ impl Hosting {
             AskOutcome::Changed { .. } => Outcome::Changed { ask: None },
             AskOutcome::Gone {} => Outcome::Gone {},
             AskOutcome::TooOld {} => Outcome::TooOld {},
-            AskOutcome::Refused { why } => Outcome::Refused { why },
+            AskOutcome::Refused { why } => match key_is(&why) {
+                Some(is) => no_approval_key(is),
+                None => Outcome::Refused { why },
+            },
             AskOutcome::NotKnown {} | AskOutcome::Unknown {} => Outcome::NotKnown {},
         }
     }
@@ -439,17 +764,18 @@ impl Hosting {
     /// data from the person, by its own hook. Nothing of it is typed.
     async fn sent_by_a_phone(
         &self,
-        device: &str,
+        by: &By,
         chat: &str,
         run: &str,
         last_turn: &str,
         words: &str,
+        action: &str,
     ) -> AskOutcome {
         let refused = |why: &str| AskOutcome::Refused {
             why: why.to_owned(),
         };
         if let Err(why) = a_message_that_fits(words) {
-            return refused(why);
+            return refused(&format!("{why}, so nothing was sent"));
         }
         let place = self
             .state()
@@ -479,7 +805,8 @@ impl Hosting {
         if turn != last_turn {
             return AskOutcome::Changed { ask: None };
         }
-        let handed = self.while_paired(device, || {
+        let device = by.phone.as_deref().unwrap_or_default();
+        let handed = self.while_signed(by, || {
             let mut state = self.state();
             let state = &mut *state;
             if state.deliveries.in_doubt(chat, &turn, Instant::now()) {
@@ -518,6 +845,7 @@ impl Hosting {
                     run: run.to_owned(),
                     by: format!("{}:{device}", Scope::Phone.word()),
                     words: words.to_owned(),
+                    action: Some(action.to_owned()),
                 });
                 if told.try_send(pushed).is_ok() {
                     return Ok((question, ended));
@@ -530,9 +858,8 @@ impl Hosting {
             ))
         });
         let (question, ended) = match handed {
-            None => return no_longer_paired(),
-            Some(Err(outcome)) => return outcome,
-            Some(Ok(handed)) => handed,
+            Err(outcome) | Ok(Err(outcome)) => return outcome,
+            Ok(Ok(handed)) => handed,
         };
         match tokio::time::timeout(crate::asks::CARRIED_WITHIN, ended).await {
             Ok(Ok(outcome)) => outcome,
@@ -541,6 +868,48 @@ impl Hosting {
                 AskOutcome::NotKnown {}
             }
         }
+    }
+}
+
+/// An action of a phone's that may be worked on.
+struct MayBeWorkedOn {
+    act: Act,
+    /// What its phone signs of it.
+    bytes: Vec<u8>,
+    /// The key of its phone's that signed them, where one did.
+    signed_by: Option<String>,
+}
+
+impl MayBeWorkedOn {
+    fn unsigned(act: Act, bytes: Vec<u8>) -> Self {
+        Self {
+            act,
+            bytes,
+            signed_by: None,
+        }
+    }
+}
+
+/// What a phone is told whose record no longer has what its action needs.
+fn words_not_held(why: NotHeld) -> &'static str {
+    match why {
+        NotHeld::NotPaired => crate::phones::NO_LONGER_PAIRED,
+        NotHeld::Key(is) => words_of(is),
+    }
+}
+
+/// What an action comes to whose phone's record no longer has what it needs.
+fn not_held(why: NotHeld) -> AskOutcome {
+    AskOutcome::Refused {
+        why: words_not_held(why).to_owned(),
+    }
+}
+
+/// What an action comes to that needs a key this host does not take, as it `is`.
+fn no_approval_key(is: KeyIs) -> Outcome {
+    Outcome::NoApprovalKey {
+        is,
+        why: words_of(is).to_owned(),
     }
 }
 
@@ -632,17 +1001,46 @@ impl AtWork {
                         words,
                     } => {
                         hosting
-                            .sent_by_a_phone(device, chat, run, last_turn, words)
+                            .sent_by_a_phone(by, chat, run, last_turn, words, &act.action)
+                            .await
+                    }
+                    Doing::StartChat { project, words } => {
+                        hosting
+                            .started_by_a_phone(by, &act.action, project, words)
+                            .await
+                    }
+                    Doing::Mark {
+                        project,
+                        item,
+                        digest,
+                        mark,
+                    } => {
+                        hosting
+                            .marked_by_a_phone(device, project, item, digest, mark)
                             .await
                     }
                     Doing::RemoveThisPhone {} => {
+                        let (signed_by, now) = (by.signed_by.clone(), hosting.phones_clock());
+                        let take = move |phones: &Phones, device: &str| {
+                            phones
+                                .remove_itself(device, signed_by.as_deref(), now)
+                                .unwrap_or_else(|why| Err(words_not_held(why).to_owned()))
+                        };
                         match hosting
-                            .removed(device.to_owned(), RemovedBy::ThePhone)
+                            .removed(device.to_owned(), RemovedBy::ThePhone, take)
                             .await
                         {
                             Ok(()) => AskOutcome::Done {},
                             Err(why) => AskOutcome::Refused { why },
                         }
+                    }
+                    Doing::UseApprovalKey { key, unlock, proof } => {
+                        hosting
+                            .given_an_approval_key(by, &act.action, key, *unlock, proof)
+                            .await
+                    }
+                    Doing::ApprovalKeyGone { key } => {
+                        hosting.an_approval_key_gone(device, key).await
                     }
                     // Refused before it began.
                     _ => not_from_a_phone_yet(),
@@ -687,11 +1085,18 @@ impl Hosting {
             AskOutcome::Refused { .. } | AskOutcome::Gone {} => None,
             _ => act.doing.names(),
         };
+        // A start names no chat: the one it started is on its record.
+        let started = matches!(act.doing, Doing::StartChat { .. })
+            .then(|| self.started_as(&act.action))
+            .flatten();
         self.recorded(&PhoneEvent::Did {
             device,
             action: &act.action,
             act: act.doing.kind(),
-            on,
+            on: started.as_deref().or(on),
+            unnamed: started.is_none()
+                && matches!(act.doing, Doing::StartChat { .. })
+                && *outcome == AskOutcome::Done {},
             choice,
             outcome,
             unwritten,
@@ -706,18 +1111,21 @@ impl Hosting {
             })
         };
         // An answer's choice says whether it allows, and is judged with its ask.
-        if doing.needs_the_unlock(true) && !by.unlocked {
+        if doing.needs_the_unlock(true) && !by.unlocked() {
             return refused("a phone does this only with its own unlock");
         }
         match doing {
-            Doing::Stop { .. } | Doing::RemoveThisPhone {} => Ok(()),
-            // A start is not done from a phone at all, stopped or not: nothing says it would be
-            // once every chat starts again.
-            Doing::Send { .. } => Ok(()),
+            // Seen or snoozed, and nothing wider: it only takes an ask out of sight (#9757).
+            Doing::Stop { .. } | Doing::RemoveThisPhone {} | Doing::Mark { .. } => Ok(()),
+            // Started by a window, by its own gates (#9914).
+            Doing::Send { .. } | Doing::StartChat { .. } => Ok(()),
+            // A key it gives waits for the person's press, and one it says is gone is forgotten.
+            Doing::UseApprovalKey { .. } | Doing::ApprovalKeyGone { .. } => Ok(()),
+            // A start that names its persona is not done from a phone at all, stopped or not:
+            // nothing says it would be once every chat starts again.
             Doing::Start { .. }
             | Doing::StartAgain { .. }
             | Doing::Reply { .. }
-            | Doing::Mark { .. }
             | Doing::Answer { .. } => Err(not_from_a_phone_yet()),
         }
     }
@@ -842,18 +1250,18 @@ fn turn_word(epoch: &str, turns: u64) -> String {
 
 /// `words`, where a phone may send them as a message, or why not: some words, at most
 /// [`MOST_MESSAGE_BYTES`], and no control character but a line's end.
-fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
+pub(super) fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
     if words.trim().is_empty() {
-        return Err("the message is empty, so nothing was sent");
+        return Err("the message is empty");
     }
     if words.len() > MOST_MESSAGE_BYTES {
-        return Err("the message is longer than a chat is sent at once, so nothing was sent");
+        return Err("the message is longer than a chat is sent at once");
     }
     if words
         .chars()
         .any(|c| (c.is_control() && c != '\n') || reorders_or_breaks(c))
     {
-        return Err("the message holds a character a chat is not sent, so nothing was sent");
+        return Err("the message holds a character a chat is not sent");
     }
     Ok(())
 }
@@ -881,10 +1289,137 @@ fn not_from_a_phone_yet() -> AskOutcome {
     }
 }
 
-/// `ask` as a phone is shown it, where `left_out` says whether some answer is the window's alone.
-fn as_shown(ask: HeldAsk, left_out: bool) -> client::AskShown {
+/// **`shown`, with what its window said a phone's Chats tab shows of it** (#10098): the chat
+/// that started it by the id `ids` lists it by, where it is listed. What a window says is held
+/// to what a phone is promised (#10130): a Chat state only as one of the eight words, every
+/// name and line clipped, and a filed workspace name too long to be one not passed on at all,
+/// since a clipped one would name another.
+fn as_told(
+    shown: client::ChatShown,
+    about: &ChatAbout,
+    ids: &HashMap<(String, u32), String>,
+) -> client::ChatShown {
+    let parent = about
+        .parent
+        .and_then(|number| ids.get(&(shown.project.clone(), number)).cloned());
+    let name = |name: &Option<String>| {
+        name.as_deref()
+            .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES))
+    };
+    client::ChatShown {
+        workspace: about
+            .workspace
+            .clone()
+            .filter(|name| name.len() <= MOST_ABOUT_NAME_BYTES),
+        workspace_name: name(&about.workspace_name),
+        parent,
+        kind: Some(if about.task { "task" } else { "chat" }.to_owned()),
+        chat_state: about
+            .chat_state
+            .clone()
+            .filter(|state| CHAT_STATES.contains(&state.as_str())),
+        last: about.last,
+        line: about
+            .line
+            .as_deref()
+            .map(|line| clipped(line, MOST_ABOUT_LINE_BYTES)),
+        persona: name(&about.persona),
+        harness: name(&about.harness),
+        branch: name(&about.branch),
+        changed: about.changed.as_ref().map(|changed| client::ChangedShown {
+            files: changed.files,
+            added: changed.added,
+            removed: changed.removed,
+        }),
+        ..shown
+    }
+}
+
+/// The most chats a phone is shown, so a snapshot of them always fits in one frame
+/// (`docs/phone-app-design.md`, "The whole tree", Bounds).
+const MOST_CHATS_SHOWN: usize = 500;
+
+/// **At most `most` of `chats`** (#9915): first each that waits for the person, by its Chat state or
+/// by one of `asks`, may be stuck or failed, then what last did something. A chat its window has
+/// said nothing of yet is one just started. None is shown without every chat above it, so a task
+/// is never cut off from the chat that started it: where those do not fit, neither does it.
+fn most_shown(
+    chats: Vec<client::ChatShown>,
+    asks: &[client::AskShown],
+    most: usize,
+) -> Vec<client::ChatShown> {
+    if chats.len() <= most {
+        return chats;
+    }
+    let asking: HashSet<&str> = asks
+        .iter()
+        .filter_map(|ask| ask.ask_chat.as_deref())
+        .collect();
+    let of: HashMap<&str, &client::ChatShown> = chats
+        .iter()
+        .map(|chat| (chat.chat.as_str(), chat))
+        .collect();
+    let is_pressing = |chat: &client::ChatShown| {
+        asking.contains(chat.chat.as_str())
+            || matches!(
+                chat.chat_state.as_deref(),
+                Some("needs" | "stuck" | "failed")
+            )
+    };
+    let mut in_order: Vec<&client::ChatShown> = chats.iter().collect();
+    in_order.sort_by_key(|chat| Reverse((is_pressing(chat), chat.last.unwrap_or(u64::MAX))));
+    let mut kept: HashSet<String> = HashSet::new();
+    for chat in in_order {
+        // It and each chat above it not kept yet. One met twice is a loop, and ends it.
+        let mut with: Vec<&str> = Vec::new();
+        let mut at = Some(chat);
+        while let Some(one) = at
+            && !kept.contains(&one.chat)
+            && !with.contains(&one.chat.as_str())
+        {
+            with.push(&one.chat);
+            at = one
+                .parent
+                .as_deref()
+                .and_then(|parent| of.get(parent).copied());
+        }
+        if kept.len() + with.len() <= most {
+            kept.extend(with.into_iter().map(str::to_owned));
+        }
+        if kept.len() == most {
+            break;
+        }
+    }
+    chats
+        .into_iter()
+        .filter(|chat| kept.contains(&chat.chat))
+        .collect()
+}
+
+/// **`said`, at most `most` bytes**: cut at a character's edge and ended with an ellipsis where
+/// it is longer.
+pub(super) fn clipped(said: &str, most: usize) -> String {
+    const MORE: &str = "…";
+    if said.len() <= most {
+        return said.to_owned();
+    }
+    let mut end = most.saturating_sub(MORE.len());
+    while !said.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{MORE}", &said[..end])
+}
+
+/// `ask` as a phone is shown it, where `left_out` says whether some answer is the window's alone,
+/// and the chat that asks by the id `ids` lists it by.
+fn as_shown(
+    ask: HeldAsk,
+    left_out: bool,
+    ids: &HashMap<(String, u32), String>,
+) -> client::AskShown {
     let shown = ask.shown;
     client::AskShown {
+        ask_chat: ids.get(&(ask.project.clone(), shown.chat)).cloned(),
         project: ask.project,
         ask: shown.ask,
         chat: shown.chat,
@@ -964,5 +1499,104 @@ mod deliveries_tests {
 
         assert!(!deliveries.in_doubt("chat-a", "e.3", Instant::now()));
         assert!(!deliveries.in_doubt("chat-b", "e.3", Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod most_shown_tests {
+    use super::*;
+
+    /// Chat `chat`, last heard of at `last`, in `state`, started by `parent`.
+    fn a_chat(
+        chat: &str,
+        last: Option<u64>,
+        state: &str,
+        parent: Option<&str>,
+    ) -> client::ChatShown {
+        client::ChatShown {
+            chat: chat.into(),
+            last,
+            chat_state: Some(state.into()),
+            parent: parent.map(Into::into),
+            ..client::ChatShown::default()
+        }
+    }
+
+    fn an_ask_of(chat: &str) -> client::AskShown {
+        serde_json::from_value(serde_json::json!({
+            "project": "p", "ask": "a", "chat": 1, "digest": "d", "says": "s", "ask_chat": chat,
+        }))
+        .expect("an ask")
+    }
+
+    fn shown(chats: Vec<client::ChatShown>, asks: &[client::AskShown], most: usize) -> Vec<String> {
+        let mut shown: Vec<String> = most_shown(chats, asks, most)
+            .into_iter()
+            .map(|chat| chat.chat)
+            .collect();
+        shown.sort();
+        shown
+    }
+
+    #[test]
+    fn every_chat_is_shown_while_there_are_no_more_than_the_most() {
+        let chats = vec![
+            a_chat("a", Some(1), "idle", None),
+            a_chat("b", Some(2), "idle", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 2), ["a", "b"]);
+    }
+
+    #[test]
+    fn past_the_most_what_waits_is_stuck_or_failed_stays_with_every_chat_above_it() {
+        let chats = vec![
+            a_chat("top", Some(1), "waiting", None),
+            a_chat("middle", Some(1), "waiting", Some("top")),
+            a_chat("deep", Some(1), "needs", Some("middle")),
+            a_chat("failed", Some(2), "failed", None),
+            a_chat("stuck", Some(2), "stuck", None),
+            a_chat("asks", Some(1), "idle", None),
+            a_chat("new", Some(90), "idle", None),
+            a_chat("newer", Some(91), "working", None),
+        ];
+
+        assert_eq!(
+            shown(chats, &[an_ask_of("asks")], 7),
+            ["asks", "deep", "failed", "middle", "newer", "stuck", "top"]
+        );
+    }
+
+    #[test]
+    fn past_the_most_a_task_is_never_shown_without_the_chats_above_it() {
+        let chats = vec![
+            a_chat("top", Some(1), "idle", None),
+            a_chat("task", Some(90), "idle", Some("top")),
+            a_chat("alone", Some(50), "idle", None),
+        ];
+
+        assert_eq!(shown(chats.clone(), &[], 1), ["alone"]);
+        assert_eq!(shown(chats, &[], 2), ["task", "top"]);
+    }
+
+    #[test]
+    fn past_the_most_a_chat_its_window_has_said_nothing_of_yet_is_taken_as_new() {
+        let chats = vec![
+            a_chat("old", Some(1), "idle", None),
+            a_chat("started", None, "working", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 1), ["started"]);
+    }
+
+    #[test]
+    fn a_loop_of_starters_ends() {
+        let chats = vec![
+            a_chat("x", Some(1), "needs", Some("y")),
+            a_chat("y", Some(1), "idle", Some("x")),
+            a_chat("z", Some(9), "idle", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 2), ["x", "y"]);
     }
 }

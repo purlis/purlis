@@ -68,7 +68,7 @@ export function PersonaProfile({
         </>
       }
       initialFocus="cancel"
-      cancel={{ isDisabled: saving && read !== undefined, onPress: onCancel }}
+      cancel={{ unavailable: saving && read !== undefined, onPress: onCancel }}
       main={{
         children: saving ? "Saving…" : "Save profile",
         reserve: ["Save profile", "Saving…"],

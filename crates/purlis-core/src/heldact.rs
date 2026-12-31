@@ -76,6 +76,7 @@ mod handoff;
 mod holds;
 mod objectcache;
 mod prepare;
+mod pushread;
 mod quarantine;
 mod recognise;
 pub mod said;
@@ -98,7 +99,10 @@ pub use objectcache::{
     ProgressReader, PushCache, STALL, Stage, fill_in_stages,
 };
 pub use prepare::{pinned, prepare};
-pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
+pub use pushread::{PushedUpdate, ReadUpdate, Reading, read_update};
+pub use quarantine::{
+    BaseObjects, FetchLimits, FromForge, InUse, Leave, Quarantine, sweep as sweep_quarantines,
+};
 pub(crate) use recognise::asks_to_merge_later;
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};
@@ -348,7 +352,8 @@ pub trait HeldForge: Send + Sync {
     /// **The tips of the branches whose rules stop a direct push** in `repo`, read now (#8715,
     /// #8728): on GitHub a ruleset that requires a pull request or restricts updates, or classic
     /// protection that requires reviews or restricts pushes; on GitLab a rule of the branch's own
-    /// name that lets only maintainers or no one push, with no wildcard rule matching it. Being
+    /// name that lets only maintainers or no one push, with no wildcard rule matching it, its
+    /// groups' rules read with the project's and none of their lists unread (#10188). Being
     /// "protected" is not enough: a `~ALL` or `release/*` pattern, or protection against deletion
     /// alone, also covers a branch a chat makes and pushes, which could then vouch for workflows
     /// `main` has since changed. Only these may vouch for a CI file a merge carries

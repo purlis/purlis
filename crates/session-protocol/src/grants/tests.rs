@@ -59,6 +59,13 @@ fn only_the_window_reads_or_moves_a_projects_board() {
 }
 
 #[test]
+fn only_a_device_with_full_rights_says_what_a_host_is_the_home_of() {
+    for scope in Scope::ALL {
+        assert_eq!(scope.may(Power::Home), scope == Scope::LocalUi, "{scope}");
+    }
+}
+
+#[test]
 fn only_the_window_takes_back_a_projects_programs_or_quits_its_host() {
     for scope in Scope::ALL {
         assert_eq!(

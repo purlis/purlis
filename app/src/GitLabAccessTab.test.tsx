@@ -5,7 +5,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import type { GitlabShown } from "./bindings";
 import { GitLabAccessTab } from "./GitLabAccessTab";
 
@@ -64,9 +64,8 @@ describe("GitLab access", () => {
 describe("The one sign-in", () => {
   it("says the sign-in replaces it, a pool's chats included, and points to Accounts", async () => {
     fake({ gitlab_access_list: NONE });
-    const heard: SettingsLinkAsk[] = [];
-    const hear = (event: Event) => heard.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, hear);
+    const heard: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => heard.push(at));
     render(<GitLabAccessTab plane="p" />);
     expect(await screen.findByText("Your sign-in replaces this")).toBeTruthy();
     expect(screen.queryByText(/keeps working until then/)).toBeNull();
@@ -74,7 +73,7 @@ describe("The one sign-in", () => {
     expect(screen.getByText(/A chat on a pool uses your sign-in too/)).toBeTruthy();
     expect(screen.queryByText(/runner's token connection/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open accounts" }));
-    window.removeEventListener(SETTINGS_LINK, hear);
-    expect(heard).toEqual([{ plane: "p", link: { group: "you.accounts" } }]);
+    hear();
+    expect(heard).toEqual([{ level: "you", plane: "p", link: { group: "you.accounts" } }]);
   });
 });

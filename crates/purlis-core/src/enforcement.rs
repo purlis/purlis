@@ -85,6 +85,15 @@ pub const DISPATCH_TABLE: &str = "workflow_dispatch";
 /// route follows a read's redirect there as it follows gitlab.com's to its bucket.
 pub const CI_STORAGE_TABLE: &str = "gitlab_ci_storage";
 
+/// **The table of the committed settings file that lets a chat merge a request from any step
+/// below it** (#10502): `reach = "any"`, or absent, which is one step. Top-level, so a build from
+/// before it skips it.
+pub const MERGE_LINEAGE_TABLE: &str = "merge_lineage";
+
+/// The key of [`MERGE_LINEAGE_TABLE`], and the one value it takes.
+const MERGE_LINEAGE_REACH: &str = "reach";
+const MERGE_LINEAGE_ANY: &str = "any";
+
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).
 /// Set by the app at the launch, after anything a profile set, and never inherited.
 pub const ENV: &str = "PURLIS_POLICY";
@@ -125,6 +134,18 @@ impl AcceptedOn<'_> {
 pub fn unaccepted_said(on: AcceptedOn<'_>) -> String {
     format!(
         "this project's policy isn't accepted {}. A person accepts it in {}; a chat cannot.",
+        on.on(),
+        on.window()
+    )
+}
+
+/// **Why a refusal was made where nobody could check what the person accepted** (#10617): the
+/// chat's home is not purlis's app, which alone can verify it, and no window is there to. A clause
+/// to follow "because ". Never "isn't accepted": it may well be.
+pub fn unchecked_said(on: AcceptedOn<'_>) -> String {
+    format!(
+        "purlis could not check {} what the person accepted of this project's policy, so every rule is \
+         enforced. It is checked again once {} is open; a chat cannot do that.",
         on.on(),
         on.window()
     )
@@ -574,6 +595,14 @@ pub struct Settings {
     /// An allowance: a file that does not read, or holds a value purlis cannot read anywhere in
     /// `[policy]`, names none.
     pub ci_storage: Vec<String>,
+    /// **Whether the project's committed `[merge_lineage]` says `reach = "any"`**
+    /// ([`MERGE_LINEAGE_TABLE`], #10502). An allowance: a file that does not read, or holds a
+    /// value purlis cannot read anywhere in `[policy]`, says none. What the file says, whether or
+    /// not this build acts on it ([`Resolved::merge_lineage`]).
+    pub merge_lineage: bool,
+    /// The sentence for a `[merge_lineage]` purlis could not read, which is off. Never in
+    /// [`Self::refused`]: it turns no family strict.
+    pub merge_lineage_refused: Option<String>,
 }
 
 /// Whether `name` is a host name as the table takes one: lower-case letters, digits and `-` in
@@ -648,6 +677,41 @@ pub fn ci_storage_for(named: &[String], host: &str, port: u16) -> Option<String>
         .filter_map(|entry| entry.split_once('='))
         .find(|(said, _)| *said == instance)
         .map(|(_, storage)| storage.to_owned())
+}
+
+/// The most characters of a `[merge_lineage]` value its sentence quotes.
+const MERGE_LINEAGE_QUOTED: usize = 80;
+
+/// **Whether `top`, a parsed settings file, says `[merge_lineage] reach = "any"`** (#10502), or
+/// the sentence for one that says anything else. Only that key and nothing beside it: a key this
+/// build does not know may narrow the reach, so it is never read as all of it.
+fn merge_lineage_in(top: &toml::Table) -> Result<bool, String> {
+    let Some(value) = top.get(MERGE_LINEAGE_TABLE) else {
+        return Ok(false);
+    };
+    let any = value.as_table().is_some_and(|table| {
+        table.len() == 1
+            && table
+                .get(MERGE_LINEAGE_REACH)
+                .and_then(toml::Value::as_str)
+                .is_some_and(|reach| reach == MERGE_LINEAGE_ANY)
+    });
+    if any {
+        return Ok(true);
+    }
+    // On one line, short enough that the sentence's end is always read, and with no backtick,
+    // which would end the quote and let the value write the rest of the sentence.
+    let spelled = value
+        .to_string()
+        .replace(char::is_control, " ")
+        .replace('`', "'");
+    let mut quoted: String = spelled.chars().take(MERGE_LINEAGE_QUOTED).collect();
+    if quoted.len() < spelled.len() {
+        quoted.push('…');
+    }
+    Err(format!(
+        "purlis can't read `[{MERGE_LINEAGE_TABLE}]` (`{quoted}`), so it is off."
+    ))
 }
 
 /// **The workflows `top`, a parsed settings file, lists under `[workflow_dispatch]`** (#8381),
@@ -725,6 +789,7 @@ impl Settings {
             said.lineage_denied = true;
             said.dispatchable.clear();
             said.ci_storage.clear();
+            said.merge_lineage = false;
         }
         // A `log` a family does not take is that family enforced, and said (the review of
         // #7105): read, so never the whole policy strict.
@@ -751,12 +816,18 @@ impl Settings {
         let protected = crate::askrisk::protected_in(&top);
         let dispatchable = dispatchable_in(&top);
         let ci_storage = ci_storage_in(&top);
+        let (merge_lineage, merge_lineage_refused) = match merge_lineage_in(&top) {
+            Ok(any) => (any, None),
+            Err(why) => (false, Some(why)),
+        };
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
                 protected,
                 dispatchable,
                 ci_storage,
+                merge_lineage,
+                merge_lineage_refused,
                 ..Self::default()
             };
         };
@@ -765,6 +836,8 @@ impl Settings {
             protected,
             dispatchable,
             ci_storage,
+            merge_lineage,
+            merge_lineage_refused,
             ..Self::default()
         };
         let Some(table) = table.as_table() else {
@@ -776,6 +849,7 @@ impl Settings {
             said.lineage_denied = true;
             said.dispatchable.clear();
             said.ci_storage.clear();
+            said.merge_lineage = false;
             return said;
         };
         for (key, value) in table {
@@ -890,6 +964,8 @@ impl Settings {
                 protected: Vec::new(),
                 dispatchable: Vec::new(),
                 ci_storage: Vec::new(),
+                merge_lineage: false,
+                merge_lineage_refused: None,
             },
         };
         let local = Self::from_text(layer_text(root, Which::Local).text());
@@ -900,8 +976,8 @@ impl Settings {
         project.lineage_denied |= local.lineage_denied;
         project.protected.sort();
         project.protected.dedup();
-        // The dispatchable workflows and the CI storage hosts are the committed file's alone too:
-        // the local file adds none.
+        // The dispatchable workflows, the CI storage hosts and `[merge_lineage]` are the committed
+        // file's alone too: the local file adds none.
         for family in Family::ALL {
             // Only what the local file says: a family it is silent on is the project's.
             let mine = local
@@ -1082,6 +1158,10 @@ fn digest_text(resolved: &Resolved) -> String {
     if !resolved.ci_storage.is_empty() {
         text.push_str(&format!("\nci_storage={}", resolved.ci_storage_spelled()));
     }
+    // Only where it is on, for the same reason (#10502).
+    if resolved.merge_lineage {
+        text.push_str(&format!("\n{MERGE_LINEAGE_KEPT}={MERGE_LINEAGE_ANY}"));
+    }
     text
 }
 
@@ -1106,6 +1186,11 @@ const DISPATCHABLE_KEPT: &str = "workflow_dispatch";
 /// ([`Resolved::gitlab_ci_storage`]), one `instance=storage` per line. An acceptance from before it
 /// existed has none, so a named host waits for the press.
 const CI_STORAGE_KEPT: &str = "gitlab_ci_storage";
+
+/// The key an acceptance keeps `[merge_lineage] reach = "any"` under ([`Resolved::merge_lineage`]),
+/// as `any`, kept only where it was accepted. An acceptance from before it existed, or that an
+/// older build wrote since, has none, so the key waits for the press.
+const MERGE_LINEAGE_KEPT: &str = "merge_lineage";
 
 /// The key an acceptance keeps the merge opt-in under ([`Resolved::merges_opted_in`]), kept only
 /// where it was accepted: an acceptance from before it existed has none, which reads as not opted in.
@@ -1145,6 +1230,11 @@ pub struct Resolved {
     /// as this person accepted it: an allowance, as [`Self::dispatchable`] is: never more than
     /// either names, and one the project names waits for the press ([`Self::ci_storage_added`]).
     ci_storage: BTreeSet<String>,
+    /// **Whether a chat may merge a request from any step below it**
+    /// ([`Settings::merge_lineage`], #10502), as this person accepted it: an allowance, on only
+    /// where both sides allow it, and one the project adds waits for the press
+    /// ([`Self::merge_lineage_looser_than`]). Never carried to a hook ([`Self::spelled`]).
+    merge_lineage: bool,
     /// **The families enforced only because this machine's acceptance is Broken or Waiting**
     /// (ADR 0130 §7): enforced here, where the project's committed file under this machine's
     /// locks would not enforce them. What a refusal names as its cause ([`Self::unaccepted`]).
@@ -1160,6 +1250,9 @@ pub struct Resolved {
     /// it lets [`in_force`] run the answer without the start's floor. A fact about the answer, not
     /// how anything runs: equality ignores it.
     pressed: bool,
+    /// **Whether nobody could check what the person accepted** ([`unchecked`], #10617): what a
+    /// refusal says in place of a policy not accepted. A cause, as [`Self::unaccepted`] is.
+    unchecked: bool,
 }
 
 /// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
@@ -1174,6 +1267,7 @@ impl PartialEq for Resolved {
             && self.protected == other.protected
             && self.dispatchable == other.dispatchable
             && self.ci_storage == other.ci_storage
+            && self.merge_lineage == other.merge_lineage
     }
 }
 
@@ -1227,9 +1321,11 @@ impl Resolved {
             protected: BTreeSet::new(),
             dispatchable: BTreeSet::new(),
             ci_storage: BTreeSet::new(),
+            merge_lineage: false,
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
             pressed: false,
+            unchecked: false,
         }
     }
 
@@ -1257,6 +1353,7 @@ impl Resolved {
         resolved.protected = settings.protected.iter().cloned().collect();
         resolved.dispatchable = settings.dispatchable.iter().cloned().collect();
         resolved.ci_storage = settings.ci_storage.iter().cloned().collect();
+        resolved.merge_lineage = settings.merge_lineage && merge_lineage_gate_open();
         resolved
     }
 
@@ -1325,6 +1422,7 @@ impl Resolved {
             .intersection(&other.ci_storage)
             .cloned()
             .collect();
+        stricter.merge_lineage = self.merge_lineage && other.merge_lineage;
         // **A cause is said only where acceptance is the reason for this chat** (ADR 0130 §7): a
         // family one side enforces with no cause (the start's [`ENV`], the chain's policy, which
         // carry none) is enforced on its own merits, and the press would not lift its refusal.
@@ -1338,6 +1436,7 @@ impl Resolved {
             .filter(|family| !own_merits(self, *family) && !own_merits(other, *family))
             .collect();
         stricter.unaccepted_denies = self.unaccepted_denies.with(&other.unaccepted_denies);
+        stricter.unchecked = self.unchecked || other.unchecked;
         stricter
     }
 
@@ -1405,6 +1504,25 @@ impl Resolved {
         self.pressed
     }
 
+    /// **This answer, saying nobody could check what the person accepted** ([`unchecked`]), as
+    /// the Policy answer carries it.
+    #[must_use]
+    pub fn with_unchecked(mut self, unchecked: bool) -> Self {
+        self.unchecked = unchecked;
+        self
+    }
+
+    /// **Why a family this policy enforces without its own merits is enforced**
+    /// ([`Self::unaccepted`]), and the way out, as a clause to follow "because ": the policy is
+    /// not accepted where it lives (`on`), or nobody could check that it is.
+    pub fn cause_said(&self, on: AcceptedOn<'_>) -> String {
+        if self.unchecked {
+            unchecked_said(on)
+        } else {
+            unaccepted_said(on)
+        }
+    }
+
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
     /// committed file does not deny ([`crate::dispatchgrant::Deny::Unaccepted`]).
     pub fn unaccepted_denies(&self) -> &crate::dispatchgrant::Denied {
@@ -1430,8 +1548,9 @@ impl Resolved {
     }
 
     /// **Whether `self` is looser than `accepted` anywhere**: a family's mode, the merge
-    /// opt-in, the sandbox's level, a deny lifted, lineage allowed or a protected branch lifted.
-    /// What a loosening press would accept; a tightening alone is none.
+    /// opt-in, the sandbox's level, a deny lifted, lineage allowed, a protected branch lifted, or
+    /// a workflow, a CI storage host or `[merge_lineage]` added. What a loosening press would
+    /// accept; a tightening alone is none.
     pub fn loosens(&self, accepted: &Self) -> bool {
         !self.looser_than(accepted).is_empty()
             || self.level_looser_than(accepted).is_some()
@@ -1440,6 +1559,18 @@ impl Resolved {
             || !self.protection_lifted(accepted).is_empty()
             || !self.dispatch_added(accepted).is_empty()
             || !self.ci_storage_added(accepted).is_empty()
+            || self.merge_lineage_looser_than(accepted)
+    }
+
+    /// **Whether a chat may merge a request from any step below it** (`[merge_lineage]`, #10502):
+    /// in [`in_force`], the committed file says so and this person accepted it.
+    pub fn merge_lineage(&self) -> bool {
+        self.merge_lineage
+    }
+
+    /// Whether `self` says any step where `accepted` does not: what a press would add.
+    pub fn merge_lineage_looser_than(&self, accepted: &Self) -> bool {
+        self.merge_lineage && !accepted.merge_lineage
     }
 
     /// **The CI storage hosts**, each `instance=storage`: what the committed file names and this
@@ -1621,6 +1752,9 @@ impl Resolved {
         if !self.ci_storage.is_empty() {
             kept.insert(CI_STORAGE_KEPT.to_owned(), self.ci_storage_spelled());
         }
+        if self.merge_lineage {
+            kept.insert(MERGE_LINEAGE_KEPT.to_owned(), MERGE_LINEAGE_ANY.to_owned());
+        }
         kept
     }
 
@@ -1636,6 +1770,7 @@ impl Resolved {
                         PROTECTED_KEPT,
                         DISPATCHABLE_KEPT,
                         CI_STORAGE_KEPT,
+                        MERGE_LINEAGE_KEPT,
                     ]
                     .contains(&key.as_str())
                 })
@@ -1680,6 +1815,11 @@ impl Resolved {
                     .collect()
             })
             .unwrap_or_default();
+        // Fail closed: only the word the press keeps is an acceptance.
+        resolved.merge_lineage = merge_lineage_gate_open()
+            && kept
+                .get(MERGE_LINEAGE_KEPT)
+                .is_some_and(|said| said == MERGE_LINEAGE_ANY);
         resolved
     }
 
@@ -1700,6 +1840,49 @@ impl Resolved {
         self.modes.insert(Family::Sandbox, mode_of_level(level));
         self
     }
+}
+
+/// **Whether this build acts on `[merge_lineage]`**: a constant, so nothing a project, a person or
+/// a chat sets moves it. While it is closed the key reads as off in both places a policy is made
+/// from: the project's settings ([`Resolved::of`]) and a kept acceptance ([`Resolved::of_kept`]).
+/// So it asks nothing, is never kept by a press made for something else, and is never in force.
+const MERGE_LINEAGE_GATE_OPEN: bool = false;
+
+/// [`MERGE_LINEAGE_GATE_OPEN`], or open where a test lifted it on this thread
+/// (`lift_merge_lineage_gate`).
+fn merge_lineage_gate_open() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if MERGE_LINEAGE_LIFTED.with(std::cell::Cell::get) {
+        return true;
+    }
+    MERGE_LINEAGE_GATE_OPEN
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Whether a test lifted the gate, on its own thread alone.
+    static MERGE_LINEAGE_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The gate lifted by [`lift_merge_lineage_gate`], closed again when this is dropped.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use = "the gate closes again when this is dropped"]
+#[derive(Debug)]
+pub struct MergeLineageLifted(());
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for MergeLineageLifted {
+    fn drop(&mut self) {
+        MERGE_LINEAGE_LIFTED.with(|lifted| lifted.set(false));
+    }
+}
+
+/// **`[merge_lineage]` acted on, for this test's thread alone**, until what this answers is
+/// dropped: lift it on the thread that decides. Only tests turn `test-support` on.
+#[cfg(any(test, feature = "test-support"))]
+pub fn lift_merge_lineage_gate() -> MergeLineageLifted {
+    MERGE_LINEAGE_LIFTED.with(|lifted| lifted.set(true));
+    MergeLineageLifted(())
 }
 
 /// `family` as `settings` run it under `locks`: enforced where it is not switchable yet, and
@@ -1762,6 +1945,46 @@ pub fn shipped() -> Resolved {
 
 /// [`accepted`] for the project at `root`, of the acceptance `record` read for it once.
 fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
+    with_the_key_a_test_accepted(root, accepted_as_kept(root, record))
+}
+
+/// `accepted`, with `[merge_lineage]` where a test stands in for its Accept
+/// ([`merge_lineage_accepted_on_this_thread`]): as it is in every build anyone is given.
+fn with_the_key_a_test_accepted(root: &Path, accepted: Resolved) -> Resolved {
+    #[cfg(any(test, feature = "test-support"))]
+    if merge_lineage_gate_open()
+        && MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(|held| held.as_deref() == Some(root))
+    {
+        return Resolved {
+            merge_lineage: true,
+            ..accepted
+        };
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = root;
+    accepted
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The project a test stands in for the key's Accept of, on its thread alone.
+    static MERGE_LINEAGE_ACCEPTED_HERE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **The person's Accept of `[merge_lineage]` for the project at `root`, stood in for on this
+/// thread of a test alone** (#10500), for one that can seal none: another crate's, say.
+/// Nothing else of what was accepted moves, the project's file still has to say the key, and the
+/// gate still has to be lifted ([`lift_merge_lineage_gate`]). `None` for no stand-in. Only tests
+/// turn `test-support` on.
+#[cfg(any(test, feature = "test-support"))]
+pub fn merge_lineage_accepted_on_this_thread(root: Option<&Path>) {
+    MERGE_LINEAGE_ACCEPTED_HERE.with(|held| *held.borrow_mut() = root.map(Path::to_owned));
+}
+
+/// What the acceptance `record` holds for the project at `root`, and the person's answer to the
+/// team's off.
+fn accepted_as_kept(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
     use crate::sandbox::local::PolicyAccepted;
     let kept = match record {
         PolicyAccepted::Held(kept) => Resolved::of_kept(&kept),
@@ -1898,6 +2121,12 @@ pub fn waiting(root: &Path) -> Vec<(Family, Mode, Mode)> {
     committed(root).looser_than(&accepted(root))
 }
 
+/// **Whether the project's committed `[merge_lineage]` waits for the person's press** (#10502): it
+/// says any step, and they have not accepted that.
+pub fn merge_lineage_waiting(root: &Path) -> bool {
+    committed(root).merge_lineage_looser_than(&accepted(root))
+}
+
 /// **The sandbox level the person would accept with a press**: the level they accepted and the
 /// project's, where the project's is looser. None where nothing waits.
 pub fn level_waiting(root: &Path) -> Option<(SandboxLevel, SandboxLevel)> {
@@ -1986,6 +2215,9 @@ pub struct Standing {
     /// Each CI storage host the project's committed file now names that this person has not
     /// accepted (`instance=storage`, G9b-I): not followed until the press, which would add it.
     pub ci_storage_added: Vec<String>,
+    /// Whether the project's committed file now says `[merge_lineage] reach = "any"` and this
+    /// person has not accepted it (#10502): one step until the press, which would add it.
+    pub merge_lineage_waiting: bool,
     /// What the project's `[policy]` holds that purlis could not read, each enforced.
     pub refused: Vec<String>,
     /// Whether an acceptance is kept here whose seal does not hold: it counts as none.
@@ -2046,11 +2278,15 @@ pub struct Standing {
     pub runs: Resolved,
     /// Each family an administrator's lock holds enforced on this machine.
     pub locked: Vec<Family>,
+    /// Whether an administrator's lock holds lineage off on this machine, whatever the file says:
+    /// what tells a denial the project can lift from one it cannot.
+    pub lineage_locked: bool,
 }
 
 impl Standing {
-    /// **Whether anything waits for the press**: a family, the sandbox's level, a deny, lineage
-    /// or a protected branch the project now runs looser than this person accepted.
+    /// **Whether anything waits for the press**: a family, the sandbox's level, a deny, lineage,
+    /// a protected branch, a workflow, a CI storage host or `[merge_lineage]` the project now runs
+    /// looser than this person accepted.
     pub fn waits(&self) -> bool {
         !self.waiting.is_empty()
             || self.level.is_some()
@@ -2059,6 +2295,7 @@ impl Standing {
             || !self.protection_lifted.is_empty()
             || !self.dispatch_added.is_empty()
             || !self.ci_storage_added.is_empty()
+            || self.merge_lineage_waiting
     }
 }
 
@@ -2095,6 +2332,7 @@ pub fn standing(root: &Path) -> Standing {
         protection_lifted: now.protection_lifted(&accepted),
         dispatch_added: now.dispatch_added(&accepted),
         ci_storage_added: now.ci_storage_added(&accepted),
+        merge_lineage_waiting: now.merge_lineage_looser_than(&accepted),
         refused: settings.refused.clone(),
         // Of the same read of the record: `policy_unsealed` is whether it is Broken.
         unsealed: broken,
@@ -2112,6 +2350,7 @@ pub fn standing(root: &Path) -> Standing {
             .into_iter()
             .filter(|family| locks.enforcement_floor(*family).is_some())
             .collect(),
+        lineage_locked: locks.forbids_lineage(),
         said: settings,
     }
 }
@@ -2290,6 +2529,16 @@ fn under_start(asked: Resolved, started: &Resolved) -> Resolved {
     asked.at_level(level)
 }
 
+/// **What runs where nobody can verify what the person accepted** (#10617): every family enforced,
+/// as a process with no answer runs ([`Resolved::all`]), with each family the committed file alone
+/// would not enforce marked, so its refusal says why ([`Resolved::cause_said`]). `root` is read
+/// for that word alone and loosens nothing.
+pub fn unchecked(root: &Path) -> Resolved {
+    let strict = Resolved::all(Mode::Enforce);
+    let marked = Resolved::accepting(&committed(root), &strict).unaccepted_keys();
+    strict.with_unaccepted(&marked).with_unchecked(true)
+}
+
 /// **The sandbox level a chat starting in the project at `root` runs at** before a person's own
 /// level (the follow-up's item 1): what drives [`crate::sandbox::team::allowed_levels`]'s
 /// default, and so [`crate::sandbox::decide_granted`].
@@ -2356,6 +2605,25 @@ pub fn lineage_in_force(root: &Path) -> bool {
         !Settings::read(root).lineage_denied
             && !crate::sandbox::policy::Locks::of(root).forbids_lineage()
     }
+}
+
+/// **Whether a chat may merge a request from any step below it, for the project at `root`**
+/// (`[merge_lineage] reach = "any"`, [`MERGE_LINEAGE_TABLE`], #10666): an allowance, `false` for
+/// anything not shown plainly.
+///
+/// - **In the app**: [`in_force`]'s, so from the committed file at the plane root's `HEAD`, never
+///   the working tree's, the local file's or a branch folder's, and only where this person accepted
+///   it: one a commit adds waits for the press ([`press`]), one it drops is gone at once.
+/// - **Anywhere else**: `false`, whatever the app's answer carried. Only the app's route asks.
+///
+/// **It is the project's, for every chat of it**: no chat's start or chain floors it, and it lifts
+/// neither from `guards.merge`. So a caller asks this, and never a chat's joined policy
+/// ([`Resolved::for_chat`]), which always reads it as off.
+///
+/// **Asked on each merge or give, never kept past it.** One that reads the policy for more than
+/// this asks within one [`resolved_once`], so the key costs it no resolution of its own.
+pub fn merge_lineage_in_force(root: &Path) -> bool {
+    in_the_app() && resolved_in_the_app(root).merge_lineage()
 }
 
 /// **The protected branches in force for the project at `root`** (`[risk] protected_branches`,
@@ -2448,7 +2716,11 @@ pub fn log_file(root: &Path, chat: &str) -> Option<PathBuf> {
 
 /// One line of a chat's enforcement log: the rule, the family, the chat and the host, and never
 /// a command, a path or a URL (Q308a).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// **A merge the forge route carried without the person** (#10657) is a line too, in every mode of
+/// `guards.merge`: its `host` is the repo as `host/owner/repo`, and it alone has a `request` and a
+/// `head`. An older build reads it without them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Logged {
     /// When, UTC, RFC 3339.
     pub at: String,
@@ -2461,7 +2733,31 @@ pub struct Logged {
     /// The host it was about, where the rule is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The number of the request a carried merge merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
+    /// The commit it was pinned to, whole and in lower case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The lasting id of the chat whose vouch it was carried on, where it rests on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher: Option<String>,
+    /// The lasting id of the chat that pushed the head, where purlis's record names one: who is
+    /// told, with the chat that merged, that the merge queue let it go (#10664).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed_by: Option<String>,
+    /// What came of it, on a line of its own after it, of the same request and head. The first has
+    /// none. A queued merge has two: [`QUEUED`], then [`MERGED`] or [`LEFT_THE_QUEUE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
 }
+
+/// The ending of a merge the forge put in its merge queue: not its last.
+pub const QUEUED: &str = "queued";
+/// The ending of a merge the forge made.
+pub const MERGED: &str = "merged";
+/// The last ending of a queued merge the queue let go without merging it.
+pub const LEFT_THE_QUEUE: &str = "left the queue";
 
 /// The most of a rule id or a host a log line keeps, in characters.
 pub const MOST_CHARS: usize = 200;
@@ -2626,8 +2922,9 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
         family: family.key().to_owned(),
         chat: chat.to_owned(),
         host: host.map(|host| crate::shown::one_line(host, MOST_CHARS)),
+        ..Logged::default()
     };
-    if let Err(why) = append(root, &path, &line) {
+    if let Err(why) = append(root, &path, &line, false) {
         tracing::warn!(
             "purlis: an enforcement log line for {} was not written ({why})",
             family.key()
@@ -2635,7 +2932,89 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
     }
 }
 
-fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
+/// A merge the forge route is about to send without the person (#10657).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CarriedMerge<'a> {
+    /// Its repo, as `host/owner/repo`.
+    pub repo: &'a str,
+    pub request: u64,
+    /// The commit it is pinned to, whole and in lower case.
+    pub head: &'a str,
+    /// The lasting id of the chat whose vouch it is carried on, where it rests on one.
+    pub voucher: Option<&'a str>,
+    /// The lasting id of the chat that pushed the head, as purlis's record has it: only told.
+    pub pushed_by: Option<&'a str>,
+    /// The branch it merges into. Empty where that was not read, and never logged.
+    pub base: &'a str,
+}
+
+/// Why a carried merge's line is not in its chat's log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotLogged {
+    /// The log holds [`MOST_LINES`], or has no room for the line and its ending. Of an ending,
+    /// no line of its merge is open.
+    Full,
+    /// It could not be written: the log, by its path in the project.
+    Unwritten { log: PathBuf },
+}
+
+/// **The app's write of the line of a merge that is about to be sent** for chat `chat`. Unlike
+/// [`record`], it says when the line is not there: the merge is then not sent. The line is on the
+/// disk before this returns, and is written only where its ending has room after it.
+pub fn write_carried(root: &Path, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), NotLogged> {
+    write_merge(root, chat, merge, None)
+}
+
+/// **The app's write of what became of a merge it carried** (#10662): a line of the same repo,
+/// request and head, which ends the oldest of them it can ([`OpenMerges::take`]).
+/// [`NotLogged::Full`] where it can end none.
+pub fn write_ending(
+    root: &Path,
+    chat: &str,
+    merge: &CarriedMerge<'_>,
+    ending: &str,
+) -> Result<(), NotLogged> {
+    write_merge(root, chat, merge, Some(ending))
+}
+
+fn write_merge(
+    root: &Path,
+    chat: &str,
+    merge: &CarriedMerge<'_>,
+    ending: Option<&str>,
+) -> Result<(), NotLogged> {
+    let unwritten = |log: &Path, why: &dyn std::fmt::Display| {
+        tracing::warn!("purlis: a carried merge's enforcement log line was not written ({why})");
+        NotLogged::Unwritten {
+            log: log.strip_prefix(root).unwrap_or(log).to_path_buf(),
+        }
+    };
+    let Some(path) = log_file(root, chat) else {
+        return Err(unwritten(&log_dir(root), &"its chat's id names no file"));
+    };
+    let line = Logged {
+        at: jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
+        rule: RULE_MERGE_HOLD.to_owned(),
+        family: Family::GuardsMerge.key().to_owned(),
+        chat: chat.to_owned(),
+        host: Some(merge.repo.to_owned()),
+        request: Some(merge.request),
+        head: Some(merge.head.to_owned()),
+        voucher: merge.voucher.map(str::to_owned),
+        pushed_by: merge.pushed_by.map(str::to_owned),
+        ending: ending.map(str::to_owned),
+    };
+    let written = append(root, &path, &line, true).map_err(|why| unwritten(&path, &why))?;
+    written.then_some(()).ok_or(NotLogged::Full)
+}
+
+/// Appends `line` to the log at `path` where it has room, and on the disk before this returns where
+/// it is `synced`: whether it did. **Every carried merge with no last ending yet keeps the room of
+/// one line** (#10662), which its ending alone takes. **A line that could not be written whole is
+/// taken out again** (#10664), so a merge held for want of its line has none.
+fn append(root: &Path, path: &Path, line: &Logged, synced: bool) -> std::io::Result<bool> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(root);
     crate::contain::no_link_on_the_way(root, dir)?;
@@ -2662,23 +3041,38 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
     let mut counts = COUNTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = Counted::of(&file.metadata()?, 0);
-    let lines = match counts.get(path) {
-        Some(kept) if kept.same_file(&now) => kept.lines,
+    let before = file.metadata()?;
+    let now = Counted::of(&before, 0, OpenMerges::default());
+    let (lines, mut open) = match counts.remove(path) {
+        Some(kept) if kept.same_file(&now) => (kept.lines, kept.open),
         _ => lines_in(&mut file)?,
     };
-    if lines >= MOST_LINES {
-        counts.insert(path.to_path_buf(), Counted { lines, ..now });
-        return Ok(());
+    let was = open.clone();
+    let closes_none = open.take(line, lines).is_err();
+    if closes_none || lines + 1 + open.len() > MOST_LINES {
+        let kept = Counted {
+            lines,
+            open: was,
+            ..now
+        };
+        counts.insert(path.to_path_buf(), kept);
+        return Ok(false);
     }
     let mut text = serde_json::to_string(line).map_err(std::io::Error::other)?;
     text.push('\n');
-    file.write_all(text.as_bytes())?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| if synced { file.sync_data() } else { Ok(()) });
+    if let Err(why) = written {
+        // The log is counted afresh at its next line, so this leaves nothing to put back there.
+        let _ = file.set_len(before.len());
+        return Err(why);
+    }
     counts.insert(
         path.to_path_buf(),
-        Counted::of(&file.metadata()?, lines + 1),
+        Counted::of(&file.metadata()?, lines + 1, open),
     );
-    Ok(())
+    Ok(true)
 }
 
 /// **How many lines each log held after the app's last write to it** (#7073), so a line is not
@@ -2687,8 +3081,83 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
 static COUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Counted>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// The repo, request and head of a carried merge: what its line and its ending share.
+type MergeOfLine = (Option<String>, Option<u64>, Option<String>);
+
+/// **The carried merges of a log that have no last ending yet**, the oldest of a repo, request and
+/// head first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OpenMerges(std::collections::HashMap<MergeOfLine, Vec<OpenMerge>>);
+
+/// One of them: where its line is, and whether the forge queued it since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenMerge {
+    place: usize,
+    queued: bool,
+}
+
+/// An ending no line before it is open for.
+struct EndsNothing;
+
+impl OpenMerges {
+    fn len(&self) -> usize {
+        self.0.values().map(Vec::len).sum()
+    }
+
+    /// Reads `line`, at `place`: a carried merge's is open from here, and an ending is that of the
+    /// oldest one of its merge it can end, and answers where that is. [`QUEUED`] leaves it open
+    /// (#10664). [`MERGED`] and [`LEFT_THE_QUEUE`] close one that is queued before any other, and
+    /// every other ending closes only one that is not.
+    fn take(&mut self, line: &Logged, place: usize) -> Result<Option<usize>, EndsNothing> {
+        if line.request.is_none() {
+            return Ok(None);
+        }
+        let merge = (line.host.clone(), line.request, line.head.clone());
+        if line.ending.is_none() {
+            self.0.entry(merge).or_default().push(OpenMerge {
+                place,
+                queued: false,
+            });
+            return Ok(None);
+        }
+        let open = self.0.get_mut(&merge).ok_or(EndsNothing)?;
+        let ending = line.ending.as_deref();
+        let is = |queued: bool| open.iter().position(|one| one.queued == queued);
+        let ends = match ending {
+            Some(MERGED | LEFT_THE_QUEUE) => is(true).or_else(|| is(false)),
+            _ => is(false),
+        }
+        .ok_or(EndsNothing)?;
+        if ending == Some(QUEUED) {
+            open[ends].queued = true;
+            return Ok(Some(open[ends].place));
+        }
+        let closed = open.remove(ends);
+        if open.is_empty() {
+            self.0.remove(&merge);
+        }
+        Ok(Some(closed.place))
+    }
+}
+
+/// **`lines`, a log's oldest first, with each carried merge's ending on its own line** (#10662),
+/// the last where it has two, and how many endings end nothing: an ending is no line of its own.
+pub fn with_endings(lines: impl IntoIterator<Item = Logged>) -> (Vec<Logged>, usize) {
+    let mut open = OpenMerges::default();
+    let mut read: Vec<Logged> = Vec::new();
+    let mut astray = 0;
+    for line in lines {
+        match open.take(&line, read.len()) {
+            Ok(Some(closed)) => read[closed].ending = line.ending,
+            Ok(None) => read.push(line),
+            Err(EndsNothing) => astray += 1,
+        }
+    }
+    (read, astray)
+}
+
 /// One log as the app last left it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Counted {
     /// Which file it is: its device and inode where the platform has them.
     file: (u64, u64),
@@ -2696,10 +3165,12 @@ struct Counted {
     len: u64,
     /// The lines it holds.
     lines: usize,
+    /// Its carried merges that have no last ending.
+    open: OpenMerges,
 }
 
 impl Counted {
-    fn of(meta: &std::fs::Metadata, lines: usize) -> Self {
+    fn of(meta: &std::fs::Metadata, lines: usize, open: OpenMerges) -> Self {
         #[cfg(unix)]
         let file = {
             use std::os::unix::fs::MetadataExt;
@@ -2711,6 +3182,7 @@ impl Counted {
             file,
             len: meta.len(),
             lines,
+            open,
         }
     }
 
@@ -2732,33 +3204,40 @@ fn counted_whole() -> usize {
     COUNTED.with(std::cell::Cell::get)
 }
 
-/// How many lines `file` holds, read from its start.
-fn lines_in(file: &mut std::fs::File) -> std::io::Result<usize> {
+/// How many lines `file` holds, read from its start, and the carried merges among them that are
+/// open.
+fn lines_in(file: &mut std::fs::File) -> std::io::Result<(usize, OpenMerges)> {
     use std::io::{BufRead, Seek};
     #[cfg(test)]
     COUNTED.with(|counted| counted.set(counted.get() + 1));
     file.seek(std::io::SeekFrom::Start(0))?;
     let mut lines = 0;
+    let mut open = OpenMerges::default();
     let mut reader = std::io::BufReader::new(&*file);
     let mut buf = Vec::new();
     while reader.read_until(b'\n', &mut buf)? > 0 {
+        if let Ok(line) = serde_json::from_slice(&buf) {
+            let _ = open.take(&line, lines);
+        }
         lines += 1;
         buf.clear();
     }
-    Ok(lines)
+    Ok((lines, open))
 }
 
 /// Chat `chat`'s enforcement log, oldest first: what the window's count and a test read. Lines
-/// that do not read are left out.
+/// that do not read are left out, and a carried merge's ending is on its own line
+/// ([`with_endings`]).
 pub fn read_log(root: &Path, chat: &str) -> Vec<Logged> {
     let Some(path) = log_file(root, chat) else {
         return Vec::new();
     };
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    with_endings(
+        text.lines()
+            .filter_map(|line| serde_json::from_str(line).ok()),
+    )
+    .0
 }
 
 /// The chat this process runs for, by the id the app started its harness with

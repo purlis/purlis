@@ -30,8 +30,15 @@ pub const ON_ITS_WAY: [&str; 5] = [
     "DependenciesNotReady",
 ];
 
-/// What a container waiting for its image says, as the kubelet words it.
-const PULL_FAILING: [&str; 3] = ["ErrImagePull", "ImagePullBackOff", "ErrImageNeverPull"];
+/// What a container whose image isn't coming says, as the kubelet words it.
+const PULL_FAILING: [&str; 6] = [
+    "ErrImagePull",
+    "ImagePullBackOff",
+    "ErrImageNeverPull",
+    "InvalidImageName",
+    "ImageInspectError",
+    "RegistryUnavailable",
+];
 
 /// The stage of a runner whose pod is `pod` (none made yet), and its words.
 pub fn stage_of(pod: Option<&Pod>) -> (&'static str, String) {

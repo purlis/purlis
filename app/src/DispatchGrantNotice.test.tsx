@@ -1043,8 +1043,9 @@ describe("a dispatch the project already grants, not yet answered on this machin
     ...more,
   });
 
-  /** A core holding `waiting` for the chat while `first` waits of the project's grants. */
-  function project(waiting: DispatchPending[], first: DispatchArrived[]) {
+  /** A core holding `waiting` for the chat while `first` waits of the project's grants. It
+   *  refuses an answer to them with `refuses`, where given. */
+  function project(waiting: DispatchPending[], first: DispatchArrived[], refuses?: string) {
     const asked: { cmd: string; args: unknown }[] = [];
     let held = waiting;
     let now = first;
@@ -1054,6 +1055,7 @@ describe("a dispatch the project already grants, not yet answered on this machin
       if (cmd === "dispatch_grants_needed") return held;
       if (cmd === "dispatch_arrival") return { waiting: now, gone: [], unread: false };
       if (cmd === "answer_dispatch_arrival") {
+        if (refuses !== undefined) throw refuses;
         const { accepted, shown } = args as { accepted: boolean; shown: string[] };
         now = now.filter((one) => !shown.includes(one.id));
         // An accepted grant starts what waited on it. A declined one leaves the dispatch
@@ -1137,6 +1139,21 @@ describe("a dispatch the project already grants, not yet answered on this machin
         "Never for this pair",
       ]),
     );
+  });
+
+  it("says the core's refusal of Not on my machine once, and never that it was followed (#10931)", async () => {
+    const why = "purlis could not write your answer: the disk is full.";
+    project([WAITING], [arrived("devops")], why);
+    render(<DispatchGrantNotice plane={PLANE} session={SESSION} asks={registry()} />);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Not on my machine" }));
+
+    const notice = await screen.findByRole("status", { name: "Dispatch to devops" });
+    await waitFor(() => expect(notice).toHaveTextContent(why));
+    expect(notice.textContent?.split(why)).toHaveLength(2);
+    expect(notice).not.toHaveTextContent("Not followed on this machine");
+    // It still waits, with its answers.
+    expect(within(notice).getByRole("button", { name: "Not on my machine" })).toBeInTheDocument();
   });
 
   it("says the project's any persona with where it is accepted, and accepts it nowhere here", async () => {

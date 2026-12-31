@@ -20,7 +20,7 @@ import { forgetGroups } from "./links";
 import { SettingsTab } from "./SettingsTab";
 
 /**
- * **Every control the Settings tab draws has a name** (DS-6, #629): each level it offers — You,
+ * **Every control Settings draws has a name** (DS-6, #629): each level it offers — You,
  * Project, Workspace — and in each, every group its nav lists, picked the way a person picks it
  * and held to `expectEveryControlNamed` with the whole tab on screen (the switcher, the nav, the
  * filter and the group). The core is a mock that answers each group with something in it, so
@@ -275,7 +275,7 @@ async function everyFile(level: string) {
   return files;
 }
 
-describe("every control the Settings tab draws has a name", () => {
+describe("every control Settings draws has a name", () => {
   it("at You, in every group", async () => {
     render(<SettingsTab />);
 

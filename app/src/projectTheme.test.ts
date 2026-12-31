@@ -57,7 +57,7 @@ describe("the theme each workspace draws", () => {
     await waitFor(() => expect(asked).toEqual(["alpha"]));
   });
 
-  it("counts a settings tab's answers for its own workspace alone", async () => {
+  it("counts a Settings view's answers for its own workspace alone", async () => {
     core();
     const alpha = renderHook(() => useProjectThemeAnswers(PLANE, "alpha"));
     const beta = renderHook(() => useProjectThemeAnswers(PLANE, "beta"));

@@ -1057,8 +1057,9 @@ fn added_lines(root: &Path, app: &str, personas: &[String]) -> Result<(String, S
 }
 
 /// **Writes App `app`'s lines and allows them here** (Q11): what's shown is what's allowed, so
-/// `allow` is called for a persona only where its whole list was already allowed, or it had none.
-/// A persona with anything else waiting isn't, nor is the default persona, whose Allow reaches
+/// `allow` is called for a persona only where its whole list was already allowed, or it had none
+/// ([`Shown::wholly_allowed`]: every host and line, none refused). A persona with anything else
+/// waiting or refused isn't, nor is the default persona, whose Allow reaches
 /// every chat that names no persona, nor one a policy keeps tools from. Those are answered, for the
 /// person's own Allow. Read whether or not the project's chats are sandboxed yet, so a new plane
 /// has no dead end.
@@ -1091,7 +1092,7 @@ pub(super) fn allow_as_written(
     let mut left = Vec::new();
     for persona in personas {
         let was = before.iter().find(|one| one.persona == *persona);
-        let clear = was.is_none_or(|one| one.allowed() || !one.asks());
+        let clear = was.is_none_or(|one| one.wholly_allowed() || !one.asks());
         match after.iter().find(|one| one.persona == *persona) {
             Some(now) if clear && !now.default && now.tools.iter().any(|one| one.name == tool) => {
                 allow(now)?;

@@ -18,7 +18,7 @@ use super::pr::{
     AutoMerge, GITLAB_ACTIVE, GITLAB_NOT_MERGEABLE, Gate, Gated, HeadAt, Image, Landing, MergeAs,
     MergedAt, Opened, Pinned, Pr, Ready, Request, State, check_gate, commit_named,
     held_to_the_forges_clock, is_object_name, is_ours, is_proof_name, none_will_run,
-    not_queued_when, not_this_saves, own_mr, pr_of, unknown_state,
+    not_queued_when, not_this_saves, own_mr, pr_of, refused_as, unknown_state,
 };
 use super::transport::{Call, Field, Method, Reply};
 use super::{
@@ -205,8 +205,7 @@ impl GitLab {
             if no_file(answer) {
                 return true;
             }
-            let other_404 =
-                answer.failure() == Failure::NotFound || answer.both().contains("(HTTP 404)");
+            let other_404 = refusal(answer) == Some(404);
             unread.set(other_404);
             other_404
         })?;
@@ -291,11 +290,11 @@ fn own_pipeline_file(settings: &Value) -> Option<String> {
 }
 
 /// Whether GitLab answered that no file is at that path and ref: its own `404 File Not Found`,
-/// under a `404` status where the transport saw one. Never a bare `404`, nor `Commit Not
-/// Found`, `Project Not Found` or any other: those cannot say the file is absent.
+/// under a `404` status ([`refusal`], #10232). Never a bare `404`, nor `Commit Not Found`,
+/// `Project Not Found` or any other: those cannot say the file is absent. Nor another failure
+/// that quotes those words.
 fn no_file(answer: &Reply) -> bool {
-    matches!(answer.status, None | Some(404))
-        && answer.both().to_lowercase().contains("404 file not found")
+    refusal(answer) == Some(404) && answer.both().to_lowercase().contains("404 file not found")
 }
 
 fn set_to_merge_later(record: &Value) -> bool {
@@ -305,8 +304,10 @@ fn set_to_merge_later(record: &Value) -> bool {
 /// The merge trains API's refusals read as "this request does not join the train now": 400,
 /// GitLab would not add it, and 404, a GitLab older than the API. `doc/api/merge_trains.md`
 /// documents only the 201 and 202 answers, so these two are purlis's reading, to be confirmed
-/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error.
-const GITLAB_TRAIN_REFUSED: [&str; 2] = ["(HTTP 400)", "(HTTP 404)"];
+/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error. Each is read
+/// as the status said last on its line, after GitLab's message (#10261), never one a message
+/// quotes, nor `glab`'s bare `HTTP 404`.
+const GITLAB_TRAIN_REFUSED: [u16; 2] = [400, 404];
 
 /// GitLab's pipeline `status` → charter's neutral vocabulary. Python's `gitlab._CI_MAP`, plus
 /// the two statuses GitLab added after it (GitLab 19.4 `doc/api/pipelines.md`, the `status`
@@ -369,41 +370,165 @@ impl GitLab {
     }
 }
 
-/// Whether GitLab answered that no group has the name asked: a `404`, by its status where the
-/// transport saw one, else by `glab`'s words or GitLab's own message.
+/// Whether GitLab answered that no group has the name asked: a `404` by its status
+/// ([`refusal`], #10232), never one the message of another failure quotes, nor `glab`'s bare
+/// `HTTP 404` (#10346).
 fn no_such_group(answer: &Reply) -> bool {
-    let both = answer.both();
-    answer.failure() == Failure::NotFound
-        || both.contains("HTTP 404")
-        || both.contains("404 Group Not Found")
+    refusal(answer) == Some(404)
 }
 
-/// How many protected branch rules purlis asks GitLab for on one page (#9296): a page this
-/// full may have a rule after it.
-const PROTECTED_PER_PAGE: usize = 100;
+/// **The status GitLab refused a read with** (#10232): the one the transport saw, else the one
+/// `glab` says last on its line after GitLab's message, `(HTTP 404)`. A `5xx` whose message
+/// quotes a `404` is a `5xx`. The bare `glab: HTTP 404` is none: `glab` says it of an answer
+/// that names no message, a proxy's page, and the reads that ask this take a refusal for less
+/// protection, so they fail on it. Only that last line is judged (#10261): an earlier line that
+/// quotes `(HTTP 404)` does not make a bare one GitLab's.
+fn refusal(answer: &Reply) -> Option<u16> {
+    answer.refused_in_words()
+}
 
 /// Whether GitLab refused the sign-in a read of the project's protected branch rules (#9296):
 /// `401` or `403`, which it answers a sign-in below Maintainer. A `403` that spent the rate limit
-/// is not it, and without a status only `glab`'s own `(HTTP 401)` or `(HTTP 403)` is.
+/// is not it, and without a status only `glab`'s own `(HTTP 401)` or `(HTTP 403)`, last on its line
+/// ([`refusal`]), is.
 fn rules_refused(answer: &Reply) -> bool {
     match answer.status {
         Some(_) => matches!(answer.failure(), Failure::Auth | Failure::Forbidden),
-        None => {
-            let both = answer.both();
-            both.contains("(HTTP 401)") || both.contains("(HTTP 403)")
-        }
+        None => matches!(refusal(answer), Some(401 | 403)),
     }
 }
 
-/// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
-/// transport saw one, else by `glab`'s `(HTTP 404)` or GitLab's own `404 Not found`. Never any
-/// reply that only has `404` in it: a branch named `fix-404` whose read failed is a failure,
-/// not none.
+/// Whether GitLab would not show the sign-in a group's protected branch rules (#10084,
+/// #10188): `401` or `403` (below the role the list needs), or a `404`, which GitLab answers
+/// where the group's list is not there to read (a tier or an edition without it, or a group the
+/// sign-in may not see). Either way the rules are unread, never "none". As [`rules_refused`]
+/// does, it reads the status alone where the transport saw one, so a `5xx` whose body quotes a
+/// `404` is a failure; without a status, only `glab`'s own `(HTTP 401)`, `(HTTP 403)` or
+/// `(HTTP 404)`, last on its line ([`refusal`]), is it, never GitLab's words in a body.
+fn group_rules_unread(answer: &Reply) -> bool {
+    match answer.status {
+        Some(_) => matches!(
+            answer.failure(),
+            Failure::Auth | Failure::Forbidden | Failure::NotFound
+        ),
+        None => matches!(refusal(answer), Some(401 | 403 | 404)),
+    }
+}
+
+/// **Every protected branch rule `owner` holds** (`projects/{path}` or `groups/{path}`, #9296,
+/// #10084), a page at a time, to where GitLab's `x-next-page` says the list ends
+/// ([`lock::next_page`], #10046): never a page shorter than the one asked, which a host may
+/// serve, and never a full page with nothing said. A list that runs past [`lock::PAGES`] pages
+/// is an error too. `None` where GitLab will not show the sign-in the list, as `unread` reads
+/// its first page's answer; a later page's failure of any kind is an error.
+fn protected_rules(
+    asker: &Asker,
+    caller: &Caller,
+    owner: &str,
+    doing: &str,
+    unread: fn(&Reply) -> bool,
+) -> Result<Option<Vec<Value>>, ForgeError> {
+    let mut all = Vec::new();
+    for page in 1..=lock::PAGES + 1 {
+        let api = format!(
+            "{owner}/protected_branches?per_page={}&page={page}",
+            lock::PER_PAGE
+        );
+        let answer = asker.sent(caller, &Call::get(&api, LIST_TIMEOUT), doing)?;
+        if !answer.ok() {
+            if page == 1 && unread(&answer) {
+                return Ok(None);
+            }
+            return Err(ForgeError::answered(
+                &answer,
+                format!("{doing} failed ({api}): {}", answer.said(Kind::GitLab)),
+            ));
+        }
+        let Value::Array(rules) = super::parse_reply(Kind::GitLab, &answer, &api)? else {
+            return Err(ForgeError::new(format!("{doing}: GitLab answered no list")));
+        };
+        let ends = lock::next_page(lock::x_next_page(&answer.headers), page, rules.len())
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        if page > lock::PAGES && !rules.is_empty() {
+            break;
+        }
+        all.extend(rules);
+        if ends {
+            return Ok(Some(all));
+        }
+    }
+    Err(ForgeError::new(format!(
+        "{doing}: GitLab listed more than {} pages of rules, more than purlis reads",
+        lock::PAGES
+    )))
+}
+
+/// **What `branch`'s own `protected` says** (`repository/branches/{branch}`, which a Developer
+/// reads, and which GitLab works out from every rule that applies): a name not made yet is
+/// [`BranchRules::Unreadable`], since nothing then says whether a rule covers it.
+fn branch_flag(
+    asker: &Asker,
+    caller: &Caller,
+    path: &str,
+    branch: &str,
+) -> Result<BranchRules, ForgeError> {
+    let api = format!(
+        "projects/{}/repository/branches/{}",
+        quote(path),
+        quote(branch)
+    );
+    let doing = format!("reading whether {branch} is protected in {path}");
+    let Some(record) = asker.found(caller, &api, &doing, no_branch)? else {
+        return Ok(BranchRules::Unreadable);
+    };
+    match record["protected"].as_bool() {
+        Some(true) => Ok(BranchRules::Protected),
+        Some(false) => Ok(BranchRules::Open),
+        None => Err(ForgeError::new(format!(
+            "{doing}: GitLab did not say whether it is protected"
+        ))),
+    }
+}
+
+/// **The last word before a branch in a group reads open** (#10188, item 3): every rule list
+/// was read whole and none covers `branch`, but an instance may hide a group rule from the
+/// sign-in in place of refusing the list. So the branch's own `protected`, which GitLab works
+/// out from every rule that applies, is asked: a branch already made that says `true` is
+/// [`BranchRules::Protected`], and a name not made yet (a `404`) stays open, since no rule the
+/// sign-in can see covers it. A failed read is an error.
+fn open_unless_flagged(
+    asker: &Asker,
+    caller: &Caller,
+    path: &str,
+    branch: &str,
+) -> Result<BranchRules, ForgeError> {
+    match branch_flag(asker, caller, path, branch)? {
+        BranchRules::Unreadable => Ok(BranchRules::Open),
+        said => Ok(said),
+    }
+}
+
+/// Whether any of the protected branch `rules` names `branch`, matched as GitLab matches a
+/// wildcard ([`crate::forge::held::wildcard_matches`]). A rule that names nothing cannot be
+/// matched, and is an error.
+fn covers(rules: &[Value], branch: &str, doing: &str) -> Result<bool, ForgeError> {
+    let mut covered = false;
+    for rule in rules {
+        let name = rule["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
+        covered |= crate::forge::held::wildcard_matches(name, branch);
+    }
+    Ok(covered)
+}
+
+/// Whether GitLab answered that no branch has the name asked (#10209): with a status, only a
+/// `404`; without one, only `glab`'s own `(HTTP 404)`, last on its line ([`refusal`]). Never
+/// GitLab's words in a body alone: a `5xx` whose body quotes a `404` (a proxy's page), or a
+/// branch named `fix-404` whose read failed, is a failure, an error, not none.
 fn no_branch(answer: &Reply) -> bool {
-    let both = answer.both();
-    answer.status == Some(404)
-        || both.contains("(HTTP 404)")
-        || both.to_lowercase().contains("404 not found")
+    refusal(answer) == Some(404)
 }
 
 /// Whether GitLab answered that the merge request has no car on a merge train: a `404`, read
@@ -1051,9 +1176,17 @@ impl Requests for GitLab {
                 .as_bool()
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
-            // A closed or merged request is no conflict (#9845): it is settled.
-            conflicts: !matches!(record["state"].as_str(), Some("closed" | "merged"))
-                && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            // A closed, merged or locked (being merged) request is no conflict (#9845, #9949):
+            // it is settled.
+            conflicts: !matches!(
+                record["state"].as_str(),
+                Some("closed" | "merged" | "locked")
+            ) && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            from: super::pr::HeadBranch::of(
+                record["target_project_id"].as_u64(),
+                record["source_project_id"].as_u64(),
+                record["source_branch"].as_str(),
+            ),
         })
     }
 
@@ -1097,70 +1230,76 @@ impl Requests for GitLab {
     }
 
     /// **Whether a protected branch rule of the project covers `branch`** (#9296), made yet or
-    /// not: `protected_branches` lists the project's rules, an inherited group rule included,
-    /// and each name is matched as GitLab matches it ([`crate::forge::held::wildcard_matches`]:
-    /// `*` stands for any run of characters, slashes included). Any rule counts, whoever it lets
-    /// push: a protected branch gets the project's protected variables and runners.
+    /// not: `protected_branches` lists the project's rules, and each name is matched as GitLab
+    /// matches it ([`crate::forge::held::wildcard_matches`]: `*` stands for any run of
+    /// characters, slashes included). Any rule counts, whoever it lets push: a protected branch
+    /// gets the project's protected variables and runners.
     ///
-    /// A full page may have a rule behind it, and a rule that names nothing cannot be matched:
-    /// each is an error, so the push is refused, never let through on a list read in part.
+    /// The list is read a page at a time, to where GitLab's `x-next-page` says it ends
+    /// ([`protected_rules`], #10046), and a rule that names nothing cannot be matched: each
+    /// list read in part is an error, so the push is refused, never let through.
+    ///
+    /// **A project in a group** (#10046, #10084) may answer to protected branch rules its group
+    /// sets (Premium), which the project's list may leave out. So a branch no rule of the
+    /// project's covers is matched against the rules of its group and of each group above it
+    /// (`groups/{path}/protected_branches`, every page), and is `Open` only where every one of
+    /// those lists was read whole and none covers it: a chat makes a new branch there as it
+    /// does in a user's own project. Even then a branch already made is asked its own
+    /// `protected` first ([`open_unless_flagged`], #10188), in case an instance hid a group
+    /// rule in place of refusing the list. Where a group's list is unread (`401`, `403`, or a
+    /// `404`, read by the status alone where there is one: an edition or a tier without it, a
+    /// sign-in below the role it needs, a group it may not see), the branch is read by its own
+    /// `protected`, which GitLab works out from every rule that applies to it; a name not made
+    /// yet has none, and is [`BranchRules::Unreadable`], which the route refuses. Never `Open`
+    /// on the project's list alone.
+    ///
+    /// **So most subgroup projects still make no new branch** (#10188, item 6). GitLab keeps
+    /// group protected branches on top-level groups only, and reading a group's list takes a
+    /// high role in it (Owner, on the versions documented): a subgroup's own list and a list
+    /// the sign-in's role does not reach are unread, and a new name there is refused. That
+    /// fails closed; a branch already made is still answered by its own flag.
     ///
     /// **A sign-in that may not read the rules** (GitLab answers `401` or `403` on
     /// `protected_branches` below Maintainer) is not an error: the branch's own `protected`
-    /// (`repository/branches/{branch}`, which a Developer reads) answers for a branch that
-    /// exists, and a name not made yet is [`BranchRules::Unreadable`], which the route refuses:
-    /// a rule may admit the sign-in's role (#9851). Any other failure (a `5xx`,
-    /// a timeout, a rate limit, an answer of the wrong shape) stays an error.
+    /// answers in the same way, for a project in a group or not (#9851). Any other failure (a
+    /// `5xx`, a timeout, a rate limit, an answer of the wrong shape) stays an error.
     fn forge_protects_branch(
         &self,
         caller: &Caller,
         path: &str,
         branch: &str,
     ) -> Result<BranchRules, ForgeError> {
-        let api = format!(
-            "projects/{}/protected_branches?per_page={PROTECTED_PER_PAGE}",
-            quote(path)
-        );
+        let project = format!("projects/{}", quote(path));
         let doing = format!("reading the protected branches of {path}");
-        let Some(rules) = self.0.found(caller, &api, &doing, rules_refused)? else {
-            let api = format!(
-                "projects/{}/repository/branches/{}",
-                quote(path),
-                quote(branch)
-            );
-            let doing = format!("reading whether {branch} is protected in {path}");
-            let Some(record) = self.0.found(caller, &api, &doing, no_branch)? else {
-                return Ok(BranchRules::Unreadable);
-            };
-            return match record["protected"].as_bool() {
-                Some(true) => Ok(BranchRules::Protected),
-                Some(false) => Ok(BranchRules::Open),
-                None => Err(ForgeError::new(format!(
-                    "{doing}: GitLab did not say whether it is protected"
-                ))),
-            };
+        let Some(rules) = protected_rules(&self.0, caller, &project, &doing, rules_refused)? else {
+            return branch_flag(&self.0, caller, path, branch);
         };
-        let rules = rules
-            .as_array()
-            .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab answered no list")))?;
-        if rules.len() >= PROTECTED_PER_PAGE {
-            return Err(ForgeError::new(format!(
-                "{doing}: GitLab gave a full page of rules, and purlis reads only one"
-            )));
+        if covers(&rules, branch, &doing)? {
+            return Ok(BranchRules::Protected);
         }
-        let mut covered = false;
-        for rule in rules {
-            let name = rule["name"]
-                .as_str()
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
-            covered |= crate::forge::held::wildcard_matches(name, branch);
+        let doing = format!("reading which group {path} is in");
+        let answer = self.0.ask(caller, &holding_secrets(&project), &doing)?;
+        let Some(group) = lock::group_of(&answer["namespace"])
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
+        else {
+            return Ok(BranchRules::Open);
+        };
+        // The group and each group above it, from the top: a rule any of them sets may cover
+        // the branch, and one whose list is unread leaves the branch to its own `protected`.
+        let groups = lock::groups_from_the_top(&group.name)
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        for at in groups {
+            let owner = format!("groups/{}", quote(&at));
+            let doing = format!("reading the protected branches of the group {at}");
+            let Some(rules) = protected_rules(&self.0, caller, &owner, &doing, group_rules_unread)?
+            else {
+                return branch_flag(&self.0, caller, path, branch);
+            };
+            if covers(&rules, branch, &doing)? {
+                return Ok(BranchRules::Protected);
+            }
         }
-        Ok(if covered {
-            BranchRules::Protected
-        } else {
-            BranchRules::Open
-        })
+        open_unless_flagged(&self.0, caller, path, branch)
     }
 
     fn state(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<State, ForgeError> {
@@ -1332,7 +1471,7 @@ impl Requests for GitLab {
         );
         let asked = not_queued_when(
             self.0.said(caller, &call),
-            &GITLAB_NOT_MERGEABLE,
+            |why| refused_as(why, &GITLAB_NOT_MERGEABLE),
             &format!("asking {path} to merge !{} when it passes", pr.number),
         )?;
         Ok(match asked {
@@ -1489,7 +1628,7 @@ impl Requests for GitLab {
                 message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
-                Ok(()) => Ready::Queued(format!(
+                Ok(_) => Ready::Queued(format!(
                     "!{number} is on {path}'s merge train, which merges it in its turn"
                 )),
                 Err(why) => Ready::Refused(format!(
@@ -1593,7 +1732,7 @@ impl Requests for GitLab {
             }
         }
         let doing = format!("merging merge request !{} of {path}", pr.number);
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::write(Method::Put, format!("{mr}/merge"), fields),
             &doing,
@@ -1601,8 +1740,9 @@ impl Requests for GitLab {
         if answer["state"] == "merged" {
             return Ok(MergedAt::Now);
         }
+        // Neither merged nor set to merge later: whether it merges is not known (#9949).
         if !set_to_merge_later(&answer) {
-            return Err(ForgeError::new(format!(
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitLab did not confirm a merge (state {:?})",
                 answer["state"].as_str().unwrap_or("unknown")
             )));
@@ -1655,7 +1795,7 @@ impl Requests for GitLab {
         pr: &Pr,
         head_sha: &str,
         how: &MergeAs,
-    ) -> Result<(), ForgeError> {
+    ) -> Result<super::pr::Enqueued, ForgeError> {
         let api = format!(
             "projects/{}/merge_trains/merge_requests/{}",
             quote(path),
@@ -1665,7 +1805,7 @@ impl Requests for GitLab {
             "adding merge request !{} of {path} to its merge train at {head_sha}",
             pr.number
         );
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::write(
                 Method::Post,
@@ -1682,12 +1822,14 @@ impl Requests for GitLab {
                 .any(|car| car["merge_request"]["iid"].as_u64() == Some(pr.number))
         });
         if !on_it {
-            return Err(ForgeError::new(format!(
+            // Whether it is on the train is not known (#9949): never read as a refusal.
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitLab's answer names no car for !{}",
                 pr.number
             )));
         }
-        Ok(())
+        // A car names no place on its train.
+        Ok(super::pr::Enqueued { position: None })
     }
 
     /// The merge request's `state`, `sha` and `target_branch`: a closed one is closed at any head
@@ -1904,12 +2046,14 @@ impl Requests for GitLab {
                     .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
                     .visibility)
             })?;
-        let record = self.0.ask(caller, &call, &doing)?;
+        let record = self.0.ask_write(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {
             Some(id) if !pr.url.is_empty() => Ok(format!("{}#note_{id}", pr.url)),
             Some(_) => Ok(pr.url.clone()),
-            None => Err(ForgeError::new(format!("{doing}: the answer named no id"))),
+            None => Err(ForgeError::unconfirmed(format!(
+                "{doing}: the answer named no id"
+            ))),
         }
     }
 }
@@ -2025,7 +2169,7 @@ impl GitLab {
         );
         let asked = not_queued_when(
             self.0.said(caller, &call),
-            &GITLAB_TRAIN_REFUSED,
+            |why| refused_as(why, &GITLAB_TRAIN_REFUSED),
             &format!("adding !{} of {path} to its merge train", pr.number),
         )?;
         Ok(match asked {
@@ -2210,3 +2354,11 @@ mod create_mapping_tests;
 #[cfg(test)]
 #[path = "tests/mergeable_tests.rs"]
 mod mergeable_tests;
+
+#[cfg(test)]
+#[path = "tests/protects_tests.rs"]
+mod protects_tests;
+
+#[cfg(test)]
+#[path = "tests/status_tests.rs"]
+mod status_tests;

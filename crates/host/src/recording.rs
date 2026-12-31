@@ -39,6 +39,8 @@ pub enum Stopped {
     Closed,
     /// A stop ended it, and kept it.
     Operator,
+    /// A stop that the project's home carried out, which could not tell the chat that asked (#2226).
+    Untold,
     /// The host ended every program as it stopped: the window quit.
     Quit,
     /// The kill switch.
@@ -125,6 +127,20 @@ pub enum PhoneEvent<'a> {
     Paired { device: &'a str },
     /// It linked, and may read what it is shown.
     Linked { device: &'a str },
+    /// It began to watch the screen of the chat `chat`, in the run `run` (ADR 0139 §2). What it
+    /// saw is nowhere.
+    Watched {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
+    /// It began to follow the conversation of the chat `chat`, in the run `run` (#10351). What it
+    /// was sent is nowhere.
+    Followed {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
     /// It asked for the action `action` of the kind `act`, which came to `outcome`: told once for
     /// each action, as it is first decided.
     Did {
@@ -133,6 +149,8 @@ pub enum PhoneEvent<'a> {
         act: &'a str,
         /// The id of what it names, where the host knew it.
         on: Option<&'a str>,
+        /// It started a chat this host cannot name, as one on a pool's runner is not.
+        unnamed: bool,
         /// What an answer chose, as the host holds its ask, or that it was a stop.
         choice: Option<Choice>,
         outcome: &'a purlis_session_protocol::asks::AskOutcome,
@@ -146,6 +164,13 @@ pub enum PhoneEvent<'a> {
         /// How many refusals of this phone before this one were not written.
         unwritten: u32,
     },
+    /// The person settled the new key it gave (ADR 0136 as amended 2026-12-26): `used`, it approves
+    /// with that key from now on, and otherwise the key was dropped.
+    KeySettled { device: &'a str, used: bool },
+    /// Its old key's last day is over, and the key was deleted.
+    KeyPastItsDay { device: &'a str },
+    /// The new key it gave waited too long for the person, and was dropped.
+    KeyWaitOver { device: &'a str },
     /// A pairing ended with no phone paired, after `tried` connections did not know its code.
     NotPaired { why: NotPaired, tried: u32 },
 }
@@ -156,6 +181,8 @@ pub enum RemovedBy {
     Window,
     Terminal,
     ThePhone,
+    /// It paired again, and its new record took this one's place.
+    PairedAgain,
 }
 
 impl RemovedBy {
@@ -164,6 +191,7 @@ impl RemovedBy {
             Self::Window => "window",
             Self::Terminal => "terminal",
             Self::ThePhone => "phone",
+            Self::PairedAgain => "paired_again",
         }
     }
 }
@@ -201,6 +229,12 @@ pub enum NotWorkedOn {
     NotPaired,
     /// Its signature is not its phone's for it.
     Signature,
+    /// This host holds no key its phone approves with.
+    NoKey,
+    /// It is not signed by the approval key this host holds.
+    RetiredKey,
+    /// It is signed by an old key past its last day.
+    KeyPastItsDay,
 }
 
 impl NotWorkedOn {
@@ -212,6 +246,9 @@ impl NotWorkedOn {
             Self::AnotherStore => "another_store",
             Self::NotPaired => "not_paired",
             Self::Signature => "signature",
+            Self::NoKey => "no_approval_key",
+            Self::RetiredKey => "retired_key",
+            Self::KeyPastItsDay => "key_past_its_day",
         }
     }
 }

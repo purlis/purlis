@@ -184,6 +184,8 @@ fn a_harness_lists_charter_s_tools() {
             "workspace_vision",
             "workspace_section",
             "change_status",
+            // What a chat says of a request's head, added on purpose (#10645).
+            "vouch",
             "forge_milestones",
             "dispatch",
             "dispatch_list",
@@ -1358,5 +1360,180 @@ fn artifact_check_over_mcp_refuses_an_undeclared_call_and_reads_only_the_chat_s_
     for outside in ["../../beta", "/etc", "board/../.."] {
         let said = server.call("artifact_check", json!({ "folder": outside }));
         assert_eq!(said["isError"], true, "{outside}: {said}");
+    }
+}
+
+mod a_vouch {
+    //! The `vouch` tool as the app hears it (#10645): who says it is the chat whose token and
+    //! connection the server holds. What the app then judges is `forgeroute::vouching`'s tests.
+    //! These bind a socket, so they first run on CI.
+    #![cfg(unix)]
+
+    use super::*;
+    use purlis_core::forge::requestvouch::Verdict;
+    use purlis_core::hookwire::{
+        Answer, Ask, CHAT_ENV, ChatToken, Listener, Reading, SOCKET_ENV, TOKEN_ENV, VouchAsk,
+    };
+    use purlis_core::repocmd::Say;
+    use purlis_core::tui::Markup;
+    use std::sync::{Arc, Mutex};
+
+    /// Two chats of one app.
+    const A: u32 = 3;
+    const B: u32 = 4;
+
+    struct App {
+        socket: std::path::PathBuf,
+        a: ChatToken,
+        b: ChatToken,
+        asked: Arc<Mutex<Vec<Ask>>>,
+        _reading: Reading,
+        _dir: tempfile::TempDir,
+    }
+
+    impl App {
+        fn answering(answer: Answer) -> Self {
+            let dir = tempfile::tempdir().expect("a directory");
+            let socket = support::hooks_socket(dir.path());
+            let listener = Listener::bind(dir.path(), &socket).expect("a socket");
+            let token = |chat| {
+                let issued = listener.tokens().issue_to_this_process(chat);
+                issued.expect("a token")
+            };
+            let (a, b) = (token(A), token(B));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let reading = listener.each_answering(Box::new(|_| {}), {
+                let asked = Arc::clone(&asked);
+                Box::new(move |_, ask| {
+                    asked.lock().unwrap().push(ask);
+                    answer.clone()
+                })
+            });
+            Self {
+                socket,
+                a,
+                b,
+                asked,
+                _reading: reading,
+                _dir: dir,
+            }
+        }
+
+        /// The server of chat `chat`, holding `token`.
+        fn server(&self, root: &Path, chat: u32, token: &ChatToken) -> Server {
+            let mut server = Server::start_with(
+                root,
+                "alpha",
+                &[
+                    (SOCKET_ENV, self.socket.as_os_str()),
+                    (CHAT_ENV, chat.to_string().as_ref()),
+                    (TOKEN_ENV, token.expose().as_ref()),
+                ],
+            );
+            server.initialize(false);
+            server
+        }
+    }
+
+    fn arguments() -> Value {
+        json!({
+            "repo": "acme/app",
+            "request": 12,
+            "sha": "a".repeat(40),
+            "verdict": "ready",
+            "summary": "Read it through.",
+        })
+    }
+
+    fn of(chat: u32) -> Ask {
+        Ask::Vouch(Box::new(VouchAsk {
+            chat,
+            repo: "acme/app".to_owned(),
+            request: 12,
+            sha: "a".repeat(40),
+            verdict: Verdict::Ready,
+            summary: "Read it through.".to_owned(),
+        }))
+    }
+
+    #[test]
+    fn is_said_as_the_servers_own_chat_whatever_chat_or_subagent_the_call_names() {
+        purlis_core::unsteered!();
+        let p = project();
+        let app = App::answering(Answer::Said {
+            lines: vec![Say::Plain(Markup::new().text("Recorded: it is ready."))],
+            code: 0,
+        });
+        let mut server = app.server(p.path(), A, &app.a);
+
+        // A harness's subagent calls through its chat's one server (R-071), and an argument that
+        // names another chat is passed over.
+        let mut forged = arguments();
+        forged["chat"] = json!(B);
+        let said = server.request(
+            "tools/call",
+            json!({
+                "name": "vouch",
+                "arguments": forged,
+                "_meta": { "agent_id": "reviewer-1" },
+            }),
+        );
+
+        assert_ne!(said["result"]["isError"], true, "{said}");
+        assert_eq!(text(&said["result"]), "Recorded: it is ready.");
+        assert_eq!(*app.asked.lock().unwrap(), [of(A)]);
+    }
+
+    /// R-139.
+    #[test]
+    fn with_one_chats_token_on_anothers_connection_is_refused_and_never_heard() {
+        purlis_core::unsteered!();
+        let p = project();
+        let app = App::answering(Answer::Said {
+            lines: Vec::new(),
+            code: 0,
+        });
+
+        let said = app.server(p.path(), B, &app.a).call("vouch", arguments());
+
+        assert_eq!(said["isError"], true, "{said}");
+        assert!(
+            text(&said).contains("does not carry chat 4's token, so nothing was done"),
+            "{said}"
+        );
+        assert_eq!(*app.asked.lock().unwrap(), []);
+
+        // With its own token the same call is heard as its own.
+        let said = app.server(p.path(), B, &app.b).call("vouch", arguments());
+        assert_ne!(said["isError"], true, "{said}");
+        assert_eq!(*app.asked.lock().unwrap(), [of(B)]);
+    }
+
+    #[test]
+    fn refused_by_the_app_is_told_in_the_apps_own_words() {
+        purlis_core::unsteered!();
+        let p = project();
+        let why = "Nothing was recorded. Vouch again.";
+        let app = App::answering(Answer::No {
+            why: why.to_owned(),
+        });
+        let said = app.server(p.path(), A, &app.a).call("vouch", arguments());
+        assert_eq!(said["isError"], true, "{said}");
+        assert_eq!(text(&said), why);
+    }
+
+    #[test]
+    fn with_no_app_records_nothing_and_says_who_can() {
+        purlis_core::unsteered!();
+        let p = project();
+        let mut server = Server::start(p.path(), "alpha");
+        server.initialize(false);
+        let said = server.call("vouch", arguments());
+        assert_eq!(said["isError"], true, "{said}");
+        assert_eq!(
+            text(&said),
+            "Nothing was recorded: only the app that started this chat records a vouch, and none \
+             answered. A chat started from purlis's window can vouch."
+        );
     }
 }

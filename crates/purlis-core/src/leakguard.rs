@@ -1646,13 +1646,17 @@ pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs
 
 /// Whether `text` spells the state folder's name, or a dot segment the shell may complete into
 /// it: its line continuations, quotes and backslashes taken out, or holding a `$'…'` string,
-/// which may spell anything.
+/// which may spell anything. A name the shell puts together counts too: a dot alone or with the
+/// first letters of the name, and the rest of the name right after an expansion, a brace's
+/// close or a `+=` (#9753).
 fn spells_the_state_folder(text: &str) -> bool {
     static SPELT: OnceLock<Regex> = OnceLock::new();
+    static HEAD: OnceLock<Regex> = OnceLock::new();
+    static TAIL: OnceLock<Regex> = OnceLock::new();
     let spelt = SPELT.get_or_init(|| {
         let states = crate::names::state_alternation();
         Regex::new(&format!(
-            r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$`(+@!~^#])"
+            r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$`(+@!~^#,}}])"
         ))
         .expect("the state name pattern compiles")
     });
@@ -1664,7 +1668,118 @@ fn spells_the_state_folder(text: &str) -> bool {
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
-    spelt.is_match(&unquoted)
+    if spelt.is_match(&unquoted) {
+        return true;
+    }
+    let head = HEAD.get_or_init(|| {
+        let heads =
+            state_name_pieces(|name| (1..name.len()).map(|n| name[..n].to_owned()).collect());
+        Regex::new(&format!(r"(?i)(?:^|[^\w.])\.(?:{heads})?(?:$|[^\w./])"))
+            .expect("the state name's heads compile")
+    });
+    let tail = TAIL.get_or_init(|| {
+        let tails =
+            state_name_pieces(|name| (0..name.len() - 1).map(|n| name[n..].to_owned()).collect());
+        Regex::new(&format!(
+            r"(?i)(?:[}})`]|\$[a-z_]\w*?|\+=)(?:{tails})(?:$|[^\w.])"
+        ))
+        .expect("the state name's tails compile")
+    });
+    if head.is_match(&unquoted) && tail.is_match(&unquoted) {
+        return true;
+    }
+    // A name spelt from the values the text sets, the positionals `set --` gives too
+    // (`a=.; b=…; $a$b`, `${x/q/p}`).
+    if unquoted.contains('$') && unquoted.contains(['=', '-']) {
+        let spelt = spelt_with(&unquoted, &values_set_in(&unquoted));
+        if spelt != unquoted && spelt.contains('.') && spelt_regex_matches(&spelt) {
+            return true;
+        }
+    }
+    // A glob that may match a dot folder, followed by the rest of the name (`?…` where the line
+    // lets a glob match a dot).
+    static DOTTED: OnceLock<Regex> = OnceLock::new();
+    lets_a_glob_match_a_dot_folder(&unquoted)
+        && DOTTED
+            .get_or_init(|| {
+                let tails = state_name_pieces(|name| {
+                    (0..name.len() - 1).map(|n| name[n..].to_owned()).collect()
+                });
+                Regex::new(&format!(r"(?i)[*?\]](?:{tails})(?:$|[^\w.])"))
+                    .expect("the state name's dotted tails compile")
+            })
+            .is_match(&unquoted)
+}
+
+/// Whether `text`, a name already spelt, holds the state folder's name after a dot.
+fn spelt_regex_matches(text: &str) -> bool {
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    NAMED
+        .get_or_init(|| {
+            let states = crate::names::state_alternation();
+            Regex::new(&format!(r"(?i)\.(?:{states}|edm)")).expect("the state names compile")
+        })
+        .is_match(text)
+}
+
+/// The values the text `text` gives its variables, as written (`name=value`, `name+=value`, the
+/// end of each, [`HELD_TAIL`]), and the positionals `set --` gives: read once, in its length.
+fn values_set_in(text: &str) -> HashMap<String, String> {
+    static ASSIGNED: OnceLock<Regex> = OnceLock::new();
+    static POSITIONALS: OnceLock<Regex> = OnceLock::new();
+    let assigned = ASSIGNED.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])([A-Za-z_]\w*)(\+?)=([^\s;&|()]*)")
+            .expect("the assignment pattern compiles")
+    });
+    let positionals = POSITIONALS.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])set\s+--((?:[ \t]+[^\s;&|()]+)*)")
+            .expect("the positionals pattern compiles")
+    });
+    let mut values: HashMap<String, String> = HashMap::new();
+    for found in assigned.captures_iter(text) {
+        let held = values.entry(found[1].to_owned()).or_default();
+        if found[2].is_empty() {
+            held.clear();
+        }
+        held.push_str(&found[3]);
+        keep_the_tail(held);
+    }
+    for found in positionals.captures_iter(text) {
+        for (k, word) in found[1].split_whitespace().enumerate() {
+            let mut held = word.to_owned();
+            keep_the_tail(&mut held);
+            values.insert((k + 1).to_string(), held);
+        }
+    }
+    values
+}
+
+/// `held` cut to its last [`HELD_TAIL`] bytes.
+fn keep_the_tail(held: &mut String) {
+    if held.len() > HELD_TAIL {
+        let mut cut = held.len() - HELD_TAIL;
+        while !held.is_char_boundary(cut) {
+            cut += 1;
+        }
+        held.replace_range(..cut, "");
+    }
+}
+
+/// An alternation of `pieces` of each spelling of the state folder's name without its dot, and
+/// of `edm`, each escaped.
+fn state_name_pieces(pieces: impl Fn(&str) -> Vec<String>) -> String {
+    let mut all: Vec<String> = crate::names::STATE_DIR
+        .spellings()
+        .map(|name| name.trim_start_matches('.').to_ascii_lowercase())
+        .chain(["edm".to_owned()])
+        .flat_map(|name| pieces(&name))
+        .filter(|piece| !piece.is_empty())
+        .map(|piece| regex::escape(&piece))
+        .collect();
+    all.sort();
+    all.dedup();
+    all.sort_by_key(|piece| std::cmp::Reverse(piece.len()));
+    all.join("|")
 }
 
 /// Whether `word` holds the state folder's own name as a path of its own, wherever in the word:
@@ -3147,6 +3262,38 @@ impl Inward<'_> {
         } else {
             Vec::new()
         };
+        // How deep in groups and subshells each segment stands, whether it stands in a
+        // substitution, and whether a pipe follows it: its own, or the one after the close of a
+        // group or a subshell it ends, which the walk hands the next segment as its `before`
+        // (#9753).
+        let mut depths: Vec<usize> = if parsed {
+            joined
+                .iter()
+                .map(|seg| seg.subshells + seg.groups)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut substituted: Vec<bool> = if parsed {
+            joined.iter().map(|seg| seg.substituted).collect()
+        } else {
+            Vec::new()
+        };
+        let a_pipe = |op: Option<&str>| op.is_some_and(|op| op.starts_with('|') && op != "||");
+        let mut piped_on: Vec<bool> = if parsed {
+            joined
+                .iter()
+                .enumerate()
+                .map(|(k, seg)| {
+                    a_pipe(seg.after.as_deref())
+                        || joined
+                            .get(k + 1)
+                            .is_some_and(|next| a_pipe(next.before.as_deref()))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut piped: Vec<bool> = if parsed {
             joined
                 .iter()
@@ -3184,6 +3331,9 @@ impl Inward<'_> {
                 runs.clear();
                 compounds.clear();
                 subshells.clear();
+                depths.clear();
+                substituted.clear();
+                piped_on.clear();
                 piped.clear();
             }
         }
@@ -3228,14 +3378,23 @@ impl Inward<'_> {
         line.redefines |= !self.functions.is_empty()
             || line.doubts.not_builtin
             || segments.iter().flatten().any(|w| renames_programs(w));
-        // Which segments hand their output on to a program that may open the names in it.
-        let mut fed_on = vec![false; segments.len()];
-        if line.near {
-            for k in (0..segments.len().saturating_sub(1)).rev() {
-                fed_on[k] =
-                    piped.get(k) == Some(&true) && (takes_names(&segments[k + 1]) || fed_on[k + 1]);
-            }
+        // A text that holds, in quotes, a substitution naming a protected path or the state
+        // folder: a builtin's own expansion may run it (`${x@P}`, a subscript), and no
+        // program's word shows it (#9753).
+        if line.near && quoted_substitution_names_one(&stripped) {
+            return Some(HANDED_REASON.to_owned());
         }
+        // A variable whose value is a substitution kept as text runs it wherever a builtin's
+        // own expansion reads it; a substitution the shell ran left its output, not its text.
+        if line.near && runs_a_named_substitution(&segments, &stripped) {
+            return Some(HANDED_REASON.to_owned());
+        }
+        // Which segments hand their output on to a program that may open the names in it.
+        let fed_on = if line.near {
+            handed_on(&segments, &piped_on, &depths, &substituted, line.redefines)
+        } else {
+            vec![false; segments.len()]
+        };
         // Where the shell may stand when a substitution runs: every directory a segment starts
         // in.
         let mut heres: Vec<String> = Vec::new();
@@ -3305,23 +3464,320 @@ impl Inward<'_> {
     }
 }
 
-/// The variable the word `word` assigns a protected path or the state folder to.
-fn holder(word: &str) -> Option<&str> {
-    let (name, value) = word.split_once('=')?;
-    let name = name.strip_suffix('+').unwrap_or(name);
-    let named = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    (named && (holds_the_state_folder(value) || names_a_vault_path(value))).then_some(name)
+/// Whether `value` holds a protected path or the state folder.
+fn names_one(value: &str) -> bool {
+    holds_the_state_folder(value) || names_a_vault_path(value)
 }
 
-/// Whether `word` reads one of `holders` (`$d`, `${d}`).
-fn reads_a_holder(word: &str, holders: &std::collections::HashSet<&str>) -> bool {
+/// Whether `name` is a shell variable's name.
+fn is_a_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The most bytes of a variable's value [`holders_of`] keeps while `+=` adds to it: its end,
+/// where what is added meets what was there. Each step is asked as it is taken, so nothing
+/// that ever stood in the value is missed, and a long run of `+=` is read in linear time.
+const HELD_TAIL: usize = 256;
+
+/// The variables `segments` give a protected path or the state folder to (#8627, #9753): by an
+/// assignment, one value added to another (`+=`), a default that assigns (`${d:=…}`),
+/// `printf -v` or `read`. Where any word names one, the last word (`$_`) and the positional
+/// parameters may carry it too. Beside them, the value each variable the text assigns was last
+/// given (its end, [`HELD_TAIL`]), so a word can be spelt with it ([`spelt_with`]).
+fn holders_of(
+    segments: &[Vec<String>],
+) -> (std::collections::HashSet<String>, HashMap<String, String>) {
+    static DEFAULTS: OnceLock<Regex> = OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        Regex::new(r"\$\{([A-Za-z_]\w*):?=([^}]*)\}").expect("the default pattern compiles")
+    });
+    let mut holders = std::collections::HashSet::new();
+    let mut values: HashMap<&str, String> = HashMap::new();
+    let mut positionals: Vec<(String, String)> = Vec::new();
+    let mut named = false;
+    for seg in segments {
+        for word in seg {
+            if let Some((left, value)) = word.split_once('=') {
+                let (name, adds) = match left.strip_suffix('+') {
+                    Some(name) => (name, true),
+                    None => (left, false),
+                };
+                // An element of an array is its array (`a[0]=…`), and a list is its values
+                // (`a=(…)`).
+                let name = name.split('[').next().unwrap_or(name);
+                let value = value
+                    .strip_prefix('(')
+                    .map_or(value, |inner| inner.strip_suffix(')').unwrap_or(inner));
+                if is_a_name(name) {
+                    let held = values.entry(name).or_default();
+                    if !adds {
+                        held.clear();
+                    }
+                    held.push_str(value);
+                    keep_the_tail(held);
+                    if names_one(value) || names_one(held) {
+                        holders.insert(name.to_owned());
+                    }
+                }
+            }
+            for found in defaults.captures_iter(word) {
+                if names_one(&found[2]) {
+                    holders.insert(found[1].to_owned());
+                }
+            }
+            named |= names_one(word);
+        }
+        let it = shellwrap::split_env_chdir(seg);
+        let rest = it.argv.get(1..).unwrap_or_default();
+        // `set --` gives the positionals their values.
+        if base_lower(&it.prog) == "set" && rest.first().is_some_and(|w| w == "--") {
+            positionals.clear();
+            for (k, word) in rest[1..].iter().enumerate() {
+                let mut held = word.clone();
+                keep_the_tail(&mut held);
+                positionals.push(((k + 1).to_string(), held));
+            }
+        }
+        if !seg.iter().any(|w| names_one(w)) {
+            continue;
+        }
+        // An element of an array is its array.
+        let array = |name: &str| name.split('[').next().unwrap_or(name).to_owned();
+        match base_lower(&it.prog).as_str() {
+            "printf" => {
+                for (k, word) in rest.iter().enumerate() {
+                    let name = if word == "-v" {
+                        rest.get(k + 1).map(String::as_str)
+                    } else {
+                        word.strip_prefix("-v")
+                    };
+                    if let Some(name) = name.map(array).filter(|name| is_a_name(name)) {
+                        holders.insert(name);
+                    }
+                }
+            }
+            "read" => {
+                holders.extend(
+                    rest.iter()
+                        .map(String::as_str)
+                        .map(array)
+                        .filter(|w| is_a_name(w)),
+                );
+            }
+            _ => {}
+        }
+    }
+    if named {
+        holders.extend(
+            [
+                "_", "@", "*", "argv", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    let mut values: HashMap<String, String> = values
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    values.extend(positionals);
+    (holders, values)
+}
+
+/// `word` with each `$name` and `${name}` whose value `values` holds put in its place, the rest
+/// left as written; at most a few times the word's length, so a word that reads a long value
+/// many times is spelt in linear time.
+fn spelt_with(word: &str, values: &HashMap<String, String>) -> String {
+    let budget = word.len().saturating_mul(4).saturating_add(4 * HELD_TAIL);
+    let mut out = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (braced, inner) = match after.strip_prefix('{') {
+            Some(inner) => (true, inner),
+            None => (false, after),
+        };
+        // `$10` is `$1` and a `0`; `${10}` is the tenth.
+        let end = if !braced && inner.starts_with(|c: char| c.is_ascii_digit()) {
+            1
+        } else {
+            inner
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(inner.len())
+        };
+        let spelt = values
+            .get(&inner[..end])
+            .filter(|_| end > 0 && out.len() < budget)
+            .and_then(|value| {
+                if !braced {
+                    return Some((value.clone(), end));
+                }
+                let (operated, close) = operated_on(value, &inner[end..])?;
+                Some((operated, end + close + 1))
+            });
+        match spelt {
+            Some((value, used)) => {
+                out.push_str(&value);
+                rest = &inner[used..];
+            }
+            None => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `value` as `${name<op>}` gives it, where `op` (the text after the name, to the brace that
+/// closes it) is nothing, or a replacement (`/a/b`, `//a/b`) or a trim (`#a`, `%a`) of a plain
+/// pattern; and where that brace stands in `op`. `None` for anything else.
+fn operated_on(value: &str, op: &str) -> Option<(String, usize)> {
+    // Looked for over a bounded stretch, so a word of many open braces is read in its length.
+    let close = op
+        .char_indices()
+        .take(HELD_TAIL)
+        .find(|(_, c)| *c == '}')?
+        .0;
+    let op = &op[..close];
+    let plain = |pattern: &str| !pattern.contains(['*', '?', '[', '\\', '$', '`', '{']);
+    let operated = if op.is_empty() {
+        value.to_owned()
+    } else if let Some(rest) = op.strip_prefix('/') {
+        let (all, rest) = match rest.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let (pattern, with) = rest.split_once('/').unwrap_or((rest, ""));
+        if pattern.is_empty() || !plain(pattern) || !plain(with) {
+            return None;
+        }
+        if all {
+            value.replace(pattern, with)
+        } else {
+            value.replacen(pattern, with, 1)
+        }
+    } else if let Some(pattern) = op.strip_prefix('#') {
+        let pattern = pattern.strip_prefix('#').unwrap_or(pattern);
+        if !plain(pattern) {
+            return None;
+        }
+        value.strip_prefix(pattern).unwrap_or(value).to_owned()
+    } else if let Some(range) = op
+        .strip_prefix(':')
+        .filter(|range| range.starts_with(|c: char| c.is_ascii_digit() || c == ' '))
+    {
+        // An offset and a length (`${x:1}`, `${x:1:7}`, `${x: -3}`), plain numbers only.
+        let chars: Vec<char> = value.chars().collect();
+        let place = |number: &str| -> Option<usize> {
+            let number = number.trim();
+            match number.strip_prefix('-') {
+                Some(back) => Some(chars.len().saturating_sub(back.parse().ok()?)),
+                None => Some(number.parse::<usize>().ok()?.min(chars.len())),
+            }
+        };
+        let (from, length) = match range.split_once(':') {
+            Some((from, length)) => (from, Some(length)),
+            None => (range, None),
+        };
+        let start = place(from)?;
+        let end = match length {
+            None => chars.len(),
+            Some(length) if length.trim().starts_with('-') => place(length)?.max(start),
+            Some(length) => start
+                .saturating_add(length.trim().parse().ok()?)
+                .min(chars.len()),
+        };
+        chars[start..end].iter().collect()
+    } else if matches!(op, "^" | "^^" | "," | ",,") {
+        // A change of case, of the first letter or of all.
+        let upper = op.starts_with('^');
+        let changed = |c: char| -> String {
+            if upper {
+                c.to_uppercase().collect()
+            } else {
+                c.to_lowercase().collect()
+            }
+        };
+        if op.len() == 2 {
+            value.chars().map(changed).collect()
+        } else {
+            let mut chars = value.chars();
+            match chars.next() {
+                Some(first) => changed(first) + chars.as_str(),
+                None => String::new(),
+            }
+        }
+    } else {
+        let pattern = op.strip_prefix('%')?;
+        let pattern = pattern.strip_prefix('%').unwrap_or(pattern);
+        if !plain(pattern) {
+            return None;
+        }
+        value.strip_suffix(pattern).unwrap_or(value).to_owned()
+    };
+    (operated.len() <= 4 * HELD_TAIL).then_some((operated, close))
+}
+
+/// Whether the segment `seg` puts one of `holders` in the environment of the programs after it:
+/// `export`, a `declare`/`typeset`/`local` told `-x`, or `set -a`, which exports every name set.
+fn exports_one(seg: &[String], holders: &std::collections::HashSet<String>) -> bool {
+    let it = shellwrap::split_env_chdir(seg);
+    let args = it.argv.get(1..).unwrap_or_default();
+    let flagged = |letter: char| {
+        args.iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letter))
+    };
+    let names_a_holder = || {
+        args.iter().any(|w| {
+            holders.contains(w.as_str()) || assigns(w).is_some_and(|name| holders.contains(name))
+        })
+    };
+    match base_lower(&it.prog).as_str() {
+        "export" => names_a_holder(),
+        "declare" | "typeset" | "local" | "readonly" => flagged('x') && names_a_holder(),
+        // `set -a`, and the option by its name in any spelling (`set -o allexport`, zsh's
+        // `setopt ALL_EXPORT`, `shopt -so allexport`).
+        "set" | "setopt" | "shopt" => {
+            (base_lower(&it.prog) == "set" && flagged('a'))
+                || args.iter().any(|w| {
+                    w.chars()
+                        .filter(|c| *c != '_')
+                        .collect::<String>()
+                        .eq_ignore_ascii_case("allexport")
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether `word` is a dot and one bracket expression (`.[dev]`), which the shell matches
+/// against a dot and one character, never the state folder's name.
+fn a_dot_and_one_letter(word: &str) -> bool {
+    word.strip_prefix(".[")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .is_some_and(|inside| !inside.contains([']', '/', '[', '*', '?', '$', '`', '{']))
+}
+
+/// Whether `word` reads one of `holders` (`$d`, `${d}`, `$@`).
+fn reads_a_holder(word: &str, holders: &std::collections::HashSet<String>) -> bool {
     !holders.is_empty()
         && word.split('$').skip(1).any(|after| {
             let after = after.strip_prefix('{').unwrap_or(after);
-            let end = after
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(after.len());
-            holders.contains(&after[..end])
+            let end = if after.starts_with(['@', '*']) {
+                1
+            } else {
+                after
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(after.len())
+            };
+            let name = &after[..end];
+            // Every positional is one where the first is (`${10}`).
+            holders.contains(name)
+                || (!name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_digit())
+                    && holders.contains("1"))
         })
 }
 
@@ -3373,21 +3829,1056 @@ fn can_be_spelt(word: &str, assigned: &std::collections::HashSet<&str>) -> bool 
     })
 }
 
-/// Whether the segment `seg`, taking names on its input, may open them.
-fn takes_names(seg: &[String]) -> bool {
-    seg.iter().any(|w| {
-        matches!(w.as_str(), "while" | "read" | "xargs" | "parallel" | "-T")
-            || w.starts_with("--files-from")
-    }) || shellwrap::is_string_shell(&base_lower(&shellwrap::split_env_chdir(seg).prog))
+/// Which of `segments` hand their output on to a program that may open the names in it
+/// (#9753): piped into anything but a plain filter, or into one that hands it on; written to a
+/// file where a later segment of the same text may open that; and every segment of a group, a
+/// subshell or a loop whose output is handed on so. `piped` says which a pipe follows, `depths`
+/// how deep in groups and subshells each stands, and `substituted` which stand in a
+/// substitution, whose segments come before the segment whose word they stand in.
+fn handed_on(
+    segments: &[Vec<String>],
+    piped: &[bool],
+    depths: &[usize],
+    substituted: &[bool],
+    redefines: bool,
+) -> Vec<bool> {
+    let count = segments.len();
+    let mut fed = vec![false; count];
+    // The variables the text sets, whose values a filter's word may read.
+    let mut assigned: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for seg in segments {
+        assigned.extend(seg.iter().filter_map(|w| {
+            let (left, _) = w.split_once('=')?;
+            let name = left.strip_suffix('+').unwrap_or(left);
+            let name = name.split('[').next().unwrap_or(name);
+            is_a_name(name).then(|| name.to_owned())
+        }));
+        let it = shellwrap::split_env_chdir(seg);
+        let rest = it.argv.get(1..).unwrap_or_default();
+        match base_lower(&it.prog).as_str() {
+            "read" | "readarray" | "mapfile" => assigned.extend(
+                rest.iter()
+                    .filter(|w| !w.starts_with('-') && is_a_name(w))
+                    .cloned(),
+            ),
+            "printf" => assigned.extend(
+                rest.iter()
+                    .zip(rest.iter().skip(1))
+                    .filter(|(flag, _)| *flag == "-v")
+                    .map(|(_, name)| name.split('[').next().unwrap_or(name).to_owned()),
+            ),
+            _ => {}
+        }
+    }
+    let in_a_substitution = |k: usize| substituted.get(k) == Some(&true);
+    for k in (0..count.saturating_sub(1)).rev() {
+        // The list is of what only filters the names, so a program nobody has thought of
+        // takes them. Where the next segment stands in a substitution and this one does not,
+        // the program piped to has a substitution among its words, and is no plain filter.
+        let filters = !redefines
+            && !(in_a_substitution(k + 1) && !in_a_substitution(k))
+            && plain_filter(&segments[k + 1], &assigned);
+        fed[k] = piped.get(k) == Some(&true) && (!filters || fed[k + 1]);
+    }
+    // Names written to a file are handed on where a later segment may open it; with none, the
+    // file is the next call's, and that is the sandbox's.
+    let mut opens_later = false;
+    for k in (0..count).rev() {
+        if opens_later && writes_out(&segments[k]) {
+            fed[k] = true;
+        }
+        opens_later |= may_open(&segments[k]);
+    }
+    // A group's or a subshell's output is that of each segment in it: a redirection after its
+    // close is a segment of its own, outside it; a pipe after it belongs to the last segment
+    // inside, as the next segment's `before`.
+    let depth = |k: usize| depths.get(k).copied().unwrap_or(0);
+    let mut over: Option<usize> = None;
+    for k in (0..count).rev() {
+        if let Some(outer) = over {
+            if depth(k) > outer {
+                fed[k] = true;
+            } else {
+                over = None;
+            }
+        }
+        if fed[k] {
+            // The level the output leaves at: this segment's, or, piped on out of a group, the
+            // next one's.
+            let mut leaves_at = depth(k);
+            if piped.get(k) == Some(&true) && k + 1 < count {
+                leaves_at = leaves_at.min(depth(k + 1));
+            }
+            if k > 0 && depth(k - 1) > leaves_at {
+                over = Some(over.map_or(leaves_at, |outer| outer.min(leaves_at)));
+            }
+        }
+    }
+    // A loop's or a conditional's output is that of every command in it.
+    let closes = |seg: &Vec<String>| {
+        seg.first()
+            .is_some_and(|w| matches!(w.as_str(), "done" | "fi" | "esac"))
+    };
+    if let Some(last) = (0..count).rev().find(|k| fed[*k] && closes(&segments[*k])) {
+        fed[..last].fill(true);
+    }
+    fed
+}
+
+/// Whether `text` holds, in single quotes, a command substitution that names a protected path
+/// or the state folder (#9753): text a builtin's own expansion may run (`${x@P}`, `(e)`, an
+/// arithmetic subscript), which no program's word shows. Read once, in its length.
+fn quoted_substitution_names_one(text: &str) -> bool {
+    if !text.contains('\'') || !(text.contains("$(") || text.contains('`')) {
+        return false;
+    }
+    let runs_a_named = |quoted: &str| {
+        (quoted.contains("$(") || quoted.contains('`'))
+            && (names_one(quoted)
+                || quoted
+                    .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$".contains(c))
+                    .any(names_one))
+    };
+    let (mut single, mut double, mut escaped) = (false, false, false);
+    let mut start = 0;
+    let mut before: Option<char> = None;
+    for (at, c) in text.char_indices() {
+        // A quote opens only where a word may: an apostrophe after a letter is prose's (a
+        // heredoc body's `don't`), and reading it as a quote would refuse prose.
+        let after_a_letter = before.is_some_and(char::is_alphanumeric);
+        before = Some(c);
+        if single {
+            if c == '\'' {
+                if runs_a_named(&text[start..at]) {
+                    return true;
+                }
+                single = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => double = !double,
+            '\'' if !double && !after_a_letter => {
+                single = true;
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    single && runs_a_named(&text[start..])
+}
+
+/// The outermost command substitutions written in `text` (`$(…)`, a backquoted one) that name a
+/// protected path or the state folder, each with its blanks, quotes and backslashes taken out,
+/// so a body is the same however it was quoted. Read once, in the text's length.
+fn named_bodies(text: &str) -> Vec<String> {
+    let squeezed = |body: &str| -> String {
+        body.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\'))
+            .collect()
+    };
+    let names = |body: &str| {
+        names_one(body)
+            || body
+                .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$\\".contains(c))
+                .any(names_one)
+    };
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut open_at = 0usize;
+    let mut backquoted: Option<usize> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        let next = chars.get(i + 1).map(|(_, c)| *c);
+        if c == '`' && depth == 0 {
+            match backquoted.take() {
+                Some(from) => {
+                    if names(&text[from..at]) {
+                        out.push(squeezed(&text[from..at]));
+                    }
+                }
+                None => backquoted = Some(at + 1),
+            }
+        } else if c == '$' && next == Some('(') {
+            if depth == 0 {
+                open_at = at + 2;
+            }
+            depth += 1;
+            i += 1;
+        } else if c == '(' && depth > 0 {
+            depth += 1;
+        } else if c == ')' && depth > 0 {
+            depth -= 1;
+            if depth == 0 && names(&text[open_at..at]) {
+                out.push(squeezed(&text[open_at..at]));
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether the text keeps, as text, a command substitution that names a protected path or the
+/// state folder where a builtin's own expansion may run it (#9753): in a variable another word
+/// reads (`${x@P}`, `${(e)x}`, an arithmetic name), or in a subscript (`a[…]`), which arithmetic
+/// evaluates. A substitution is kept as text where the shell does not run it, which the walk of
+/// `stripped`'s substitutions says, never its quotes. A variable takes the text however the
+/// shell sets it: an assignment in any builtin's words, an array, `+=`, `printf -v`, `read`,
+/// `mapfile` or `readarray` on a line that keeps it, and a name or a nameref set to such a
+/// variable's name.
+fn runs_a_named_substitution(segments: &[Vec<String>], stripped: &str) -> bool {
+    use std::collections::{HashMap, HashSet};
+    let written = named_bodies(stripped);
+    if written.is_empty() {
+        return false;
+    }
+    let mut left: HashMap<String, usize> = HashMap::new();
+    for body in written {
+        *left.entry(body).or_default() += 1;
+    }
+    let inward = crate::shellsubst::every_substitution(stripped);
+    if !inward.too_big {
+        for ran in &inward.texts {
+            for body in named_bodies(&format!("$({ran})")) {
+                if let Some(count) = left.get_mut(&body) {
+                    *count = count.saturating_sub(1);
+                }
+            }
+        }
+    }
+    if left.values().all(|count| *count == 0) {
+        return false;
+    }
+    let carries = |word: &str| !named_bodies(word).is_empty();
+    // Whether any word of the line holds such text, wherever the walk put it.
+    let the_line_carries = segments.iter().flatten().any(|word| carries(word));
+    let mut holders: HashSet<String> = HashSet::new();
+    let mut defining: HashSet<(usize, usize)> = HashSet::new();
+    let mut links: Vec<(String, String)> = Vec::new();
+    for (at, seg) in segments.iter().enumerate() {
+        let it = shellwrap::split_env_chdir(seg);
+        let base = base_lower(&it.prog);
+        let offset = seg.len().saturating_sub(it.argv.len());
+        let mut array: Option<String> = None;
+        for (k, word) in seg.iter().enumerate() {
+            if let Some(name) = &array {
+                if carries(word) {
+                    holders.insert(name.clone());
+                }
+                if word.ends_with(')') {
+                    array = None;
+                }
+                continue;
+            }
+            if word.find('[').is_some_and(|open| {
+                word[..open]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && carries(&word[open..])
+            }) {
+                return true;
+            }
+            let Some((name, value)) = word.split_once('=') else {
+                continue;
+            };
+            let name = name.strip_suffix('+').unwrap_or(name);
+            let name = name.split('[').next().unwrap_or(name);
+            if !is_a_name(name) {
+                continue;
+            }
+            defining.insert((at, k));
+            // An array's values may stand apart from its name (`a=(` …), so on a line that keeps
+            // the text an array or an empty assignment takes it too.
+            if carries(value) || (the_line_carries && (value.is_empty() || value.starts_with('(')))
+            {
+                holders.insert(name.to_owned());
+            }
+            if value.starts_with('(') && !value.ends_with(')') {
+                array = Some(name.to_owned());
+            } else if is_a_name(value) {
+                links.push((name.to_owned(), value.to_owned()));
+            }
+        }
+        // The names `printf -v`, `read`, `mapfile` and `readarray` set.
+        let args = it.argv.get(1..).unwrap_or_default();
+        let mut named: Vec<(usize, String)> = Vec::new();
+        match base.as_str() {
+            "printf" => {
+                for (k, w) in args.iter().enumerate() {
+                    if let Some(name) = w.strip_prefix("-v").filter(|name| !name.is_empty()) {
+                        named.push((k, name.to_owned()));
+                    } else if w == "-v"
+                        && let Some(name) = args.get(k + 1)
+                    {
+                        named.push((k + 1, name.clone()));
+                    }
+                }
+                if !args.iter().any(|w| carries(w)) {
+                    named.clear();
+                }
+            }
+            "read" | "mapfile" | "readarray" => {
+                // Options that take a value as the next word, for each.
+                let valued: &[&str] = if base == "read" {
+                    &["-d", "-p", "-u", "-n", "-N", "-t", "-i"]
+                } else {
+                    &["-d", "-u", "-n", "-O", "-s", "-c", "-C"]
+                };
+                let mut skip = false;
+                for (k, w) in args.iter().enumerate() {
+                    if skip {
+                        skip = false;
+                    } else if w.starts_with('-') {
+                        skip = valued.contains(&w.as_str());
+                    } else {
+                        named.push((k, w.clone()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (k, name) in named {
+            let name = name.split('[').next().unwrap_or(&name);
+            if is_a_name(name) {
+                defining.insert((at, offset + 1 + k));
+                holders.insert(name.to_owned());
+            }
+        }
+    }
+    // A name set to a holder's name reads it, indirectly (`${!r}`) or as a nameref.
+    // Walked once over the links, so a line of many is read in its length.
+    let mut by_target: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, target) in &links {
+        by_target.entry(target).or_default().push(name);
+    }
+    let mut todo: Vec<String> = holders.iter().cloned().collect();
+    while let Some(target) = todo.pop() {
+        for name in by_target.remove(target.as_str()).unwrap_or_default() {
+            if holders.insert(name.to_owned()) {
+                todo.push(name.to_owned());
+            }
+        }
+    }
+    !holders.is_empty()
+        && segments.iter().enumerate().any(|(at, seg)| {
+            seg.iter().enumerate().any(|(k, word)| {
+                !defining.contains(&(at, k))
+                    && word
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .any(|name| holders.contains(name))
+            })
+        })
+}
+
+/// Whether `word` holds a segment that a glob at its start lets match a dot folder that is the
+/// state folder (`?…`, `*…`, `[.]…`, a zsh qualifier after it): read where the line lets a glob
+/// match a dot (#9753).
+fn dotted_by_a_glob(word: &str) -> bool {
+    word.split('/').any(|segment| {
+        let rest = if let Some(rest) = segment.strip_prefix(['?', '*']) {
+            rest
+        } else if segment.starts_with('[') {
+            match segment.find(']') {
+                Some(close) => &segment[close + 1..],
+                None => return false,
+            }
+        } else {
+            return false;
+        };
+        let rest = match rest.rfind('(') {
+            Some(open) if rest.ends_with(')') => &rest[..open],
+            _ => rest,
+        };
+        !rest.is_empty() && names_one(&format!(".{rest}"))
+    })
+}
+
+/// A program that, taking names on its input, only filters, counts or shows them, and opens
+/// none ([`plain_filter`]): the words it is known to take. Any other word makes it something
+/// else.
+struct Filter {
+    /// Its names.
+    names: &'static [&'static str],
+    /// Its one-letter options that take no value.
+    flags: &'static str,
+    /// Its one-letter options that take a value, glued or the next word.
+    valued: &'static str,
+    /// Its long options; one that takes a value ends in `=`, and takes it glued or as the next
+    /// word.
+    long: &'static [&'static str],
+    /// How many operands it takes: a pattern, a script or the sets of `tr`. Never a file.
+    operands: usize,
+}
+
+/// The plain filters (#9753). None takes a file to read or write, a program to run, or a list
+/// of files.
+const FILTERS: &[Filter] = &[
+    Filter {
+        names: &["head", "tail"],
+        flags: "qvfF",
+        valued: "nc",
+        long: &[
+            "--lines=",
+            "--bytes=",
+            "--quiet",
+            "--silent",
+            "--verbose",
+            "--follow",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["sort"],
+        flags: "bdfgiMhnRrcCsuVz",
+        valued: "ktST",
+        long: &[
+            "--reverse",
+            "--numeric-sort",
+            "--unique",
+            "--key=",
+            "--field-separator=",
+            "--human-numeric-sort",
+            "--version-sort",
+            "--ignore-case",
+            "--stable",
+            "--general-numeric-sort",
+            "--zero-terminated",
+            "--dictionary-order",
+            "--month-sort",
+            "--ignore-leading-blanks",
+            "--check",
+            "--buffer-size=",
+            "--temporary-directory=",
+            "--parallel=",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["uniq"],
+        flags: "cdDiuz",
+        valued: "fsw",
+        long: &[
+            "--count",
+            "--repeated",
+            "--unique",
+            "--ignore-case",
+            "--zero-terminated",
+            "--skip-fields=",
+            "--skip-chars=",
+            "--check-chars=",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["wc"],
+        flags: "lwcmL",
+        valued: "",
+        long: &[
+            "--lines",
+            "--words",
+            "--bytes",
+            "--chars",
+            "--max-line-length",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["cut"],
+        flags: "snz",
+        valued: "dfcb",
+        long: &[
+            "--delimiter=",
+            "--fields=",
+            "--characters=",
+            "--bytes=",
+            "--only-delimited",
+            "--complement",
+            "--output-delimiter=",
+            "--zero-terminated",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["tr"],
+        flags: "cdsCt",
+        valued: "",
+        long: &[
+            "--delete",
+            "--squeeze-repeats",
+            "--complement",
+            "--truncate-set1",
+        ],
+        operands: 2,
+    },
+    Filter {
+        names: &["grep", "egrep", "fgrep"],
+        flags: "iyvwxcnhHloqsEFGPzZaUbT",
+        valued: "eABCm",
+        long: &[
+            "--ignore-case",
+            "--invert-match",
+            "--word-regexp",
+            "--line-regexp",
+            "--count",
+            "--line-number",
+            "--only-matching",
+            "--quiet",
+            "--silent",
+            "--extended-regexp",
+            "--fixed-strings",
+            "--perl-regexp",
+            "--null-data",
+            "--regexp=",
+            "--max-count=",
+            "--after-context=",
+            "--before-context=",
+            "--context=",
+            "--color",
+            "--colour",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["rg"],
+        flags: "iIvwxcnNloqsSFPzaUH",
+        valued: "eABCm",
+        long: &[
+            "--ignore-case",
+            "--smart-case",
+            "--case-sensitive",
+            "--invert-match",
+            "--word-regexp",
+            "--line-regexp",
+            "--count",
+            "--line-number",
+            "--no-line-number",
+            "--only-matching",
+            "--quiet",
+            "--fixed-strings",
+            "--regexp=",
+            "--max-count=",
+            "--after-context=",
+            "--before-context=",
+            "--context=",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["cat"],
+        flags: "nbsetvAETu",
+        valued: "",
+        long: &[
+            "--number",
+            "--number-nonblank",
+            "--squeeze-blank",
+            "--show-all",
+            "--show-ends",
+            "--show-tabs",
+            "--show-nonprinting",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["tac"],
+        flags: "br",
+        valued: "s",
+        long: &["--before", "--regex", "--separator="],
+        operands: 0,
+    },
+    Filter {
+        names: &["column"],
+        flags: "tx",
+        valued: "cs",
+        long: &[],
+        operands: 0,
+    },
+    Filter {
+        names: &["nl"],
+        flags: "p",
+        valued: "bdfhilnsvw",
+        long: &[],
+        operands: 0,
+    },
+    Filter {
+        names: &["jq"],
+        flags: "rcsRnejaSC",
+        valued: "",
+        long: &[
+            "--raw-output",
+            "--compact-output",
+            "--slurp",
+            "--raw-input",
+            "--null-input",
+            "--exit-status",
+            "--join-output",
+            "--ascii-output",
+            "--sort-keys",
+            "--tab",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["fzf"],
+        flags: "ei",
+        valued: "fq",
+        long: &[
+            "--filter=",
+            "--query=",
+            "--exact",
+            "--no-sort",
+            "--ignore-case",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["sed", "gsed"],
+        flags: "nEruzs",
+        valued: "el",
+        long: &[
+            "--quiet",
+            "--silent",
+            "--regexp-extended",
+            "--null-data",
+            "--separate",
+            "--posix",
+            "--sandbox",
+            "--debug",
+            "--expression=",
+            "--line-length=",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["awk", "gawk", "mawk", "nawk"],
+        flags: "",
+        valued: "Fv",
+        long: &[],
+        operands: 1,
+    },
+];
+
+/// What in an awk script may run a command, open a file or take more files to read, read
+/// strictly: a comparison's `>` and a logical `|` count.
+const AWK_REACHES: [&str; 10] = [
+    "system", "getline", "|", ">", "ARGV", "ARGC", "@", "close", "fflush", "ENVIRON",
+];
+
+/// Whether the awk script `script` may run a command, open a file or take more files to read:
+/// one of [`AWK_REACHES`], where a `>` or a `|` counts after a `print` only, which is where it
+/// sends the output on (`$5 > 100` compares).
+fn awk_reaches(script: &str) -> bool {
+    AWK_REACHES
+        .iter()
+        .filter(|reach| !matches!(**reach, "|" | ">"))
+        .any(|reach| script.contains(reach))
+        || script
+            .find("print")
+            .is_some_and(|at| script[at..].contains(['>', '|']))
+}
+
+/// Whether `word` reads a variable whose name is in `names` (`$o`, `${s}`, `"$s|a|b|"`).
+fn reads_one_of(word: &str, names: &std::collections::HashSet<String>) -> bool {
+    !names.is_empty()
+        && word.split('$').skip(1).any(|after| {
+            let after = after.strip_prefix('{').unwrap_or(after);
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(after.len());
+            names.contains(&after[..end])
+        })
+}
+
+/// Whether `word` is a redirection, and whether its target is the next word.
+fn redirection(word: &str) -> Option<bool> {
+    let ops = word.trim_start_matches(|c: char| c.is_ascii_digit());
+    let ops = ops.strip_prefix('&').unwrap_or(ops);
+    let target = ops.trim_start_matches(['<', '>', '&', '|']);
+    (target.len() < ops.len()).then_some(target.is_empty())
+}
+
+/// Whether the segment `seg`, taking names on its input, only filters them (#9753): one of
+/// [`FILTERS`] named as itself and run by nothing in front of it, writing no file, and given
+/// only words its grammar knows, plain: options, and at most its pattern or its script, which
+/// for `sed` and `awk` can open or run nothing. No word is a substitution or reads a variable
+/// the text sets (`assigned`), which may hold anything.
+fn plain_filter(seg: &[String], assigned: &std::collections::HashSet<String>) -> bool {
+    let it = shellwrap::split_env_chdir(seg);
+    let base = base_lower(&it.prog);
+    let Some(filter) = FILTERS.iter().find(|f| f.names.contains(&base.as_str())) else {
+        return false;
+    };
+    // Run by nothing in front of it but assignments: `xargs cat` runs `cat` on the names.
+    if !(it.taken.iter().all(|word| assigns(word).is_some())
+        && is_that_program(&it.prog)
+        && !writes_out(seg))
+    {
+        return false;
+    }
+    let sed = filter.names[0] == "sed";
+    let awk = filter.names[0] == "awk";
+    let args = it.argv.get(1..).unwrap_or_default();
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut operands = 0;
+    let mut given_a_script = false;
+    let mut only_operands = false;
+    // A substitution's words, a process substitution, or a variable the text sets.
+    let unplain = |word: &str| {
+        word.contains("$(")
+            || word.contains('`')
+            || word.ends_with('$')
+            || word.contains("<(")
+            || word.contains(">(")
+            || reads_one_of(word, assigned)
+            || word.contains("/dev/stdin")
+    };
+    if args.iter().any(|word| unplain(word)) {
+        return false;
+    }
+    let mut k = 0;
+    while let Some(word) = args.get(k) {
+        k += 1;
+        let word = word.as_str();
+        if !only_operands && let Some(takes_next) = redirection(word) {
+            k += usize::from(takes_next);
+            continue;
+        }
+        if only_operands || word == "-" || !word.starts_with('-') {
+            operands += 1;
+            if sed || awk {
+                scripts.push(word);
+            }
+            continue;
+        }
+        if word == "--" {
+            only_operands = true;
+            continue;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let (name, glued) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let Some(spec) = filter
+                .long
+                .iter()
+                .find(|spec| spec.trim_start_matches('-').trim_end_matches('=') == name)
+            else {
+                return false;
+            };
+            if spec.ends_with('=') {
+                let value = match glued {
+                    Some(value) => value,
+                    None => {
+                        let Some(value) = args.get(k) else {
+                            return false;
+                        };
+                        k += 1;
+                        value.as_str()
+                    }
+                };
+                if name == "expression" {
+                    scripts.push(value);
+                    given_a_script = true;
+                }
+            } else if glued.is_some() && !matches!(name, "color" | "colour") {
+                // A value glued to an option that takes none is unknown; grep's colour takes one
+                // only glued (`--color=auto`).
+                return false;
+            }
+            continue;
+        }
+        let cluster = &word[1..];
+        if filter.names[0] == "head" && cluster.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        for (at, letter) in cluster.char_indices() {
+            if filter.flags.contains(letter) {
+                continue;
+            }
+            if !filter.valued.contains(letter) {
+                return false;
+            }
+            let rest = &cluster[at + letter.len_utf8()..];
+            let value = if rest.is_empty() {
+                let Some(value) = args.get(k) else {
+                    return false;
+                };
+                k += 1;
+                value.as_str()
+            } else {
+                rest
+            };
+            if sed && letter == 'e' {
+                scripts.push(value);
+                given_a_script = true;
+            }
+            break;
+        }
+    }
+    let allowed = if sed && given_a_script {
+        0
+    } else {
+        filter.operands
+    };
+    operands <= allowed
+        && if sed {
+            scripts.iter().all(|script| opens_nothing(script))
+        } else if awk {
+            !scripts.iter().any(|script| awk_reaches(script))
+        } else {
+            true
+        }
+}
+
+/// Whether `seg` sends output to a file: a redirection of any descriptor to anything but
+/// `/dev/null`, the terminal, or the standard output or error (`3>/tmp/l`, `>&3`, where the
+/// descriptor is a file).
+fn writes_out(seg: &[String]) -> bool {
+    seg.iter().enumerate().any(|(k, word)| {
+        let ops = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        let ops = ops.strip_prefix('&').unwrap_or(ops);
+        let Some(after) = ops.strip_prefix('>') else {
+            return false;
+        };
+        let glued = after.trim_start_matches(['>', '|']);
+        // `>&` names a descriptor, glued (`>&3`) or as the next word (`>&` `3`).
+        let (to_a_descriptor, glued) = match glued.strip_prefix('&') {
+            Some(rest) => (true, rest),
+            None => (false, glued),
+        };
+        let target = if glued.is_empty() {
+            seg.get(k + 1).map(String::as_str).unwrap_or_default()
+        } else {
+            glued
+        };
+        if to_a_descriptor {
+            !matches!(target, "1" | "2" | "-" | "")
+        } else {
+            !matches!(
+                target,
+                "/dev/null" | "/dev/stderr" | "/dev/stdout" | "/dev/tty"
+            )
+        }
+    })
+}
+
+/// The scripts a `sed` is given among `args` (#9753): the value of each `-e` and `-f`, glued
+/// (in a cluster too) or the next word, and of `--expression` and `--file`; where it is given
+/// none so, its first word that is not an option. An in-place suffix is never a script: glued
+/// to `-i`, or the next word where it is empty or starts with a dot (BSD's `-i ''`, `-i .bak`).
+fn sed_scripts(args: &[String]) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut given = false;
+    let mut first: Option<&str> = None;
+    let mut k = 0;
+    while let Some(word) = args.get(k) {
+        k += 1;
+        if let Some(script) = word
+            .strip_prefix("--expression=")
+            .or_else(|| word.strip_prefix("--file="))
+        {
+            out.push(script);
+            given = true;
+            continue;
+        }
+        if word == "--expression" || word == "--file" {
+            if let Some(script) = args.get(k) {
+                out.push(script.as_str());
+                k += 1;
+            }
+            given = true;
+            continue;
+        }
+        if word.starts_with("--") {
+            continue;
+        }
+        let Some(cluster) = word.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            if !word.is_empty() && first.is_none() {
+                first = Some(word.as_str());
+            }
+            continue;
+        };
+        for (at, letter) in cluster.char_indices() {
+            let rest = &cluster[at + letter.len_utf8()..];
+            match letter {
+                'e' | 'f' => {
+                    if rest.is_empty() {
+                        if let Some(script) = args.get(k) {
+                            out.push(script.as_str());
+                            k += 1;
+                        }
+                    } else {
+                        out.push(rest);
+                    }
+                    given = true;
+                    break;
+                }
+                'l' => {
+                    k += usize::from(rest.is_empty());
+                    break;
+                }
+                'i' => {
+                    if rest.is_empty()
+                        && args
+                            .get(k)
+                            .is_some_and(|next| next.is_empty() || next.starts_with('.'))
+                    {
+                        k += 1;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !given {
+        out.extend(first);
+    }
+    out
+}
+
+/// Whether the sed script `script` opens nothing and runs nothing: substitutions (`s|a|b|g`)
+/// whose flags neither write nor run, transliterations, and the commands that only print,
+/// delete, quit or move lines in memory (`p`, `d`, `q`, `N`, `h`, `b`, …), each behind an
+/// address. A path in such a script is only text it rewrites.
+fn opens_nothing(script: &str) -> bool {
+    let chars: Vec<char> = script.chars().collect();
+    let mut at = 0;
+    let skip_blanks = |at: &mut usize| {
+        while chars
+            .get(*at)
+            .is_some_and(|c| c.is_whitespace() || matches!(*c, ';' | '{' | '}'))
+        {
+            *at += 1;
+        }
+    };
+    // Past the text up to the next unescaped `delim`, or `None` where there is none.
+    let past = |at: usize, delim: char| -> Option<usize> {
+        let mut k = at;
+        while let Some(&c) = chars.get(k) {
+            if c == '\\' {
+                k += 2;
+            } else if c == delim {
+                return Some(k + 1);
+            } else {
+                k += 1;
+            }
+        }
+        None
+    };
+    loop {
+        skip_blanks(&mut at);
+        let Some(&c) = chars.get(at) else {
+            return true;
+        };
+        // An address: a line number, `$`, or a pattern, and a second after a comma.
+        let mut addresses = 0;
+        let mut c = c;
+        while addresses < 2 {
+            if c.is_ascii_digit() {
+                while chars.get(at).is_some_and(char::is_ascii_digit) {
+                    at += 1;
+                }
+            } else if c == '$' {
+                at += 1;
+            } else if c == '/' {
+                let Some(next) = past(at + 1, '/') else {
+                    return false;
+                };
+                at = next;
+            } else {
+                break;
+            }
+            addresses += 1;
+            if chars.get(at) == Some(&',') {
+                at += 1;
+                let Some(&next) = chars.get(at) else {
+                    return false;
+                };
+                c = next;
+            } else {
+                break;
+            }
+        }
+        while chars.get(at).is_some_and(|c| *c == ' ' || *c == '!') {
+            at += 1;
+        }
+        let Some(&command) = chars.get(at) else {
+            return false;
+        };
+        match command {
+            's' | 'y' => {
+                let Some(&delim) = chars.get(at + 1) else {
+                    return false;
+                };
+                if delim == '\\' || delim == '\n' || delim.is_alphanumeric() {
+                    return false;
+                }
+                let Some(next) = past(at + 2, delim).and_then(|k| past(k, delim)) else {
+                    return false;
+                };
+                at = next;
+                if command == 's' {
+                    while chars.get(at).is_some_and(|c| {
+                        c.is_ascii_digit() || matches!(*c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M')
+                    }) {
+                        at += 1;
+                    }
+                }
+            }
+            // Print, delete, quit, or move lines in memory; `q`, `Q` and `l` may take a number.
+            'p' | 'P' | 'd' | 'D' | 'q' | 'Q' | 'l' | '=' | 'n' | 'N' | 'h' | 'H' | 'g' | 'G'
+            | 'x' | 'z' => {
+                at += 1;
+                while chars
+                    .get(at)
+                    .is_some_and(|c| *c == ' ' || c.is_ascii_digit())
+                {
+                    at += 1;
+                }
+            }
+            // A block's commands follow, each read as one.
+            '{' => {
+                at += 1;
+                continue;
+            }
+            // A label, and a branch to one: its name runs to the end of the command.
+            ':' | 'b' | 't' | 'T' => {
+                at += 1;
+                while chars
+                    .get(at)
+                    .is_some_and(|c| !matches!(*c, ';' | '\n' | '}'))
+                {
+                    at += 1;
+                }
+            }
+            _ => return false,
+        }
+        match chars.get(at) {
+            None => return true,
+            Some(c) if c.is_whitespace() || matches!(*c, ';' | '}') => {}
+            Some(_) => return false,
+        }
+    }
 }
 
 /// Whether the program of `seg` may open a path it is given: none of those that take one by its
-/// name, and not git or purlis, whose words are read by their own rules.
+/// name, and not git or purlis, whose words are read by their own rules. One that writes what it
+/// prints to a file hands it on.
 fn may_open(seg: &[String]) -> bool {
     let prog = shellwrap::split_env_chdir(seg).prog;
     let base = base_lower(&prog);
     !prog.is_empty()
-        && (!is_that_program(&prog)
+        && (writes_out(seg)
+            || !is_that_program(&prog)
             || !(NAMES_ONLY.contains(&base.as_str())
                 || CHARTER_PROGS.contains(&base.as_str())
                 || matches!(base.as_str(), "find" | "git" | "cd" | "pushd" | "popd")))
@@ -3464,15 +4955,13 @@ fn reason_in(
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // The variables this text gives a protected path or the state folder to (#8627).
-    let holders: std::collections::HashSet<&str> = if line.near {
-        segments
-            .iter()
-            .flatten()
-            .filter_map(|w| holder(w))
-            .collect()
+    let (holders, values) = if line.near {
+        holders_of(segments)
     } else {
         Default::default()
     };
+    // Whether this text exports one of them, so every program after it is handed it (#9753).
+    let exported = !holders.is_empty() && segments.iter().any(|seg| exports_one(seg, &holders));
     // The variables this text sets, where a call inside the state folder reads words.
     let assigned: std::collections::HashSet<&str> = if line.near && line.cwd_in_state.is_some() {
         segments
@@ -3778,32 +5267,135 @@ fn reason_in(
             // spelt. A place the line leaves unknown is no reason here: every program takes
             // words, and only those that name a secret are refused.
             let genuine = !line.redefines && is_that_program(&it.prog);
+            // A program `xargs` runs with a replace string is handed words put together from its
+            // input, which no reading of its own sees (#9753).
+            let replaced = it
+                .taken
+                .iter()
+                .skip_while(|w| !matches!(base_lower(w).as_str(), "xargs" | "parallel"))
+                .skip(1)
+                .any(|w| {
+                    ["-I", "-J", "-i", "--replace"]
+                        .iter()
+                        .any(|option| w.starts_with(option))
+                });
             let read_its_own_way = genuine
+                && !replaced
                 && (READERS.contains(&base.as_str())
                     || matches!(base.as_str(), "gh" | "glab")
                     || CHARTER_PROGS.contains(&base.as_str()));
+            // A value handed through the environment reaches the program as a word does: one in
+            // front of it, or one the line exports (#9753). A program that takes a path by its
+            // name, and purlis, read their own way.
+            let names_only = genuine
+                && (NAMES_ONLY.contains(&base.as_str()) || CHARTER_PROGS.contains(&base.as_str()));
+            if line.near && !it.prog.is_empty() && !names_only {
+                let from_the_environment = exported
+                    || it.env.iter().any(|assignment| {
+                        let value = assignment.split_once('=').map_or("", |(_, value)| value);
+                        // Spelt with what the line sets, and in its words (`-C …`).
+                        let spelt = if value.contains('$') && !values.is_empty() {
+                            spelt_with(value, &values)
+                        } else {
+                            value.to_owned()
+                        };
+                        names_one(&spelt)
+                            || spelt.split_whitespace().any(names_one)
+                            || may_complete_to_the_state_folder(value)
+                            || reads_a_holder(value, &holders)
+                    });
+                if from_the_environment {
+                    return Some(HANDED_REASON.to_owned());
+                }
+            }
+            // `awk` and `sed` read their own way, but a script may run a command, or read or
+            // write a file, of its own (#9753). A `sed` script that names a secret path or the
+            // state folder is read where it can open or run anything; one that is only a path
+            // (it starts with a dot, which no command does) runs nothing. An `awk` is read over
+            // its whole segment: a name in one word (`-v d=…`) and a reach in another.
+            let scripted = matches!(
+                base.as_str(),
+                "awk" | "gawk" | "mawk" | "nawk" | "sed" | "gsed"
+            );
+            if line.near && genuine && scripted {
+                let args = it.argv.get(1..).unwrap_or_default();
+                let runs = if base.ends_with("sed") {
+                    sed_scripts(args).iter().any(|script| {
+                        names_one(script)
+                            && !opens_nothing(script)
+                            && !script.trim_start().starts_with('.')
+                    })
+                } else {
+                    args.iter().any(|w| {
+                        names_one(w) || w.split_once('=').is_some_and(|(_, value)| names_one(value))
+                    }) && args
+                        .iter()
+                        .any(|w| AWK_REACHES.iter().any(|reach| w.contains(reach)))
+                };
+                if runs {
+                    return Some(HANDED_REASON.to_owned());
+                }
+            }
+            // A reader's option may run a program it is given (`--pager='sh -c …'`): an
+            // option's value that holds a blank is read in its words (#9753).
+            if line.near && genuine && READERS.contains(&base.as_str()) && !scripted {
+                let args = it.argv.get(1..).unwrap_or_default();
+                let runs = args.iter().enumerate().any(|(at, w)| {
+                    let an_option_s = w.starts_with('-')
+                        || at
+                            .checked_sub(1)
+                            .and_then(|before| args.get(before))
+                            .is_some_and(|before| {
+                                before.starts_with("--") && !before.contains('=')
+                            });
+                    an_option_s
+                        && w.contains(char::is_whitespace)
+                        && w.split(|c: char| c.is_whitespace() || "=\"'|;&()`".contains(c))
+                            .any(names_one)
+                });
+                if runs {
+                    return Some(HANDED_REASON.to_owned());
+                }
+            }
             if line.near && !matches!(base.as_str(), "ln" | "link") && !read_its_own_way {
-                let fed = line.fed || fed_on.get(k) == Some(&true);
+                // A listing written to a file is handed on as much as one piped on, where a
+                // later segment may open the file ([`handed_on`]); a function's body, read with
+                // no such reading, counts any such write (#9753).
+                let fed = line.fed
+                    || fed_on.get(k) == Some(&true)
+                    || (fed_on.is_empty() && writes_out(toks));
                 let mut handed = handed_operands(if genuine { &base } else { "" }, &it.argv, fed);
+                // A word that joins paths (`src:dst`, `--opt=path`, `a,b`) is read in its pieces
+                // too, each with its dot segments taken out as one path's are (#9753).
+                let pieces: Vec<String> = handed
+                    .iter()
+                    .filter(|w| w.contains([':', '=', ',']))
+                    .flat_map(|w| w.split([':', '=', ',']))
+                    .filter(|piece| !piece.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                handed.extend(pieces);
                 // An empty word names nothing. From inside the state folder a word the shell
                 // completes could name the folder itself, so one counts there only where the
-                // line can spell it, or every `$x` would be refused.
+                // line can spell it, or every `$x` would be refused. A dot and one bracket
+                // expression (`.[dev]`) is a dot and one letter, never the state folder.
                 handed.retain(|w| {
                     !w.is_empty()
+                        && !a_dot_and_one_letter(w)
                         && (line.cwd_in_state.is_none()
                             || can_be_spelt(w, &assigned)
                             || names_a_vault_path(w)
                             || holds_the_state_folder(w))
                 });
-                // Names fed on from inside the folder, with no path written, are of where the
-                // shell stands.
+                // Names fed on with no path written are of where the shell stands, wherever
+                // that is: `opens` reads `.` from each place the line moved to (#9753).
                 let no_path = if base == "find" {
                     it.argv.get(1).is_none_or(|w| w.starts_with('-'))
                 } else {
                     it.argv.iter().skip(1).all(|w| w.starts_with('-'))
                 };
-                if fed && line.cwd_in_state.is_some() && LISTERS.contains(&base.as_str()) && no_path
-                {
+                let lists = LISTERS.contains(&base.as_str()) || NAMES_ONLY.contains(&base.as_str());
+                if fed && genuine && lists && no_path {
                     handed.push(".".to_owned());
                 }
                 let guessed = dirs.guess;
@@ -3822,14 +5414,26 @@ fn reason_in(
                     || heredoc::is_executor(&base)
                     || base == "eval";
                 let words: &[String] = if runs_text { toks } else { &handed };
+                let shell_runs_text =
+                    shellwrap::is_string_shell(&base) || matches!(base.as_str(), "eval" | "trap");
                 if words
                     .iter()
                     .filter(|w| !LEAVES_OUT.iter().any(|option| w.starts_with(option)))
                     .chain(std::iter::once(&it.prog))
                     .any(|w| {
+                        // A word written in single quotes only reads no variable (`'print $_'`),
+                        // but for a shell that runs it as text; an interpreter's `$_` is its own.
+                        let expands =
+                            w.contains('$') && (shell_runs_text || !sources.never_completes(w));
                         holds_the_state_folder(w)
                             || may_complete_to_the_state_folder(w)
-                            || reads_a_holder(w, &holders)
+                            || (expands && reads_a_holder(w, &holders))
+                            // A word spelt with what the line assigns (`d=.; … ${d}purlis`).
+                            || (expands
+                                && !values.is_empty()
+                                && names_one(&spelt_with(w, &values)))
+                            // A glob that may match the state folder's dot (#9753).
+                            || (line.doubts.dotglob && dotted_by_a_glob(w))
                     })
                 {
                     return Some(HANDED_REASON.to_owned());
@@ -4253,8 +5857,19 @@ const LEAVES_OUT: [&str; 4] = [
 /// not among them.
 fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
     let args = argv.get(1..).unwrap_or_default();
-    if fed && LISTERS.contains(&base) {
-        return args.to_vec();
+    // Fed on, a program that prints a name it is given (`basename`, `dirname`) hands it on as a
+    // lister does (#9753).
+    if fed && (LISTERS.contains(&base) || NAMES_ONLY.contains(&base)) {
+        let mut out = args.to_vec();
+        // `dirname` prints the folder a name stands in.
+        if base == "dirname" {
+            out.extend(
+                args.iter()
+                    .filter_map(|w| w.trim_end_matches('/').rsplit_once('/'))
+                    .map(|(parent, _)| parent.to_owned()),
+            );
+        }
+        return out;
     }
     // `du --files0-from=<file>` (GNU takes any prefix of it) and `tree --fromfile <file>` read
     // the file and name what it holds.
@@ -4272,24 +5887,11 @@ fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
         "git" => git_handed(args, fed),
         "find" => {
             // Where it only lists names, or deletes, nothing is opened. A test's value may be a
-            // glob; nothing is skipped, for an option in front may have taken the test's name.
-            let mut test_value = false;
-            let acting: Vec<String> = argv
-                .iter()
-                .map(|w| {
-                    let value = std::mem::replace(
-                        &mut test_value,
-                        matches!(
-                            w.as_str(),
-                            "-name" | "-iname" | "-path" | "-ipath" | "-regex" | "-iregex"
-                        ),
-                    );
-                    if value {
-                        w.replace(['*', '?', '['], "")
-                    } else {
-                        w.clone()
-                    }
-                })
+            // glob, where `find` itself reads the test as one (#9753): not where an option in
+            // front takes the test's name as its own value, nor after a word whose value
+            // `find`'s grammar here does not know.
+            let acting: Vec<String> = find_glob_values_cleared(argv)
+                .into_iter()
                 .filter(|w| w != "-delete")
                 .collect();
             if lists_names_only(&acting) {
@@ -4317,6 +5919,141 @@ fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
             out
         }
     }
+}
+
+/// `find`'s tests whose value is a pattern, a glob or a regular expression.
+const FIND_PATTERN_TESTS: [&str; 10] = [
+    "-name",
+    "-iname",
+    "-path",
+    "-ipath",
+    "-wholename",
+    "-iwholename",
+    "-lname",
+    "-ilname",
+    "-regex",
+    "-iregex",
+];
+
+/// `find`'s words, GNU's and BSD's, that take the next word as their value whatever it is
+/// (`-newerXY` is read by its prefix, `-fprintf` takes two).
+const FIND_VALUED: [&str; 34] = [
+    "-amin",
+    "-anewer",
+    "-atime",
+    "-cmin",
+    "-cnewer",
+    "-ctime",
+    "-fstype",
+    "-gid",
+    "-group",
+    "-inum",
+    "-links",
+    "-maxdepth",
+    "-mindepth",
+    "-mmin",
+    "-mtime",
+    "-perm",
+    "-samefile",
+    "-size",
+    "-type",
+    "-uid",
+    "-used",
+    "-user",
+    "-xtype",
+    "-printf",
+    "-fprint",
+    "-fprint0",
+    "-fls",
+    "-context",
+    "-regextype",
+    "-Bmin",
+    "-Btime",
+    "-flags",
+    "-D",
+    "-f",
+];
+
+/// `find`'s words, GNU's and BSD's, that take no value: its operators and the tests, actions
+/// and options that stand alone.
+const FIND_ALONE: [&str; 36] = [
+    "!",
+    "(",
+    ")",
+    ",",
+    "-o",
+    "-a",
+    "-or",
+    "-and",
+    "-not",
+    "-print",
+    "-print0",
+    "-ls",
+    "-prune",
+    "-quit",
+    "-depth",
+    "-xdev",
+    "-mount",
+    "-follow",
+    "-true",
+    "-false",
+    "-empty",
+    "-readable",
+    "-writable",
+    "-executable",
+    "-nouser",
+    "-nogroup",
+    "-noleaf",
+    "-daystart",
+    "-H",
+    "-L",
+    "-P",
+    "-E",
+    "-X",
+    "-s",
+    "-x",
+    "-d",
+];
+
+/// `argv` of a `find`, with `* ? [` taken out of each pattern test's value where `find` reads
+/// the test as one (#9753): a word another word takes as its value is no test, and after a
+/// word this grammar does not know, the next is not read as a test either, for it may be that
+/// word's value. What is taken out is only for [`lists_names_only`]'s test of an action's
+/// name; every other word is kept as written, so its glob still counts.
+fn find_glob_values_cleared(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(argv.len());
+    // How many words to come are values, and whether the next is a pattern test's.
+    let (mut values_due, mut pattern_due, mut doubt) = (0usize, false, false);
+    for word in argv {
+        if values_due > 0 {
+            values_due -= 1;
+            out.push(if std::mem::take(&mut pattern_due) {
+                word.replace(['*', '?', '['], "")
+            } else {
+                word.clone()
+            });
+            continue;
+        }
+        out.push(word.clone());
+        let w = word.as_str();
+        let unknown = w.len() > 1
+            && w.starts_with('-')
+            && !FIND_ALONE.contains(&w)
+            && !FIND_VALUED.contains(&w)
+            && !FIND_PATTERN_TESTS.contains(&w)
+            && !w.starts_with("-newer")
+            && w != "-fprintf";
+        if FIND_PATTERN_TESTS.contains(&w) {
+            values_due = 1;
+            pattern_due = !doubt;
+        } else if FIND_VALUED.contains(&w) || w.starts_with("-newer") {
+            values_due = 1;
+        } else if w == "-fprintf" {
+            values_due = 2;
+        }
+        doubt = unknown;
+    }
+    out
 }
 
 /// [`handed_operands`] of git's words after `git`: those after a subcommand that may print what
@@ -6310,6 +8047,20 @@ impl Sources {
             })
     }
 
+    /// Whether the shell never completes the word whose text is `text`: every place it stands
+    /// is known, and none of them is written to be completed (a word in single quotes, #9753).
+    /// A word not known is not.
+    fn never_completes(&self, text: &str) -> bool {
+        self.by_text.get(text).is_some_and(|sources| {
+            !sources.is_empty()
+                && sources.iter().all(|source| {
+                    source
+                        .as_deref()
+                        .is_some_and(|source| !crate::plainlead::written_to_be_completed(source))
+                })
+        })
+    }
+
     /// Every source of each word in `other`, here too.
     fn take_in(&mut self, other: &Self) {
         for (index, theirs) in [
@@ -6401,6 +8152,18 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::collections::BTreeSet;
+
+    /// A word the shell expands in double quotes is completed; one in single quotes is not, and
+    /// a word not on the line is not known to be either (#9753).
+    #[test]
+    fn a_double_quoted_expansion_is_completed_and_a_single_quoted_one_is_not() {
+        let sources = Sources::of_text(r#"tar cf - "$d" '$e' $f "${g}x""#);
+        assert!(!sources.never_completes("$d"));
+        assert!(sources.never_completes("$e"));
+        assert!(!sources.never_completes("$f"));
+        assert!(!sources.never_completes("${g}x"));
+        assert!(!sources.never_completes("$h"));
+    }
 
     /// The state folder under its purlis name holds the same vaults (RN-2a): a guard that knew
     /// only `.charter` would wave a read of `.purlis/vaults` through.

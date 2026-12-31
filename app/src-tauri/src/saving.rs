@@ -169,7 +169,8 @@ pub struct PlaneSaving {
     #[specta(optional)]
     pub to_resolve: Option<String>,
     /// What git is stopped part-way in, by kind: `merge`, `rebase`, `am`, `cherry-pick`,
-    /// `revert`, `bisect`, or `conflicts` for unmerged files alone; `null` when it is not.
+    /// `revert`, `sequence` (a cherry-pick or a revert, not known which), `bisect`, or
+    /// `conflicts` for unmerged files alone; `null` when it is not.
     #[specta(optional)]
     pub stopped_by: Option<String>,
     /// Since when a fetch of the target has failed while a request is open, and why (#5824 F8):
@@ -273,13 +274,18 @@ pub async fn save_plane(
 /// Answer the question a plane with no mode is asked once (ADR 0051): how far its saves go.
 /// Written as `[plane] mode` into `charter.toml`, through the core's own writer, and answered
 /// with the plane's save standing as it now is.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_plane_mode(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     mode: String,
 ) -> Result<PlaneSaving, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || choose_mode(&root, &mode))
         .await

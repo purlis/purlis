@@ -2,11 +2,39 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* The phone's layout (#9910): places and sizes only, on the window's own tokens. The root's
-   font size is what every size in the window's stylesheet scales by: 14px there, 17px here,
-   the size iOS sets body text in. */
+   font size is what every size in the window's stylesheet scales by: 14px there, and here the
+   size that draws the body role (13 at the window's 14) as large as iOS's body text: 17px, until
+   the iPhone's text size says otherwise (`textSize.ts`; `docs/phone-app-design.md`, "Type sizes,
+   and larger text"). It stops at 28px, the largest the phone's stories hold every screen to: past
+   it words break apart (#9919). */
 :root {
-  font-size: 17px;
+  font-size: calc(min(var(--phone-text, 17px), 28px) * 14 / 13);
   -webkit-text-size-adjust: 100%;
+}
+
+/* **The page is held still, as an app's screen is**: no gesture zooms it, and it never scrolls or
+   bounces as a whole. The lists in it scroll. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
+/* As large as the words around it, and never so small that iOS zooms in on it as it is typed in. */
+input,
+textarea,
+select {
+  font-size: max(16px, 1em);
+}
+
+/* What `textSize.ts` measures: as wide as iOS's body text is large. */
+.phone-text-size {
+  position: absolute;
+  visibility: hidden;
+  font: -apple-system-body;
+  inline-size: 1em;
+  block-size: 0;
 }
 
 body {
@@ -15,26 +43,33 @@ body {
   font-family: var(--font-ui, system-ui);
 }
 
-.phone {
+/* The shell the pairing screens stand in (#9911). The live layout is `app/src/phone`'s own, in
+   `.phone-live`, so neither's places reach the other's. */
+.phone-shell {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   block-size: 100dvh;
+  /* Below the status bar, whether or not the screen has a head. */
+  padding-block-start: env(safe-area-inset-top, 0px);
   overflow: hidden;
+  /* A long word breaks: nothing is wider than the screen, whatever the text size. */
+  overflow-wrap: anywhere;
 }
 
-.phone-head {
+.phone-shell-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: calc(env(safe-area-inset-top) + var(--space-3)) var(--space-5) var(--space-3);
+  padding: var(--space-3) var(--space-5);
 }
 
-.phone h1 {
+.phone-shell h1 {
   margin: 0;
   font-size: var(--font-size-xl);
 }
 
-.phone-scroll {
+.phone-shell-scroll {
   flex: 1;
   min-block-size: 0;
   display: grid;
@@ -49,6 +84,57 @@ body {
   font-size: var(--font-size-sm);
 }
 
-.phone-foot {
+.phone-shell-foot {
   padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-3));
+}
+
+/* What to do on the computer to add it (#10101). */
+.phone-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding-inline-start: var(--space-7);
+}
+
+/* The number to type on the computer (#9911): large, its digits each the same width. */
+.phone-pairing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  text-align: center;
+}
+
+.phone-pairing h2 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.phone-number {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace);
+  /* Its six digits stay on the screen at the largest text sizes. */
+  font-size: min(calc(var(--font-size-xl) * 2), 17vw);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.15em;
+}
+
+/* The live layout (#9912): the window's phone layout, the height of the screen. */
+.phone-live {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+/* A chat's screen is as wide as the computer's terminal, and is not wrapped to the phone: a finger
+   slides it sideways to the ends of its lines. */
+.phone-live .read-only-terminal-screen {
+  touch-action: pan-x pan-y;
+}
+
+.phone-live > .phone {
+  flex: 1 1 auto;
+  min-block-size: 0;
 }

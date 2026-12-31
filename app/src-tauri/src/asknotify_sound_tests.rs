@@ -43,6 +43,7 @@ fn expiring(session: u32, key: &str, left: u32) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,

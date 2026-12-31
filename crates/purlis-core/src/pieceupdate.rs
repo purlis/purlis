@@ -47,7 +47,9 @@
 //!   had all of it, and the push is leased to exactly that commit, with any commits added since
 //!   on top. A remote someone else moved, a branch rewritten any other way, or a note purlis
 //!   cannot read refuses it, naming what to do. A plain push does this; `--force-with-lease`
-//!   asks for nothing more, so no chat ever needs a force push approved.
+//!   asks for nothing more, so no chat ever needs a force push approved. A push or an update first
+//!   puts the branch on the forge's own commit of a push that was held and the person approved
+//!   ([`heldpush`], #10487).
 //!
 //! Every git call goes through the hardened runner. Nothing here amends or resets, and nothing
 //! merges into or pushes another branch.
@@ -61,7 +63,11 @@ use crate::planegit::ondisk;
 use crate::repocmd::Say;
 use crate::worktree::{self, git, name};
 
+mod heldpush;
 mod merge;
+mod waiting;
+#[cfg(all(test, unix))]
+mod waiting_tests;
 
 /// The branch folder a verb acts on.
 pub struct Piece<'a> {
@@ -121,9 +127,7 @@ pub fn update(piece: &Piece, step: &UpdateStep, reach: &Reach, say: &mut dyn FnM
     let on_a_branch = matches!(step, UpdateStep::Start { .. } | UpdateStep::Merge { .. });
     let ran = Here::of(piece, on_a_branch).and_then(|here| {
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         // Before any git that writes runs in the folder (#7553).
         worktree::record::refused(&here.git_dir)?;
         here.say_if_noted_now(say);
@@ -178,9 +182,7 @@ pub fn update_clone(
     let ran = Here::of_clone(at, on_a_branch).and_then(|mut here| {
         here.chat_resumes = chat_resumes;
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         match step {
             UpdateStep::Start { .. } if here.chat_resumes && here.branch.is_empty() => {
                 if Record::read(&here.notes).is_none() {
@@ -220,6 +222,173 @@ pub fn push(piece: &Piece, reach: &Reach, say: &mut dyn FnMut(Say)) -> u8 {
     push_told(piece, reach, say).0
 }
 
+/// **A branch of a pool's runner, as this machine fetched it** (#10175): `refs/remotes/<pool>/
+/// <branch>` of the clone of `repo` in workspace `ws` of the project at `root`.
+#[derive(Debug, Clone, Copy)]
+pub struct FromARunner<'a> {
+    pub root: &'a Path,
+    pub ws: &'a str,
+    pub repo: &'a str,
+    pub pool: &'a str,
+    pub branch: &'a str,
+}
+
+/// **A runner's branch pushed from this machine** (#10175), where the runner's own push failed:
+/// the commit `refs/remotes/<pool>/<branch>` holds in the clone, as this machine last fetched it
+/// from the runner (#2046, #9796), sent to the clone's remote as `<branch>`, by its id. It is
+/// held to what a push of a branch folder is: never the remote's default branch, scanned for
+/// what it would publish past what the remote says it has (ADR 0074), unsigned by the person's
+/// key, and **never over commits the remote's `<branch>` has that it does not**: purlis rewrote
+/// nothing here, so nothing vouches for a rewrite. No branch of the clone is made or moved.
+/// Answers its status and the commit it sent, where it went.
+pub fn push_from_a_runner(
+    from: &FromARunner,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> (u8, Option<String>) {
+    match pushed_from_a_runner(from, reach, say) {
+        Ok(sent) => (0, Some(sent)),
+        Err(why) => {
+            say(Say::Fail(why.into()));
+            (1, None)
+        }
+    }
+}
+
+fn pushed_from_a_runner(
+    from: &FromARunner,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> Result<String, String> {
+    let FromARunner {
+        root,
+        ws,
+        repo,
+        pool,
+        branch,
+    } = *from;
+    name::branch_name_ok(branch).map_err(|why| why.to_string())?;
+    name::branch_name_ok(pool).map_err(|why| why.to_string())?;
+    let clone = worktree::clone_dir(root, ws, repo).map_err(|why| why.to_string())?;
+    mended(root, ws, repo, say);
+    let kept = format!("refs/remotes/{pool}/{branch}");
+    let ours = commit_of(&clone, &format!("{kept}^{{commit}}")).ok_or_else(|| {
+        format!(
+            "this machine holds no {branch} fetched from {pool}'s runner, so nothing was \
+             pushed. Its branches come here when the runner's work is fetched: try again in a \
+             minute"
+        )
+    })?;
+    let git_dir = clone.join(".git");
+    let lock = broker::lock_of(&git_dir);
+    let _held = waiting::held(&lock, repo, say);
+    let none = format!("{repo} has no remote to push {branch} to");
+    let remote = remote_or_why(&clone, repo, branch, none)?;
+    // Asked of the remote itself, never read from the clone.
+    let default = worktree::fresh::asked_default(root, &clone, &remote, reach.hosts)
+        .map_err(|why| no_default(&remote, repo, &why, false))?;
+    if default == branch {
+        return Err(format!(
+            "{branch} is the branch the remote names its default, and purlis pushes a task's own \
+             branch only. Nothing was pushed"
+        ));
+    }
+    // Fetched first, so the scan reads what the remote has now.
+    crate::repocmd::sync::fetch_branches(root, &clone, &remote, &[branch, &default], reach.hosts)
+        .map_err(|why| format!("{why}. Nothing was pushed"))?;
+    let (_, helper) = crate::repocmd::sync::reach(root, &clone, &remote, reach.hosts, true)?;
+    let has = remote_has(&clone, helper.as_deref(), &remote)?;
+    let local_ref = name::as_ref(branch);
+    let theirs = has.branch(branch);
+    if let Some(theirs) = &theirs {
+        if *theirs == ours {
+            say(Say::Done(
+                format!(
+                    "{repo}: {remote} already has {branch} at {}, as {pool}'s runner has it",
+                    short(&ours)
+                )
+                .into(),
+            ));
+            return Ok(ours);
+        }
+        if !is_ancestor(&clone, theirs, &ours)? {
+            return Err(format!(
+                "{remote}'s {branch} has commits that {pool}'s runner's {branch} does not, so \
+                 purlis does not push over them. Nothing was pushed. Bring them in on the runner \
+                 (`purlis worktree update`), then push again"
+            ));
+        }
+    }
+    // purlis's scan of what the push would publish, as a branch folder's push runs it.
+    let updates = format!(
+        "{local_ref} {ours} {local_ref} {}\n",
+        theirs.as_deref().unwrap_or(NOTHING)
+    );
+    let scan = crate::diffscan::pushed_knowing(&clone, &updates, &has.ids)?;
+    if scan.changes_the_allowlist {
+        return Err(crate::diffscan::PUSH_ALLOWLIST_REFUSAL.trim().to_owned());
+    }
+    if !scan.refused.is_empty() {
+        return Err(
+            crate::diffscan::refusal(crate::diffscan::Stopped::Push, &scan.refused)
+                .trim()
+                .to_owned(),
+        );
+    }
+    // The commit scanned, by its id.
+    let refspec = git::push_refspec(&ours, &local_ref);
+    let mut args = vec!["push"];
+    // The person's key signs only what the person pushes.
+    if reach.for_a_chat {
+        args.push("--no-signed");
+    }
+    args.extend([remote.as_str(), refspec.as_str()]);
+    crate::lfsupload::before_push(&crate::lfsupload::Push {
+        dir: &clone,
+        helper: helper.as_deref(),
+        args: &args,
+        tip: &ours,
+        remote: &remote,
+    })?;
+    let mut sending = vec!["-c", "core.logAllRefUpdates=false"];
+    sending.extend(args.iter().copied());
+    let sent = git::run_network(&clone, helper.as_deref(), &sending).map_err(|e| e.to_string())?;
+    if !sent.ok() {
+        if crate::signingsetup::retry::refused_unsigned(crate::forge::Kind::GitHub, &sent.err) {
+            return Err(crate::signingsetup::retry::refused_said(
+                crate::forge::Kind::GitHub,
+                branch,
+            ));
+        }
+        heldpush::say_held(&ours, &sent.err, say);
+        return Err(format!(
+            "git did not push {branch} to {remote}: {}",
+            why_git_failed(&sent)
+        ));
+    }
+    say(Say::Done(
+        format!(
+            "{repo}: {branch} at {}, as this machine fetched it from {pool}'s runner, pushed to \
+             {remote}",
+            short(&ours)
+        )
+        .into(),
+    ));
+    Ok(ours)
+}
+
+/// **What the person's machine answered of a push it made for this runner's `piece`** (#10175),
+/// where the forge route held it (#10487): the commit it names is noted, so the folder follows
+/// the push once the person approves it. The lines to tell the chat besides.
+pub fn note_held_by_the_window(piece: &Piece, lines: &[Say]) -> Vec<Say> {
+    heldpush::note_held_by_the_window(piece, lines)
+}
+
+/// A commit's id as a sentence names it.
+fn short(oid: &str) -> &str {
+    oid.get(..12).unwrap_or(oid)
+}
+
 /// **A push the forge refused because the branch's commits aren't signed** (#5630): which
 /// forge, where, and what was refused. The chat is told it in [`crate::signingsetup::retry`]'s
 /// words.
@@ -256,9 +425,7 @@ pub fn push_sent(
     let mut sent = None;
     let ran = Here::of(piece, true).and_then(|here| {
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         worktree::record::refused(&here.git_dir)?;
         here.say_if_noted_now(say);
         let went = pushed(piece, &here, reach, say, &mut unsigned, &mut sent);
@@ -598,23 +765,26 @@ fn remote_or_why(clone: &Path, repo: &str, branch: &str, none: String) -> Result
     }
 }
 
-/// What git has stopped in the folder, as [`gitstate::stopped`] reads it, less a rebase git
-/// no longer has under way: one is in progress only while its own folder is there
-/// (`rebase-merge` or `rebase-apply`), whatever other marker it left.
-fn stopped_in(here: &Here) -> Option<gitstate::Stopped> {
-    let stopped = gitstate::stopped(&here.folder)?;
-    let rebasing = ["rebase-merge", "rebase-apply"]
-        .iter()
-        .any(|dir| here.git_dir.join(dir).is_dir());
-    let gone =
-        stopped.operation == Some(Operation::Rebase) && !rebasing && stopped.unmerged.is_empty();
-    (!gone).then_some(stopped)
+/// Why `--continue` and `--abort` have nothing in the folder to act on, where git has neither a
+/// rebase nor a merge stopped there: what it has instead, or a `REBASE_HEAD` an earlier rebase
+/// left, is named.
+fn neither_stopped(here: &Here, stopped: Option<&gitstate::Stopped>) -> String {
+    let none = format!("no rebase is stopped in {}, and no merge", here.label);
+    if let Some(stopped) = stopped {
+        return format!("{none}: {}", stopped.why());
+    }
+    let left = here.git_dir.join("REBASE_HEAD").symlink_metadata().is_ok();
+    if left {
+        format!("{none}: the `REBASE_HEAD` there is left over from an earlier rebase")
+    } else {
+        none
+    }
 }
 
 /// What a rebase that git stopped says, and its status.
 fn stopped_said(here: &Here, git_said: &str, say: &mut dyn FnMut(Say)) -> u8 {
     let label = &here.label;
-    match stopped_in(here) {
+    match gitstate::stopped(&here.folder) {
         Some(stopped) if stopped.operation == Some(Operation::Rebase) => {
             let files = if stopped.unmerged.is_empty() {
                 String::new()
@@ -669,7 +839,8 @@ impl Brought {
 }
 
 /// The base named, or the one recorded when the piece was cut, fetched and brought up to its
-/// remote where it may be. Nothing of the folder's own has moved yet.
+/// remote where it may be. Nothing of the folder's own has moved yet, but onto the forge's commit
+/// of its own approved push ([`heldpush::followed`]).
 fn brought_up(
     piece: &Piece,
     here: &Here,
@@ -693,19 +864,32 @@ fn brought_up(
             "{base} is the folder's own branch: name the branch it is to be brought up to"
         ));
     }
-    let named = worktree::fresh::named(&here.clone, &base).map_err(|e| e.to_string())?;
+    let named = named_or_fetched(piece, here, &base, reach)?;
     if named.branch == here.branch {
         return Err(format!(
             "{base} follows the folder's own branch: name the branch it is to be brought up to"
         ));
     }
-    let remote = match &named.tracking {
-        Some((remote, _)) => Some(remote.clone()),
-        None => remote_of(&here.clone, &named.branch),
-    };
-    if let Some(remote) = remote {
-        crate::repocmd::sync::fetch_remote(piece.root, &here.clone, &remote, reach.hosts)
-            .map_err(|why| format!("{why}. Nothing was moved"))?;
+    let remote = named_on_remote(&here.clone, &named);
+    // The remote and the branches of it fetched: the base's, and the folder's own where it goes
+    // to the same remote, whose lease reads it.
+    let fetched = remote.map(|(remote, base_there)| {
+        let own = (remote_of(&here.clone, &here.branch).as_deref() == Some(remote.as_str()))
+            .then(|| on_remote(&here.clone, &here.branch, &remote));
+        let mut branches = vec![base_there];
+        branches.extend(own);
+        (remote, branches)
+    });
+    if let Some((remote, branches)) = &fetched {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        crate::repocmd::sync::fetch_branches(
+            piece.root,
+            &here.clone,
+            remote,
+            &branches,
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
     }
     let fresh = worktree::fresh::bring_up_named(&here.clone, &named).map_err(|e| e.to_string())?;
     for note in fresh.notes {
@@ -716,6 +900,20 @@ fn brought_up(
         .instead
         .clone()
         .unwrap_or_else(|| name::as_ref(&named.branch));
+    // A clone cut to its tips holds where the folder and its base part (#10067).
+    if let Some((remote, branches)) = &fetched {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        crate::repocmd::sync::joined(
+            piece.root,
+            &here.clone,
+            &here.folder,
+            remote,
+            &branches,
+            ("HEAD", &onto),
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
+    }
     // **A chat's update never takes its branch's own remote copy** (#8356), by any base: a name
     // a chat cut before someone else pushed it would otherwise land the folder on their very
     // commits, and the folder would pass for that pull request's holder.
@@ -727,6 +925,11 @@ fn brought_up(
              does not have, so purlis will not move it onto them for a chat. Nothing was moved. \
              To work on {copy}, cut a folder of a new branch from it"
         ));
+    }
+    // The forge's own commit of a push of this folder's that was held and approved (#10487): what
+    // comes in goes on top of it. Last, so every refusal above that says nothing moved is true.
+    if let Some(remote) = remote_of(&here.clone, &here.branch) {
+        heldpush::followed(here, &remote, say)?;
     }
     let recorded = worktree::recorded_base(&here.clone, &here.branch);
     // A base named in place of the recorded one is recorded once the piece is on it.
@@ -765,6 +968,18 @@ fn start(
                 "{} has {} on {published}, so {} is merged in rather than rebased onto: no \
                  commit that is already pushed is rewritten, and a plain push follows",
                 here.label, here.branch, brought.base
+            )
+            .into(),
+        ));
+        return merge::merged(piece, here, &brought, false, reach, say);
+    }
+    // Nor is one whose push waits on the person (#10487): it is published as it was asked.
+    if reach.for_a_chat && heldpush::waiting(here, &brought.onto)? {
+        say(Say::Info(
+            format!(
+                "a push of {} waits on the person, so {} is merged in rather than rebased onto: \
+                 once they approve it, the branch goes on from it",
+                here.label, brought.base
             )
             .into(),
         ));
@@ -878,7 +1093,8 @@ fn start_clone(
     let branch = &here.branch;
     let none = format!("{label} has no remote to update {branch} from");
     let remote = remote_or_why(&here.clone, at.repo, branch, none)?;
-    crate::repocmd::sync::fetch_remote(at.root, &here.clone, &remote, reach.hosts)
+    let there = on_remote(&here.clone, branch, &remote);
+    crate::repocmd::sync::fetch_branches(at.root, &here.clone, &remote, &[&there], reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
     let up = upstream_of(&here.clone, branch, &remote);
     if commit_of(&here.folder, &up).is_none() {
@@ -886,6 +1102,17 @@ fn start_clone(
             "{remote} has no branch {branch} that {label} follows, so nothing was moved"
         ));
     }
+    // A clone cut to its tips holds where its branch and the remote's part (#10067).
+    crate::repocmd::sync::joined(
+        at.root,
+        &here.clone,
+        &here.folder,
+        &remote,
+        &[&there],
+        ("HEAD", &up),
+        reach.hosts,
+    )
+    .map_err(|why| format!("{why}. Nothing was moved"))?;
     let shown = up.strip_prefix("refs/remotes/").unwrap_or(&up).to_owned();
     match rebased(
         at.root,
@@ -927,16 +1154,89 @@ fn upstream_of(clone: &Path, branch: &str, remote: &str) -> String {
     }
 }
 
+/// **What `base` names in the folder's clone** ([`worktree::fresh::named`]), and where a clone cut
+/// to its tips has no branch of that name (#10022, #10067), the remote's branch it reads as
+/// ([`base_on_remote`]: `main` and `origin/main` alike, #10313), fetched into its remote-tracking
+/// branch and named as it (`origin/main`, #8365).
+fn named_or_fetched(
+    piece: &Piece,
+    here: &Here,
+    base: &str,
+    reach: &Reach,
+) -> Result<worktree::fresh::Named, String> {
+    let refused = match worktree::fresh::named(&here.clone, base) {
+        Ok(named) => return Ok(named),
+        Err(refused) => refused.to_string(),
+    };
+    if !crate::repocmd::sync::shallow(&here.clone) {
+        return Err(refused);
+    }
+    let Some((remote, branch)) = base_on_remote(&here.clone, base) else {
+        return Err(refused);
+    };
+    crate::repocmd::sync::fetch_branches(piece.root, &here.clone, &remote, &[&branch], reach.hosts)
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
+    worktree::fresh::named(&here.clone, &format!("{remote}/{branch}")).map_err(|_| refused)
+}
+
+/// **The remote and the name there of the branch a base read as `named` follows** (#10067): the
+/// remote-tracking branch's where it named one, else the remote of the clone's branch and the
+/// name of its upstream there. `None` where the branch goes to no remote.
+fn named_on_remote(clone: &Path, named: &worktree::fresh::Named) -> Option<(String, String)> {
+    match &named.tracking {
+        Some((remote, tracking)) => {
+            let prefix = format!("refs/remotes/{remote}/");
+            let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
+            Some((remote.clone(), branch.to_owned()))
+        }
+        None => remote_of(clone, &named.branch).map(|remote| {
+            let branch = on_remote(clone, &named.branch, &remote);
+            (remote, branch)
+        }),
+    }
+}
+
+/// **The remote and the name there of the branch base `base` of the clone at `clone` reads**
+/// (#10108), as [`named_on_remote`] reads it, and where a clone cut to its tips has no such
+/// branch yet (#10022): `<remote>/<branch>` as the remote's branch, else `base` as a branch of
+/// the remote it would follow, as [`named_or_fetched`] fetches it.
+pub(crate) fn base_on_remote(clone: &Path, base: &str) -> Option<(String, String)> {
+    if let Ok(named) = worktree::fresh::named(clone, base) {
+        return named_on_remote(clone, &named);
+    }
+    let listed = git::run(clone, &["remote"], git::READ)
+        .ok()
+        .filter(git::Run::ok)?;
+    let remotes: Vec<&str> = listed.out.lines().map(str::trim).collect();
+    if let Some((remote, branch)) = worktree::fresh::split_remote(base, &remotes) {
+        return Some((remote.to_owned(), branch.to_owned()));
+    }
+    remote_of(clone, base).map(|remote| (remote, base.to_owned()))
+}
+
+/// The name on `remote` of the branch that `branch` of `clone` follows (#10067): its upstream's,
+/// where that is a remote-tracking branch of `remote`, else its own.
+fn on_remote(clone: &Path, branch: &str, remote: &str) -> String {
+    let up = upstream_of(clone, branch, remote);
+    up.strip_prefix(&format!("refs/remotes/{remote}/"))
+        .unwrap_or(branch)
+        .to_owned()
+}
+
 /// Refused where git has an operation stopped in the folder, or where it holds uncommitted
 /// changes: an update never moves the person's or the chat's own work out of the way.
 fn unstopped_and_clean(here: &Here) -> Result<(), String> {
     let label = &here.label;
-    if let Some(stopped) = stopped_in(here) {
-        let what = stopped.operation.map_or("merge", Operation::word);
-        return Err(format!(
-            "a {what} is stopped in {label}: `purlis worktree update --continue` once its \
-             files are resolved, or `purlis worktree update --abort`"
-        ));
+    if let Some(stopped) = gitstate::stopped(&here.folder) {
+        return Err(match stopped.operation {
+            Some(what @ (Operation::Merge | Operation::Rebase)) => format!(
+                "a {} is stopped in {label}: `purlis worktree update --continue` once its \
+                 files are resolved, or `purlis worktree update --abort`",
+                what.word()
+            ),
+            // Nothing an update starts, so its `--continue` and `--abort` would refuse it.
+            _ => format!("nothing was moved in {label}: {}", stopped.why()),
+        });
     }
     let changed = ran(
         &here.folder,
@@ -1225,10 +1525,14 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
     if merge::is_stopped(here) {
         return merge::go_on(here, message, say);
     }
-    if !stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Rebase)) {
-        return Err(format!(
-            "no rebase is stopped in {label}: `purlis worktree update` starts one"
-        ));
+    let stopped = gitstate::stopped(&here.folder);
+    if stopped.as_ref().and_then(|stopped| stopped.operation) != Some(Operation::Rebase) {
+        let neither = neither_stopped(here, stopped.as_ref());
+        return Err(if stopped.is_some() {
+            neither
+        } else {
+            format!("{neither}. `purlis worktree update` starts an update")
+        });
     }
     let record = Record::of_the_stopped_rebase(here).ok_or_else(|| {
         format!(
@@ -1878,8 +2182,9 @@ fn abort(
     if merge::is_stopped(here) {
         return merge::abort(here, sandboxed, say);
     }
-    if !stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Rebase)) {
-        return Err(format!("no rebase is stopped in {label}"));
+    let stopped = gitstate::stopped(&here.folder);
+    if stopped.as_ref().and_then(|stopped| stopped.operation) != Some(Operation::Rebase) {
+        return Err(neither_stopped(here, stopped.as_ref()));
     }
     // Only a rebase purlis started for an update, as `--continue` holds it: one the person
     // started is theirs to finish or abort.
@@ -2251,7 +2556,8 @@ fn a_step_not_planned(line: &[u8]) -> Option<String> {
 }
 
 /// `purlis worktree update --fetch-only` in a branch folder: the remote of its base and of its
-/// branch fetched, and nothing else moved.
+/// branch fetched, and nothing else moved. A clone cut to its tips fetches those branches alone,
+/// and the remote's default where no base is recorded, and says which came (#10313).
 fn fetched_piece(
     piece: &Piece,
     here: &Here,
@@ -2260,33 +2566,68 @@ fn fetched_piece(
 ) -> Result<u8, String> {
     let label = &here.label;
     let recorded = worktree::recorded_base(&here.clone, &here.branch);
-    let mut remotes: Vec<String> = Vec::new();
-    if let Some(named) = recorded
-        .as_deref()
-        .and_then(|base| worktree::fresh::named(&here.clone, base).ok())
+    // Each remote, with the branches of it this folder reads: its base's and its own.
+    let mut remotes: Vec<(String, Vec<String>)> = Vec::new();
+    let mut wants = |remote: String, branch: String| match remotes
+        .iter_mut()
+        .find(|(named, _)| *named == remote)
     {
-        remotes.extend(match &named.tracking {
-            Some((remote, _)) => Some(remote.clone()),
-            None => remote_of(&here.clone, &named.branch),
-        });
+        Some((_, branches)) => branches.push(branch),
+        None => remotes.push((remote, vec![branch])),
+    };
+    if let Some((remote, branch)) = recorded
+        .as_deref()
+        .and_then(|base| base_on_remote(&here.clone, base))
+    {
+        wants(remote, branch);
     }
-    if !here.branch.is_empty() {
-        remotes.extend(remote_of(&here.clone, &here.branch));
+    if !here.branch.is_empty()
+        && let Some(remote) = remote_of(&here.clone, &here.branch)
+    {
+        // With no base recorded, the default is what an update would name (#10313). A whole clone
+        // fetches every branch, so it is not asked.
+        if recorded.is_none() && crate::repocmd::sync::shallow(&here.clone) {
+            match worktree::fresh::asked_default(piece.root, &here.clone, &remote, reach.hosts) {
+                Ok(default) => wants(remote.clone(), default),
+                Err(why) => say(Say::Warn(
+                    format!(
+                        "{remote} did not say which branch is its default: {}",
+                        plain(&why)
+                    )
+                    .into(),
+                )),
+            }
+        }
+        let branch = on_remote(&here.clone, &here.branch, &remote);
+        wants(remote, branch);
     }
-    remotes.dedup();
     if remotes.is_empty() {
         return Err(format!("{label} has no remote to fetch"));
     }
-    for remote in &remotes {
-        crate::repocmd::sync::fetch_remote(piece.root, &here.clone, remote, reach.hosts)
-            .map_err(|why| format!("{why}. Nothing was moved"))?;
+    let mut came: Vec<String> = Vec::new();
+    for (remote, branches) in &remotes {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        let fetched = crate::repocmd::sync::fetch_branches(
+            piece.root,
+            &here.clone,
+            remote,
+            &branches,
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
+        match fetched {
+            None => came.push(remote.clone()),
+            Some(fetched) => came.extend(fetched.iter().map(|one| format!("{remote}/{one}"))),
+        }
+    }
+    if came.is_empty() {
+        return Err(format!(
+            "the remote has none of the branches {label} reads, so nothing was fetched. Name what \
+             to bring it up to with `purlis worktree update --base <branch>`"
+        ));
     }
     say(Say::Done(
-        format!(
-            "{label}: fetched {}. Nothing else moved",
-            remotes.join(", ")
-        )
-        .into(),
+        format!("{label}: fetched {}. Nothing else moved", came.join(", ")).into(),
     ));
     Ok(0)
 }
@@ -2307,7 +2648,10 @@ fn fetched_clone(
     };
     let none = format!("{label} has no remote to fetch");
     let remote = remote_or_why(&here.clone, at.repo, branch, none)?;
-    crate::repocmd::sync::fetch_remote(at.root, &here.clone, &remote, reach.hosts)
+    // A detached clone follows no branch: where it is shallow, no branch of it is fetched.
+    let there = (!here.branch.is_empty()).then(|| on_remote(&here.clone, branch, &remote));
+    let branches: Vec<&str> = there.iter().map(String::as_str).collect();
+    crate::repocmd::sync::fetch_branches(at.root, &here.clone, &remote, &branches, reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
     say(Say::Done(
         format!("{label}: fetched {remote}. Nothing else moved").into(),
@@ -2360,7 +2704,7 @@ fn pushed(
 ) -> Result<u8, String> {
     let (repo, label) = (piece.repo, &here.label);
     let branch = &here.branch;
-    if stopped_in(here).is_some() {
+    if gitstate::stopped(&here.folder).is_some() {
         return Err(format!(
             "an operation is stopped in {label}: finish it (`purlis worktree update \
              --continue`) or abort it before pushing"
@@ -2383,13 +2727,44 @@ fn pushed(
         ));
     }
     // Fetched first, so the lease and the scan read what the remote has now.
-    crate::repocmd::sync::fetch_remote(piece.root, &here.clone, &remote, reach.hosts)
-        .map_err(|why| format!("{why}. Nothing was pushed"))?;
+    let there = on_remote(&here.clone, branch, &remote);
+    crate::repocmd::sync::fetch_branches(
+        piece.root,
+        &here.clone,
+        &remote,
+        &[&there, &default],
+        reach.hosts,
+    )
+    .map_err(|why| format!("{why}. Nothing was pushed"))?;
     let (_, helper) =
         crate::repocmd::sync::reach(piece.root, &here.clone, &remote, reach.hosts, true)?;
     let local_ref = name::as_ref(branch);
+    // The forge's own commit of a push of this folder's that was held and approved (#10487).
+    heldpush::followed(here, &remote, say)?;
     let ours =
         commit_of(&here.folder, "HEAD").ok_or_else(|| format!("{label} has no commit to push"))?;
+    // A clone cut to its tips holds the default's tip alone once it has moved on (#10175): the
+    // scan would read the branch down to where the clone was cut, a root to git, every file the
+    // remote already has. Joined to the default as fetched, it reads only what the remote lacks.
+    // Where they part too far below, the scan reads more, never less.
+    if let Err(why) = crate::repocmd::sync::joined(
+        piece.root,
+        &here.clone,
+        &here.folder,
+        &remote,
+        &[&default],
+        (&ours, &format!("refs/remotes/{remote}/{default}")),
+        reach.hosts,
+    ) {
+        say(Say::Warn(
+            format!(
+                "purlis could not join {label}'s history to {remote}'s {default} ({why}), so its \
+                 scan reads all the push sends down to where the clone was cut, which can take \
+                 minutes"
+            )
+            .into(),
+        ));
+    }
     // Asked of the remote itself, never read from the clone.
     let has = remote_has(&here.folder, helper.as_deref(), &remote)?;
     let theirs = has.branch(branch);
@@ -2471,6 +2846,7 @@ fn pushed(
             });
             return Err(crate::signingsetup::retry::refused_said(kind, branch));
         }
+        heldpush::note_held(here, &remote, &ours, &sent.err, say);
         return Err(format!(
             "git did not push {branch} to {remote}: {}",
             why_git_failed(&sent)

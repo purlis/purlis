@@ -12,7 +12,7 @@ import { openChipCard } from "./actionResult.testkit";
 import type { OpenChat } from "./bindings";
 import { onTheWire } from "./chatEvents.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
-import { showNotices } from "./test-strips";
+import { showNotices, showUpdates } from "./test-strips";
 import { forgetInboxOpen, inboxOpenAtLaunch } from "./test-inbox";
 
 /**
@@ -116,9 +116,9 @@ function core({ alsoHolds }: { alsoHolds?: string } = {}) {
     if (cmd === "note_inbox_updates") {
       for (const one of given.noted as { key: string; kind: string }[])
         if (!kept.some((was) => was.key === one.key)) kept.push({ ...one, read: false });
-      return kept;
+      return [...kept];
     }
-    if (cmd === "inbox_updates") return kept;
+    if (cmd === "inbox_updates") return [...kept];
     if (cmd === "asks_waiting") return { plane: PLANE, asks, with_asking_chat: [] };
     if (cmd === "mcp_failures") return failed[given.session as number] ?? [];
     if (cmd === "chat_states") return [];
@@ -137,6 +137,7 @@ function core({ alsoHolds }: { alsoHolds?: string } = {}) {
     cantReportAsks = false,
     unreported = null,
     byPerson = false,
+    waits = {},
   }: {
     session: number;
     label: string;
@@ -148,6 +149,8 @@ function core({ alsoHolds }: { alsoHolds?: string } = {}) {
     unreported?: string | null;
     /** The person asked for it themselves, from the window: it is theirs, and not announced. */
     byPerson?: boolean;
+    /** What its record says of the request it waits on (#10654). */
+    waits?: Partial<NonNullable<OpenChat["from"]>>;
   }) => {
     // The core's answer (`Chat::announced`), on the event and in the record alike.
     const announced = !byPerson && (!task || cantReportAsks);
@@ -167,6 +170,7 @@ function core({ alsoHolds }: { alsoHolds?: string } = {}) {
         tab: !task,
         reported: false,
         unreported: false,
+        ...waits,
       },
     });
     const handlers = listeners.get("handoff-arrived") ?? [];
@@ -549,6 +553,28 @@ describe("what the Notices view says of a chat in no pane (#5217, #5649)", () =>
     expect(results.querySelector('[data-variant="primary"]')).toBeNull();
 
     await userEvent.click(go);
+    await waitFor(() => expect(screen.getByTestId("pane")).toHaveTextContent("session 2"));
+  });
+
+  it("lists a task that waits on its request at its report, and goes to its own chat (#10654)", async () => {
+    const { arrive, kept } = core();
+    opened();
+    await ready();
+    const reported = new Date(Date.now() - 60_000).toISOString();
+    arrive({
+      session: 2,
+      label: "build the form",
+      task: true,
+      waits: { reported: true, request: 12, waiting: { id: "01M", repo: "app", reported } },
+    });
+
+    const updates = await showUpdates();
+    const line = (
+      await within(updates).findByText("build the form: waiting on request 12")
+    ).closest('[role="row"]') as HTMLElement;
+    expect(kept.map((one) => [one.key, one.kind])).toEqual([["task:01M", "task-done"]]);
+
+    await userEvent.click(within(line).getByRole("button", { name: /^Go to chat/ }));
     await waitFor(() => expect(screen.getByTestId("pane")).toHaveTextContent("session 2"));
   });
 });

@@ -113,7 +113,7 @@ function theStandIn(): string {
   const sessionStart = [
     `printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}'`,
     '"$CLAUDE_CODE_SESSION_ID"',
-    '| CLAUDE_PID=$PPID "${CHARTER_HOOK_BINARY:-charter}" hook sessionstart',
+    '| CLAUDE_PID=$PPID "${PURLIS_HOOK_BINARY:-purlis}" hook sessionstart',
     `| grep -c ${singleQuoted(LESSON_MARK)}`,
     "| sed 's/^/lesson in the briefing: /'",
   ].join(" ");

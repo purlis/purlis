@@ -239,9 +239,10 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
         built_for,
         own_image,
     };
-    let unreachable = || Finding::ImageUnreachable {
+    let not_pulled = |said: String| Finding::ImageUnreachable {
         host: host.to_owned(),
         registry: registry_of(image.as_str()),
+        said,
     };
     let downloading = timing::Stopwatch::start(DOWNLOADS, host);
     let there = match through.image_platform(image).map_err(silent)? {
@@ -268,13 +269,13 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
                         free: None,
                     }
                 } else {
-                    unreachable()
+                    not_pulled(why.0)
                 });
             }
             through
                 .image_platform(image)
                 .map_err(silent)?
-                .ok_or_else(unreachable)?
+                .ok_or_else(|| not_pulled(String::new()))?
         }
     };
     timed.push(downloading.done());
@@ -400,15 +401,15 @@ pub fn kernel_short_of(pool: &crate::runners::Pool) -> Option<String> {
     Some(match (short.way(), release) {
         (crate::dockerpool::kernel::Way::TurnLandlockOn, _) => format!(
             "{host}'s kernel doesn't have Landlock turned on, so no chat on this pool will start. \
-             Pool setup says how to turn it on."
+             `purlis pool doctor` says how to turn it on."
         ),
         (_, Some(release)) => format!(
             "{host} runs Linux {release}, and purlis's sandbox needs Linux 6.12 or later, so no \
-             chat on this pool will start. Pool setup says how to update it."
+             chat on this pool will start. `purlis pool doctor` says how to update it."
         ),
         (_, None) => format!(
             "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), so no chat on \
-             this pool will start. Pool setup says how to update it."
+             this pool will start. `purlis pool doctor` says how to update it."
         ),
     })
 }

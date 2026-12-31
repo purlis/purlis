@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use purlis_core::forge::backend::{Visibility, workspace_label};
 use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
-use purlis_core::forge::pr::HeadAt;
+use purlis_core::forge::pr::{HeadAt, HeadBranch};
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
 use purlis_core::forge::transport::{Call, Field, Method, Transport};
 use purlis_core::forge::{Account, Caller, Forge, ForgeError, Kind};
@@ -204,6 +204,7 @@ pub fn discover(
     };
     let api_repo = get(&api)?;
     let api_id = id_of("api", &api_repo)?;
+    let api_number = number(&api_repo, "id", "the id of api")?;
     // Read by a field of each forge's own other than the one the backend's `about` prefers:
     // GitHub's `private` flag, GitLab's `visibility` word.
     let api_visibility = match kind {
@@ -261,6 +262,10 @@ pub fn discover(
             // squashing.
             squash: false,
             conflicts: false,
+            from: Some(HeadBranch {
+                repo_id: api_number,
+                branch: SAVE.into(),
+            }),
         },
         head,
         merged,
@@ -389,9 +394,10 @@ pub fn plan(kind: Kind, case: &str) -> Option<Plan> {
     };
     match case {
         "open_draft" => own("api", false, false),
-        "request_auto_merge" | "merge_when_ready" | "merge_at" | "comment" | "keep_images" => {
-            own("api", true, false)
-        }
+        "request_auto_merge" | "merge_when_ready" | "merge_at" | "comment" | "keep_images"
+        // Merges its own request, so the closed list it reads names one this run merged
+        // (run 51323144086: the fixture's own merged request had aged off the page).
+        | "recently_closed" => own("api", true, false),
         "enqueue_at" if kind == Kind::GitHub => own("queue", true, true),
         _ => None,
     }

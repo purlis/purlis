@@ -23,6 +23,10 @@ fn a_root() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32) {
     )));
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
+    // A test settles what an answer let go itself (`settled`), so the app's own settle, on a
+    // thread of its own, is not wired: two settles would race for each task, and the one that
+    // took it would hide its start from the other (#9992).
+    held.chats().pass_on().settles_with(Arc::new(|| {}));
     let alpha = held.root().join("workspaces").join("alpha");
     let root = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
     (plane, host, planes, id, held, root)
@@ -666,6 +670,16 @@ fn a_task_waiting_on_the_question_is_in_its_asking_chats_list_with_no_number() {
         purlis_core::dispatched::list_text(&rows).contains("no chat yet"),
         "never said to have a number it does not have"
     );
+    // What its asking chat cancels it by (#9940).
+    assert_eq!(waiting[0].waiting, Some(ids_of(&held, root)[0]));
+    assert!(
+        purlis_core::dispatched::list_text(&rows).contains(&format!(
+            "`purlis dispatch cancel --waiting {}`",
+            ids_of(&held, root)[0]
+        )),
+        "{}",
+        purlis_core::dispatched::list_text(&rows)
+    );
 }
 
 #[test]
@@ -922,4 +936,127 @@ fn a_wait_or_a_cancel_of_chat_0_is_refused_as_no_chat_yet() {
         );
     }
     assert_eq!(ids_of(&held, root).len(), 1, "the waiting task still waits");
+}
+
+// ---- #9940 ------------------------------------------------------------------------------------
+
+#[test]
+fn the_asking_chat_cancels_its_own_waiting_task_by_its_number_and_it_never_starts() {
+    let (plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "write it up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let [tidy, write] = ids_of(&held, root)[..] else {
+        panic!("two waiting")
+    };
+
+    let said = asks(&held, &id, root, What::CancelWaiting { waiting: tidy });
+
+    let Answer::Task(answered) = said else {
+        panic!("cancelled, not {said:?}")
+    };
+    assert_eq!(
+        *answered,
+        Answered::CancelledWaiting {
+            waiting: tidy,
+            name: "tidy up".to_owned()
+        }
+    );
+    assert_eq!(
+        ids_of(&held, root),
+        [write],
+        "only that one left the question"
+    );
+    assert_eq!(
+        held.chats()
+            .pass_on()
+            .question(root)
+            .and_then(|one| one.answer),
+        None,
+        "nothing was answered"
+    );
+    assert!(settled(&held, &id).is_empty(), "nothing started");
+    let events = purlis_core::eventlog::read(&plane.root.join("events")).expect("the log");
+    let cancels: Vec<_> = events
+        .iter()
+        .filter(|one| one.kind == crate::passon::AUDITED)
+        .filter(|one| one.body.get("asked").and_then(|word| word.as_str()) == Some("cancel"))
+        .collect();
+    assert_eq!(cancels.len(), 1, "audited once");
+    assert_eq!(cancels[0].body["actor"], format!("chat {root}"));
+    assert_eq!(cancels[0].body["waiting"], tidy);
+    assert!(
+        matches!(
+            asks(&held, &id, root, What::CancelWaiting { waiting: tidy }),
+            Answer::No { .. }
+        ),
+        "a task cancelled is cancelled once"
+    );
+}
+
+#[test]
+fn a_chat_cannot_cancel_a_waiting_task_another_chat_asked_for() {
+    let (plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let task = ids_of(&held, root)[0];
+    let alpha = held.root().join("workspaces").join("alpha");
+    let other = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+
+    let refused = asks(&held, &id, other, What::CancelWaiting { waiting: task });
+    let gone = asks(
+        &held,
+        &id,
+        other,
+        What::CancelWaiting {
+            waiting: task + 100,
+        },
+    );
+
+    let (Answer::No { why: refused }, Answer::No { why: gone }) = (refused, gone) else {
+        panic!("both refused")
+    };
+    assert_eq!(
+        refused.replace(&task.to_string(), "N"),
+        gone.replace(&(task + 100).to_string(), "N"),
+        "another chat's task reads as one that is not there"
+    );
+    assert_eq!(ids_of(&held, root), [task], "it still waits");
+    let events = purlis_core::eventlog::read(&plane.root.join("events")).expect("the log");
+    assert!(
+        !events
+            .iter()
+            .any(|one| one.body.get("asked").and_then(|word| word.as_str()) == Some("cancel")),
+        "a refusal is not audited as a cancel"
+    );
+}
+
+#[test]
+fn a_chats_cancel_the_audit_log_refuses_cancels_nothing() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let refusing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refuses = Arc::clone(&refusing);
+    let planes =
+        planes_on(&host).recording_events(Some(crate::hooks::Events::in_the_host(move |_| {
+            if refuses.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("the log is full".to_owned())
+            } else {
+                Ok(())
+            }
+        })));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let root = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let task = ids_of(&held, root)[0];
+
+    refusing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = asks(&held, &id, root, What::CancelWaiting { waiting: task });
+
+    assert!(matches!(refused, Answer::No { .. }), "{refused:?}");
+    assert_eq!(ids_of(&held, root), [task], "it still waits");
 }

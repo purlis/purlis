@@ -15,7 +15,7 @@ import { answerThrough } from "./asks";
 import { NoticeInCentre, NoticeList, NoticeOf } from "./Notice";
 import { ChatNotices } from "./ChatNotices";
 import type { DispatchPending, Shown, VaultRefused } from "./bindings";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { NETWORK } from "./settings/GrantedList";
 
 /**
@@ -495,16 +495,20 @@ describe("the refused vault Notice", () => {
     const answered = await notice();
     expect(answered).toHaveTextContent(said);
 
-    const followed: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const followed: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => followed.push(at));
     try {
       await user.click(within(answered).getByRole("button", { name: "Open the Allowed list" }));
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
     expect(followed).toEqual([
-      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+      {
+        level: "project",
+        plane: PLANE,
+        link: { group: NETWORK, setting: `${NETWORK}.allowed` },
+        origin: { plane: PLANE, chat: 7 },
+      },
     ]);
     expect(within(answered).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });

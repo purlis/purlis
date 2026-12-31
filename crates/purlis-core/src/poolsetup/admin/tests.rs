@@ -24,6 +24,7 @@ fn refused_the_rights() -> doctor::Report {
             "asked context kind-team, API server https://127.0.0.1:6443/".into(),
             "Kubernetes v1.36.4".into(),
         ],
+        notes: Vec::new(),
         findings: vec![doctor::Finding::new(
             "you may not apply the install's cluster-scoped definitions",
             "ask your cluster's admin to install purlis, or for the rights",
@@ -34,6 +35,8 @@ fn refused_the_rights() -> doctor::Report {
 fn on_the_cluster(report: doctor::Report) -> Facts {
     Facts {
         engine: Engine::Missing,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -93,6 +96,7 @@ fn where_doctor_shows_the_person_cant_install_check_offers_the_words_for_their_a
 fn a_cluster_the_install_can_set_up_has_nothing_to_send() {
     let ready = doctor::Report {
         holds: vec!["Kubernetes v1.36.4".into()],
+        notes: Vec::new(),
         findings: vec![doctor::Finding {
             install: true,
             ..doctor::Finding::new("upstream agent-sandbox v1.0.6: not installed", "apply it")

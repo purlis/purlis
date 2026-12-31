@@ -14,7 +14,8 @@ import {
 } from "./bindings";
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
@@ -41,7 +42,18 @@ const ACCOUNTS: SettingsLink = { group: "you.accounts" };
  * **A line of the project's, as purlis can tell it without GitHub** (#8244): the App's client id and
  * who uses it. Nothing is proved, so nothing says what the App acts as.
  */
-function Row({ row, busy, onRemove }: { row: IdentityRow; busy: boolean; onRemove: () => void }) {
+function Row({
+  row,
+  removing,
+  busy,
+  onRemove,
+}: {
+  row: IdentityRow;
+  /** Whether this one is being removed, and whether any is. */
+  removing: boolean;
+  busy: boolean;
+  onRemove: () => void;
+}) {
   return (
     <section className="agent-identity-row" aria-label={row.host}>
       <header className="agent-identity-row-head">
@@ -58,13 +70,7 @@ function Row({ row, busy, onRemove }: { row: IdentityRow; busy: boolean; onRemov
         </p>
       ) : (
         <ButtonRow size="md">
-          <Button
-            variant="secondary"
-            aria-disabled={busy || undefined}
-            onPress={() => {
-              if (!busy) onRemove();
-            }}
-          >
+          <Button variant="secondary" pending={removing} unavailable={busy} onPress={onRemove}>
             Remove
           </Button>
         </ButtonRow>
@@ -76,10 +82,12 @@ function Row({ row, busy, onRemove }: { row: IdentityRow; busy: boolean; onRemov
 /** An App purlis made and never finished: its key is kept, and removing it is all that is left. */
 function Unfinished({
   pending,
+  removing,
   busy,
   onRemove,
 }: {
   pending: IdentityPending;
+  removing: boolean;
   busy: boolean;
   onRemove: () => void;
 }) {
@@ -92,13 +100,7 @@ function Unfinished({
         purlis made this App and kept its key, and its setup never finished. Nothing uses it.
       </p>
       <ButtonRow size="md">
-        <Button
-          variant="secondary"
-          aria-disabled={busy || undefined}
-          onPress={() => {
-            if (!busy) onRemove();
-          }}
-        >
+        <Button variant="secondary" pending={removing} unavailable={busy} onPress={onRemove}>
           Remove
         </Button>
       </ButtonRow>
@@ -168,7 +170,8 @@ type Read =
 export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [removing, setRemoving] = useState<{ host: string; app: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** The App being removed. */
+  const [atWork, setAtWork] = useState<string>();
   const [gone, setGone] = useState<IdentityRemoved | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const again = useCallback(() => {
@@ -182,11 +185,11 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
   const remove = (app: string) => {
     setRemoving(null);
     setTrouble(null);
-    setBusy(true);
+    setAtWork(app);
     void answer(commands.agentIdentityRemove(plane, app))
       .then(setGone, (why: unknown) => setTrouble(whyOf(why)))
       .finally(() => {
-        setBusy(false);
+        setAtWork(undefined);
         again();
       });
   };
@@ -198,7 +201,12 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
       <Notice
         cause="agent-identity-one-login"
         title="Your sign-in replaces this"
-        fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
+        fixes={[
+          {
+            label: "Open accounts",
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
+          },
+        ]}
       >
         A chat on this machine works as you, through the sign-in you make once for each forge host
         in Settings › You › Accounts. A chat on a pool uses that sign-in too, through its runner.
@@ -237,7 +245,8 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
         <Row
           key={`${row.app}-${at}`}
           row={row}
-          busy={busy}
+          removing={atWork === row.app}
+          busy={atWork !== undefined}
           onRemove={() => setRemoving({ host: row.host, app: row.app })}
         />
       ))}
@@ -245,7 +254,8 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
         <Unfinished
           key={pending.app}
           pending={pending}
-          busy={busy}
+          removing={atWork === pending.app}
+          busy={atWork !== undefined}
           onRemove={() => setRemoving({ host: "github.com", app: pending.app })}
         />
       ))}

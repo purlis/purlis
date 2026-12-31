@@ -143,7 +143,8 @@ fn same_directory(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// Whether the record at `root` names any chat `record` does. Read through the guarded
+/// Whether the record at `root` names any chat `record` does, or a task that waits for disk in it
+/// (#8208), by its dispatch's id. Read through the guarded
 /// [`super::read_or_refusal`] (no link, a plain file, bounded), and only its ids are compared:
 /// nothing it names is run. A record there that is refused or unreadable holds none, because a
 /// refused record is not evidence of a copy.
@@ -159,6 +160,7 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
         r.chats
             .iter()
             .filter_map(|chat| chat.identity.id.clone())
+            .chain(r.waiting_for_disk.iter().map(|task| task.id.clone()))
             .collect()
     };
     let theirs = ids(&there);
@@ -168,18 +170,46 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
 /// `record` with every chat given a new id on `here`'s device. The run is cleared too, as the
 /// original's: the start that puts the chat back begins one of the copy's own. Everything else
 /// a chat is (its number, name, conversation and `resumed_from`) is the copy's as much as the
-/// original's, and is kept.
+/// original's, and is kept. **It keeps the id it had, as one it was copied from** (#10660): the
+/// record of a close it was reopened from still names it by that one. **A lineage's root follows
+/// the chat it names** (#10640): left at the original's id, a task and the chat at the top of its
+/// lineage would read as two lineages.
 fn reminted(record: Record, here: &CloneSeat) -> Record {
+    let minted: Vec<(Option<String>, String)> = record
+        .chats
+        .iter()
+        .map(|chat| (chat.identity.id.clone(), super::mint()))
+        .collect();
+    let now = |root: String| {
+        minted
+            .iter()
+            .find(|(was, _)| was.as_ref() == Some(&root))
+            .map_or(root, |(_, id)| id.clone())
+    };
     let chats = record
         .chats
         .into_iter()
-        .map(|chat| super::Chat {
+        .zip(&minted)
+        .map(|(chat, (was, id))| super::Chat {
             identity: super::Identity {
-                id: Some(super::mint()),
+                id: Some(id.clone()),
+                copied_from: {
+                    let mut ids = chat.identity.copied_from;
+                    ids.extend(was.clone());
+                    ids
+                },
                 device: here.device.clone(),
                 run: None,
+                root: chat.identity.root.map(|root| match root {
+                    super::CarriedRoot::Of(root) => super::CarriedRoot::Of(now(root)),
+                    super::CarriedRoot::Unknown => super::CarriedRoot::Unknown,
+                }),
                 ..chat.identity
             },
+            from: chat.from.map(|from| super::HandedFrom {
+                root: from.root.map(&now),
+                ..from
+            }),
             ..chat
         })
         .collect();
@@ -196,6 +226,9 @@ fn reminted(record: Record, here: &CloneSeat) -> Record {
         Record {
             chats,
             focuses,
+            // The disk a task waits for, and the chat that asked for it, are the original's, which
+            // starts it: a copy would start it a second time (R-486).
+            waiting_for_disk: Vec::new(),
             ..record
         },
         here,
@@ -260,6 +293,8 @@ mod tests {
                     device: device.map(str::to_owned),
                     run: Some(RUN.to_owned()),
                     resumed_from: None,
+                    root: None,
+                    copied_from: Vec::new(),
                 },
                 ..Default::default()
             }],
@@ -383,6 +418,36 @@ mod tests {
 
         assert_eq!(arrival, Arrival::Moved);
         assert_eq!(on_disk.focuses.get("alpha"), Some(&focus));
+    }
+
+    #[test]
+    fn a_copy_and_a_backup_restore_drop_the_tasks_waiting_for_disk_and_a_move_keeps_them() {
+        // R-263, R-486 (D5, #8208): the original starts them, so a copy that did would start each a
+        // second time.
+        let dir = tempfile::tempdir().unwrap();
+        let (original, copy, moved) = (
+            dir.path().join("a"),
+            dir.path().join("b"),
+            dir.path().join("c"),
+        );
+        a_project_with_a_chat(&original, Some(DEVICE));
+        let task = crate::diskwait::tests::waiting(7);
+        let record = Record {
+            waiting_for_disk: vec![task.clone()],
+            ..read(&original)
+        };
+        write(&original, &record).expect("the record is written");
+        copied(&original, &copy);
+
+        let (arrival, on_disk) = launched(&copy, Some(OTHER_DEVICE));
+        assert_eq!(arrival, Arrival::Copied);
+        assert!(on_disk.waiting_for_disk.is_empty());
+        assert_eq!(on_disk.dealt, 7, "and its number is still not dealt again");
+
+        std::fs::rename(&original, &moved).unwrap();
+        let (arrival, on_disk) = launched(&moved, Some(DEVICE));
+        assert_eq!(arrival, Arrival::Moved);
+        assert_eq!(on_disk.waiting_for_disk, [task]);
     }
 
     #[test]
@@ -640,6 +705,106 @@ mod tests {
         }
     }
 
+    /// #10640: the ids are minted again, and the lineages are the ones they were.
+    #[test]
+    fn a_copy_s_chats_are_in_the_lineages_they_were_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (original, copy) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&original).unwrap();
+        let chat = |number: u32, id: &str| Chat {
+            program: "claude".to_owned(),
+            number: Some(number),
+            name: "ide".to_owned(),
+            identity: Identity {
+                id: Some(id.to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resumed_id = super::super::mint();
+        let mut resumed = chat(2, &resumed_id);
+        resumed.identity.root = Some(CarriedRoot::Of(CHAT.to_owned()));
+        let task = Chat {
+            from: Some(HandedFrom {
+                id: Some(CHAT.to_owned()),
+                chat: 1,
+                name: "ide".to_owned(),
+                workspace: crate::active::Place::PlaneRoot,
+                report: Owed::Due,
+                mode: Mode::Task,
+                depth: 1,
+                root: Some(CHAT.to_owned()),
+                above: None,
+                by_person: false,
+                long: false,
+                policy: None,
+            }),
+            ..chat(3, &super::super::mint())
+        };
+        let record = Record {
+            chats: vec![chat(1, CHAT), resumed, task],
+            dealt: 3,
+            clone_seat: Some(CloneSeat::of(&original, Some(DEVICE.into()))),
+            ..Default::default()
+        };
+        write(&original, &record).unwrap();
+        copied(&original, &copy);
+
+        let (arrival, back) = launched(&copy, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        let top = back.chats[0].identity.id.as_deref();
+        assert_ne!(top, Some(CHAT));
+        for chat in &back.chats {
+            assert_eq!(chat.lineage_root(), top, "{:?}", chat.number);
+        }
+    }
+
+    /// #10640: a copy keeps the closed chats' records as they were, so one names the root by the
+    /// id it had in the original. No chat of the copy has that id, and it is no root there.
+    #[test]
+    fn a_chat_that_closed_before_the_copy_has_no_root_in_it() {
+        const CLOSED: &str = "01K6E8ZK6V4Q9T0N3M2B1C5D7M";
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (original, copy) = (base.join("a"), base.join("b"));
+        a_project_with_a_chat(&original, Some(DEVICE));
+        let closed = crate::chatrecords::ChatRecord {
+            number: 9,
+            id: CLOSED.to_owned(),
+            title: "check staging".to_owned(),
+            started: "2026-12-26T09:00:00Z".to_owned(),
+            ended: "2026-12-26T10:00:00Z".to_owned(),
+            started_by: crate::chatrecords::StartedBy::Person,
+            place: "alpha".to_owned(),
+            earlier: Vec::new(),
+            chat: Some(Chat {
+                program: "claude".to_owned(),
+                name: "ide.9".to_owned(),
+                identity: Identity {
+                    id: Some(CLOSED.to_owned()),
+                    root: Some(CarriedRoot::Of(CHAT.to_owned())),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        };
+        crate::chatrecords::keep(&original, &closed).unwrap();
+        let root_in = |project: &Path| {
+            crate::lineageroot::read(project, &super::super::read(project).chats, CLOSED)
+        };
+        assert_eq!(root_in(&original).as_deref(), Some(CHAT));
+        copied(&original, &copy);
+        let kept = crate::chatrecords::path(&copy);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::copy(crate::chatrecords::path(&original), kept).unwrap();
+
+        let (arrival, _) = launched(&copy, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        assert_eq!(root_in(&copy), None);
+    }
+
     #[test]
     fn a_copy_s_chats_keep_everything_but_the_ids_they_shared() {
         let dir = tempfile::tempdir().unwrap();
@@ -656,6 +821,8 @@ mod tests {
                 device: Some(DEVICE.to_owned()),
                 run: Some(RUN.to_owned()),
                 resumed_from: Some(super::super::tests::RESUMED.to_owned()),
+                root: Some(CarriedRoot::Unknown),
+                copied_from: Vec::new(),
             },
             ..Default::default()
         };
@@ -676,6 +843,7 @@ mod tests {
         assert_eq!(back.name, "ide.7");
         assert_eq!(back.label.as_deref(), Some("triage"));
         assert_eq!(back.resume, chat.resume);
+        assert_eq!(back.identity.copied_from, [CHAT], "and the id it had");
         assert_eq!(
             back.identity.resumed_from.as_deref(),
             Some(super::super::tests::RESUMED)

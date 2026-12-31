@@ -1,6 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from "react";
+import { PRIVACY_NOTICE, PrivacyNoticeDialog, READ_PRIVACY_NOTICE } from "../PrivacyNotice";
+import { Button } from "../ui/button/Button";
+import { hasARecipient, useUsageData } from "../usageDataAnswers";
 import {
   AgentDraftsChoice,
   ALWAYS_SEND_SAYS,
@@ -15,6 +19,7 @@ import { answerReports, useReportConsent } from "../reportAnswers";
 import { useMembersMayAlwaysSend } from "../reportProjectRule";
 import { REPORTS_ALSO } from "./catalogue";
 import { SentReports } from "./SentReports";
+import type { RowIds } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 
 /**
@@ -38,7 +43,7 @@ export function reportsGroup(plane?: string): SettingsGroup {
     label: "Reports",
     help: "Crash reports, and report drafts agents write, which help fix purlis. Nothing is sent before you choose.",
     also: REPORTS_ALSO,
-    settings: [crashReports, agentDrafts, alwaysSend(plane), whatIsSent, sentList],
+    settings: [crashReports, agentDrafts, alwaysSend(plane), whatIsSent, sentList, privacyNotice],
   };
 }
 
@@ -138,6 +143,32 @@ const whatIsSent: LiveSetting = {
   writes: "nothing",
   useControl: () => ({ control: (ids) => <WhatReportsSend ids={ids} /> }),
 };
+
+/**
+ * The privacy notice (#10707), read here offline. Drawn only in a build that has a recipient for
+ * Usage data, as the question that opens it is asked only there: until then its text is a draft.
+ */
+const privacyNotice: LiveSetting = {
+  id: "you.reports.privacy",
+  label: PRIVACY_NOTICE,
+  help: "What purlis sends when you say yes, who receives it, and how to have it deleted.",
+  writes: "nothing",
+  useShown: function useHasARecipient() {
+    return !!useUsageData().standing?.question;
+  },
+  absent: () => !hasARecipient(),
+  useControl: () => ({ control: (ids) => <ReadPrivacyNotice ids={ids} /> }),
+};
+
+function ReadPrivacyNotice({ ids }: { ids: RowIds }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
+      <Button onPress={() => setOpen(true)}>{READ_PRIVACY_NOTICE}</Button>
+      {open && <PrivacyNoticeDialog onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
 
 const sentList: LiveSetting = {
   id: "you.reports.sent",

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::super::tests::{LINK, Shared, a_window, the_windows};
+use super::super::tests::{LINK, Shared, a_window, says_what_goes, the_windows};
 use super::super::*;
 use super::InCluster;
 
@@ -97,6 +97,8 @@ struct Desktop {
     decided: Arc<Mutex<Vec<crate::sandbox::reach::Decision>>>,
     relaying: Arc<Relaying>,
     numbers: Arc<Mutex<Vec<u64>>>,
+    /// Every line its host handed on, as the window read it.
+    told: Arc<Mutex<Vec<Heard>>>,
 }
 
 /// A host the person may allow the composed chat live.
@@ -145,8 +147,10 @@ fn a_desktop_saying(
     let ran: Arc<Mutex<Vec<String>>> = Arc::default();
     let decided: Arc<Mutex<Vec<crate::sandbox::reach::Decision>>> = Arc::default();
     let numbers: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let told: Arc<Mutex<Vec<Heard>>> = Arc::default();
     let relaying = Relaying::new({
         let (host, there, numbers) = (Arc::clone(&host), Arc::clone(there), Arc::clone(&numbers));
+        let told = Arc::clone(&told);
         Box::new(move |id, heard| {
             if !there.load(Ordering::SeqCst) {
                 return false;
@@ -154,6 +158,7 @@ fn a_desktop_saying(
             numbers.lock().unwrap().push(id);
             let heard: Heard =
                 serde_json::from_str(&serde_json::to_string(heard).unwrap()).unwrap();
+            told.lock().unwrap().push(heard.clone());
             let host = Arc::clone(&host);
             let reply: Reply = Arc::new(move |replied: Replied| {
                 let replied: Replied =
@@ -208,6 +213,7 @@ fn a_desktop_saying(
         decided,
         relaying,
         numbers,
+        told,
     }
 }
 
@@ -301,6 +307,91 @@ fn a_composed_chats_tool_runs_on_its_host_on_the_values_its_desktop_sent() {
         said(&written),
         "read typed\n",
         "its input reached the run here"
+    );
+}
+
+/// #10619: a run composed here may hand its chat a value from before it is asked for until all it
+/// wrote has gone back, whoever runs it.
+#[test]
+fn a_run_composed_here_is_told_of_until_all_it_wrote_has_gone_back() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let went = Arc::default();
+    says_what_goes(&desktop.relaying, &went);
+
+    let (written, mut asker, done) = an_exec_through(desktop.host, kubectl_asked());
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+    let runs_still = ["goes", "to those there"];
+    assert_eq!(*went.lock().unwrap(), runs_still);
+    writeln!(asker, "typed").unwrap();
+    asker.shutdown(std::net::Shutdown::Write).unwrap();
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(said(&written), "read typed\n");
+    assert_eq!(*went.lock().unwrap(), ["goes", "to those there", "over"]);
+}
+
+/// #10619: a run that waits for a window goes to those there as one takes it, not to those there as
+/// it was asked for.
+#[test]
+fn a_run_that_waited_for_a_window_is_told_of_again_as_it_is_handed_on() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let went = Arc::default();
+    says_what_goes(&desktop.relaying, &went);
+    let times = || {
+        let went = went.lock().unwrap();
+        went.iter().filter(|one| **one == "to those there").count()
+    };
+
+    let (_written, asker, done) = an_exec_through(desktop.host, kubectl_asked());
+    soon("it never waited", || times() > 0);
+    let before = times();
+    there.store(true, Ordering::SeqCst);
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+
+    assert!(times() > before);
+    asker.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(went.lock().unwrap().last(), Some(&"over"));
+}
+
+/// #10464: a chat that ran on past its host's restart runs its tools on the next one, held to what
+/// the last recorded of it. Until that is read back, and where it cannot be, nothing is run.
+#[test]
+fn a_chat_taken_back_from_the_last_host_runs_its_tools_here() {
+    let project = a_composed_chat();
+    let kept = crate::hostedchats::to_keep(project.path(), COMPOSED).expect("kept");
+    let kept = serde_json::to_vec(&kept).unwrap();
+    // The next host knows the chat for one that ran on, and nothing else of it.
+    crate::hostedchats::forget(project.path(), COMPOSED);
+    crate::hostedchats::ran_on(project.path(), COMPOSED);
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let host = Arc::new(desktop.host);
+
+    let (written, asker, done) = an_exec_on(Arc::clone(&host), kubectl_asked());
+    drop(asker);
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(said(&written).contains("restart the chat"), "{written:?}");
+    assert!(desktop.heard.lock().unwrap().is_empty(), "no value is sent");
+    assert!(desktop.ran.lock().unwrap().is_empty());
+
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    crate::hostedchats::took_back(project.path(), COMPOSED, &kept, None).expect("read back");
+    let (_, asker, done) = an_exec_on(host, kubectl_asked());
+    // One that hung up before its values came would be run nothing.
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+    drop(asker);
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(
+        *desktop.ran.lock().unwrap(),
+        [r#"chat 21 as "devops" ran /opt/kube/kubectl get pods with ["kubeconfig"]"#],
     );
 }
 
@@ -621,6 +712,223 @@ fn a_command_its_host_armed_no_tool_for_is_refused_there_and_never_handed_on() {
         "the window was asked nothing"
     );
     assert!(desktop.ran.lock().unwrap().is_empty());
+}
+
+/// **A program its persona declares no tool for** (#9736): its host tells its desktop the names
+/// the window builds the declaring line from, never a value or an argument, and refuses the run
+/// as before, with nothing handed on to run.
+#[test]
+fn a_program_its_persona_declares_no_tool_for_is_told_to_its_desktop_by_name_and_refused() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "db".into();
+    ask.secret_exec.env = vec!["PGPASSWORD=pass".into()];
+    ask.secret_exec.file = vec!["PGSSLCERT=cert".into()];
+    ask.secret_exec.command = vec![
+        "/usr/local/bin/psql".into(),
+        "--the-runs-own-argument".into(),
+    ];
+
+    let (written, _asker, done) = an_exec_through(desktop.host, ask);
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(
+        matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+        "{}",
+        said(&written)
+    );
+    let told = desktop.told.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        [Heard::Undeclared(crate::hookwire::UndeclaredProgram {
+            chat: COMPOSED,
+            persona: "devops".into(),
+            program: "psql".into(),
+            vault: "db".into(),
+            values: vec![
+                crate::hookwire::HandOver {
+                    var: "PGPASSWORD".into(),
+                    key: "pass".into(),
+                    handed: "env".into(),
+                },
+                crate::hookwire::HandOver {
+                    var: "PGSSLCERT".into(),
+                    key: "cert".into(),
+                    handed: "file".into(),
+                },
+            ],
+        })]
+    );
+    let line = serde_json::to_string(&told[0]).unwrap();
+    assert!(!line.contains("the-runs-own-argument"), "{line}");
+    assert!(
+        desktop.heard.lock().unwrap().is_empty(),
+        "nothing handed on"
+    );
+    assert!(desktop.ran.lock().unwrap().is_empty());
+}
+
+/// A tool its persona does declare, refused for another reason, is no undeclared program: its
+/// desktop is told nothing, since there is no line to add.
+#[test]
+fn a_declared_tool_refused_for_another_reason_tells_its_desktop_nothing() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "another".into();
+
+    let (written, _asker, done) = an_exec_through(desktop.host, ask);
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(
+        matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+        "{}",
+        said(&written)
+    );
+    assert!(desktop.told.lock().unwrap().is_empty());
+}
+
+/// A `secret exec` of `program`, undeclared for the composed chat's persona, handing one value.
+fn an_undeclared_run_of(program: &str) -> brokered::Ask {
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "db".into();
+    ask.secret_exec.env = vec!["PGPASSWORD=pass".into()];
+    ask.secret_exec.file = Vec::new();
+    ask.secret_exec.command = vec![format!("/usr/local/bin/{program}")];
+    ask
+}
+
+/// The programs of the undeclared runs `told` holds, in the order they were told.
+fn undeclared_told(told: &[Heard]) -> Vec<String> {
+    told.iter()
+        .filter_map(|heard| match heard {
+            Heard::Undeclared(asked) => Some(asked.program.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// **Refused while no window hears its host** (#10009): the newest undeclared run of the chat
+/// waits on the host, one for the chat, and is told once to a window as it holds the project,
+/// with no line of any chat's needed first. The run itself is refused at once, as it is with a window there.
+#[test]
+fn an_undeclared_run_refused_while_no_window_hears_waits_and_the_newest_is_told_once_one_does() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let host = Arc::new(desktop.host);
+    for program in ["psql", "pg_dump"] {
+        let (written, _asker, done) = an_exec_on(Arc::clone(&host), an_undeclared_run_of(program));
+        assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+        assert!(
+            matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+            "{}",
+            said(&written)
+        );
+    }
+    assert!(desktop.told.lock().unwrap().is_empty());
+
+    there.store(true, Ordering::SeqCst);
+    desktop.relaying.a_window_holds();
+    desktop.relaying.a_window_holds();
+
+    assert_eq!(
+        undeclared_told(&desktop.told.lock().unwrap()),
+        ["pg_dump"],
+        "the newest, once"
+    );
+}
+
+/// An undeclared run that waited for a window is let go of with its chat (#10009): a chat that
+/// went has no pane to show it on.
+#[test]
+fn an_undeclared_run_that_waited_is_let_go_of_when_its_chat_goes() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let (_written, _asker, done) = an_exec_through(desktop.host, an_undeclared_run_of("psql"));
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+
+    desktop.relaying.chat_went(COMPOSED);
+    there.store(true, Ordering::SeqCst);
+    desktop.relaying.a_window_holds();
+
+    assert!(desktop.told.lock().unwrap().is_empty());
+}
+
+/// **At most [`MOST_WAITING`] chats' undeclared runs wait** (#10009): a runner can't grow what
+/// its host keeps for a window without bound. A chat already waiting still has its newest kept.
+#[test]
+fn undeclared_runs_wait_for_at_most_so_many_chats() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let asked = |chat: u32, program: &str| crate::hookwire::UndeclaredProgram {
+        chat,
+        persona: "devops".into(),
+        program: program.into(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+    let most = u32::try_from(MOST_WAITING).unwrap();
+    for chat in 1..=most + 1 {
+        relaying.tell_undeclared(asked(chat, "psql"));
+    }
+    relaying.tell_undeclared(asked(1, "pg_dump"));
+
+    let kept = relaying.undeclared_waiting.lock().unwrap().clone();
+    assert_eq!(kept.len(), MOST_WAITING);
+    assert!(!kept.contains_key(&(most + 1)));
+    assert_eq!(kept[&1].program, "pg_dump");
+}
+
+/// **An undeclared run past the names' bound is not kept** (#10009): what one entry costs the
+/// host is bounded by [`UNDECLARED_NAME_KEPT_AT_MOST`] and a tool's values, not by a line's frame.
+#[test]
+fn an_undeclared_run_with_a_name_past_the_bound_or_too_many_values_is_not_kept() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let long = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST + 1);
+    let mut asked = crate::hookwire::UndeclaredProgram {
+        chat: 1,
+        persona: "devops".into(),
+        program: long.clone(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 2;
+    asked.program = "psql".into();
+    asked.values = vec![crate::hookwire::HandOver {
+        var: "V".into(),
+        key: long,
+        handed: "env".into(),
+    }];
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 3;
+    asked.values = (0..=crate::sandbox::tools::MOST_VALUES)
+        .map(|n| crate::hookwire::HandOver {
+            var: format!("V{n}"),
+            key: "k".into(),
+            handed: "env".into(),
+        })
+        .collect();
+    relaying.tell_undeclared(asked.clone());
+    assert!(relaying.undeclared_waiting.lock().unwrap().is_empty());
+
+    asked.chat = 4;
+    asked.values.truncate(crate::sandbox::tools::MOST_VALUES);
+    asked.program = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST);
+    relaying.tell_undeclared(asked);
+    assert_eq!(
+        relaying.undeclared_waiting.lock().unwrap().len(),
+        1,
+        "at the bound"
+    );
 }
 
 #[test]

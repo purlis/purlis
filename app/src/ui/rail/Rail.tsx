@@ -86,8 +86,10 @@ export interface RailProjectProps extends Drawn {
   /** How many things wait on the person in it (R79); none draws no badge. */
   waiting?: number;
   /** Its unsaved work (charter-app#302): a dot at its bottom corner, and what the Saving tab
-   *  would say, as its tooltip's second line. `blocked` is a save that cannot go on. */
-  unsaved?: { blocked: boolean; says: string };
+   *  would say, as its tooltip's second line. `blocked` is a save that cannot go on. `words`,
+   *  where given, are what a screen reader hears of it (`unsavedMark.ts`, #10005): uncommitted
+   *  files, a settings draft not saved, or both. */
+  unsaved?: { blocked: boolean; says: string; words?: string };
   /** Its colour, a name of the theme's palette (`projectColour.ts`), and the tokens it draws
    *  in it: its monogram's and its ground's. Absent draws the accent. */
   colour?: { colour: string | undefined; tint: Record<string, string> };
@@ -126,7 +128,9 @@ export function RailProject({
     waits,
     load?.says,
     waiting > 0 ? `${waiting} waiting` : undefined,
-    unsaved === undefined ? undefined : unsaved.blocked ? "saving is blocked" : "unsaved work",
+    unsaved === undefined
+      ? undefined
+      : (unsaved.words ?? (unsaved.blocked ? "saving is blocked" : "uncommitted files")),
   ].filter((one) => one !== undefined);
   // Said as its description, beside what it is handed (a drag's instructions), which
   // `aria-description` would lose to.

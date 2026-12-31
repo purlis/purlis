@@ -133,6 +133,7 @@ fn every_command() -> Vec<Command> {
         Command::Write {
             chat: CHAT.into(),
             bytes: b"y".to_vec(),
+            whose: None,
         },
         Command::Resize {
             chat: CHAT.into(),
@@ -296,6 +297,41 @@ fn every_command() -> Vec<Command> {
         Command::Board {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // Whether a chat's prompt is empty, and a line typed only there: the window's alone
+        // (1.138).
+        Command::PromptOf {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+        },
+        Command::TypeIfEmpty {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+            bytes: b"y\r".to_vec(),
+            known_empty: true,
+        },
+        // What a held project's chats are answered from in the home: the window's alone (1.130).
+        Command::TellHome {
+            project: "01J9PRJCT00000000000000000".into(),
+            facts: serde_json::json!({}),
+            masks: Some(purlis_session_protocol::session::GivenMasks::new(
+                "a part".into(),
+            )),
+        },
+        // And what that home alone masks, to the window alone (1.139).
+        Command::HomeMasks {
+            project: "01J9PRJCT00000000000000000".into(),
+            list: "a list".into(),
+            at: 0,
+        },
+        // Which projects the host is the home of: a device with full rights alone (1.131).
+        Command::OpenAtHome {
+            path: "/home/dev/ledger".into(),
+            approving: None,
+        },
+        Command::LeaveHome {
+            path: "/home/dev/ledger".into(),
+        },
+        Command::HomeProjects,
         // A browser driven for a chat: the window's alone (1.11).
         Command::Browse {
             program: CHAT.into(),
@@ -308,7 +344,15 @@ fn every_command() -> Vec<Command> {
         Command::ProgramsOf {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // And what a start it had no answer to came to (1.135, #10845).
+        Command::WhichHost,
+        Command::StartCameTo {
+            project: "01J9PRJCT00000000000000000".into(),
+            run: "01J9ZQ3V7K8M2N4P6R8T0V2X5A".into(),
+        },
         Command::Quit,
+        // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
+        Command::StandDown,
         // The window's note of a program, kept in the host for it (1.39, #2025).
         Command::NoteProgram {
             program: CHAT.into(),
@@ -551,6 +595,38 @@ fn every_command() -> Vec<Command> {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
+        // What a phone's screens show, and a phone's read the window answers (1.119, #9913).
+        Command::PhoneSummary {
+            project: "01J9PRJCT00000000000000000".into(),
+            summary: purlis_session_protocol::phones::PhoneSummary::default(),
+        },
+        Command::PhoneRead {
+            question: 1,
+            read: purlis_session_protocol::phones::PhoneRead::Gone {},
+        },
+        // The screen a phone watches (1.124, #9918).
+        Command::PhoneScreen {
+            watch: 1,
+            screen: purlis_session_protocol::phones::PhoneScreen::Gone {},
+        },
+        // The conversation a phone follows, and the word to forget those it keeps (1.127, #10351).
+        Command::PhoneConversation {
+            follow: 1,
+            shown: purlis_session_protocol::phones::PhoneConversation::Gone {},
+        },
+        Command::ForgetPhoneConversations {},
+        // A phone's mark the window keeps (1.120, #9757).
+        Command::PhoneMarked {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
+        // A chat a phone asked for, started by the window (1.126, #9914).
+        Command::PhoneStarted {
+            question: 1,
+            action: "01JB2Z3V5K7M9P1R3T5W7Y9A1F".into(),
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+            chat: Some(9),
+        },
         Command::FollowAsks { since: None },
         // The phones paired with a host (1.116, #9758): the window's and a terminal's.
         Command::Phones,
@@ -569,6 +645,12 @@ fn every_command() -> Vec<Command> {
             number: "123456".into(),
         },
         Command::CancelPairing,
+        // The press on a paired phone's new key (1.129): the window's alone.
+        Command::SettlePhoneKey {
+            device: "01J9PHNE000000000000000000".into(),
+            key: "ab".repeat(32),
+            use_it: true,
+        },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -674,9 +756,19 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "record",
             "board_moved",
             "board",
+            "prompt_of",
+            "type_if_empty",
+            "tell_home",
+            "home_masks",
+            "open_at_home",
+            "leave_home",
+            "home_projects",
             "browse",
             "programs_of",
+            "which_host",
+            "start_came_to",
             "quit",
+            "stand_down",
             "note_program",
             "note_strays",
             "hold",
@@ -703,6 +795,13 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "hold_asks",
             "answer_carried",
             "message_delivered",
+            "phone_summary",
+            "phone_read",
+            "phone_screen",
+            "phone_conversation",
+            "forget_phone_conversations",
+            "phone_marked",
+            "phone_started",
             "follow_asks",
             "phones",
             "remove_phone",
@@ -710,6 +809,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "pair_phone",
             "confirm_phone",
             "cancel_pairing",
+            "settle_phone_key",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -780,6 +880,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "browse",
             // Which of its window's chats run, as the window comes back (#4271).
             "programs_of",
+            "which_host",
+            "start_came_to",
             // The desktop removing the runner (1.25, #2525).
             "unpair",
             "keep_profile",
@@ -939,6 +1041,16 @@ async fn making_a_pairing_code_is_refused_to_every_scope_but_local_ui() {
 }
 
 #[tokio::test]
+async fn the_press_is_refused_to_every_scope_but_local_ui() {
+    let press = |use_it| Command::SettlePhoneKey {
+        device: "01J9PHNE000000000000000000".into(),
+        key: "ab".repeat(32),
+        use_it,
+    };
+    only(&[Scope::LocalUi], &[press(true), press(false)]).await;
+}
+
+#[tokio::test]
 async fn typing_the_number_is_refused_to_every_scope_but_local_ui() {
     let typed = Command::ConfirmPhone {
         number: "123456".into(),
@@ -980,6 +1092,21 @@ async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_p
             .is_some_and(|why| why.contains("persona's tools"));
         let windows = matches!(scope, Scope::LocalUi | Scope::RemoteLink);
         assert_eq!(refused, !windows, "{scope}");
+        // And the lines allowed, one by one (1.122, #10140), on the same terms.
+        let said = client
+            .call(Command::StartProgram(Box::new(session::StartProgram {
+                tools_allowed_lines: Some(vec!["line".into()]),
+                ..session::StartProgram::of(
+                    "01J9PRJCT00000000000000000",
+                    session::ProgramKind::Harness,
+                )
+            })))
+            .await;
+        let refused = said
+            .err()
+            .and_then(|why| why.refusal().map(|refusal| refusal.why.clone()))
+            .is_some_and(|why| why.contains("persona's tools"));
+        assert_eq!(refused, !windows, "lines, {scope}");
     }
 }
 

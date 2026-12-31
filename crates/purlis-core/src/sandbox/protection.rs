@@ -176,7 +176,7 @@ fn tier_of(root: &Path, persona: Option<&str>, made: &Made) -> Tier {
         // where they confirmed it, the file's alone where they did not, and the project's own
         // or the floor where neither says one.
         Why::Persona(_) | Why::WaitsForConfirm(_) => by_the_person(root, persona).unwrap_or(own),
-        Why::NoneChosen | Why::ChainUnread | Why::PeerStart => own,
+        Why::NoneChosen | Why::ChainUnread | Why::PeerStart | Why::PhoneStart => own,
     }
 }
 

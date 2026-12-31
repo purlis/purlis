@@ -245,6 +245,7 @@ mod tests {
                 workspace: Some("alpha".to_owned()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: Worker {
@@ -252,12 +253,14 @@ mod tests {
                 harness: Some("claude".to_owned()),
                 profile: Some("work".to_owned()),
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("talk".to_owned()),
             place: Place {
                 workspace: Some("beta".to_owned()),
                 folder: Some("workspaces/beta".to_owned()),
                 worktree: None,
+                rest: Default::default(),
             },
             brief: brief.to_owned(),
             report_owed: true,
@@ -309,6 +312,7 @@ mod tests {
                     outcome: Outcome::Done,
                     text: "Healthy.".to_owned(),
                     changed: dispatchrecord::Changed::default(),
+                    rest: Default::default(),
                 }),
                 usage: None,
             },
@@ -334,8 +338,10 @@ mod tests {
             repo: "svc".to_owned(),
             piece: "talk-01".to_owned(),
             branch: Some("task/talk-01".to_owned()),
+            there_before: false,
             removed: None,
             kept: Vec::new(),
+            rest: Default::default(),
         });
         dispatchrecord::open(&root, asked, at("2026-10-07T12:00:00Z")).unwrap();
 

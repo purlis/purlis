@@ -2,10 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
+import { Channel } from "@tauri-apps/api/core";
 import { LoaderCircle } from "lucide-react";
-import { commands, type LandQuestion, type PlaneId, type PushQuestion } from "./bindings";
+import {
+  commands,
+  type LandQuestion,
+  type PlaneId,
+  type PressWaits,
+  type PushQuestion,
+} from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
 import { AlertDialog, type DialogProps } from "./ui/dialog/Dialog";
+import { Pending } from "./ui/pending/Pending";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /**
@@ -51,20 +59,21 @@ function doing({
   act,
   running,
   done,
-  disabled,
+  lacks,
   onAct,
 }: {
   act: string;
   running: boolean;
   done: boolean;
-  disabled?: boolean;
+  /** What the act needs is not there: never that it runs. */
+  lacks?: boolean;
   onAct: () => void;
 }): Pick<DialogProps, "cancel" | "main"> {
   return {
     cancel: {
       children: done ? "Close" : "Cancel",
       reserve: ["Cancel", "Close"],
-      isDisabled: running,
+      unavailable: running,
     },
     main: {
       children: act,
@@ -73,7 +82,7 @@ function doing({
       ) : undefined,
       variant: "danger",
       // Unavailable while it runs, never disabled: the keyboard stays on it, for a refusal.
-      isDisabled: disabled || done,
+      isDisabled: lacks || done,
       "aria-disabled": running || undefined,
       "aria-busy": running,
       onPress: () => {
@@ -123,6 +132,8 @@ export function PushAsk({
   const [question, setQuestion] = useState<Said<PushQuestion>>();
   const [running, setRunning] = useState(false);
   const [ran, setRan] = useState<Said<string[]>>();
+  /** What the running push waits for, as the core tells it (#10977). */
+  const [waitsOn, setWaitsOn] = useState<string>();
 
   // Bumped when a push was refused: what it would push now is asked again, so the list on
   // screen is always the one the next press hands back.
@@ -141,14 +152,19 @@ export function PushAsk({
   const push = (destinations: PushQuestion["destinations"]) => {
     if (running) return;
     setRunning(true);
-    void asked(() => commands.changePush(plane, workspace, change, destinations)).then((said) => {
-      setRan(said);
-      setRunning(false);
-      if ("refused" in said) {
-        setQuestion(undefined);
-        setRound((n) => n + 1);
-      }
-    });
+    setWaitsOn(undefined);
+    const waiting = new Channel<PressWaits>();
+    waiting.onmessage = (now) => setWaitsOn(now.on);
+    void asked(() => commands.changePush(plane, workspace, change, destinations, waiting)).then(
+      (said) => {
+        setRan(said);
+        setRunning(false);
+        if ("refused" in said) {
+          setQuestion(undefined);
+          setRound((n) => n + 1);
+        }
+      },
+    );
   };
 
   const done = ran !== undefined && "ok" in ran;
@@ -180,7 +196,7 @@ export function PushAsk({
         act: "Push",
         running,
         done,
-        disabled:
+        lacks:
           question === undefined || "refused" in question || question.ok.destinations.length === 0,
         onAct: () => {
           if (question !== undefined && "ok" in question) push(question.ok.destinations);
@@ -207,6 +223,7 @@ export function PushAsk({
           ))}
         </>
       )}
+      {running && <WaitsOn on={waitsOn} />}
       {ran !== undefined && (
         <Outcome
           lines={"ok" in ran ? ran.ok : undefined}
@@ -239,6 +256,8 @@ export function LandAsk({
   const [running, setRunning] = useState(false);
   const [ran, setRan] = useState<Said<string[]>>();
   const [squash, setSquash] = useState(false);
+  /** What the running landing waits for, as the core tells it (#11020). */
+  const [waitsOn, setWaitsOn] = useState<string>();
   // What is on screen, and what the next press hands back: the question this opened with,
   // or, after a landing was refused, the core's answer asked again — `undefined` while that
   // is asked, and a refusal when its gates now refuse.
@@ -250,16 +269,19 @@ export function LandAsk({
   const land = () => {
     if (running || !askable) return;
     setRunning(true);
-    void asked(() => commands.changeLand(plane, workspace, change, q, squash && q.squash)).then(
-      (said) => {
-        setRan(said);
-        setRunning(false);
-        if ("refused" in said) {
-          setNow(undefined);
-          void askLand(plane, workspace, change, q.repo).then(setNow);
-        }
-      },
-    );
+    setWaitsOn(undefined);
+    const waiting = new Channel<PressWaits>();
+    waiting.onmessage = (now) => setWaitsOn(now.on);
+    void asked(() =>
+      commands.changeLand(plane, workspace, change, q, squash && q.squash, waiting),
+    ).then((said) => {
+      setRan(said);
+      setRunning(false);
+      if ("refused" in said) {
+        setNow(undefined);
+        void askLand(plane, workspace, change, q.repo).then(setNow);
+      }
+    });
   };
 
   return (
@@ -278,7 +300,7 @@ export function LandAsk({
         act: q.through === "record" ? "Record" : "Land",
         running,
         done,
-        disabled: !askable,
+        lacks: !askable,
         onAct: land,
       })}
     >
@@ -332,6 +354,7 @@ export function LandAsk({
           )}
         />
       )}
+      {running && <WaitsOn on={waitsOn} />}
       {ran !== undefined && (
         <Outcome
           lines={"ok" in ran ? ran.ok : undefined}
@@ -340,4 +363,10 @@ export function LandAsk({
       )}
     </AlertDialog>
   );
+}
+
+/** What a running press waits for. There before its words, so a screen reader says each wait as
+ *  it comes (#10977). */
+function WaitsOn({ on }: { on: string | undefined }) {
+  return <div role="status">{on !== undefined && <Pending>{`Waiting for ${on}…`}</Pending>}</div>;
 }

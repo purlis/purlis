@@ -707,3 +707,24 @@ fn the_longest_history_fits_in_an_answer() {
         "{bytes} bytes"
     );
 }
+
+#[test]
+fn a_dispatch_cancelled_before_it_started_is_no_failure() {
+    // #8208: cancelled while it waited for disk. One that could not start still failed.
+    for (outcome, state, cause) in [
+        ("cancelled", Mark::Ended, "ended-by-person"),
+        ("failed", Mark::Failed, "reported-failed"),
+    ] {
+        let mut record = ended_record(
+            "01KA00000000000000000000D1",
+            "01KA00000000000000000000D0",
+            "alpha",
+            outcome,
+        );
+        record.did_not_start = true;
+        let data = answer(&[], &[record], "alpha", with_history(HISTORY_DEFAULT));
+        let row = &chats_of(&data)[0];
+        assert_eq!(row["cause"], cause, "{outcome}");
+        assert_eq!(row["state"], state.key(), "{outcome}");
+    }
+}

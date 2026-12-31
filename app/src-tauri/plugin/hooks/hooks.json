@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook sessionstart",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook sessionstart",
+            "timeout": 15
           }
         ]
       }
@@ -17,8 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook userpromptsubmit",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook userpromptsubmit",
+            "timeout": 15
           }
         ]
       }
@@ -28,8 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook userpromptexpansion",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook userpromptexpansion",
+            "timeout": 15
           }
         ]
       }
@@ -40,8 +40,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttooluse",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttooluse",
+            "timeout": 15
           }
         ]
       },
@@ -50,8 +50,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttooluse-skill",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttooluse-skill",
+            "timeout": 15
           }
         ]
       },
@@ -60,8 +60,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttooluse-dispatch",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttooluse-dispatch",
+            "timeout": 15
           }
         ]
       },
@@ -70,8 +70,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttooluse-blocked",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttooluse-blocked",
+            "timeout": 15
           }
         ]
       },
@@ -80,8 +80,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttooluse-ownwork",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttooluse-ownwork",
+            "timeout": 15
           }
         ]
       }
@@ -92,8 +92,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttoolusefailure-blocked",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttoolusefailure-blocked",
+            "timeout": 15
           }
         ]
       },
@@ -102,8 +102,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook posttoolusefailure-purlis",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook posttoolusefailure-purlis",
+            "timeout": 15
           }
         ]
       }
@@ -113,8 +113,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook permissiondenied",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook permissiondenied",
+            "timeout": 15
           }
         ]
       }
@@ -124,8 +124,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook notification",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook notification",
+            "timeout": 15
           }
         ]
       }
@@ -135,8 +135,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook stop",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook stop",
+            "timeout": 15
           }
         ]
       }
@@ -146,8 +146,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook stopfailure",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook stopfailure",
+            "timeout": 15
           }
         ]
       }
@@ -157,8 +157,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook subagentstop",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook subagentstop",
+            "timeout": 15
           }
         ]
       }
@@ -168,8 +168,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CHARTER_HOOK_BINARY}\" hook sessionend",
-            "timeout": 5
+            "command": "\"${PURLIS_HOOK_BINARY}\" hook sessionend",
+            "timeout": 15
           }
         ]
       }

@@ -14,8 +14,10 @@
  * - **What it yields to** (`yields`): a modal dialog that is up (the operator's ruling of
  *   2026-10-24), any dialog that has the keyboard, the palette while it is up, a chat's terminal
  *   (always, for its Ctrl chords, or off a Mac only), a view off a Mac (its Back and Forward), a
- *   tab that renames on the key, an editor, a field it would be typed into. A key that yields does nothing there: the event goes on to whoever
- *   has the keyboard, as any key the window has no use for does.
+ *   tab that renames on the key, an editor, a field it would be typed into, and Settings while it
+ *   covers the window (#10011: the work's keys act on nothing under it). A key that yields does
+ *   nothing there: the event goes on to whoever has the keyboard, as any key the window has no
+ *   use for does.
  * - **How it is recognised** (`matches`): by the function that has always recognised it, beside
  *   its reasons (`sideKeys.ts`, `taskKeys.ts`, `workspaceSwitch.ts` and the rest), so a layout's
  *   edge cases stay where they are argued. A **path** is a sequence of keys already declared
@@ -49,6 +51,7 @@ import { focusKeySaid, opensTheShortcuts, shortcutsKeySaid, togglesFocus } from 
 import { TRIAGE_LETTER, triageKeyOf, triageKeySaid, type TriageKey } from "../asksTriage";
 import {
   aModalIsUp,
+  settingsCovers,
   inADialog,
   inAChat,
   inAMenu,
@@ -103,7 +106,9 @@ export type Yield =
   /** The keystroke landed in a field or an editor, and the act cannot run now. */
   | "typing"
   /** The keystroke landed in an open menu. */
-  | "menu";
+  | "menu"
+  /** Settings covers the window (#10011, spec #9987): the work under it takes no key. */
+  | "settings";
 
 /** One chord: the key as it types (or by its place, `code`) and the modifiers held. */
 export interface Chord {
@@ -248,7 +253,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("p")], other: [ctl("P", { shift: true })] },
     said: switcherKeySaid,
-    yields: ["modal"],
+    yields: ["modal", "settings"],
     rows: ["project.switch"],
     matches: opensTheSwitcher,
   },
@@ -260,7 +265,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "path",
     chords: { mac: [], other: [] },
     said: (mac) => `${switcherKeySaid(mac)} ${mac ? "↩" : "Enter"}`,
-    yields: [],
+    yields: ["settings"],
   },
   {
     id: "workspaces.open",
@@ -275,7 +280,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     said: workspacesKeySaid,
     // Taken from a chat's terminal on purpose, as VS Code takes its own app keys (the operator's
     // decision of 2026-10-24, `workspaceSwitch.opensTheWorkspaces`).
-    yields: ["modal", "palette"],
+    yields: ["modal", "palette", "settings"],
     matches: opensTheWorkspaces,
   },
   {
@@ -289,7 +294,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       other: ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => ctl(n)),
     },
     said: (mac) => (mac ? "⌘1–⌘9" : "Ctrl+1–Ctrl+9"),
-    yields: ["modal", "palette", "terminal-off-mac"],
+    yields: ["modal", "palette", "terminal-off-mac", "settings"],
     matches: (e, mac) => pinOfKey(e, mac) !== undefined,
   },
   {
@@ -300,7 +305,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: both(bare("F6")),
     said: sideSaid("next"),
-    yields: ["dialog", "terminal"],
+    yields: ["dialog", "terminal", "settings"],
     rows: ["view.region:next"],
     matches: (e) => f6Of(e)?.back === false,
   },
@@ -312,7 +317,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: both(bare("F6", { shift: true })),
     said: sideSaid("previous"),
-    yields: ["dialog", "terminal"],
+    yields: ["dialog", "terminal", "settings"],
     rows: ["view.region:previous"],
     matches: (e) => f6Of(e)?.back === true,
   },
@@ -349,7 +354,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("E", { shift: true })], other: [ctl("E", { shift: true })] },
     said: sideSaid("explorer"),
-    yields: ["dialog"],
+    yields: ["dialog", "settings"],
     rows: ["view.show:explorer"],
     matches: isSide({ show: "explorer" }),
   },
@@ -362,7 +367,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chords: { mac: [cmd("C", { shift: true })], other: [ctl("C", { shift: true })] },
     said: sideSaid("chats"),
     // Ctrl+Shift+C is a Linux terminal's copy.
-    yields: ["dialog", "terminal-off-mac"],
+    yields: ["dialog", "terminal-off-mac", "settings"],
     rows: ["view.show:chats"],
     matches: isSide({ show: "chats" }),
   },
@@ -375,7 +380,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chords: { mac: [cmd("F", { shift: true })], other: [ctl("F", { shift: true })] },
     said: sideSaid("search"),
     // Off a Mac, inside a chat, Ctrl+Shift+F is the chat's find bar (`searchKey.ts`).
-    yields: ["dialog", "terminal-off-mac"],
+    yields: ["dialog", "terminal-off-mac", "settings"],
     rows: ["search.files"],
     matches: isSide({ show: "search" }),
   },
@@ -387,7 +392,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: both(ctl("G", { shift: true })),
     said: sideSaid("changes"),
-    yields: ["dialog"],
+    yields: ["dialog", "settings"],
     rows: ["view.show:changes"],
     matches: isSide({ show: "changes" }),
   },
@@ -412,7 +417,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chords: { mac: [cmd("b")], other: [ctl("b")] },
     said: sideSaid("navigation"),
     // Ctrl+B is readline's back-char and tmux's prefix.
-    yields: ["dialog", "terminal-off-mac"],
+    yields: ["dialog", "terminal-off-mac", "settings"],
     rows: ["view.toggle:navigation"],
     matches: isSide({ toggle: "navigation" }),
   },
@@ -427,7 +432,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       other: [ctl("b", { alt: true, code: "KeyB" })],
     },
     said: sideSaid("aside"),
-    yields: ["dialog", "terminal-off-mac"],
+    yields: ["dialog", "terminal-off-mac", "settings"],
     rows: ["view.toggle:aside"],
     matches: isSide({ toggle: "aside" }),
   },
@@ -440,7 +445,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chords: { mac: [cmd("j")], other: [ctl("j")] },
     said: sideSaid("panel"),
     // Ctrl+J is a terminal's newline.
-    yields: ["dialog", "terminal-off-mac"],
+    yields: ["dialog", "terminal-off-mac", "settings"],
     rows: ["view.toggle:panel"],
     matches: isSide({ toggle: "panel" }),
   },
@@ -455,7 +460,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       other: [ctl("Enter", { shift: true })],
     },
     said: focusKeySaid,
-    yields: ["modal"],
+    yields: ["modal", "settings"],
     rows: ["focus.toggle"],
     matches: togglesFocus,
   },
@@ -468,7 +473,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chords: { mac: [cmd("/")], other: [ctl("/")] },
     said: shortcutsKeySaid,
     // An editor comments a line on it (CodeMirror's `Mod-/`).
-    yields: ["modal", "editor"],
+    yields: ["modal", "editor", "settings"],
     rows: ["shortcuts.show"],
     matches: opensTheShortcuts,
   },
@@ -526,7 +531,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: "settings.open",
-    does: "Open Settings",
+    // ⌘, toggles (#10011, spec #9987 § Keys and focus).
+    does: "Open or close Settings",
     group: "Window",
     where: "window",
     kind: "native",
@@ -564,7 +570,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("T", { shift: true })], other: [ctl("T", { shift: true })] },
     said: shellKeySaid,
-    yields: ["modal"],
+    yields: ["modal", "settings"],
     rows: ["shell.new"],
     matches: opensAShell,
   },
@@ -581,7 +587,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("t")], other: [ctl("t")] },
     said: (mac) => (mac ? "⌘T" : "Ctrl+T"),
-    yields: ["modal", "palette", "terminal-off-mac"],
+    yields: ["modal", "palette", "terminal-off-mac", "settings"],
     rows: ["tab.new"],
     matches: (e, mac) => isChord(e, mac ? cmd("t") : ctl("t")),
   },
@@ -593,7 +599,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("n")], other: [ctl("n")] },
     said: (mac) => (mac ? "⌘N" : "Ctrl+N"),
-    yields: ["modal", "palette", "terminal-off-mac"],
+    yields: ["modal", "palette", "terminal-off-mac", "settings"],
     rows: ["chat.new"],
     matches: (e, mac) => isChord(e, mac ? cmd("n") : ctl("n")),
   },
@@ -608,7 +614,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     // Ctrl+Shift+T is. An editor keeps it, for a Save As of its own.
     chords: { mac: [USE_SKILL.mac], other: [USE_SKILL.other] },
     said: (mac) => (mac ? "⌘⇧S" : "Ctrl+Shift+S"),
-    yields: ["modal", "editor"],
+    yields: ["modal", "editor", "settings"],
     // Each chat's Use skill… row (`chat.useskill:<session>`) says it, as each tab's Close row says
     // ⌫: the key opens it on the chat in front, the pane with the keyboard in a split tab.
     rows: ["chat.useskill:"],
@@ -622,7 +628,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("J", { shift: true })], other: [ctl("J", { shift: true })] },
     said: (mac) => taskKeySaid("menu", mac),
-    yields: ["dialog", "typing"],
+    yields: ["dialog", "typing", "settings"],
     rows: [TASK_KEY_ROW.menu],
     matches: isTask("menu"),
   },
@@ -634,7 +640,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     kind: "key",
     chords: { mac: [cmd("H", { shift: true })], other: [ctl("H", { shift: true })] },
     said: (mac) => taskKeySaid("back", mac),
-    yields: ["dialog", "typing"],
+    yields: ["dialog", "typing", "settings"],
     rows: [TASK_KEY_ROW.back],
     matches: isTask("back"),
   },
@@ -653,7 +659,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     // Forward (`moveKeys.ts`), and an editor's own (CodeMirror moves a line on Alt with Up and
     // Down, and by syntax on Alt with Left and Right). On a Mac an editor adds a cursor above or
     // below on ⌘⌥ with Up and Down, and keeps those two.
-    yields: ["dialog", "menu", "terminal-off-mac", "view-off-mac", "editor-chords"],
+    yields: ["dialog", "menu", "terminal-off-mac", "view-off-mac", "editor-chords", "settings"],
     editorKeeps: {
       mac: ["ArrowUp", "ArrowDown"].map((key) => cmd(key, { alt: true })),
       other: ARROW_KEYS.map((key) => bare(key, { alt: true })),
@@ -671,7 +677,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       other: [ctl("]", { shift: true, code: "BracketRight" })],
     },
     said: (mac) => tabStepSaid("next", mac),
-    yields: ["dialog", "typing"],
+    yields: ["dialog", "typing", "settings"],
     matches: (e, mac) => tabStepOf(e, mac) === "next",
   },
   {
@@ -685,7 +691,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       other: [ctl("[", { shift: true, code: "BracketLeft" })],
     },
     said: (mac) => tabStepSaid("previous", mac),
-    yields: ["dialog", "typing"],
+    yields: ["dialog", "typing", "settings"],
     matches: (e, mac) => tabStepOf(e, mac) === "previous",
   },
   {
@@ -698,7 +704,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     said: (mac) => (mac ? "⌘Z" : "Ctrl+Z"),
     // A field's and an editor's own Undo come first, and off a Mac Ctrl+Z is the chat's
     // (#4763): its handler holds it as not runnable in a field, so the field keeps the key.
-    yields: ["modal", "dialog", "palette", "editor", "terminal-off-mac", "typing"],
+    yields: ["modal", "dialog", "palette", "editor", "terminal-off-mac", "typing", "settings"],
     // The palette's Undo row (`UNDO_LAYOUT_ID`) runs the same Undo.
     rows: ["layout.undo"],
     matches: (e, mac) => isChord(e, mac ? cmd("z") : ctl("z")),
@@ -713,7 +719,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     said: (mac) => (mac ? "⌘⇧M" : "Ctrl+Shift+M"),
     // **Placement mode** (#4764): claimed over a chat's terminal, where xterm.js sends no byte
     // for it on either keyboard, so nothing is kept from a chat; a dialog keeps its keys.
-    yields: ["modal", "dialog", "palette", "typing"],
+    yields: ["modal", "dialog", "palette", "typing", "settings"],
     matches: (e, mac) => isChord(e, mac ? cmd("M", { shift: true }) : ctl("M", { shift: true })),
   },
   {
@@ -1326,6 +1332,8 @@ export function yieldsTo(entry: Shortcut, e: KeyboardEvent, held: Held = {}): Yi
         return held.runnable === false && typedInto(on);
       case "menu":
         return inAMenu(on);
+      case "settings":
+        return settingsCovers();
     }
     return false;
   });
@@ -1410,6 +1418,9 @@ function covers(rule: Yield, platform: Platform, chord: Chord): readonly Scope[]
       return ["editor", "form"];
     case "menu":
       return ["menu"];
+    case "settings":
+      // A state of the window, not a place in it: it takes no place from another key.
+      return [];
   }
 }
 

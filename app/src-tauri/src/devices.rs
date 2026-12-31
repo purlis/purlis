@@ -32,9 +32,11 @@
 //!
 //! The window's alone (`ui::WINDOW_ONLY`): the view links to runners on the person's machine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+use purlis_core::shown::addresses;
 
 use crate::dockerpools::{PoolLimitsShown, PoolLink};
 use crate::planes::PlaneId;
@@ -275,7 +277,7 @@ pub const MOST_SHOWN: usize = 200;
 /// or why a link is down. One line (a line end or a tab is a space), with no character a reader
 /// would not see there (`purlis_unicode`'s one rule: a reordering or a format character is
 /// dropped), no address's user or password (`ssh://me:pw@host` is `ssh://…@host`), no secret
-/// passed as an address's parameter (`?token=…`, [`without_secret_parameters`]), and at most
+/// passed as an address's parameter (`?token=…`, [`addresses`]), and at most
 /// [`MOST_SHOWN`] characters, then `…`.
 pub fn shown_safely(text: &str) -> String {
     shown_safely_within(text, MOST_SHOWN)
@@ -293,7 +295,7 @@ pub fn shown_safely_within(text: &str, most: usize) -> String {
         .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
         .collect();
     let seen = purlis_unicode::unhidden(&one_line, purlis_unicode::Breaks::Marked);
-    let hidden = without_userinfo(&seen);
+    let hidden = addresses::without_userinfo(&seen);
     let mut words: Vec<&str> = hidden.split(' ').filter(|word| !word.is_empty()).collect();
     // A word the cut ends part way through is not shown where it may be an address: what of it
     // would be hidden may lie past the cut.
@@ -305,7 +307,9 @@ pub fn shown_safely_within(text: &str, most: usize) -> String {
     // hidden may lie past the cut. Any other address (`unix:///…`, `https://host/…`) stays.
     if cut
         && let Some(open) = words.iter().rposition(|word| may_hold_a_user(word))
-        && !words[open..].iter().any(|word| decoded(word).contains('@'))
+        && !words[open..]
+            .iter()
+            .any(|word| addresses::decoded(word).contains('@'))
     {
         words.truncate(open);
     }
@@ -324,396 +328,19 @@ pub fn shown_safely_within(text: &str, most: usize) -> String {
     out
 }
 
-/// Whether `word` is an address that may hold a user once [`parted_addresses`] has read it:
+/// Whether `word` is an address that may hold a user once [`addresses`] has read it:
 /// one it wrote `scheme://…`, or one whose authority, as its escapes read, still holds a `:`.
 fn may_hold_a_user(word: &str) -> bool {
     if word.ends_with("://…") {
         return true;
     }
-    let read = decoded(word);
+    let read = addresses::decoded(word);
     read.find("://").is_some_and(|scheme| {
         read[scheme + 3..]
             .split('/')
             .next()
             .is_some_and(|authority| authority.contains(':'))
     })
-}
-
-/// `text` with the user and password before a host written `…`, word by word: in
-/// `scheme://user[:password]@host`, the whole of what stands between `://` and the word's last
-/// `@` (a password may hold a `/`), and in `user@host` without a scheme (as ssh writes it), what
-/// stands before the `@`, a password holding any character. An image named by its digest at its
-/// full length (`name[:tag]@sha256:…`) is kept whole ([`is_digest`]).
-///
-/// A word written in percent escapes (`%3A`, `%2F`, `%40`) is read as it would be written
-/// unescaped, and shown so where that hides a user. An address a blank parts
-/// (`scheme://user:pass word@host`) loses what stands between its `://` and its `@` across the
-/// words ([`parted_addresses`]).
-fn without_userinfo(text: &str) -> String {
-    // Words alone: two blanks in a row (a `\r\n`) part two words as one blank does.
-    let mut words: Vec<String> = text
-        .split(' ')
-        .filter(|word| !word.is_empty())
-        // Parameters first: an `@` inside one's value would otherwise be read as a user's.
-        .map(|word| one_word(&without_secret_parameters(word)))
-        .collect();
-    parted_addresses(&mut words);
-    words.join(" ")
-}
-
-/// How an escape of the character written `code` in hex stands at the start of `text`: how many
-/// times it is escaped and how long it is. `%3F` is (1, 3); `%253F`, the same escaped again, is
-/// (2, 5).
-fn escape_at(text: &str, code: &str) -> Option<(usize, usize)> {
-    let mut rest = text.strip_prefix('%')?;
-    let mut depth = 1;
-    loop {
-        if rest.get(..2)?.eq_ignore_ascii_case(code) {
-            return Some((depth, 1 + 2 * depth));
-        }
-        rest = rest.strip_prefix("25")?;
-        depth += 1;
-    }
-}
-
-/// What parts one parameter of an address from the next: the start of a query or a fragment, or
-/// a mark between parameters.
-struct Separator {
-    /// How many times it is escaped: none where it is written as itself.
-    depth: usize,
-    length: usize,
-    /// It starts a query.
-    query: bool,
-}
-
-/// The separator `text` starts with, as written or as an escape, if it starts with one.
-fn separator_at(text: &str) -> Option<Separator> {
-    if let Some(ch @ ('?' | '&' | '#' | ';')) = text.chars().next() {
-        return Some(Separator {
-            depth: 0,
-            length: 1,
-            query: ch == '?',
-        });
-    }
-    ["3f", "26", "23"].into_iter().find_map(|code| {
-        escape_at(text, code).map(|(depth, length)| Separator {
-            depth,
-            length,
-            query: code == "3f",
-        })
-    })
-}
-
-/// Whether a parameter called `name` carries a secret. Read without its case, its escapes or
-/// the marks between its parts, so `access_token`, `accessToken` and `X-Amz-Security-Token` are
-/// one kind of name.
-fn is_secret_parameter(name: &str) -> bool {
-    let mut read = name.to_owned();
-    // A name inside an address inside an address is escaped more than once.
-    loop {
-        let once = percent_encoding::percent_decode_str(&read)
-            .decode_utf8_lossy()
-            .into_owned();
-        if once == read {
-            break;
-        }
-        read = once;
-    }
-    let compact: String = read
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect();
-    // Whole names only, where the word ends many a harmless one (`monkey`, `bypass`).
-    ["key", "pwd", "pass", "sig", "auth"].contains(&compact.as_str())
-        || [
-            "token",
-            "secret",
-            "password",
-            "passwd",
-            "passphrase",
-            "credential",
-            "credentials",
-            "signature",
-            "authorization",
-            "apikey",
-            "accesskey",
-            "accesskeyid",
-            "privatekey",
-            "secretkey",
-            "authkey",
-            "sessionid",
-            "jwt",
-        ]
-        .iter()
-        .any(|end| compact.ends_with(end))
-}
-
-/// `word` with the value of each parameter that carries a secret written `…`: one whose name
-/// says so ([`is_secret_parameter`]), or whose value has a credential's shape. Every other
-/// parameter, and the rest of the address, stays as it is.
-///
-/// A value ends at the next `&` or `#`, or at a quote that closes the address; one introduced by
-/// an escape (`%3F`, `%26`), an address inside an address, ends too at a separator escaped no
-/// more times than that one. It does not end at a `;`, which a secret may hold: after `;name=`
-/// the rest of the word is hidden, up to one of the marks above.
-///
-/// A secret value that holds an `@` cannot be told from a password that holds a `?`, so there
-/// everything from the address's `://` on is written `…`.
-fn without_secret_parameters(word: &str) -> String {
-    let mut out = String::with_capacity(word.len());
-    // What of `word` is already in `out`, and where the next separator is looked for.
-    let mut kept = 0;
-    let mut at = 0;
-    while at < word.len() {
-        let Some(mark) = separator_at(&word[at..]) else {
-            at += word[at..].chars().next().map_or(1, char::len_utf8);
-            continue;
-        };
-        let name_from = at + mark.length;
-        at = name_from;
-        let rest = &word[name_from..];
-        let Some((name_ends, equals)) = rest.char_indices().find_map(|(index, ch)| {
-            if ch == '=' {
-                return Some((index, 1));
-            }
-            rest.get(index..)
-                .and_then(|from| escape_at(from, "3d"))
-                .map(|(_, length)| (index, length))
-        }) else {
-            continue;
-        };
-        let name = &rest[..name_ends];
-        // A name with a separator in it is no name: the next pass reads from that separator.
-        if (0..name.len()).any(|index| name.get(index..).and_then(separator_at).is_some()) {
-            continue;
-        }
-        let from = name_from + name_ends + equals;
-        let value = &word[from..];
-        let length = value
-            .char_indices()
-            .find(|(index, ch)| {
-                matches!(ch, '&' | '#' | '"' | '\'')
-                    || value
-                        .get(*index..)
-                        .and_then(separator_at)
-                        .is_some_and(|next| {
-                            next.depth > 0 && next.depth <= mark.depth && !next.query
-                        })
-            })
-            .map_or(value.len(), |(index, _)| index);
-        let value = &value[..length];
-        if value.is_empty()
-            || !(is_secret_parameter(name)
-                || purlis_core::secretshape::secret_kind(value).is_some())
-        {
-            continue;
-        }
-        if decoded(value).contains('@')
-            && let Some(scheme) = word.find("://")
-        {
-            return format!("{}…", &word[..scheme + 3]);
-        }
-        out.push_str(&word[kept..from]);
-        out.push('…');
-        kept = from + length;
-        at = kept;
-    }
-    out.push_str(&word[kept..]);
-    out
-}
-
-/// [`without_userinfo`] of one word, as it is written or as its percent escapes read.
-fn one_word(word: &str) -> String {
-    let hidden = without_userinfo_in(word);
-    if hidden != word {
-        return hidden;
-    }
-    match unescaped(word) {
-        Some(read) => {
-            let hidden = without_userinfo_in(&read);
-            if hidden == read {
-                word.to_owned()
-            } else {
-                hidden
-            }
-        }
-        None => hidden,
-    }
-}
-
-/// `word` with its escapes of `:`, `/` and `@` (`%3A`, `%2F`, `%40`, in either case) read as
-/// those characters, where it holds an escaped `@`; `None` where it holds none.
-fn unescaped(word: &str) -> Option<String> {
-    word.to_ascii_lowercase()
-        .contains("%40")
-        .then(|| decoded(word))
-}
-
-/// `word` with its escapes of `:`, `/` and `@` (`%3A`, `%2F`, `%40`, in either case) read as
-/// those characters, and every other character as it is.
-fn decoded(word: &str) -> String {
-    let mut read = String::with_capacity(word.len());
-    let mut rest = word;
-    while let Some(at) = rest.find('%') {
-        read.push_str(&rest[..at]);
-        let escaped = rest.get(at + 1..at + 3).map(str::to_ascii_lowercase);
-        let ch = match escaped.as_deref() {
-            Some("3a") => Some(':'),
-            Some("2f") => Some('/'),
-            Some("40") => Some('@'),
-            _ => None,
-        };
-        match ch {
-            Some(ch) => {
-                read.push(ch);
-                rest = &rest[at + 3..];
-            }
-            None => {
-                read.push('%');
-                rest = &rest[at + 1..];
-            }
-        }
-    }
-    read.push_str(rest);
-    read
-}
-
-/// **An address a blank parts, hidden across its words**: a word `scheme://…:…` with no `@`,
-/// then the first later word with one (before any word that is an address of its own), each read
-/// as its percent escapes read ([`decoded`]). What stands between the `://` and that `@` is a
-/// user's where the first word is not a host and a port (`scheme://host:port`), where the word
-/// with the `@` comes right after it, or where that word is itself hidden as a user's
-/// (`…@host`) or begins with its `@`: the words between go, and both are written `scheme://…` and `…@host`. A word
-/// `scheme://user:…` that no `@` follows is written `scheme://…`.
-fn parted_addresses(words: &mut Vec<String>) {
-    let mut at = 0;
-    while at < words.len() {
-        let read = decoded(&words[at]);
-        let Some(scheme) = read.find("://") else {
-            at += 1;
-            continue;
-        };
-        let rest = &read[scheme + 3..];
-        let authority = rest.split('/').next().unwrap_or_default();
-        if read.contains('@') || !authority.contains(':') {
-            at += 1;
-            continue;
-        }
-        let hosted = is_host_and_port(authority);
-        let opened = read[..scheme + 3].to_owned();
-        let next = words[at + 1..]
-            .iter()
-            .map(|later| decoded(later))
-            .position(|later| later.contains('@') || later.contains("://"))
-            .map(|after| at + 1 + after)
-            .filter(|next| !decoded(&words[*next]).contains("://"));
-        let host_of = |word: &str| {
-            let word = decoded(word);
-            word.rfind('@')
-                .map(|sign| word[sign..].to_owned())
-                .unwrap_or_default()
-        };
-        match next {
-            Some(next)
-                if !hosted
-                    || next == at + 1
-                    || words[next].contains("…@")
-                    || words[next].starts_with('@') =>
-            {
-                let host = host_of(&words[next]);
-                words[at] = format!("{opened}…");
-                words[next] = format!("…{host}");
-                words.drain(at + 1..next);
-                at += 2;
-            }
-            None if !hosted => {
-                words[at] = format!("{opened}…");
-                at += 1;
-            }
-            _ => at += 1,
-        }
-    }
-}
-
-/// Whether `authority`, what follows `://` up to its first `/`, is a host and a port:
-/// `host:digits` or `[address]:digits`, the digits possibly none.
-fn is_host_and_port(authority: &str) -> bool {
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(bracketed) => match bracketed.split_once(']') {
-            Some((_, "")) => return true,
-            Some((_, after)) => match after.strip_prefix(':') {
-                Some(port) => ("[]", port),
-                None => return false,
-            },
-            None => return false,
-        },
-        None => match authority.split_once(':') {
-            Some(parts) => parts,
-            None => return true,
-        },
-    };
-    !host.is_empty() && !host.contains(':') && port.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-/// [`without_userinfo`] of the one word `word`, as it is written.
-fn without_userinfo_in(word: &str) -> String {
-    let Some(at) = word.rfind('@') else {
-        return word.to_owned();
-    };
-    // An image named by its digest (`name[:tag]@sha256:<64 hex>`) is kept whole: no host is
-    // spelled that way.
-    if is_digest(&word[at..]) {
-        return word.to_owned();
-    }
-    if let Some(scheme) = word.find("://").filter(|scheme| scheme + 3 <= at) {
-        return format!("{}…{}", &word[..scheme + 3], &word[at..]);
-    }
-    let (before, after) = word.split_at(at);
-    // A name and a password (`name:…@`) is a user's, whatever the password holds: one at the
-    // word's start, or one after a path's last `/`. Anything else before its `@` names a path
-    // or a registry.
-    let whole = before
-        .split_once(':')
-        .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'));
-    let after_a_path = before.rsplit_once('/').filter(|(_, last)| {
-        last.split_once(':')
-            .is_some_and(|(name, _)| !name.is_empty())
-    });
-    if !whole && after_a_path.is_none() && (before.is_empty() || before.contains('/')) {
-        return word.to_owned();
-    }
-    // Keep what opens the word (a quote, a bracket, a path): only the name itself goes.
-    let first_letter = || {
-        before
-            .char_indices()
-            .find(|(_, ch)| ch.is_alphanumeric())
-            .map_or(before.len(), |(at, _)| at)
-    };
-    let opens = if whole {
-        first_letter()
-    } else {
-        after_a_path.map_or_else(first_letter, |(path, _)| path.len() + 1)
-    };
-    format!("{}…{after}", &before[..opens])
-}
-
-/// Whether `after`, a word from its `@` on, is a digest at its full length, in either case:
-/// `@sha256:` and 64 hex digits, `@sha384:` and 96, or `@sha512:` and 128, then at most the
-/// punctuation that ends a sentence or a quote.
-fn is_digest(after: &str) -> bool {
-    let lower = after.to_ascii_lowercase();
-    [("@sha256:", 64), ("@sha384:", 96), ("@sha512:", 128)]
-        .iter()
-        .any(|(algorithm, length)| {
-            lower.strip_prefix(algorithm).is_some_and(|rest| {
-                rest.len() >= *length
-                    && rest.as_bytes()[..*length].iter().all(u8::is_ascii_hexdigit)
-                    && rest.as_bytes()[*length..]
-                        .iter()
-                        .all(u8::is_ascii_punctuation)
-            })
-        })
 }
 
 /// **Why a runner did not list what it holds, in purlis's words** (#2052): a refusal says so,
@@ -1127,6 +754,107 @@ pub struct RunnerAsked {
     /// It stopped with what its chats left, so it stays with its home until the person brings their
     /// conversations back or discards them ([`purlis_core::pools::DrainLook::Held`], #4633).
     pub held: bool,
+    /// **The chats whose conversations keep it held, by why** (#10753), as the last try to carry
+    /// them found it. Empty where it is not held, or none was tried since the app started.
+    pub not_carried: Vec<NotCarriedChats>,
+}
+
+/// **The chats of a held runner whose conversations could not be carried for one reason**
+/// (#10753).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NotCarriedChats {
+    pub why: NotCarriedWhy,
+    /// Their names, as this window's projects have them.
+    pub chats: Vec<String>,
+    /// How many more there are that no open project has a record of.
+    pub unnamed: u32,
+}
+
+/// **Why a conversation could not be carried to its pool's runner** (#10753).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, specta::Type)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum NotCarriedWhy {
+    /// A chat ran on one of the two runners without the sandbox, or may have.
+    WithoutTheSandbox,
+    /// The two runners run as different users.
+    AnotherUser,
+    /// opencode's, which only its own import reads.
+    Opencode,
+    /// The pool's runner does not keep the profile it is of.
+    NoProfile { profile: Option<String> },
+    /// The pool's runner has another conversation in its place.
+    Differs,
+    /// It could not be written there.
+    NotWritten,
+}
+
+/// What a held runner's Notice says of `left`, each conversation by its chat's name in `names`,
+/// which are by conversation.
+#[cfg(unix)]
+pub fn not_carried_said(
+    left: &purlis_core::pools::NotCarried,
+    names: &BTreeMap<String, String>,
+) -> Vec<NotCarriedChats> {
+    use purlis_core::dockerpool::NotCopied;
+    use purlis_core::pools::NoCarry;
+    let mut by_why: BTreeMap<NotCarriedWhy, (BTreeSet<String>, BTreeSet<&str>)> = BTreeMap::new();
+    let rule = left.rule.map(|rule| match rule {
+        NoCarry::WithoutTheSandbox => NotCarriedWhy::WithoutTheSandbox,
+        NoCarry::AnotherUser => NotCarriedWhy::AnotherUser,
+    });
+    if let Some(rule) = &rule {
+        by_why.entry(rule.clone()).or_default();
+    }
+    for one in &left.left {
+        let why = rule.clone().unwrap_or_else(|| match one.why {
+            NotCopied::Opencode => NotCarriedWhy::Opencode,
+            NotCopied::NoProfile => NotCarriedWhy::NoProfile {
+                profile: one.profile.clone(),
+            },
+            NotCopied::Differs => NotCarriedWhy::Differs,
+            NotCopied::NotWritten | NotCopied::OnlyRead => NotCarriedWhy::NotWritten,
+        });
+        let (named, unnamed) = by_why.entry(why).or_default();
+        match one.id.as_deref().map(|id| (id, names.get(id))) {
+            Some((_, Some(name))) => {
+                named.insert(shown_safely(name));
+            }
+            Some((id, None)) => {
+                unnamed.insert(id);
+            }
+            None => {}
+        }
+    }
+    by_why
+        .into_iter()
+        .map(|(why, (chats, unnamed))| NotCarriedChats {
+            why,
+            chats: chats.into_iter().collect(),
+            unnamed: u32::try_from(unnamed.len()).unwrap_or(u32::MAX),
+        })
+        .collect()
+}
+
+/// **Each chat the projects of `held` know, by its conversation** (#10753): those closed, and those
+/// still in the strip, ended or not.
+#[cfg(unix)]
+fn names_by_conversation(held: &[std::sync::Arc<crate::planes::Held>]) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for project in held {
+        for closed in purlis_core::chatrecords::every(project.root()) {
+            if let Some(id) = closed.chat.and_then(|chat| chat.resume) {
+                names.insert(id.as_str().to_owned(), closed.title);
+            }
+        }
+        for one in project.chats().open_now() {
+            if let Some(id) = crate::dispatches::conversation_of(project, one.session)
+                && let Some(name) = project.chats().shown_name(one.session)
+            {
+                names.insert(id, name);
+            }
+        }
+    }
+    names
 }
 
 /// **Everything the window has open**, in one walk of the projects it holds: each chat and
@@ -1212,6 +940,9 @@ pub struct PoolDisk {
     /// How many of its runners' homes Docker did not list: their disk is not known, and is
     /// said apart rather than counted as nothing.
     pub not_listed: u32,
+    /// How many of its runners' homes Docker listed with no size purlis could read (#3856), as
+    /// where Docker did not work it out: said apart too, and not as one not listed.
+    pub size_not_known: u32,
 }
 
 /// **The disk each pool's runners hold**, as the use table says it (#3493).
@@ -1231,7 +962,7 @@ pub enum DiskHeld {
 pub fn disk_of(
     pools: &[String],
     homes: &[HomeOf],
-    held: Result<BTreeMap<String, u64>, String>,
+    held: Result<BTreeMap<String, Option<u64>>, String>,
 ) -> DiskHeld {
     let held = match held {
         Ok(held) => held,
@@ -1244,7 +975,8 @@ pub fn disk_of(
     let pools = pools
         .iter()
         .map(|pool| {
-            let of: Vec<Option<u64>> = homes
+            // Each of its homes: not listed, listed with no size, or its size.
+            let of: Vec<Option<Option<u64>>> = homes
                 .iter()
                 .filter(|home| home.pool == *pool)
                 .map(|home| held.get(&home.volume).copied())
@@ -1252,12 +984,16 @@ pub fn disk_of(
             let bytes: u64 = of
                 .iter()
                 .flatten()
+                .flatten()
                 .fold(0, |sum, one| sum.saturating_add(*one));
+            let count = |which: Option<Option<u64>>| {
+                u32::try_from(of.iter().filter(|one| **one == which).count()).unwrap_or(u32::MAX)
+            };
             PoolDisk {
                 pool: pool.clone(),
                 kilobytes: u32::try_from(bytes.saturating_add(500) / 1000).unwrap_or(u32::MAX),
-                not_listed: u32::try_from(of.iter().filter(|one| one.is_none()).count())
-                    .unwrap_or(u32::MAX),
+                not_listed: count(None),
+                size_not_known: count(Some(None)),
             }
         })
         .collect();
@@ -1430,12 +1166,13 @@ pub async fn device_runner(
     let (_, _, open) = what_is_open(&planes);
     #[cfg(unix)]
     {
+        let projects = planes.every_held();
         crate::answer("device_runner", "asking a runner how it is", move || {
             let name = format!("{pool}/{runner}");
             asking().once(
                 &name,
                 WAITS_AT_MOST,
-                || ask_runner(&pool, &runner, &name, &open),
+                || ask_runner(&pool, &runner, &name, &open, &projects),
                 || Ok(unanswered(contacts().last(&name))),
             )
         })
@@ -1461,6 +1198,7 @@ pub fn unanswered(last: Option<u64>) -> RunnerAsked {
         holds: NotOpenHere::default(),
         ran_this_week: None,
         held: false,
+        not_carried: Vec::new(),
     }
 }
 
@@ -1471,6 +1209,7 @@ fn ask_runner(
     runner: &str,
     name: &str,
     open: &OpenHere,
+    projects: &[std::sync::Arc<crate::planes::Held>],
 ) -> Result<RunnerAsked, String> {
     let config = purlis_core::machine::config_root()
         .ok_or_else(|| "There is no config home on this machine.".to_owned())?;
@@ -1488,6 +1227,12 @@ fn ask_runner(
             && ran.as_ref().is_ok_and(|ran| {
                 purlis_core::pools::drain_look(&kept, *ran) == purlis_core::pools::DrainLook::Held
             });
+    // Its chats are looked up by name only where some are left to name.
+    let not_carried = held
+        .then(|| crate::poolfollow::not_carried_by(&config, pool, runner))
+        .flatten()
+        .map(|left| not_carried_said(&left, &names_by_conversation(projects)))
+        .unwrap_or_default();
     let asked = answered(
         ran.map(|ran| ran.running),
         || {
@@ -1516,6 +1261,7 @@ fn ask_runner(
     Ok(RunnerAsked {
         ran_this_week: Some(u32::try_from(ran).unwrap_or(u32::MAX)),
         held,
+        not_carried,
         holds: not_open_here(&asked.holds, open, pool),
         standing: asked.standing,
         link: asked.link,

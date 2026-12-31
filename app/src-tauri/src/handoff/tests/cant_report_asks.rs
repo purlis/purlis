@@ -27,6 +27,8 @@ fn arrived(task: bool, cant_report_asks: bool) -> Arrived {
             outcome: None,
             by_person: None,
             asker_waiting: None,
+            request: None,
+            waiting: None,
         }),
         workspace: Some("alpha".to_owned()),
         persona: None,

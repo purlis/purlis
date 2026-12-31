@@ -229,6 +229,29 @@ pub struct HeadAt {
     /// `conflict`. The forge refuses to merge or queue such a request, so nobody is asked to.
     /// A mergeability the forge has not worked out yet is no conflict.
     pub conflicts: bool,
+    /// **Where its head is** (#10656). `None` where it is in another repo than the request, or the
+    /// forge did not say: purlis records no push there.
+    pub from: Option<HeadBranch>,
+}
+
+/// **The branch a request's head is**, in the request's own repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadBranch {
+    /// The forge's numeric id of the repo.
+    pub repo_id: u64,
+    pub branch: String,
+}
+
+impl HeadBranch {
+    /// `branch`, where the repo it is in (`its`) is the request's own (`own`).
+    pub(super) fn of(own: Option<u64>, its: Option<u64>, branch: Option<&str>) -> Option<Self> {
+        let repo_id = own.filter(|own| Some(*own) == its)?;
+        let branch = branch.filter(|branch| !branch.is_empty())?;
+        Some(Self {
+            repo_id,
+            branch: branch.to_owned(),
+        })
+    }
 }
 
 /// **One review of a request** ([`super::backend::Requests::reviews`]), as the forge gives it:
@@ -275,6 +298,14 @@ pub enum ReviewState {
     Dismissed,
     /// A comment, or a review not yet sent: it changes nothing a reviewer said before.
     Commented,
+}
+
+/// **Where `enqueue_at` put the request** (#9949): its place in its target branch's queue or
+/// train, as the forge's answer names it (GitHub's `mergeQueueEntry.position`), or `None` where
+/// the answer names none (GitLab's car does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Enqueued {
+    pub position: Option<u32>,
 }
 
 /// What `merge_at` got the forge to do, when it did not refuse.
@@ -634,20 +665,31 @@ pub(super) const GITLAB_ACTIVE: [&str; 7] = [
 /// GitLab's refusals of the merge call that mean "this MR cannot be merged now": 405 (not
 /// mergeable) and 422 (it cannot be set to merge). Any other refusal — a 409 for a head that
 /// moved past `sha`, a 401 — is an error.
-pub(super) const GITLAB_NOT_MERGEABLE: [&str; 2] = ["(HTTP 405)", "(HTTP 422)"];
+pub(super) const GITLAB_NOT_MERGEABLE: [u16; 2] = [405, 422];
+
+/// Whether `why`, a refusal's words, ends with one of `statuses` after the forge's own message
+/// (#10346): never one the message quotes, nor `glab`'s bare `HTTP 405`.
+pub(super) fn refused_as(why: &str, statuses: &[u16]) -> bool {
+    super::cli::status_said_after_words(why).is_some_and(|status| statuses.contains(&status))
+}
+
+/// Whether `why` is GitHub's GraphQL refusal in one of `words`. GitHub gives those with no
+/// failing status, so a refusal that ends with one, a proxy's 502 that quotes the words, is
+/// not it (#10346).
+pub(super) fn github_refused_saying(why: &str, words: &[&str]) -> bool {
+    super::cli::status_said(why).is_none() && words.iter().any(|w| why.contains(w))
+}
 
 /// `Queued` for a call that succeeded, `NotQueued` with the forge's words for a refusal that
-/// names one of `nothing_to_wait_for`, and an error for every other failure.
+/// `nothing_to_wait_for` reads as one, and an error for every other failure.
 pub(super) fn not_queued_when(
     said: Result<Result<(), String>, ForgeError>,
-    nothing_to_wait_for: &[&str],
+    nothing_to_wait_for: impl Fn(&str) -> bool,
     doing: &str,
 ) -> Result<AutoMerge, ForgeError> {
     match said? {
         Ok(()) => Ok(AutoMerge::Queued),
-        Err(why) if nothing_to_wait_for.iter().any(|w| why.contains(w)) => {
-            Ok(AutoMerge::NotQueued(why))
-        }
+        Err(why) if nothing_to_wait_for(&why) => Ok(AutoMerge::NotQueued(why)),
         Err(why) => Err(ForgeError::new(format!("{doing} failed: {why}"))),
     }
 }
@@ -802,6 +844,7 @@ mod gate_tests {
             } else {
                 Vec::new()
             },
+            each: Vec::new(),
         }
     }
 

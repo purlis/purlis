@@ -13,16 +13,6 @@ use purlis_core::hookwire::{Output, TurnOutput};
 
 use super::*;
 
-/// A steward chat and the one task it dispatched, on a pretend host.
-fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    (plane, host, planes, id, held, steward, task)
-}
-
 /// Chat `chat`'s harness says a prompt began a turn, and the app hears it.
 fn a_turn_begins(held: &Held, chat: u32) {
     the_board_hears(held, chat, Event::UserPromptSubmit);
@@ -704,7 +694,8 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
         *answered,
         Answered::Closed {
             of: task,
-            name: "check prod".to_owned()
+            name: "check prod".to_owned(),
+            left: None,
         }
     );
     assert!(!open_chats(&held).contains(&task), "its program is ended");
@@ -723,44 +714,12 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
 /// past every try it made.
 #[test]
 fn a_close_reads_no_more_records_in_a_large_store_8558() {
-    use purlis_core::dispatched::{Answered, Asked, What};
-    use purlis_core::dispatchrecord::{self, reads};
+    use purlis_core::dispatched::Answered;
     const SEEDED: usize = 300;
     let (_plane, _host, _planes, id, held, steward, task) = a_finished_open_task();
-    // Ended dispatches of other chats, as a project that has run many tasks keeps them.
     let (record, _) = crate::finished::task_record(&held, task).expect("it has a record");
-    let model = dispatchrecord::read(held.root(), &record).expect("its record reads");
-    for n in 0..SEEDED {
-        let mut other = model.clone();
-        other.id = dispatchrecord::mint();
-        other.worker.chat.id = Some(dispatchrecord::mint());
-        other.worker.chat.chat = 10_000 + u32::try_from(n).unwrap();
-        other.asker.chat.id = Some(dispatchrecord::mint());
-        other.ended = Some("2026-10-07T12:04:30+00:00".to_owned());
-        std::fs::write(
-            dispatchrecord::dir(held.root()).join(format!("{}.json", other.id)),
-            serde_json::to_string_pretty(&other).expect("it serializes"),
-        )
-        .expect("seeded");
-    }
-    // The store's summary of what ended, as the next read of it writes it.
-    let _ = dispatchrecord::latest_for(held.root(), &dispatchrecord::ChatRef::default());
-    let (asked, asking) = (kept(&held), id.clone());
-    let (said, read) = bounded("the close", move || {
-        let _ = reads::taken();
-        let said = answer(
-            &asked,
-            &asking,
-            &Tickets::default(),
-            1,
-            Ask::Task(Box::new(Asked {
-                chat: steward,
-                what: What::Close { of: task },
-            })),
-            &nothing_opens,
-        );
-        (said, reads::taken())
-    });
+    seeds_ended_dispatches(&held, &record, SEEDED);
+    let (said, read) = closes_counting_reads(&held, &id, steward, task);
     let Answer::Task(answered) = said else {
         panic!("closed, not {said:?}");
     };
@@ -781,9 +740,59 @@ fn a_close_reads_no_more_records_in_a_large_store_8558() {
     );
 }
 
+/// Seeds `held`'s store with `many` ended dispatches of other chats, made after dispatch
+/// `model`, as a project that has run many tasks keeps them, and has the store's summary of
+/// what ended written, as the next read of it writes it.
+pub(super) fn seeds_ended_dispatches(held: &Held, model: &str, many: usize) {
+    use purlis_core::dispatchrecord;
+    let model = dispatchrecord::read(held.root(), model).expect("its record reads");
+    for n in 0..many {
+        let mut other = model.clone();
+        other.id = dispatchrecord::mint();
+        other.worker.chat.id = Some(dispatchrecord::mint());
+        other.worker.chat.chat = 10_000 + u32::try_from(n).unwrap();
+        other.asker.chat.id = Some(dispatchrecord::mint());
+        other.ended = Some("2026-10-07T12:04:30+00:00".to_owned());
+        std::fs::write(
+            dispatchrecord::dir(held.root()).join(format!("{}.json", other.id)),
+            serde_json::to_string_pretty(&other).expect("it serializes"),
+        )
+        .expect("seeded");
+    }
+    let _ = dispatchrecord::latest_for(held.root(), &dispatchrecord::ChatRef::default());
+}
+
+/// Chat `asker`'s close of its task `task`: what it is answered, and how many record files the
+/// answer read.
+pub(super) fn closes_counting_reads(
+    held: &Held,
+    id: &PlaneId,
+    asker: u32,
+    task: u32,
+) -> (Answer, usize) {
+    use purlis_core::dispatched::{Asked, What};
+    use purlis_core::dispatchrecord::reads;
+    let (asked, asking) = (kept(held), id.clone());
+    bounded("the close", move || {
+        let _ = reads::taken();
+        let said = answer(
+            &asked,
+            &asking,
+            &Tickets::default(),
+            1,
+            Ask::Task(Box::new(Asked {
+                chat: asker,
+                what: What::Close { of: task },
+            })),
+            &nothing_opens,
+        );
+        (said, reads::taken())
+    })
+}
+
 /// A steward chat and its task, which has reported (purlis made its report from its last
 /// message) and stays open: a finished task its asking chat may close.
-fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+pub(super) fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
     let (plane, host, planes, id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_saying(&held, task, "Looked.");
@@ -948,19 +957,14 @@ fn a_turn_s_roster_its_hook_never_read_is_listed_again_at_the_next_turn_9570() {
     // Its task changes, and the turn's hook hung up before the answer was written.
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    let asked = held
-        .chats()
-        .working(
-            steward,
-            Tell::Turn,
-            &|chat| {
-                let glance = held.board().glance(chat);
-                (glance.state, glance.own_work)
-            },
-            &|_| None,
-        )
-        .expect("open");
-    let lost = held.chats().roster_since_told(steward, asked, || false);
+    let ask = Ask::WhereWorking(purlis_core::hookwire::WhereWorking {
+        chat: steward,
+        tell: Tell::Turn,
+    });
+    let lost = crate::homefacts::answer(&held, &id, &ask, &|| false);
+    let Some(Answer::Working(lost)) = lost else {
+        panic!("where the others work, not {lost:?}");
+    };
     assert_eq!(listed(&lost), vec![task]);
 
     // The next turn is told the change it never had, and the one after it is not.

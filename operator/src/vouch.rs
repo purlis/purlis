@@ -604,24 +604,95 @@ pub const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
 /// sets none, and no other is allowed.
 pub const UPSTREAM_ANNOTATIONS: &str = "agents.x-k8s.io/";
 
-/// Why `pod`'s labels or annotations are not the operator's template's and upstream's, if they
-/// are not: labels decide which network policy holds the pod, and annotations reach its network
-/// and its runtime.
+/// **The labels a platform may set on a runner's pod** (#11092): where the pod's node is, its
+/// region and its zone. Exactly these keys, never their prefix, each with a valid value that is
+/// not empty. The value is not compared with the node, which the operator may not read, so it
+/// proves nothing: **nothing of purlis's may select or trust a pod by one of them**, no network
+/// policy, no lookup and no decision. A key joins this list only by a review.
+pub const PLATFORM_LABELS: [&str; 2] = [
+    "topology.kubernetes.io/region",
+    "topology.kubernetes.io/zone",
+];
+
+/// Whether `value` is a label value as Kubernetes defines one, and not empty: at most 63 letters,
+/// digits, `-`, `_` and `.`, with a letter or digit at each end.
+fn is_set_label_value(value: &str) -> bool {
+    let ends = |byte: Option<&u8>| byte.is_some_and(u8::is_ascii_alphanumeric);
+    let bytes = value.as_bytes();
+    bytes.len() <= 63
+        && ends(bytes.first())
+        && ends(bytes.last())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(byte))
+}
+
+/// The most labels, and the most annotations, one refusal names; it counts the rest.
+const MOST_NAMED: usize = 8;
+
+/// `names`, listed for a refusal: the first [`MOST_NAMED`], and how many more there are.
+fn listed(names: &[&str]) -> String {
+    let shown = names[..names.len().min(MOST_NAMED)].join(", ");
+    match names.len().saturating_sub(MOST_NAMED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// Why `pod`'s labels or annotations are not the operator's template's, upstream's or a
+/// platform's ([`PLATFORM_LABELS`]), if they are not: labels decide which network policy holds
+/// the pod, and annotations reach its network and its runtime. The answer names every one it does
+/// not accept, never an unknown one's value, so an admin sees all of them at once.
 pub fn labelled_as_ours(pod: &ObjectMeta, upstream_claim: &ObjectMeta) -> Result<(), String> {
+    let mut whys: Vec<String> = Vec::new();
+    let mut unknown: Vec<&str> = Vec::new();
+    let mut invalid: Vec<String> = Vec::new();
     for (label, value) in pod.labels.iter().flatten() {
-        if !UPSTREAM_LABELS.contains(&label.as_str()) {
-            return Err(format!("it carries a label of its own, {label}"));
-        }
-        if label == CLAIM_UID_LABEL && Some(value) != upstream_claim.uid.as_ref() {
-            return Err("its claim label names another claim".into());
-        }
-    }
-    for annotation in pod.annotations.iter().flatten().map(|(name, _)| name) {
-        if !annotation.starts_with(UPSTREAM_ANNOTATIONS) {
-            return Err(format!("it carries an annotation of its own, {annotation}"));
+        if PLATFORM_LABELS.contains(&label.as_str()) {
+            if !is_set_label_value(value) {
+                invalid.push(format!("its label {label} has an empty or invalid value"));
+            }
+        } else if !UPSTREAM_LABELS.contains(&label.as_str()) {
+            unknown.push(label);
+        } else if label == CLAIM_UID_LABEL && Some(value) != upstream_claim.uid.as_ref() {
+            whys.push("its claim label names another claim".into());
         }
     }
-    Ok(())
+    match unknown.len() {
+        0 => {}
+        1 => whys.push(format!(
+            "it carries a label that is not one of the labels a platform may set: {}",
+            listed(&unknown)
+        )),
+        _ => whys.push(format!(
+            "it carries labels that are not among the labels a platform may set: {}",
+            listed(&unknown)
+        )),
+    }
+    whys.append(&mut invalid);
+    let annotations: Vec<&str> = pod
+        .annotations
+        .iter()
+        .flatten()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !name.starts_with(UPSTREAM_ANNOTATIONS))
+        .collect();
+    match annotations.len() {
+        0 => {}
+        1 => whys.push(format!(
+            "it carries an annotation that is not agent-sandbox's: {}",
+            listed(&annotations)
+        )),
+        _ => whys.push(format!(
+            "it carries annotations that are not agent-sandbox's: {}",
+            listed(&annotations)
+        )),
+    }
+    if whys.is_empty() {
+        Ok(())
+    } else {
+        Err(whys.join("; "))
+    }
 }
 
 /// The label upstream's warm pool marks the runners it made with: the hash of its name.
@@ -776,6 +847,8 @@ pub fn changed_by_another(template: &ObjectMeta) -> bool {
 pub const STARTING: &str = "Starting";
 pub const VOUCHED: &str = "Vouched";
 pub const NOT_VOUCHED: &str = "NotVouched";
+/// What the claim asks for could not be applied, which is tried again: no word on its runner.
+pub const NOT_APPLIED: &str = "NotApplied";
 
 /// **The operator's word on a claim's runner's link key.**
 #[derive(Clone, Debug, PartialEq)]
@@ -786,6 +859,8 @@ pub enum Vouching {
     Vouched(LinkKey),
     /// The operator vouches for no key of this claim's runner, and why.
     Refused(String),
+    /// What the claim asks for could not be applied, and why: tried again, so a desktop waits on.
+    NotApplied(String),
 }
 
 /// How soon a claim whose runner has not published its key yet is looked at again.
@@ -812,6 +887,15 @@ impl Vouching {
                 "False",
                 NOT_VOUCHED,
                 format!("The cluster operator vouches for no key of this claim's runner: {why}."),
+            ),
+            Vouching::NotApplied(why) => condition_of(
+                KEY_PUBLISHED,
+                "False",
+                NOT_APPLIED,
+                format!(
+                    "The cluster operator vouches for no key of this claim's runner: what its \
+                     claim asks for could not be applied ({why}), and is tried again."
+                ),
             ),
         }
     }

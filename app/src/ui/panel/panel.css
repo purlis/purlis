@@ -613,6 +613,18 @@ li:has(> [data-scope="view-nav"][data-part="toggle"]) {
   background-color: var(--accent-base);
 }
 
+/* A page's mark (#10005: a raw file's draft not saved): the rail's unsaved dot, after its name;
+   its words are the page's description. */
+[data-scope="view-nav"][data-part="mark"] {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-start: var(--space-2);
+  border-radius: var(--radius-full);
+  background-color: var(--state-waiting);
+  vertical-align: middle;
+}
+
 /* ---------------------------------------------------------------------------------------------
    **A view tab's top bar** (#3667, the Skill studio frame's `.bar`): back and forward, the path,
    then the view's own controls at its end, over a hairline. One line, as tall as a control; the

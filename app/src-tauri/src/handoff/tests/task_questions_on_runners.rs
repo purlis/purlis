@@ -16,7 +16,7 @@ use crate::asking::{AnswerPath, AskSource, ReachedWhy, every_ask};
 use purlis_core::dispatchtalk::Kind;
 use std::time::SystemTime;
 
-const POOL: &str = "builds";
+pub(super) const POOL: &str = "builds";
 
 /// A `steward` chat and a task it dispatched, both on pool [`POOL`]'s runner, the task at work.
 fn a_task_on_a_runner() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
@@ -33,7 +33,7 @@ fn a_task_on_a_runner() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32
 }
 
 /// Chat `chat`'s ask, heard over pool [`POOL`]'s link.
-fn over_the_link(held: &Held, id: &PlaneId, chat: u32, what: What) -> Answer {
+pub(super) fn over_the_link(held: &Held, id: &PlaneId, chat: u32, what: What) -> Answer {
     let (held, id) = (kept(held), id.clone());
     let said = format!("chat {chat}'s ask over the runner's link ({what:?})");
     bounded(&said, move || {
@@ -340,7 +340,8 @@ fn a_runner_chat_s_follow_ups_and_answers_to_its_task_here_name_its_pool() {
 
 /// A `steward` chat on this machine and a task it dispatched that runs on pool [`POOL`]'s
 /// runner, at work.
-fn a_task_of_a_chat_here_on_a_runner() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+pub(super) fn a_task_of_a_chat_here_on_a_runner()
+-> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
     let (planes, id, steward) = a_steward_chat(&host, &plane);

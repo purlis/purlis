@@ -19,6 +19,8 @@ const A_BEARER: &str = concat!(
 fn stuck_on_check(holds: Vec<String>) -> Setup {
     let facts = Facts {
         engine: Engine::Missing,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -30,6 +32,7 @@ fn stuck_on_check(holds: Vec<String>) -> Setup {
             chosen: Some("kind-team".into()),
             doctor: Some(doctor::Report {
                 holds,
+                notes: Vec::new(),
                 findings: vec![doctor::Finding::new(
                     "you may not apply the install's cluster-scoped definitions",
                     "ask your cluster's admin to install purlis, or for the rights",

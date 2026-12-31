@@ -756,3 +756,28 @@ fn a_host_ask_is_answered_allow_where_the_policy_does_not_enforce_asks() {
         Answer::Refused
     );
 }
+
+/// #10269: a chat taken back from the last host is refused what the person kept blocked there,
+/// though the project's files or an Allow of a part of it would let it on.
+#[test]
+fn a_board_that_takes_anothers_place_keeps_blocked_what_that_one_did() {
+    let (last, _) = board(Duration::from_millis(50), Duration::from_millis(10));
+    last.keep_blocked(&host("*.example.com"));
+    last.keep_blocked(&host("evil.test:8443"));
+    last.keep_left_out_blocked(5432);
+
+    let (next, heard) = board(Duration::from_millis(50), Duration::from_millis(10));
+    next.keep_blocked_as_before(&last.blocked()).unwrap();
+
+    assert_eq!(next.blocked(), last.blocked());
+    for (name, port) in [
+        ("api.example.com", 443),
+        ("evil.test", 8443),
+        ("127.0.0.1", 5432),
+        ("localhost", 5432),
+    ] {
+        assert_eq!(next.hold(name, port, &[443]), Answer::Refused, "{name}");
+    }
+    assert!(heard.lock().unwrap().is_empty(), "nobody is asked again");
+    assert!(next.keep_blocked_as_before(&["not a host".into()]).is_err());
+}

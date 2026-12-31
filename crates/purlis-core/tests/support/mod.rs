@@ -21,6 +21,8 @@ pub mod forge_proxy;
 #[cfg(all(unix, feature = "forge-wiring"))]
 pub mod gh_route;
 pub mod held_acts;
+#[cfg(unix)]
+pub mod native_forge;
 pub mod one_login;
 pub mod outage;
 pub mod real_infra;

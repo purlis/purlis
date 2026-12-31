@@ -16,6 +16,11 @@
 //! add` cuts one ([`Repo::from_default`]), and the task commits, updates and pushes it by the
 //! same brokered `purlis worktree` words.
 //!
+//! **A branch that is there already** is named after an `@` (#10313): `worktree@<branch>`,
+//! `worktree:<repo>@<branch>`, and either after `workspace:<name>:`. It is fetched from `origin`
+//! and checked out in a worktree of the task's own, so a task can finish an open pull request.
+//! Naming it gives no permission to push it: that stays the person's to allow (ADR 0128).
+//!
 //! **A branch of its own in another workspace** is both words at once (#1472):
 //! `workspace:<name>:worktree`, or `workspace:<name>:worktree:<repo>`. And **a handoff**,
 //! which takes no `--in` and names its workspace in its own command, reads its persona's
@@ -24,8 +29,8 @@
 //! # What the ask chooses, and what it never does
 //!
 //! **A word, and nothing else.** The ask says `worktree`, or a workspace's name, and at most
-//! the name of a clone in the asking chat's own workspace (`worktree:<repo>`, #3903). It names
-//! no folder and no branch: there is no field to name one in. Which workspace a worktree is
+//! the name of a clone in the asking chat's own workspace (`worktree:<repo>`, #3903), and of a
+//! branch its remote has already (#10313). It names no folder: there is no field to name one in. Which workspace a worktree is
 //! cut in is the app's own record of where the asking chat stands ([`repo_of`]); what the
 //! worktree's folder and branch are called is purlis's ([`piece_name`]), from the task's name
 //! and the dispatch's own id, so two worktree tasks never share either; and a workspace is
@@ -70,6 +75,9 @@ pub const WORKSPACE: &str = "workspace:";
 /// What `--in` puts before the name of the clone a worktree is cut from (#3903).
 pub const WORKTREE_OF: &str = "worktree:";
 
+/// What `--in` puts between a worktree's word and the branch it is to stand on (#10313).
+pub const ON: char = '@';
+
 /// The persona key that makes a worktree its chats' default place to work.
 pub const ISOLATION_KEY: &str = "dispatch-isolation";
 
@@ -90,6 +98,13 @@ pub enum Where {
         workspace: String,
         repo: Option<String>,
     },
+    /// A new worktree on a branch the repo's remote has already (#10313), of the clone
+    /// [`Where::Worktree`] or [`Where::WorktreeThere`] would be cut from.
+    WorktreeOn {
+        workspace: Option<String>,
+        repo: Option<String>,
+        branch: String,
+    },
 }
 
 /// Why a persona chat is not started where it was asked to work. Each is a sentence the
@@ -108,6 +123,11 @@ pub enum Refused {
     NotInARepo,
     /// What follows `worktree:` cannot name a repo's clone (#3903).
     RepoName(String),
+    /// What follows `@` cannot name a branch (#10313).
+    BranchName(String),
+    /// The branch named is the one the remote names its default (#10313): work on it is not a
+    /// task's to push.
+    TheDefault { repo: String, branch: String },
     /// The asking chat's workspace holds several clones and the dispatch named none (#3903).
     WhichRepo {
         workspace: String,
@@ -152,6 +172,17 @@ impl Refused {
                 "--in is `{HERE}`, `{WORKTREE}`, `{WORKTREE_OF}<repo>` or `{WORKSPACE}<name>`, \
                  not '{}'. With `--in {HERE}` the new chat works in this chat's folder.",
                 crate::shown::short(word)
+            ),
+            Self::BranchName(name) => format!(
+                "'{}' cannot name a branch, so nothing is cut. `--in {WORKTREE}{ON}<branch>` \
+                 names one the repo's remote has already, without `origin/`.",
+                crate::shown::short(name)
+            ),
+            Self::TheDefault { repo, branch } => format!(
+                "'{}' is the branch {}'s remote names its default, and no task is started on it. \
+                 `--in {WORKTREE}` cuts a new branch from it.",
+                crate::shown::short(branch),
+                crate::shown::short(repo),
             ),
             Self::RepoName(name) => format!(
                 "'{}' cannot name a repo, so nothing is cut. A repo is named by its clone's \
@@ -326,6 +357,15 @@ impl Refused {
                 "'{}' cannot name a repo, so no branch was cut.",
                 crate::shown::short(name)
             ),
+            Self::BranchName(name) => format!(
+                "'{}' cannot name a branch, so no chat was started.",
+                crate::shown::short(name)
+            ),
+            Self::TheDefault { repo, branch } => format!(
+                "'{}' is {}'s default branch, so no chat was started on it.",
+                crate::shown::short(branch),
+                crate::shown::short(repo),
+            ),
             Self::WhichRepo { repos, .. } => format!(
                 "That chat's workspace holds more than one repo ({}), so there is no one repo \
                  to cut a branch of its own from. Ask from a chat that works in one of them, or \
@@ -386,6 +426,25 @@ pub fn asked(raw: Option<&str>) -> Result<Option<Where>, Refused> {
     };
     if word == HERE {
         return Ok(Some(Where::Here));
+    }
+    // Only a worktree's word takes a branch: any other `@` is left where it is, and refused
+    // there.
+    if let Some((place, branch)) = word.split_once(ON) {
+        let on = match asked(Some(place)) {
+            Ok(Some(Where::Worktree(repo))) => Some((None, repo)),
+            Ok(Some(Where::WorktreeThere { workspace, repo })) => Some((Some(workspace), repo)),
+            _ => None,
+        };
+        if let Some((workspace, repo)) = on {
+            if !name::plain_branch(branch) {
+                return Err(Refused::BranchName(branch.to_owned()));
+            }
+            return Ok(Some(Where::WorktreeOn {
+                workspace,
+                repo,
+                branch: branch.to_owned(),
+            }));
+        }
     }
     if word == WORKTREE {
         return Ok(Some(Where::Worktree(None)));
@@ -515,6 +574,13 @@ pub struct Repo {
     /// the asking chat does not stand in this clone: in its workspace's own folder, or in
     /// another clone of it. A chat that stands in the clone is cut from where it stands.
     pub from_default: bool,
+    /// The branch its remote has already that the worktree is to stand on, where the dispatch
+    /// named one (#10313): nothing is cut from anywhere then.
+    pub on: Option<String>,
+    /// **The branch `piece`'s worktree was on when its task began to wait for disk** (#8208),
+    /// by [`stands_on`]: the task is cut from it though that worktree has gone since. `None` for a
+    /// task cut at once, which reads the worktree itself.
+    pub branch: Option<String>,
 }
 
 /// The repo a chat standing at `cwd` works in: the clone it stands in or below, or the clone
@@ -549,6 +615,8 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
                 repo: found.repo,
                 piece: Some(found.piece),
                 from_default: false,
+                on: None,
+                branch: None,
             },
         );
     }
@@ -568,6 +636,8 @@ fn stands_in(root: &Path, cwd: &Path) -> Result<Repo, Refused> {
             repo: found.repo.name,
             piece: None,
             from_default: false,
+            on: None,
+            branch: None,
         },
     )
 }
@@ -625,6 +695,8 @@ fn clone_of_workspace(root: &Path, ws: &str, named: Option<&str>) -> Result<Repo
             repo: chosen,
             piece: None,
             from_default: true,
+            on: None,
+            branch: None,
         },
     )
 }
@@ -820,6 +892,23 @@ pub fn ground(
             let (name, _) = workspace_folder(root, &workspace)?;
             repo_there(root, &name, cwd, repo.as_deref()).map(Ground::Worktree)
         }
+        Some(Where::WorktreeOn {
+            workspace,
+            repo,
+            branch,
+        }) => {
+            let found = match workspace {
+                None => repo_of(root, cwd, repo.as_deref())?,
+                Some(workspace) => {
+                    let (name, _) = workspace_folder(root, &workspace)?;
+                    repo_there(root, &name, cwd, repo.as_deref())?
+                }
+            };
+            Ok(Ground::Worktree(Repo {
+                on: Some(branch),
+                ..found
+            }))
+        }
         None if persona.is_some_and(|persona| isolates(root, persona)) => {
             Ok(match repo_of(root, cwd, None) {
                 Ok(repo) => Ground::Worktree(repo),
@@ -923,7 +1012,8 @@ pub fn fell_back_note(persona: &str, why: &GaveWay) -> String {
 
 /// Cuts the worktree of the task named `task`, dispatch `id`, off `repo`'s clone: purlis's
 /// own name for the folder and the branch ([`piece_name`]), used exactly or refused, by the
-/// brokered route.
+/// brokered route. Where the dispatch named a branch the remote has already ([`Repo::on`]), the
+/// folder alone is purlis's to name, and it stands on that branch.
 ///
 /// **Never the next free name.** A folder or a branch already there under that name is a
 /// refusal ([`worktree::Refusal::BranchTaken`], or git's own for the folder): the name holds
@@ -954,7 +1044,7 @@ pub fn cut(
         crate::cloneupdate::judged_cut(clone, start, folder, root, None).map_or(Ok(()), Err)
     };
     // The remote is asked over the task's own egress, never on the app's account (#3903).
-    let hosts = if repo.from_default {
+    let hosts = if repo.from_default || repo.on.is_some() {
         crate::gitbroker::sandboxed_hosts(root).map_err(Refused::Cut)?
     } else {
         None
@@ -962,7 +1052,7 @@ pub fn cut(
     let refused = |refusal: worktree::Refusal| Refused::Cut(refusal.in_window());
     crate::gitbroker::in_a_checked_clone(root, &repo.workspace, &repo.repo, isolation, || {
         let (ws, name) = (&repo.workspace, &repo.repo);
-        if !repo.from_default {
+        if repo.on.is_none() && !repo.from_default {
             let from = start_of(root, repo);
             return chatpiece::cut_vetted(root, ws, name, &piece, from.as_ref(), &judged)
                 .map_err(refused);
@@ -976,6 +1066,12 @@ pub fn cut(
                  for this task"
             ))
         })?;
+        if !has_origin && let Some(branch) = &repo.on {
+            return Err(Refused::Cut(format!(
+                "{name} has no remote `origin` to fetch {} from",
+                crate::shown::short(branch)
+            )));
+        }
         if !has_origin {
             // A clone with no remote has no default to read: its own commit is all there is,
             // and that is said, never silent.
@@ -995,6 +1091,24 @@ pub fn cut(
                 repo: name.clone(),
                 why,
             })?;
+        if let Some(branch) = &repo.on {
+            if *branch == base.branch {
+                return Err(Refused::TheDefault {
+                    repo: name.clone(),
+                    branch: branch.clone(),
+                });
+            }
+            worktree::fresh::fetch_named(root, &clone, "origin", branch, hosts.as_deref())
+                .map_err(Refused::Cut)?;
+            let on = ("origin", branch.as_str());
+            return chatpiece::cut_on(root, ws, name, &piece, on, &base.branch, &judged)
+                .map(|mut cut| {
+                    cut.notes
+                        .extend(base.notes.into_iter().map(worktree::Note::Fresh));
+                    cut
+                })
+                .map_err(refused);
+        }
         chatpiece::cut_based(root, ws, name, &piece, &base.branch, &judged)
             .map(|(mut cut, fresh)| {
                 cut.notes.extend(
@@ -1033,17 +1147,45 @@ fn has_origin(clone: &Path) -> Result<bool, String> {
 /// folder the chat writes. A worktree on no branch, one whose folder is gone, or none at all:
 /// `None`, and the task is cut from the clone's HEAD as before. A repo the asking chat does
 /// not stand in is cut as `purlis worktree add` cuts instead ([`cut`], #3903).
+///
+/// **A task that waited for disk is cut from the branch it was to be cut from** ([`Repo::branch`],
+/// #8208), where its asking chat's worktree has gone meanwhile: never quietly from HEAD, which
+/// lacks that chat's commits. A branch that has gone too fails the cut, which says so.
 fn start_of(root: &Path, repo: &Repo) -> Option<worktree::Start> {
     let piece = repo.piece.as_deref()?;
-    let listed = worktree::list(root, &repo.workspace, &repo.repo).ok()?;
-    let found = listed
-        .into_iter()
-        .find(|listed| listed.piece == piece && listed.prunable.is_none())?;
-    Some(worktree::Start {
-        branch: found.branch?,
-        tree: Some(found.path),
-        at: None,
+    let stands = worktree::list(root, &repo.workspace, &repo.repo)
+        .ok()
+        .and_then(|listed| {
+            listed
+                .into_iter()
+                .find(|listed| listed.piece == piece && listed.prunable.is_none())
+        })
+        .and_then(|found| {
+            Some(worktree::Start {
+                branch: found.branch?,
+                tree: Some(found.path),
+                at: None,
+            })
+        });
+    stands.or_else(|| {
+        Some(worktree::Start {
+            branch: repo.branch.clone()?,
+            tree: None,
+            at: None,
+        })
     })
+}
+
+/// **The branch a task of `repo` would be cut from now**, where its asking chat stands in a
+/// worktree of it: what [`Repo::branch`] keeps while the task waits for disk (#8208).
+/// Read as the cut reads it, in a clone checked first; `None` where it could not be.
+pub fn stands_on(root: &Path, repo: &Repo, isolation: &git::Isolated) -> Option<String> {
+    repo.piece.as_ref()?;
+    crate::gitbroker::in_a_checked_clone(root, &repo.workspace, &repo.repo, isolation, || {
+        start_of(root, repo).map(|start| start.branch)
+    })
+    .ok()
+    .flatten()
 }
 
 /// Takes back a worktree whose chat did not start, by the route it was cut
@@ -1105,6 +1247,28 @@ pub fn told_the_chat(repo: &str, piece: &str, sandboxed: bool) -> String {
         repo,
         piece,
         sandboxed,
+    )
+}
+
+/// [`told_the_chat`] for a task on a branch that was there already ([`Repo::on`], #10313): not
+/// its alone, and one whose first push the person may be asked about.
+pub fn told_on_a_branch(repo: &str, branch: &str, sandboxed: bool) -> String {
+    let commits = if sandboxed {
+        format!(
+            "This chat is sandboxed, so `git add` and `git commit` are refused here: commit with \
+             `{COMMITS_WITH} -m \"<message>\" --all` (or paths in place of `--all`; a new file \
+             must be named). `{UPDATES_WITH} --merge` fetches the branch it is based on and \
+             merges that in, rewriting nothing; before it, that branch may not be here. \
+             `{PUSHES_WITH}` pushes it"
+        )
+    } else {
+        "Commit your work on it".to_owned()
+    };
+    format!(
+        "you work in a worktree of {repo} that purlis made for this task, on the branch \
+         `{branch}`, which was there already: others may use it, so never rewrite what is \
+         pushed. {commits}. The person is asked before this chat first pushes it. Nothing is \
+         merged for you: your report names the branch, and {MERGED_BY}"
     )
 }
 
@@ -1180,8 +1344,13 @@ pub fn said_to_the_asker(ground: &Ground, cut: Option<&Cut>, sandboxed: bool) ->
             } else {
                 format!("Nothing is merged for it: its report names the branch, and {MERGED_BY}")
             };
+            let cut_from = if cut.was.there_before() {
+                "which was there already".to_owned()
+            } else {
+                format!("cut from {from}")
+            };
             format!(
-                "in a worktree of its own, on the branch `{}` in {}, cut from {from}. {leaves}",
+                "in a worktree of its own, on the branch `{}` in {}, {cut_from}. {leaves}",
                 cut.branch, cut.repo
             )
         }
@@ -1247,8 +1416,11 @@ pub struct Tree {
     pub workspace: String,
     pub repo: String,
     pub piece: String,
-    /// The branch purlis cut it on.
+    /// The branch purlis cut it on, or the one its task named.
     pub branch: Option<String>,
+    /// Whether that branch was there before the task ([`dispatchrecord::Worktree::there_before`]):
+    /// purlis neither merges nor deletes it.
+    pub there_before: bool,
 }
 
 impl Tree {
@@ -1257,9 +1429,10 @@ impl Tree {
     /// joined into a path.
     ///
     /// **And only the worktree purlis cut for that dispatch.** Its folder's name ends with the
-    /// end of the record's own id and its branch is that name ([`piece_name`]), so a record
-    /// that names another branch folder of the clone, a writing chat's or one cut by hand, is
-    /// no tree purlis looks at or offers to discard.
+    /// end of the record's own id and its branch is that name ([`piece_name`]), or is one the
+    /// record says was there before the task, which named it (#10313). So a record that names
+    /// another branch folder of the clone, a writing chat's or one cut by hand, is no tree purlis
+    /// looks at or offers to discard.
     pub fn of(record: &Record) -> Option<Self> {
         let tree = record.place.worktree.as_ref()?;
         let workspace = record.place.workspace.as_deref()?;
@@ -1267,12 +1440,19 @@ impl Tree {
             && crate::contain::repo_name_ok(&tree.repo)
             && name::piece_name_ok(&tree.piece)
             && tree.piece.ends_with(&format!("-{}", id_tail(&record.id)))
-            && tree.branch.as_deref() == Some(tree.piece.as_str());
+            && tree.branch.as_deref().is_some_and(|branch| {
+                if tree.there_before {
+                    name::branch_name_ok(branch).is_ok()
+                } else {
+                    branch == tree.piece
+                }
+            });
         named.then(|| Self {
             workspace: workspace.to_owned(),
             repo: tree.repo.clone(),
             piece: tree.piece.clone(),
             branch: tree.branch.clone(),
+            there_before: tree.there_before,
         })
     }
 
@@ -1346,33 +1526,72 @@ pub enum InFolder {
 /// is, which git then removes. A folder of another case only on a file system that does not
 /// fold it is held too: a guard that fails closed holds a little more, never less.
 pub fn held_in_folder(root: &Path, workspace: &str, repo: &str, piece: &str) -> Option<InFolder> {
-    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
-    if let Some(record) = dispatchrecord::list(root).into_iter().find(|record| {
-        record
-            .place
-            .workspace
-            .as_deref()
-            .is_some_and(|ws| same(ws, workspace))
-            && record
-                .place
-                .worktree
-                .as_ref()
-                .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
-    }) {
+    if let Some(record) = dispatchrecord::list(root)
+        .into_iter()
+        .find(|record| holds_folder(record, workspace, repo, piece))
+    {
         return Some(InFolder::Task(Box::new(record)));
     }
-    let names = |text: &str| {
-        let text = text.to_ascii_lowercase();
-        let named = |name: &str| {
-            serde_json::to_string(&name.to_ascii_lowercase())
-                .is_ok_and(|quoted| text.contains(quoted.as_str()))
-        };
-        named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
-    };
     dispatchrecord::unread(root)
         .into_iter()
-        .find(|(_, text)| names(text))
+        .find(|(_, text)| text_names_folder(text, workspace, repo, piece))
         .map(|(id, _)| InFolder::Unread(id))
+}
+
+/// [`names_folder`], without regard to ASCII case ([`held_in_folder`]).
+fn holds_folder(record: &Record, workspace: &str, repo: &str, piece: &str) -> bool {
+    let same = |one: &str, other: &str| one.eq_ignore_ascii_case(other);
+    record
+        .place
+        .workspace
+        .as_deref()
+        .is_some_and(|ws| same(ws, workspace))
+        && record
+            .place
+            .worktree
+            .as_ref()
+            .is_some_and(|tree| same(&tree.repo, repo) && same(&tree.piece, piece))
+}
+
+/// Whether `text`, a file that does not read as a record, may be of a task in the folder
+/// ([`held_in_folder`]).
+fn text_names_folder(text: &str, workspace: &str, repo: &str, piece: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let named = |name: &str| {
+        serde_json::to_string(&name.to_ascii_lowercase())
+            .is_ok_and(|quoted| text.contains(quoted.as_str()))
+    };
+    named(workspace) && named(repo) && (named(piece) || cut_before_the_piece(&text))
+}
+
+/// **The tasks of a project that have not ended**, from one read of its dispatch store: what
+/// keeps a folder's build outputs ([`crate::sweep::ended`]). [`held_in_folder`] answers for one
+/// folder, and with the newest task there alone; an older one may still run.
+#[derive(Debug, Default)]
+pub struct TasksAtWork {
+    running: Vec<Record>,
+    /// What does not read as a record: it may be a running task's.
+    unread: Vec<String>,
+}
+
+impl TasksAtWork {
+    /// Those of the project at `root`; `None` where its store could not be read whole.
+    pub fn read(root: &Path) -> Option<Self> {
+        let (mut running, unread) = dispatchrecord::all_or_none(root)?;
+        running.retain(Record::running);
+        Some(Self { running, unread })
+    }
+
+    /// Whether one of them is in the branch folder, or may be.
+    pub fn may_be_in(&self, workspace: &str, repo: &str, piece: &str) -> bool {
+        self.running
+            .iter()
+            .any(|record| holds_folder(record, workspace, repo, piece))
+            || self
+                .unread
+                .iter()
+                .any(|text| text_names_folder(text, workspace, repo, piece))
+    }
 }
 
 /// Whether `text`, a record file that does not read, **was cut off before it names its
@@ -1766,6 +1985,7 @@ fn removed_by_the_steps(
             trigger: sweep::Trigger::You,
             sizes: None,
             mounts: None,
+            agreed: None,
             trash,
         },
         asked.now,
@@ -2307,7 +2527,8 @@ pub enum Discarded {
 /// finds it merged ([`standing::drop_if_merged`]), or where it landed by its files, as a squash
 /// merge leaves it ([`standing::drop_carried`], ADR 0110); one that holds work stays, an
 /// ordinary branch of the repo. Commits made in the folder on no branch at all are the one thing a
-/// discard does lose, and [`at_risk`] names them.
+/// discard does lose, and [`at_risk`] names them. A branch that was there before the task stays,
+/// merged or not (#10313).
 pub fn discard(root: &Path, tree: &Tree, isolation: &git::Isolated) -> Result<Discarded, NotDone> {
     discard_as_shown(root, tree, isolation, |_, _| true)
 }
@@ -2353,7 +2574,8 @@ pub fn discard_as_shown(
         worktree::remove(root, &tree.workspace, &tree.repo, &tree.piece, true, false)
             .map_err(|refusal| NotDone::Git(refusal.in_window()))
             .map(|_| {
-                let gone = tree.branch.as_deref().is_some_and(|branch| {
+                let its_own = tree.branch.as_deref().filter(|_| !tree.there_before);
+                let gone = its_own.is_some_and(|branch| {
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
                             && tip.as_deref().is_some_and(|tip| {
@@ -2425,6 +2647,8 @@ pub enum NotDeleted {
     Route(NotDone),
     /// Its folder is there again: Discard is how it goes.
     FolderThere,
+    /// The branch was there before the task, so it is not purlis's to delete (#10313).
+    NotCut,
     /// The branch is not there any more.
     Gone,
     /// The branch is not at the commit the person was shown.
@@ -2454,6 +2678,10 @@ impl NotDeleted {
             Self::FolderThere => format!(
                 "The folder of '{branch}' is there, so purlis does not delete its branch: \
                  Discard the folder from the task's Changes tab instead. Nothing was deleted."
+            ),
+            Self::NotCut => format!(
+                "'{branch}' was there before this task, so purlis does not delete it. Delete it \
+                 in your own terminal if you mean to. Nothing was deleted."
             ),
             Self::Gone => {
                 format!("'{branch}' is no longer in {repo}, so there is nothing to delete.")
@@ -2586,7 +2814,11 @@ pub fn branch_left(
     let clone = crate::repofolder::folder(root, &tree.workspace, &tree.repo)
         .map_err(|refused| NotDone::Repo(refused.to_string()))?;
     crate::gitbroker::in_a_checked_clone(root, &tree.workspace, &tree.repo, isolation, || {
-        left_in(&clone, branch)
+        let left = left_in(&clone, branch)?;
+        Ok(left.map(|left| BranchLeft {
+            deletable: left.deletable && !tree.there_before,
+            ..left
+        }))
     })
     .map_err(NotDone::Repo)?
 }
@@ -2608,6 +2840,9 @@ pub fn delete_left_branch(
     isolation: &git::Isolated,
 ) -> Result<(), NotDeleted> {
     let branch = tree.branch.as_deref().ok_or(NotDeleted::Gone)?;
+    if tree.there_before {
+        return Err(NotDeleted::NotCut);
+    }
     if tree.there(root) {
         return Err(NotDeleted::FolderThere);
     }
@@ -2682,6 +2917,8 @@ pub enum NotMerged {
     Route(NotDone),
     /// The branch's folder is not there.
     Gone,
+    /// The branch was there before the task, so landing it is not purlis's act (#10313).
+    NotCut,
     /// The folder is no longer on the branch purlis cut for the task: on another, or on none.
     OffItsBranch { on: Option<String> },
     /// The branch is not at the commit the person was shown.
@@ -2709,6 +2946,11 @@ impl NotMerged {
             Self::Gone => format!(
                 "The folder of '{branch}' is gone, so purlis has nothing to merge from. \
                  Nothing was merged."
+            ),
+            Self::NotCut => format!(
+                "'{branch}' was there before this task, so purlis does not merge it here. Push \
+                 it and merge its pull request, or merge it in your own terminal. Nothing was \
+                 merged."
             ),
             Self::OffItsBranch { on: Some(on) } => format!(
                 "That folder is on '{}' now, not on '{branch}', the branch purlis cut for the \
@@ -2763,8 +3005,11 @@ fn read_for_merge(root: &Path, tree: &Tree, folder: &Path) -> Result<MergeAsk, N
     })
 }
 
-/// The folder of `tree`, where it is there.
+/// The folder of `tree`, where it is there and its branch is purlis's to merge.
 fn folder_there(root: &Path, tree: &Tree) -> Result<PathBuf, NotMerged> {
+    if tree.there_before {
+        return Err(NotMerged::NotCut);
+    }
     tree.folder(root)
         .filter(|folder| folder.symlink_metadata().is_ok())
         .ok_or(NotMerged::Gone)
@@ -2854,7 +3099,8 @@ pub enum Tidied {
 ///   its own `config.worktree`, a commit only its HEAD's reflog holds. git deletes them with
 ///   the folder, and nothing else counts them.
 ///
-/// A folder on its base goes with its branch where `git branch -d` deletes it. Any other goes
+/// A folder on its base goes with its branch where `git branch -d` deletes it, unless the branch
+/// was there before the task (#10313). Any other goes
 /// and its branch stays: git does not find it merged, and `purlis worktree prune` deletes it
 /// later where that loses nothing. Its task's end and the chats that hold it are the caller's
 /// to read ([`tidy_recorded`], [`tidy_all`]).
@@ -2956,7 +3202,7 @@ fn tidy_linked_why(
         if own_kept {
             return Err(vec![Kept::OwnGitState]);
         }
-        let removed = if commits.git_sees_it_safe() {
+        let removed = if commits.git_sees_it_safe() && !tree.there_before {
             worktree::remove(root, ws, repo, piece, false, true)
         } else {
             worktree::remove_keeping_branch(root, ws, repo, piece)
@@ -3152,9 +3398,13 @@ pub struct AtOpen {
 /// **Read once, where the open reads it** ([`dispatchrecord::settle_on_open`]), and handed to
 /// the look, which runs later on a thread of its own: by then the open has begun rewriting the
 /// record, and a look that read it afresh could find a chat gone that was only being started.
+///
+/// **The chats the project's home started are among them** (#10618): they may run on, and the
+/// record names none of them. Where they cannot be read, nothing is looked at either.
 pub fn at_open(root: &Path) -> Option<AtOpen> {
     let reopen = crate::reopen::read_strictly(root).ok()?;
-    Some(AtOpen {
+    let homes = crate::homechats::every(root).ok()?;
+    let mut at_open = AtOpen {
         live: reopen
             .as_ref()
             .map(dispatchrecord::Live::of)
@@ -3163,7 +3413,15 @@ pub fn at_open(root: &Path) -> Option<AtOpen> {
             .iter()
             .flat_map(|record| record.chats.iter().filter_map(|chat| chat.cwd.clone()))
             .collect(),
-    })
+    };
+    for chat in homes {
+        at_open.live.push(dispatchrecord::Live {
+            id: Some(chat.id),
+            number: Some(chat.number),
+        });
+        at_open.stand_at.extend(chat.cwd);
+    }
+    Some(at_open)
 }
 
 /// [`tidy_all`] as the app runs it once a project is opened, against the chats `at_open`

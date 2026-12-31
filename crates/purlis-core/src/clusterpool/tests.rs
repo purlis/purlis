@@ -991,13 +991,18 @@ impl FakeCluster {
              printf '%s|%s\\n' \"${{KUBECONFIG-unset}}\" \"$PATH\" >> \"$d/env\"\ncat > /dev/null\n\
              case \"$*\" in\n\
              *'auth whoami'*) cat \"$d/whoami.json\";;\n\
+             *'auth can-i'*) cat \"$d/can-i\" 2>/dev/null; cat \"$d/can-i.said\" >&2 2>/dev/null; exit 1;;\n\
              *'get pools.runners.purlis.dev'*) cat \"$d/pool.json\";;\n\
              *'create --filename'*) cat \"$d/created.json\";;\n\
              *'get claims.runners.purlis.dev --namespace'*) cat \"$d/claims.json\";;\n\
-             *'get claims.runners.purlis.dev'*) cat \"$d/claim.json\";;\n\
+             *'get claims.runners.purlis.dev'*)\n\
+             n=$(( $(cat \"$d/reads\" 2>/dev/null || echo 0) + 1 )); echo $n > \"$d/reads\"\n\
+             if [ -f \"$d/claim.$n.fails\" ]; then cat \"$d/claim.$n.fails\" >&2; exit 1; fi\n\
+             if [ -f \"$d/claim.$n.json\" ]; then cat \"$d/claim.$n.json\"; else cat \"$d/claim.json\"; fi;;\n\
              *'get pods'*) cat \"$d/pod.json\";;\n\
              *'exec -i'*) cat \"$d/paired.txt\";;\n\
              *'delete claims'*) echo deleted;;\n\
+             *'patch claims'*) echo patched;;\n\
              *'--raw'*) cat \"$d/context.yaml\";;\n\
              *'--minify'*) cat \"$d/minify.json\";;\n\
              *'config view'*) cat \"$d/view.json\";;\n\
@@ -1044,6 +1049,16 @@ impl FakeCluster {
 
     pub(crate) fn write(&self, name: &str, text: &str) {
         std::fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    /// What the Claim's `at`th read answers (from 1), in place of what every other read does.
+    pub(crate) fn nth_read(&self, at: u32, claim: &serde_json::Value) {
+        self.write(&format!("claim.{at}.json"), &claim.to_string());
+    }
+
+    /// The Claim's `at`th read fails, kubectl saying `why`.
+    pub(crate) fn nth_read_fails(&self, at: u32, why: &str) {
+        self.write(&format!("claim.{at}.fails"), why);
     }
 
     /// Where the stand-in keeps `name`.
@@ -1763,4 +1778,43 @@ fn whether_a_claims_runner_is_idle_is_read_and_nothing_is_written() {
         let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
         assert!(!args.lines().any(|arg| arg == "patch"), "{args}");
     }
+}
+
+/// **A runner asleep is told from one that can't be vouched for**: only its desktop's word for
+/// this very suspension says it is on its way back.
+#[test]
+fn a_sleeping_runner_is_asleep_until_this_suspension_is_asked_back() {
+    use serde_json::json;
+    let since = "2026-12-30T10:00:00Z";
+    let claim = |word: Option<&str>, conditions: serde_json::Value| {
+        json!({
+            "metadata": {"annotations": word.map(|word| json!({RUN_AGAIN_ANNOTATION: word}))},
+            "status": {"conditions": conditions},
+        })
+    };
+    let asleep = json!([
+        {"type": "Ready", "status": "False", "reason": "Idle"},
+        {"type": "Idle", "status": "True", "reason": "Idle", "lastTransitionTime": since},
+        {"type": "KeyPublished", "status": "False", "reason": "NotVouched"},
+    ]);
+    assert_eq!(
+        resting_of(&claim(None, asleep.clone())),
+        Some(Resting::Asleep)
+    );
+    assert_eq!(
+        resting_of(&claim(Some("2026-12-29T10:00:00Z"), asleep.clone())),
+        Some(Resting::Asleep)
+    );
+    assert_eq!(
+        resting_of(&claim(Some(since), asleep)),
+        Some(Resting::ComingBack)
+    );
+    let starting = json!([{"type": "Ready", "status": "False", "reason": "Pulling"}]);
+    assert_eq!(
+        resting_of(&claim(Some(since), starting.clone())),
+        Some(Resting::ComingBack)
+    );
+    assert_eq!(resting_of(&claim(None, starting)), None);
+    let stopped = json!([{"type": "Ready", "status": "False", "reason": "Stopped"}]);
+    assert_eq!(resting_of(&claim(Some(since), stopped)), None);
 }

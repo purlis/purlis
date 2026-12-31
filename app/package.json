@@ -14,6 +14,7 @@
     "format": "prettier --config .prettierrc.json --write . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",
     "format:check": "prettier --config .prettierrc.json --check . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",
     "test": "vitest run --project unit",
+    "check": "npm run format:check && npm run typecheck && npm run lint && vitest run --project unit",
     "test:stories": "vitest run --project \"stories *\"",
     "storybook": "storybook dev --port 6006 --no-open",
     "e2e": "wdio run e2e/wdio.conf.ts",
@@ -117,6 +118,7 @@
     "vitest": "^5.1.0",
     "yaml": "^2.9.1"
   },
+  "//overrides": "cheerio-select: GHSA-4x64-245j-54h4 (css-what < 8.1.0). cheerio-select 2.1.0, the latest, and the css-select 5 it takes still ask for css-what ^6; css-what 8 exports the same API. Drop this once cheerio-select takes css-what 8.1 or later.",
   "overrides": {
     "@puppeteer/browsers": "^3.2.3",
     "serialize-javascript": "^7.1.4",
@@ -134,6 +136,9 @@
     },
     "archiver-utils": {
       "glob": "^14.0.6"
+    },
+    "cheerio-select": {
+      "css-what": "^8.1.0"
     },
     "eslint": {
       "minimatch": "^11.0.8"

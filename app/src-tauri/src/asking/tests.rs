@@ -1619,12 +1619,16 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
                 ci: purlis_core::forge::checks::Ci::Passed,
                 why: None,
                 failed: Vec::new(),
+                each: Vec::new(),
             },
             ruleset: purlis_core::mergehold::Ruleset::Protects,
             gaps: String::new(),
             approved_by: None,
             squash: false,
             read_at: 40,
+            required: purlis_core::forge::checks::Required::Unnamed,
+            reviews_read: true,
+            skips_checks: None,
         },
         act: purlis_core::mergehold::LandAs::Merge,
         pin: None,
@@ -1635,6 +1639,10 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         performing: None,
         first_gaps: String::new(),
         unaccepted: false,
+        key_only: false,
+        asking: purlis_core::mergehold::Asking::default(),
+        recorded: purlis_core::mergehold::Recorded::default(),
+        names: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1678,11 +1686,22 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
             repo: "o/r".to_owned(),
             number: 12,
             head: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-            facts: MergeShown {
+            facts: Box::new(MergeShown {
                 title: "Add the parser".to_owned(),
                 author: "octo".to_owned(),
                 base: "main".to_owned(),
                 checks: "PASSED".to_owned(),
+                by_required: false,
+                required_unread: false,
+                required_refused: None,
+                unconfirmed: Vec::new(),
+                app_unchecked: false,
+                waiting: Vec::new(),
+                failed: Vec::new(),
+                unknown: Vec::new(),
+                other_red: Vec::new(),
+                changed: None,
+                question: 0,
                 read_at: 40,
                 ruleset: RulesetShown::Protects,
                 ruleset_why: None,
@@ -1695,7 +1714,13 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
                 unaccepted: false,
-            },
+                key_only: false,
+                reason: None,
+                owner: None,
+                pushes_unread: None,
+                vouch: None,
+            }),
+            queues: false,
             performing: None,
         }
     );
@@ -1724,6 +1749,38 @@ fn a_held_merge_is_a_high_risk_ask() {
         risk.confirm,
         "Merge request 12 of o/r at 0123456 into main?"
     );
+}
+
+/// R-121: whatever purlis says of them, two held merges of one chat are two asks, each high-risk,
+/// and neither offers a rule.
+#[test]
+fn held_merges_stay_ungrouped_and_never_become_a_rule_whatever_is_said_of_them() {
+    let mut world = World::new();
+    world.merges = [12, 13]
+        .map(|number| {
+            let mut merge = a_held_merge(3);
+            merge.key.number = number;
+            merge.recorded = purlis_core::mergehold::Recorded {
+                reason: Some(purlis_core::forge::proxy::MergeHeldBy::MovedSince),
+                owner: Some("chat-one".to_owned()),
+                vouch: Some(purlis_core::mergehold::Vouch::Ready("chat-two".to_owned())),
+                ..Default::default()
+            };
+            merge
+        })
+        .into();
+    let asks = world.asks();
+    let held: Vec<&Shown> = asks
+        .iter()
+        .filter(|ask| ask.source == AskSource::MergeHold)
+        .collect();
+    assert_eq!(held.len(), 2, "{asks:?}");
+    for ask in held {
+        assert!(high_risk(ask));
+        assert!(ask.rule.is_none());
+        assert_eq!(ids(ask), [MERGE, DONT_MERGE]);
+        assert!(ask.options.iter().all(|one| one.scope.is_none()));
+    }
 }
 
 #[test]
@@ -2718,6 +2775,7 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         vault: "team".into(),
         declared: "d".into(),
         line: long_line(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited,
@@ -3409,6 +3467,7 @@ fn asked(session: u32, ask: &str) -> Shown {
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3745,7 +3804,10 @@ fn a_personas_allow_waiting_on_this_machine_is_counted_until_it_is_allowed_or_pu
         panic!("one ask for devops: {asks:?}");
     };
     assert_eq!(ask.ask, "persona-allow:devops");
-    let AnswerPath::PersonaAllow { persona, digest } = &ask.answer else {
+    let AnswerPath::PersonaAllow {
+        persona, digest, ..
+    } = &ask.answer
+    else {
         panic!("answered as its Notice is: {:?}", ask.answer);
     };
     assert_eq!(persona, "devops");
@@ -3916,6 +3978,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         vault: "team".into(),
         declared: "d".into(),
         line: "kubectl".into(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited: false,
@@ -4385,4 +4448,70 @@ fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
         waits.performing = Some(Running { press: 1, act });
         assert_eq!(said(&waits), Some(running.to_owned()));
     }
+}
+
+/// #10789: the window says whether a press queues or merges by this, never by the button's words.
+#[test]
+fn a_merge_row_says_whether_its_press_joins_the_merge_queue() {
+    use purlis_core::mergehold::LandAs;
+    for (act, joins) in [(LandAs::Merge, false), (LandAs::Enqueue, true)] {
+        let mut waits = a_held_merge(3);
+        waits.act = act;
+        match merge_hold(&waits).answer {
+            AnswerPath::MergeHold { queues, .. } => assert_eq!(queues, joins),
+            other => panic!("a merge hold: {other:?}"),
+        }
+    }
+}
+
+/// #9986: a pool tool's Ask says the sentences its line has on the desktop, after what Allow
+/// does and in full, and so does the Always allow it confirms.
+#[test]
+fn a_pool_tools_ask_says_the_cautions_beside_its_line_in_full() {
+    let caution = "git (runs curl) takes the name of the program git, so git in this persona's \
+                   chats runs curl instead; allow it only if you meant that.";
+    let waits = crate::pooltools::PoolToolWaits {
+        session: 6,
+        run: 1,
+        persona: "devops".into(),
+        bound: purlis_core::poollogins::Bound {
+            pool: "builds".into(),
+            definition: "d".repeat(64),
+            image: "a".repeat(64),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "a".repeat(64),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        tool: "git".into(),
+        vault: "team".into(),
+        declared: "d".into(),
+        line: "git (runs curl) with token from vault team as T env".into(),
+        caution: Some(caution.into()),
+        changed: None,
+        since: 1_700_000_000,
+        waited: false,
+    };
+
+    let ask = super::pool_tool(&waits);
+
+    assert!(ask.says.ends_with(&format!(" {caution}")), "{}", ask.says);
+    assert!(ask.says.contains("the runner keeps none"), "{}", ask.says);
+    let covers = ask.options[1].confirm.as_deref().expect("asked once more");
+    assert!(
+        covers.contains(&format!("as T env. {caution} It covers every run")),
+        "{covers}"
+    );
+    // With none, the Ask says what it said before.
+    let plain = super::pool_tool(&crate::pooltools::PoolToolWaits {
+        caution: None,
+        ..waits
+    });
+    assert!(
+        plain.says.ends_with("the runner keeps none"),
+        "{}",
+        plain.says
+    );
 }

@@ -56,6 +56,7 @@ fn in_the_window(root: &Path, persona: Option<&str>) -> NextStart {
 fn asked_by(above: &[Option<&str>]) -> Made {
     Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above: Some(above.iter().map(|one| one.map(str::to_owned)).collect()),
     }
 }
@@ -260,11 +261,43 @@ fn a_chat_asked_for_by_a_stricter_chat_says_that_and_a_chain_at_your_level_does_
 }
 
 #[test]
+fn a_chat_that_came_from_a_phone_says_so_unless_a_chat_that_asked_is_as_strict() {
+    let from_a_phone = |above: Option<&str>| Made::Asked {
+        how: Asking::Dispatch,
+        above: Some(vec![above.map(str::to_owned)]),
+        from_a_phone: true,
+    };
+    let dir = project(
+        "",
+        "[sandbox]\nlevel = \"off\"\n[sandbox.personas]\nsteward = \"floor\"\n",
+    );
+    personal::set_by_you(dir.path(), None, Some(Choice::Off)).expect("confirmed");
+    personal::set_by_you(dir.path(), Some("steward"), Some(Choice::Floor)).expect("confirmed");
+    for made in [Made::Phone, from_a_phone(None)] {
+        assert_eq!(
+            next(dir.path(), None, &made),
+            NextStart {
+                level: Choice::Floor,
+                why: Why::PhoneStart
+            }
+        );
+    }
+    assert_eq!(
+        next(dir.path(), None, &from_a_phone(Some("steward"))),
+        NextStart {
+            level: Choice::Floor,
+            why: Why::AskedByStricter
+        }
+    );
+}
+
+#[test]
 fn a_chain_the_record_cannot_read_whole_says_that() {
     let dir = confirmed("", Choice::Off);
     for made in [
         Made::Asked {
             how: Asking::Handoff,
+            from_a_phone: false,
             above: None,
         },
         asked_by(&[]),

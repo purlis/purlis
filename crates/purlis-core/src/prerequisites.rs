@@ -41,6 +41,8 @@ use std::time::{Duration, Instant};
 
 use crate::enforcement::{self, Standing};
 
+pub mod told;
+
 /// **What a prerequisite is about**, in the core's fixed order: a list holds its entries in the
 /// order these are declared, whichever was evaluated first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -63,7 +65,10 @@ pub enum State {
 }
 
 /// **Why the policy prerequisite is open**: one or both, Broken first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     /// An acceptance was kept on this machine, and what is here now is not it.
     Broken,
@@ -142,6 +147,26 @@ impl List {
         &self.entries
     }
 
+    /// **This list as the person answered it elsewhere** (#10617): each entry deferred whose
+    /// digest and reasons are among `answered`, as the window that asked them holds it.
+    #[must_use]
+    pub fn answered_with(mut self, answered: &[(String, Vec<Reason>)]) -> Self {
+        for entry in &mut self.entries {
+            match entry {
+                Prerequisite::Policy(policy) => {
+                    if answered.iter().any(|(digest, reasons)| {
+                        *digest == policy.digest && *reasons == policy.reasons
+                    }) {
+                        policy.state = State::Deferred;
+                    }
+                }
+                #[cfg(test)]
+                Prerequisite::StandIn => {}
+            }
+        }
+        self
+    }
+
     /// Whether the project needs nothing of the person.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -193,7 +218,9 @@ impl Starter {
         use crate::sandbox::Made;
         match made {
             Made::Window | Made::Resume => Self::Person,
-            Made::Relaunch => Self::App,
+            // A phone's chat started again is the app's; its first start waits for nobody, by
+            // its own rule (the app's `phonestart`).
+            Made::Relaunch | Made::Phone => Self::App,
             Made::Asked { .. } => Self::AChat,
             // A start that does not say how it was made is never the person's own: it waits on
             // no answer of theirs, and runs under the policy in force.
@@ -220,6 +247,16 @@ pub enum Held {
     /// It waited as long as its caller gave it, and nothing answered. `why` is what is still
     /// open, in the core's words ([`waiting_for`]).
     RanOut { why: String },
+}
+
+/// How a start [`Kept::hold_a_start`] let go got past the hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passed {
+    /// At once: nothing was open, or the start is not one the person makes.
+    AtOnce,
+    /// Once the person answered what was open: what the start was asked against (a chat's
+    /// pause, say) may have moved meanwhile (#7950).
+    AfterTheirAnswer,
 }
 
 /// **What the window showed when the person gave the answer that grants nothing**
@@ -544,6 +581,19 @@ impl Kept {
         pressed.map(|()| list)
     }
 
+    /// **The answers that grant nothing given this run**, each by its digest and reasons: what
+    /// the project's home is told, so it says the list as the window does (#10617).
+    pub fn deferred(&self) -> Vec<(String, Vec<Reason>)> {
+        self.answered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .iter()
+            .filter(|(_, answered)| *answered)
+            .map(|(pair, _)| pair.clone())
+            .collect()
+    }
+
     /// **The answer that grants nothing** ("Work in strict mode" under Broken, "Keep my current
     /// rules" under Waiting; ADR 0130 §6), kept against what was `shown`, then the list
     /// evaluated again: an entry shown so reads [`State::Deferred`] and holds no start, while
@@ -617,6 +667,30 @@ impl Kept {
                 .kept_again
                 .wait_timeout(kept, left)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// **Holds a start made as `made` says in the project at `root`** until the person answers
+    /// what is open, or `stopped` says to end the wait ([`Self::hold`]). Says whether it waited,
+    /// or why the chat was not started.
+    pub fn hold_a_start(
+        &self,
+        root: &Path,
+        made: &crate::sandbox::Made,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Passed, String> {
+        let held = self.hold(root, Starter::of(made), None, stopped, |why| {
+            tracing::info!(
+                "purlis: a chat started in {} waits for the person: {why}",
+                root.display()
+            );
+        });
+        match held {
+            Held::AtOnce => Ok(Passed::AtOnce),
+            Held::Released => Ok(Passed::AfterTheirAnswer),
+            Held::Stopped { why } | Held::RanOut { why } => {
+                Err(format!("purlis did not start the chat: {why}."))
+            }
         }
     }
 

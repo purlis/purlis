@@ -6,7 +6,7 @@
         "endpoint": {
           "rest": {
             "method": null,
-            "path": "projects/acme%2Fapi/protected_branches?per_page=100"
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100&page=1"
           }
         },
         "fields": []
@@ -14,7 +14,7 @@
       "reply": {
         "code": 1,
         "out": "{\"message\": \"503 Service Unavailable\"}",
-        "err": "glab: GET https://gitlab.com/api/v4/projects/acme%2Fapi/protected_branches?per_page=100: 503 Service Unavailable (HTTP 503)",
+        "err": "glab: GET https://gitlab.com/api/v4/projects/acme%2Fapi/protected_branches?per_page=100&page=1: 503 Service Unavailable (HTTP 503)",
         "status": 503
       }
     }

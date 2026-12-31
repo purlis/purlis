@@ -26,10 +26,9 @@ export const LEVEL_KEY = key("sandbox", "level");
 import { LEVELS, LEVEL_SAID } from "./levels";
 export { LEVELS, LEVEL_SAID };
 
-/** What the group says above its rows. */
-export function yourLevelHelp(file: string): string {
-  return `How much the sandbox holds for your chats in this project, on this machine only. Kept in ${file}, never in a committed file. A chat takes it at its next start; a chat already running keeps the level it started with. A level set here counts as yours; a lower one written into the file any other way waits for your Confirm below, and a chat starts at what you confirmed, or the project's own level, until then. Full sandbox is the project's hosts, folders and Allow asks. Basic sandbox reaches every host and folder, but never a vault's files or a file a program runs later: it is where a chat starts when the project has not turned the full sandbox on. Basic sandbox starts a chat in the basic sandbox even where the project has turned the full sandbox on, and Full sandbox starts it in the full sandbox even where the project has not. A level lower than the project's own, written into the file any other way, waits for your Confirm. No sandbox holds nothing: a chat can read any file on disk, a plain-file vault's included, and its tab says no sandbox — your setting.`;
-}
+/** What the group says above its rows; its header names the file (#10161). */
+export const YOUR_LEVEL_HELP =
+  "How much the sandbox holds for your chats in this project, on this machine only, never in a committed file. A chat takes it at its next start; a chat already running keeps the level it started with. A level set here counts as yours; a lower one written into the file any other way waits for your Confirm below, and a chat starts at what you confirmed, or the project's own level, until then. Full sandbox is the project's hosts, folders and Allow asks. Basic sandbox reaches every host and folder, but never a vault's files or a file a program runs later: it is where a chat starts when the project has not turned the full sandbox on. Basic sandbox starts a chat in the basic sandbox even where the project has turned the full sandbox on, and Full sandbox starts it in the full sandbox even where the project has not. A level lower than the project's own, written into the file any other way, waits for your Confirm. No sandbox holds nothing: a chat can read any file on disk, a plain-file vault's included, and its tab says no sandbox — your setting.";
 
 /**
  * **Your level for the project, and for each persona** (#2071): a choice per row, kept in this
@@ -90,7 +89,7 @@ function PlainFiles({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   const move = (name: string) => {
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .moveVaultToKeychain(plane, name)
       .then((answer) => setSaid(answer.status === "ok" ? answer.data : answer.error))
       .catch((err: unknown) => setSaid(`purlis could not move ${name}: ${String(err)}`))
@@ -121,7 +120,7 @@ function PlainFiles({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
                 {!one.movable ? (
                   <span>— registered in the team's file: the team moves it.</span>
                 ) : mayMove() ? (
-                  <Button isDisabled={busy} onPress={() => move(one.name)}>
+                  <Button unavailable={busy} onPress={() => move(one.name)}>
                     {`Move ${one.name} to the keychain`}
                   </Button>
                 ) : null}
@@ -178,7 +177,7 @@ function Waiting({ plane, ids, text }: { plane: PlaneId; ids: RowIds; text: stri
   const confirm = (persona: string | null, level: string) => {
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .confirmSandboxLevel(plane, persona, level)
       .then((answer) => setSaid(answer.status === "ok" ? answer.data : answer.error))
       .catch((err: unknown) => setSaid(`purlis could not confirm it: ${String(err)}`))
@@ -210,7 +209,7 @@ function Waiting({ plane, ids, text }: { plane: PlaneId; ids: RowIds; text: stri
             return (
               <li key={one.persona ?? ""}>
                 <span>{waitingSaid(one)}</span>{" "}
-                <Button isDisabled={busy} onPress={() => confirm(one.persona, one.level)}>
+                <Button unavailable={busy} onPress={() => confirm(one.persona, one.level)}>
                   {`Confirm ${level} ${whose}`}
                 </Button>
               </li>

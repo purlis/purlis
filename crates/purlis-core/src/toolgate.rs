@@ -400,7 +400,7 @@ impl Verdict {
         on: crate::enforcement::AcceptedOn<'_>,
     ) -> Self {
         if policy.mode(family) == Mode::Enforce && policy.unaccepted(family) {
-            self.unaccepted = Some(crate::enforcement::unaccepted_said(on));
+            self.unaccepted = Some(policy.cause_said(on));
         }
         self
     }
@@ -556,7 +556,7 @@ pub fn judged_under(
     };
     let cause = Cause {
         merits: &merits,
-        said: crate::enforcement::unaccepted_said(on),
+        said: policy.cause_said(on),
     };
     refused_on_a_panic(|| {
         floorguard::in_directory(call.cwd, || {
@@ -652,6 +652,10 @@ fn judged_in_its_directory(
     let refused = match shellseg::unread_within(|| {
         shellseg::on_either_reading(|| arms(call, plane, &gate))
             .or_else(|| {
+                guardcaps::meets_hashes_no_reading_settles(call.command);
+                None
+            })
+            .or_else(|| {
                 shellseg::on_either_hash_reading(|| {
                     let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
                         shellseg::met_an_unreadable_line();
@@ -662,7 +666,10 @@ fn judged_in_its_directory(
                             command: taken,
                             ..*call
                         };
-                        shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                        shellseg::on_either_reading(|| arms(&call, plane, &gate)).or_else(|| {
+                            guardcaps::meets_hashes_no_reading_settles(taken);
+                            None
+                        })
                     })
                 })
             })
@@ -682,6 +689,36 @@ fn judged_in_its_directory(
                         };
                         shellseg::on_either_reading(|| arms(&call, plane, &gate))
                     })
+                })
+            })
+            .or_else(|| {
+                // And once on each line as the shell expands its words where the arms match
+                // them by name (#10225): a brace the shell writes out (`pu{s..s}h`), and a word
+                // `xargs` fills in from its input, on the line and on each line with its
+                // `${…}` words taken. A brace the gate cannot write out is refused as
+                // unreadable: what it makes may be any word.
+                shellseg::on_either_hash_reading(|| {
+                    let mut lines = vec![call.command.to_owned()];
+                    lines.extend(
+                        crate::paramword::with_defaults_taken(call.command).unwrap_or_default(),
+                    );
+                    for line in &lines {
+                        let Some(texts) = crate::shellexpand::readings(line) else {
+                            shellseg::met_an_unreadable_line();
+                            return None;
+                        };
+                        let refused = texts.iter().find_map(|text| {
+                            let call = Call {
+                                command: text,
+                                ..*call
+                            };
+                            shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                        });
+                        if refused.is_some() {
+                            return refused;
+                        }
+                    }
+                    None
                 })
             })
     }) {

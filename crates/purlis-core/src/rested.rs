@@ -106,6 +106,9 @@ pub struct AsATask {
     /// Its report is owed (`HandedFrom.report == Owed::Due`): its parent waits on it, or will.
     /// The one condition both a report owed and a parent waiting are.
     pub owes_its_report: bool,
+    /// It has reported, and waits on its request ([`crate::reopen::Owed::Waiting`]): nobody
+    /// reads its pane for it to go on, so the looked-at clock does not hold it.
+    pub waits_on_its_request: bool,
 }
 
 impl AsATask {
@@ -113,6 +116,7 @@ impl AsATask {
     pub fn of(from: &crate::reopen::HandedFrom) -> Self {
         Self {
             owes_its_report: from.report == crate::reopen::Owed::Due,
+            waits_on_its_request: from.report.request().is_some(),
         }
     }
 }
@@ -180,7 +184,10 @@ pub fn rested(facts: &Facts) -> Result<(), NotRested> {
     if !facts.reports_its_own_work {
         return Err(NotRested::CannotSeeItsOwnWork);
     }
-    if facts.looked_at {
+    let waits_on_its_request = facts
+        .as_a_task
+        .is_some_and(|task| task.waits_on_its_request);
+    if facts.looked_at && !waits_on_its_request {
         return Err(NotRested::LookedAt);
     }
     Ok(())
@@ -199,6 +206,19 @@ pub fn by_hand(facts: &Facts) -> Result<(), NotRested> {
         looked_at: false,
         ..facts.clone()
     })
+}
+
+/// **Why a chat can never be hibernated**, for a reason that does not pass (#10659): the kind of
+/// chat it is, or a harness that cannot pick its conversation up again or does not say what work it
+/// left running. `None` where any reason there is now may pass.
+pub fn never(facts: &Facts) -> Option<NotRested> {
+    if let Err(why) = stands_apart(facts) {
+        return Some(why);
+    }
+    if !facts.resumes_by_id {
+        return Some(NotRested::CannotResume);
+    }
+    (!facts.reports_its_own_work).then_some(NotRested::CannotSeeItsOwnWork)
 }
 
 /// The kinds of chat never hibernated: observed, a runner's, a child run.

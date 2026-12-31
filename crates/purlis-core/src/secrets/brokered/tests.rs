@@ -21,6 +21,7 @@ mod links_read;
 mod one_notice;
 mod read_here;
 mod run_grants;
+mod value_told;
 mod waits;
 
 /// Policy says `said` for this test, and no longer once it ends.
@@ -3581,13 +3582,13 @@ fn a_tunnelled_value_in_a_file_is_masked_in_its_escaped_form_too() {
     use super::super::handedto::{as_a_crash_leaves_it, masked_for};
     let shown = format!("dsn {escaped}\r\n");
     assert_eq!(
-        masked_for(project.path(), 7, CHAT_7, &shown).as_deref(),
+        masked_for(project.path(), 7, &shown).as_deref(),
         Some("dsn ‹secret: DSN›\r\n"),
         "as handed"
     );
     as_a_crash_leaves_it(project.path(), 7);
     assert_eq!(
-        masked_for(project.path(), 7, CHAT_7, &shown).as_deref(),
+        masked_for(project.path(), 7, &shown).as_deref(),
         Some("dsn ‹secret: DSN›\r\n"),
         "after a crash"
     );
@@ -3664,13 +3665,13 @@ fn masked_as_pointed(root: &Path, pointed: &str) {
     use super::super::handedto::{as_a_crash_leaves_it, masked_for};
     let shown = format!("dsn {pointed}\r\n");
     assert_eq!(
-        masked_for(root, 7, CHAT_7, &shown).as_deref(),
+        masked_for(root, 7, &shown).as_deref(),
         Some("dsn ‹secret: DSN›\r\n"),
         "as handed"
     );
     as_a_crash_leaves_it(root, 7);
     assert_eq!(
-        masked_for(root, 7, CHAT_7, &shown).as_deref(),
+        masked_for(root, 7, &shown).as_deref(),
         Some("dsn ‹secret: DSN›\r\n"),
         "after a crash"
     );
@@ -4355,13 +4356,8 @@ fn a_browser_logins_values_are_read_for_the_tool_the_chats_start_armed() {
     assert!(!format!("{login:?}").contains(TOKEN));
     // #6309: and, filled into the chat's page, they mask its kept screen.
     assert_eq!(
-        super::super::handedto::masked_for(
-            project.path(),
-            7,
-            CHAT_7,
-            &format!("qa-person {TOKEN}")
-        )
-        .as_deref(),
+        super::super::handedto::masked_for(project.path(), 7, &format!("qa-person {TOKEN}"))
+            .as_deref(),
         Some("‹secret: NAME› ‹secret: TOKEN›")
     );
 }
@@ -4531,6 +4527,41 @@ fn a_run_takes_no_program_from_a_cache_home_the_chat_writes() {
         &format!("{}/bin:/usr/bin", tree.display()),
         elsewhere.path(),
         &writes,
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+    assert_eq!(path, "/usr/bin");
+}
+
+/// Nor from the stand-ins for its project's declared tools (#10270): no chat writes those, but
+/// they run what a `mise.toml` says, which a chat does write.
+#[test]
+fn a_run_takes_no_program_through_the_projects_own_tools() {
+    let project = project();
+    let asker = asker(project.path(), Some("devops"));
+    let confines = asker.confines.clone().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let machine = crate::sandbox::Machine {
+        env: crate::secrets::Env::of(&[(
+            crate::datahome::HOME_VAR,
+            &data.path().display().to_string(),
+        )]),
+        home: None,
+        os: crate::sandbox::Os::Linux,
+    };
+    let stand_ins = crate::sandbox::project_tools::folder_of(&machine, &asker.root)
+        .expect("a data home")
+        .join("0123");
+    assert!(
+        !chat_writes(&asker, &confines)
+            .iter()
+            .any(|dir| stand_ins.starts_with(dir)),
+        "the chat does not write it"
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let path = crate::sandbox::tools::path_outside(
+        &format!("{}:/usr/bin", stand_ins.display()),
+        &asker.root,
+        &takes_no_program_from(&machine, &asker, &confines),
     );
     crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
     assert_eq!(path, "/usr/bin");
@@ -5271,11 +5302,11 @@ fn a_value_a_brokered_run_was_handed_masks_the_chat_s_kept_screen_under_its_entr
 
     let shown = format!("printed {TOKEN}\r\n");
     assert_eq!(
-        super::super::handedto::masked_for(project.path(), 7, CHAT_7, &shown).as_deref(),
+        super::super::handedto::masked_for(project.path(), 7, &shown).as_deref(),
         Some("printed ‹secret: TOKEN›\r\n")
     );
     assert_eq!(
-        super::super::handedto::masked_for(project.path(), 8, CHAT_7, &shown).as_deref(),
+        super::super::handedto::masked_for(project.path(), 8, &shown).as_deref(),
         Some(shown.as_str())
     );
 }
@@ -6204,7 +6235,7 @@ fn a_value_filled_into_a_chat_s_page_masks_its_kept_screen() {
     fill_value(&chat, "team", "TOKEN").expect("read");
 
     assert_eq!(
-        super::super::handedto::masked_for(tmp.path(), 7, CHAT_7, &format!("{TOKEN}!")).as_deref(),
+        super::super::handedto::masked_for(tmp.path(), 7, &format!("{TOKEN}!")).as_deref(),
         Some("‹secret: TOKEN›!")
     );
 }
@@ -6230,12 +6261,12 @@ fn a_code_filled_into_a_chat_s_page_masks_its_kept_screen_and_after_a_crash_too(
     let shown = format!("code {}", code.expose());
 
     assert_eq!(
-        super::super::handedto::masked_for(tmp.path(), 7, CHAT_7, &shown).as_deref(),
+        super::super::handedto::masked_for(tmp.path(), 7, &shown).as_deref(),
         Some("code ‹secret: SEED›")
     );
     super::super::handedto::as_a_crash_leaves_it(tmp.path(), 7);
     assert_eq!(
-        super::super::handedto::masked_for(tmp.path(), 7, CHAT_7, &shown).as_deref(),
+        super::super::handedto::masked_for(tmp.path(), 7, &shown).as_deref(),
         Some("code ‹secret: SEED›")
     );
 }

@@ -51,6 +51,7 @@ mod graphql;
 pub(crate) mod model;
 pub(crate) mod queue;
 mod reads;
+pub(crate) mod rules;
 pub(crate) mod search;
 
 use model::{
@@ -499,6 +500,9 @@ impl FakeForge {
                 ("GET", ["branches", .., "protection"]) => {
                     error(404, "Branch not protected", PROTECTION, None)
                 }
+                ("GET", ["branches", branch @ ..]) => self.branch_get(&decode(&branch.join("/"))),
+                ("GET", ["rulesets"]) => self.rulesets_list(&req)?,
+                ("GET", ["rulesets", id]) => self.ruleset_get(number(id)?, &req)?,
                 ("GET", ["rules", "branches", branch @ ..]) => {
                     self.branch_rules(&decode(&branch.join("/")), &req)
                 }
@@ -546,11 +550,12 @@ impl FakeForge {
 
     /// `GET rules/branches/{branch}`: the rules of the rulesets that match it.
     fn branch_rules(&self, branch: &str, req: &Req<'_>) -> Reply {
-        let rules = if self.is_protected(branch) {
+        let mut rules = if self.is_protected(branch) {
             vec![json!({"type": "update"})]
         } else {
             Vec::new()
         };
+        rules.extend(self.required_checks_rule(branch));
         req.page(rules)
     }
 
@@ -649,6 +654,7 @@ impl FakeForge {
     fn pull_json(&self, number: u64) -> Value {
         let tips = self.note_pulls();
         self.compute_mergeable(number);
+        let blocked = self.unmet_check(number).is_some();
         let model = self.model();
         let Some(item) = model.github.items.get(&number) else {
             return Value::Null;
@@ -666,6 +672,7 @@ impl FakeForge {
             (Some(_), _) | (None, None) => (Value::Null, "unknown"),
             (None, Some(Merge::Conflict)) => (json!(false), "dirty"),
             (None, Some(Merge::Clean(_))) if pull.draft => (json!(true), "draft"),
+            (None, Some(Merge::Clean(_))) if blocked => (json!(true), "blocked"),
             (None, Some(Merge::Clean(_))) => (json!(true), "clean"),
         };
         json["merged"] = json!(pull.merged.is_some());

@@ -31,7 +31,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
 pub const QUIT_ASKED: &str = "quit-asked";
 
 /// The event the window is sent when the menu's Settings… is chosen (SE-16; charter-app#283 as
-/// Preferences…). The window opens its Settings tab, which is the palette row's verb too.
+/// Preferences…). The window shows Settings, which is the palette row's verb too.
 pub const SETTINGS_ASKED: &str = "settings-asked";
 
 /// The main window: the one the tray and the dock bring back, and the one a quit is asked in.
@@ -213,7 +213,7 @@ pub fn to_the_background<R: Runtime>(app: &AppHandle<R>, kept_for: String) {
     tracing::info!("purlis: quit goes to the background: it keeps running for {kept_for}");
     for (label, window) in app.windows() {
         if crate::windows::is_charter_window(&label) {
-            let _ = window.hide();
+            crate::windows::put_away(&window);
         }
     }
     crate::measure::windows_changed(app);
@@ -544,8 +544,8 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 enum Item {
     /// charter's own Quit, with the accelerator it carries.
     Quit(&'static str),
-    /// Settings… (SE-16; charter-app#283 as Preferences…), with the accelerator it carries: the
-    /// Settings tab, which opens at the focused level (SE-23) — the focused workspace's, else
+    /// Settings… (SE-16; charter-app#283 as Preferences…), with the accelerator it carries:
+    /// Settings, which opens at the focused level (SE-23) — the focused workspace's, else
     /// the project's, else You.
     Settings(&'static str),
     Hide,

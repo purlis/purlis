@@ -159,3 +159,56 @@ fn the_fence_is_in_the_binary_these_tests_run_and_not_only_in_the_test() {
         err(&out)
     );
 }
+
+/// `echo running` in purlis's own wrap on Linux, as a chat the app started in the project at
+/// `root` with its fence at `fence`. The wrap's own environment holds neither: only what it
+/// carries for the chat does (#2460).
+#[cfg(target_os = "linux")]
+fn a_wrapped_chat(root: &Path, fence: &Path) -> Output {
+    use purlis_core::{hookwire, sandboxblock};
+    let line = purlis_linux_sandbox::line(
+        "(version 1)\n(allow default)\n",
+        "/bin/sh".to_owned(),
+        vec!["-c".to_owned(), "echo running".to_owned()],
+    );
+    let socket = root.join("hooks.sock");
+    support::purlis()
+        .args(line)
+        .current_dir(root)
+        .env_clear()
+        .envs(support::carrying([
+            ("PATH", Path::new("/usr/bin:/bin")),
+            (hookwire::SANDBOXED_ENV, Path::new("1")),
+            (hookwire::CHAT_ENV, Path::new("7")),
+            (hookwire::SOCKET_ENV, socket.as_path()),
+            (sandboxblock::CHAT_DIR_ENV, root),
+            ("PURLIS_ROOT", root),
+            ("CHARTER_PLANE_FENCE", fence),
+        ]))
+        .output()
+        .expect("the wrap runs")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wrapped_chat_is_held_to_the_fence_its_app_was_given_and_not_to_the_temporary_folder() {
+    // #10593: the nightly scale run's tree is not in the temporary folder, and there every chat
+    // ended as it started.
+    let run = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("the run's own tree");
+    let ours = a_plane(&run.path().join("plane"));
+    assert!(
+        !ours.starts_with(std::env::temp_dir()),
+        "the run's tree is in the temporary folder, so this shows nothing"
+    );
+
+    let kept = a_wrapped_chat(&ours, run.path());
+
+    assert!(kept.status.success(), "{}", err(&kept));
+    assert_eq!(String::from_utf8_lossy(&kept.stdout).trim(), "running");
+
+    // And in the temporary folder, where the wrap would be let act by a fence of its own.
+    let elsewhere = tempfile::tempdir().expect("a directory");
+    let theirs = a_plane(&elsewhere.path().join("plane"));
+
+    is_the_fence_refusing(&a_wrapped_chat(&theirs, run.path()), &theirs, run.path());
+}

@@ -953,6 +953,22 @@ impl Limits {
     }
 }
 
+/// **The count that leaves no room to wake a task waiting on its request** (#10646), or `None`:
+/// how many tasks its asking chat has running, then how many running chats its lineage holds. A
+/// wake is no dispatch, so it is held to no other limit.
+pub fn no_room_to_wake(limits: &Limits, lineage: &Lineage) -> Option<Refused> {
+    if lineage.running >= limits.running {
+        return Some(Refused::TooManyRunning {
+            limit: limits.running,
+            running: lineage.running,
+        });
+    }
+    (lineage.lineage >= limits.lineage).then_some(Refused::LineageFull {
+        limit: limits.lineage,
+        lineage: lineage.lineage,
+    })
+}
+
 /// **Whether a dispatch may start**, by `limits` and the asking chat's `lineage` as it stands.
 ///
 /// In the order the dispatch decision asks (spec #1434): a limit of 0, which switches dispatch
@@ -1399,7 +1415,7 @@ fn read_keyed(text: Option<&str>, file: &str) -> (Table, Vec<Refusal>) {
 }
 
 /// Everything in `text`'s `[dispatch]` that purlis would not read as written, as `file` holds
-/// it: what the Settings tab's save refuses to write. A depth above [`DEEPEST`] is one.
+/// it: what Settings' save refuses to write. A depth above [`DEEPEST`] is one.
 pub fn refusals(text: &str, file: &str) -> Vec<String> {
     read(Some(text), file).refused
 }

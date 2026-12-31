@@ -68,7 +68,7 @@
 
 use crate::guardcaps::MAX_NESTING;
 use crate::memstore::is_python_space;
-use crate::shellsubst::Hashes;
+use crate::shellsubst::{BEFORE_COMMENT, Hashes};
 
 /// The characters [`Lexer`] treats as punctuation, and which it emits as a glued RUN.
 ///
@@ -1215,6 +1215,14 @@ pub fn shell_quote(s: &str) -> String {
 /// A backtick inside single quotes is literal to a shell and is rewritten here anyway. The cost
 /// is a token whose text reads `$(x)` instead of `` `x` `` inside an argument that is never
 /// split, which is why this is safe to do before quoting is known.
+///
+/// **A comment in a backtick's body ends at the backtick that closes the body**, where one in a
+/// `$( … )` runs to the end of its line (#10224). So a body that may hold a comment on its last
+/// line has a newline written before its `)`, and before an escaped backtick, which closes a
+/// body inside it. A `#` that was no comment is then followed by a blank line and nothing else.
+/// Only the reading that takes each `#` in doubt for text does so
+/// ([`on_either_hash_reading`]): the ones before it read the line as they always have, and ask
+/// for that one.
 pub fn unbacktick(cmd: &str) -> String {
     // `_BACKTICK_RE` is `(?<!\\)` + a backtick, and `re.split` on it yields the pieces between,
     // joined again with `$(` and `)` in turn: one pass that writes each backtick's replacement
@@ -1225,11 +1233,33 @@ pub fn unbacktick(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len() + cmd.len() / 8);
     let mut opens = true;
     let mut before = None;
+    // Whether a `#` that may begin a comment stands before on this line of the body.
+    let mut commented = false;
     for c in cmd.chars() {
         if c == '`' && before != Some('\\') {
+            if std::mem::take(&mut commented) {
+                if hashes_read_as_text() {
+                    out.push('\n');
+                } else {
+                    met_a_hash_that_reads_otherwise_as_text();
+                }
+            }
             out.push_str(if opens { "$(" } else { ")" });
             opens = !opens;
+        } else if c == '`' && commented && hashes_read_as_text() {
+            commented = false;
+            // Before the backslashes that escape it.
+            let escaped = out.trim_end_matches('\\').len();
+            out.insert(escaped, '\n');
+            out.push(c);
         } else {
+            commented = match c {
+                '\n' => false,
+                '#' if !opens => {
+                    commented || before.is_none_or(|b| b == '`' || BEFORE_COMMENT.contains(b))
+                }
+                _ => commented,
+            };
             out.push(c);
         }
         before = Some(c);
@@ -1408,12 +1438,28 @@ std::thread_local! {
     /// Whether a walk has read a `case` as the shell does since the innermost
     /// [`on_either_reading`] began ([`met_a_case`]).
     static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether every `#` is read as before #9791, a comment wherever what stands right before it
-    /// looks like a word's end: the second reading of [`on_either_hash_reading`].
-    static HASHES_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether a reader has read such a `#` as word text since the innermost
-    /// [`on_either_hash_reading`] began ([`met_a_hash_in_a_word`]).
+    /// Whether a text that does not lex is split into lines with its comments read
+    /// ([`line_split`]): the further reading of [`on_either_reading`] for one whose split they
+    /// change (#9810).
+    static COMMENTS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a comment has changed how a text that does not lex is split into lines since the
+    /// innermost [`on_either_reading`] began.
+    static A_COMMENT_MOVED_A_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How every `#` is read now: which of [`on_either_hash_reading`]'s readings this is.
+    static HASHES: std::cell::Cell<HashReading> =
+        const { std::cell::Cell::new(HashReading::AsPlaced) };
+    /// Whether a reader has met a `#` that not every reading takes for the same thing since the
+    /// innermost [`on_either_hash_reading`] began ([`met_a_hash_in_doubt`]).
     static READ_A_HASH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a reader has met one since then that the reading which takes each `#` in doubt for
+    /// text takes otherwise than this one ([`met_a_hash_that_reads_otherwise_as_text`]).
+    static WANTS_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a text read since then may change what a `#` is to the shell that reads it, or to
+    /// another it hands a script ([`met_a_text_that_moves_hashes`]).
+    static MOVES_HASHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether an [`on_either_hash_reading`] is reading: one inside it leaves the last reading
+    /// to it.
+    static READING_HASHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the line being judged may define a function anywhere
     /// ([`reading_as_before_where_a_function_may_be_defined`]): every text of it is read as
     /// before O5 (round 5).
@@ -1467,6 +1513,11 @@ pub(crate) fn reading_as_before() -> bool {
 /// `case` only ever adds to what is refused. A `case` misread, one in a heredoc body or one
 /// never closed, can hide no command that reading finds.
 ///
+/// **And where a comment changes how a text that does not lex is split into lines, `judge` once
+/// more with the comments read** (#9810): a quote in a comment opens nothing, so the line after
+/// it is a command of its own. The split that knows no comment is judged first, as it always
+/// was, so this too only ever adds to what is refused.
+///
 /// **And where a `#` was read as word text that was a comment before #9791, all of that again
 /// with it read as a comment** ([`on_either_hash_reading`]).
 pub fn on_either_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
@@ -1482,10 +1533,11 @@ pub fn on_both_readings<T>(judge: impl FnMut() -> T, both: impl Fn(T, T) -> T) -
     read_twice(judge, |_| false, both)
 }
 
-/// **`judge`, and, where a reader in it read a `#` as word text that looks like a comment's
-/// ([`crate::shellsubst::Hashes`]), `judge` again with each such `#` read as a comment** (#9791),
-/// as every reader but the substitutions' read it before. So reading one as text only ever adds
-/// to what is refused, and where bash reads one as text and zsh as a comment (`x=(a)#b`), what
+/// **`judge`, and, where a reader in it met a `#` that looks like a comment's and is not certain
+/// to be one ([`crate::shellsubst::Hashes`]), `judge` again with each such `#` read as a comment,
+/// and once more with each read as text** (#9791, #9844). Which it is turns on what the shell has
+/// read so far, which no reader here follows for certain: a misread one costs a refusal, and
+/// never hides a command. Where bash reads one as text and zsh as a comment (`x=(a)#b`), what
 /// either runs is judged.
 pub fn on_either_hash_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
     read_twice_hashes(judge, &Option::is_some, &Option::or)
@@ -1499,31 +1551,75 @@ fn read_twice<T>(
     both: impl Fn(T, T) -> T,
 ) -> T {
     read_twice_hashes(
-        || read_twice_cases(&mut judge, &settled, &both),
+        || read_twice_comments(&mut judge, &settled, &both),
         &settled,
         &both,
     )
 }
 
-/// `judge`, and again with every `#` read as before ([`HashesOff`]) where a reader read one as
-/// word text and the first answer is not `settled`, the two put together by `both`. Inside
-/// another second reading it is read once: the reading around that one reads it both ways.
+/// `judge`, and again on each further [`HashReading`] where a reader met a `#` in doubt and the
+/// answers so far are not `settled`, all put together by `both`. Inside another second reading it
+/// is read once: the reading around that one reads it every way.
+///
+/// **Only the outermost takes a `#` in doubt for text.** One inside it may be asked of a part
+/// another reading cut out of the command, such as a line of a script in another language, where
+/// a `#` stands as no shell reads it. It reports the doubt, and the outermost reads the whole
+/// command again, cutting it as that reading does.
 fn read_twice_hashes<T>(
     mut judge: impl FnMut() -> T,
     settled: &impl Fn(&T) -> bool,
     both: &impl Fn(T, T) -> T,
 ) -> T {
-    if HASHES_OFF.get() || CASES_OFF.get() || BRACES_OFF.get() {
+    if hash_reading() != HashReading::AsPlaced
+        || COMMENTS_READ.get()
+        || CASES_OFF.get()
+        || BRACES_OFF.get()
+    {
         return judge();
     }
-    let _restore = KeepsOuter::new(&READ_A_HASH);
-    let first = judge();
-    if !READ_A_HASH.get() || settled(&first) {
+    let _restore = (
+        KeepsOuter::new(&READ_A_HASH),
+        KeepsOuter::new(&WANTS_TEXT),
+        KeepsOuter::new(&MOVES_HASHES),
+    );
+    let outermost = !READING_HASHES.replace(true);
+    let _reading = outermost.then(EndsReadingHashes::default);
+    let mut answer = judge();
+    if READ_A_HASH.get() && !settled(&answer) {
+        let _reading = ReadsHashes::as_(HashReading::AsBefore);
+        answer = both(answer, judge());
+    }
+    if outermost && WANTS_TEXT.get() && !settled(&answer) {
+        let _reading = ReadsHashes::as_(if MOVES_HASHES.get() {
+            HashReading::NoComment
+        } else {
+            HashReading::OnlyCertain
+        });
+        answer = both(answer, judge());
+    }
+    answer
+}
+
+/// `judge`, and again with the comments read ([`CommentsRead`]) where one changed how a text was
+/// split into lines and the first answer is not `settled`, each reading in turn
+/// [`read_twice_cases`], the answers put together by `both`. Inside another's further reading the
+/// report is left to the outer one, which makes this reading itself.
+fn read_twice_comments<T>(
+    mut judge: impl FnMut() -> T,
+    settled: &impl Fn(&T) -> bool,
+    both: &impl Fn(T, T) -> T,
+) -> T {
+    if COMMENTS_READ.get() || BRACES_OFF.get() || CASES_OFF.get() {
+        return read_twice_cases(judge, settled, both);
+    }
+    let _restore = KeepsOuter::new(&A_COMMENT_MOVED_A_LINE);
+    let first = read_twice_cases(&mut judge, settled, both);
+    if !A_COMMENT_MOVED_A_LINE.get() || settled(&first) {
         return first;
     }
     let second = {
-        let _as_before = HashesOff::on();
-        judge()
+        let _comments = CommentsRead::on();
+        read_twice_cases(&mut judge, settled, both)
     };
     both(first, second)
 }
@@ -1576,45 +1672,111 @@ fn read_twice_braces<T>(
 
 /// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
 /// old way, whether [`walk_segments`] reads no `case`, whether the line is read as before O5,
-/// and whether every `#` is read as before #9791. A cache of what a text reads as keys on it,
-/// since the text alone no longer says.
-pub(crate) type ReadingNow = (bool, bool, bool, bool);
-
-/// The [`ReadingNow`].
+/// how every `#` is read, and whether comments are read where a text that
+/// does not lex is split. A cache of what a text reads as keys on it, since the text alone no
+/// longer says.
 pub(crate) fn reading_now() -> ReadingNow {
     (
         BRACES_OFF.get(),
         CASES_OFF.get(),
         AS_BEFORE.get(),
-        HASHES_OFF.get(),
+        hash_reading(),
+        COMMENTS_READ.get(),
     )
 }
 
-/// Whether every `#` is read now as before #9791 ([`on_either_hash_reading`]).
-pub(crate) fn hashes_read_as_before() -> bool {
-    HASHES_OFF.get()
+/// Ends the outermost [`on_either_hash_reading`], a panic's unwinding included.
+#[derive(Default)]
+struct EndsReadingHashes;
+
+impl Drop for EndsReadingHashes {
+    fn drop(&mut self) {
+        READING_HASHES.set(false);
+    }
 }
 
-/// Reports to the innermost [`on_either_hash_reading`] that a reader read a `#` as word text
-/// that it read as a comment before #9791 ([`crate::shellsubst::Hashes::in_a_word`]).
-pub(crate) fn met_a_hash_in_a_word() {
+/// How a reader takes a `#` that looks like a comment's: [`on_either_hash_reading`]'s readings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum HashReading {
+    /// As [`crate::shellsubst`] places it, by its best reading of the grammar around it.
+    AsPlaced,
+    /// As before #9791: a comment wherever what stands right before it looks like a word's end.
+    AsBefore,
+    /// A comment only where it is one for certain, in bash and zsh, and text everywhere else.
+    OnlyCertain,
+    /// Text everywhere: the line may change what a `#` is ([`met_a_text_that_moves_hashes`]).
+    NoComment,
+}
+
+/// How every `#` is read now ([`on_either_hash_reading`]).
+pub(crate) fn hash_reading() -> HashReading {
+    HASHES.get()
+}
+
+/// Whether each `#` in doubt is read as text now, the reading every rule of #9844 and #10224
+/// holds on: the ones before it are what they were, so nothing is refused less.
+pub(crate) fn hashes_read_as_text() -> bool {
+    matches!(
+        hash_reading(),
+        HashReading::OnlyCertain | HashReading::NoComment
+    )
+}
+
+/// Reports to the innermost [`on_either_hash_reading`] that a reader met a `#` that one reading
+/// takes for a comment and another for text ([`crate::shellsubst::Hashes`]).
+pub(crate) fn met_a_hash_in_doubt() {
     READ_A_HASH.set(true);
 }
 
+/// Reports to the innermost [`on_either_hash_reading`] that a text reads otherwise where each
+/// `#` in doubt is text ([`hashes_read_as_text`]), so that the line is judged on that one too.
+/// Asked for only there, since most lines with a `#` in them read alike on it.
+pub(crate) fn met_a_hash_that_reads_otherwise_as_text() {
+    WANTS_TEXT.set(true);
+}
+
+/// `read`, each `#` in doubt taken for text.
+#[cfg(test)]
+pub(crate) fn reading_hashes_as_text<T>(read: impl FnOnce() -> T) -> T {
+    let _reading = ReadsHashes::as_(HashReading::OnlyCertain);
+    read()
+}
+
+/// Reports to the innermost [`on_either_hash_reading`] that a text may change what a `#` is to a
+/// shell ([`crate::shellsubst::Hashes`]), so that no `#` of it, or of a script it hands on, is a
+/// comment for certain.
+pub(crate) fn met_a_text_that_moves_hashes() {
+    met_a_hash_that_reads_otherwise_as_text();
+    MOVES_HASHES.set(true);
+}
+
+/// [`reading_now`]'s answer.
+pub(crate) type ReadingNow = (bool, bool, bool, HashReading, bool);
+
 /// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
-/// ([`walk_segments`]).
+/// ([`walk_segments`]), as a reading kept from before does again on a hit.
 fn met_a_case() {
     READ_A_CASE.set(true);
 }
 
-/// What a reading met that [`on_either_reading`] reads twice: what a cache keeps with a
+/// What a reading met that [`on_either_reading`] reads again: what a cache keeps with a
 /// reading, to report it again on a hit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Met {
     /// A `case` read as the shell does ([`met_a_case`]).
     pub(crate) a_case: bool,
-    /// A `#` read as word text ([`met_a_hash_in_a_word`]).
+    /// A `#` in doubt ([`met_a_hash_in_doubt`]).
     pub(crate) a_hash: bool,
+    /// A text that reads otherwise with each `#` in doubt as text
+    /// ([`met_a_hash_that_reads_otherwise_as_text`]).
+    pub(crate) wants_text: bool,
+    /// A text that may change what a `#` is ([`met_a_text_that_moves_hashes`]).
+    pub(crate) moves_hashes: bool,
+    /// A comment changed how a text that does not lex is split into lines (#9810).
+    pub(crate) a_comment: bool,
+    /// [`lex`] split a word inside a `${…}`, or read an operator character in one outside a trim
+    /// pattern ([`SPLIT_IN_BRACES`]).
+    pub(crate) split: bool,
 }
 
 impl Met {
@@ -1624,30 +1786,43 @@ impl Met {
             met_a_case();
         }
         if self.a_hash {
-            met_a_hash_in_a_word();
+            met_a_hash_in_doubt();
+        }
+        if self.wants_text {
+            met_a_hash_that_reads_otherwise_as_text();
+        }
+        if self.moves_hashes {
+            met_a_text_that_moves_hashes();
+        }
+        if self.a_comment {
+            A_COMMENT_MOVED_A_LINE.set(true);
+        }
+        if self.split {
+            SPLIT_IN_BRACES.set(true);
         }
     }
 }
 
 /// `read`, and what a reader inside it [`Met`].
 pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
-    let _restore = (KeepsOuter::new(&READ_A_CASE), KeepsOuter::new(&READ_A_HASH));
+    let _restore = (
+        KeepsOuter::new(&READ_A_CASE),
+        KeepsOuter::new(&READ_A_HASH),
+        KeepsOuter::new(&WANTS_TEXT),
+        KeepsOuter::new(&MOVES_HASHES),
+        KeepsOuter::new(&A_COMMENT_MOVED_A_LINE),
+        KeepsOuter::new(&SPLIT_IN_BRACES),
+    );
     let answer = read();
     let met = Met {
         a_case: READ_A_CASE.get(),
         a_hash: READ_A_HASH.get(),
+        wants_text: WANTS_TEXT.get(),
+        moves_hashes: MOVES_HASHES.get(),
+        a_comment: A_COMMENT_MOVED_A_LINE.get(),
+        split: SPLIT_IN_BRACES.get(),
     };
     (answer, met)
-}
-
-/// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
-/// [`on_either_reading`] asks of a reading to judge it again the old way. For tests that hold
-/// a shortcut to a reader's own reports.
-#[cfg(test)]
-pub(crate) fn split_in_braces_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
-    let answer = read();
-    (answer, SPLIT_IN_BRACES.get())
 }
 
 /// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
@@ -1667,20 +1842,38 @@ impl Drop for CasesOff {
     }
 }
 
-/// **Every `#` is read as before #9791 while this lives** ([`on_either_hash_reading`]), and as
-/// the shell reads it again once it is dropped, a panic's unwinding included.
-struct HashesOff;
+/// **Every `#` is read one way while this lives** ([`on_either_hash_reading`]), and as placed
+/// again once it is dropped, a panic's unwinding included.
+struct ReadsHashes;
 
-impl HashesOff {
-    fn on() -> Self {
-        HASHES_OFF.set(true);
+impl ReadsHashes {
+    fn as_(reading: HashReading) -> Self {
+        HASHES.set(reading);
         Self
     }
 }
 
-impl Drop for HashesOff {
+impl Drop for ReadsHashes {
     fn drop(&mut self) {
-        HASHES_OFF.set(false);
+        HASHES.set(HashReading::AsPlaced);
+    }
+}
+
+/// **A text that does not lex is split into lines with its comments read while this lives**
+/// ([`on_either_reading`], #9810), and as before once it is dropped, a panic's unwinding
+/// included.
+struct CommentsRead;
+
+impl CommentsRead {
+    fn on() -> Self {
+        COMMENTS_READ.set(true);
+        Self
+    }
+}
+
+impl Drop for CommentsRead {
+    fn drop(&mut self) {
+        COMMENTS_READ.set(false);
     }
 }
 
@@ -1789,7 +1982,7 @@ pub fn met_an_unreadable_line() {
 
 /// Reports `unread` to the innermost [`too_deep_within`] again, as a reading kept from before
 /// does.
-fn report(unread: Option<Unread>) {
+pub(crate) fn report_unread(unread: Option<Unread>) {
     match unread {
         Some(Unread::NoEnd) => met_an_unreadable_line(),
         Some(Unread::TooDeep) => met_a_string_too_deep(),
@@ -1856,8 +2049,8 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     }
     // One hook reads a large body again and again: the floor, the merge reading, and the hold
     // each walk the same text, and the walk is the cost of it (#7245). A reading is a pure
-    // function of the text, so the last few large ones are kept; the one effect it has, the
-    // report of a reading nested too deep, is made again on a hit.
+    // function of the text, so the last few large ones are kept; the effects it has, its
+    // reports to the scopes around it ([`Unread`] and [`Met`]), are made again on a hit.
     let reading = reading_now();
     if let Some((unread, met, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
@@ -1865,14 +2058,15 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
             .find(|(text, read, ..)| text == cmd && *read == reading)
             .map(|(_, _, unread, met, readings)| (*unread, *met, readings.clone()))
     }) {
-        report(unread);
+        report_unread(unread);
         met.report();
         return readings;
     }
+    read_cold(Memo::Segments, cmd, reading);
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if kept.len() >= LARGE_READINGS_KEPT {
+        if kept.len() >= READINGS_KEPT {
             kept.remove(0);
         }
         kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
@@ -1880,11 +2074,77 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     readings
 }
 
+/// Notes that `memo` read the large text `cmd` from the start on `reading`, as
+/// `large_texts_read_cold` answers it. Only a test build notes it.
+pub(crate) fn read_cold(memo: Memo, cmd: &str, reading: ReadingNow) {
+    #[cfg(any(test, feature = "test-support"))]
+    READ_COLD.with(|read| {
+        use std::hash::{Hash, Hasher};
+        let mut text = std::collections::hash_map::DefaultHasher::new();
+        cmd.hash(&mut text);
+        read.borrow_mut().push((memo, text.finish(), reading));
+    });
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (memo, cmd, reading);
+}
+
+/// Which kept reading [`read_cold`] notes a text of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Memo {
+    /// The reading [`segment_readings`] keeps.
+    Segments,
+    /// The reading the heredoc layout keeps ([`crate::heredoc::heredoc_layout`]).
+    Layout,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    /// Each large text this thread has read from the start ([`read_cold`]): which kept reading
+    /// read it, the text's hash, and the reading it was read on.
+    static READ_COLD: std::cell::RefCell<Vec<(Memo, u64, ReadingNow)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// **For tests only**: what this thread has read of large texts from the start, kept readings
+/// not counted, by [`segment_readings`] and by the heredoc layout
+/// ([`crate::heredoc::heredoc_layout`]). A kept reading is a pure function of its text and the
+/// reading it was read on, so a text read from the start twice on one reading is a kept reading
+/// pushed out and paid for again: a test counts that directly, whatever the machine's load
+/// (#10129).
+#[cfg(any(test, feature = "test-support"))]
+pub fn large_texts_read_cold() -> ColdReadings {
+    READ_COLD.with(|read| {
+        let read = read.borrow();
+        let mut seen = std::collections::HashSet::new();
+        ColdReadings {
+            read: read.len(),
+            again: read.iter().filter(|key| !seen.insert(**key)).count(),
+        }
+    })
+}
+
+/// [`large_texts_read_cold`]'s answer.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdReadings {
+    /// How many large texts were read from the start.
+    pub read: usize,
+    /// How many of those were read from the start before, by the same kept reading on the same
+    /// reading: each a reading kept and then pushed out.
+    pub again: usize,
+}
+
 /// A text this long is read once however often it is asked for ([`segment_readings`]).
 const LARGE_READING: usize = 4096;
 /// How many large texts one thread keeps the reading of: the floor's two whole-text reads of a
-/// body, with room for the merge reading's.
-const LARGE_READINGS_KEPT: usize = 4;
+/// body, with room for the merge reading's, on each of the four readings the `#` and the comment
+/// rules ask for ([`on_either_hash_reading`], #9791, and [`on_either_reading`]'s comment
+/// reading, #9810). A reading is kept with the reading it was read on ([`reading_now`]), and
+/// the readings take turns as each nested reader reads its text both ways: at four, one
+/// reading's texts pushed out the other's on every turn, so each was read again from the
+/// start where one `#` in an ordinary commit message asked for both (#10053). Also the layout
+/// memo's ([`crate::heredoc`]).
+pub(crate) const READINGS_KEPT: usize = 16;
 
 /// A large text [`segment_readings`] kept: the text, the reading it was read on
 /// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is
@@ -2486,7 +2746,153 @@ pub fn dollar_opens_quote(chars: &[char], i: usize) -> bool {
 /// The returned vector has one more entry than `line` has characters: the last is the state at
 /// end of input.
 pub fn quote_map(line: &str) -> Vec<bool> {
-    scan(line).0
+    scan(line, Hash::Text).flags
+}
+
+/// Whether a quote is open at the end of a text that grows at its end, as [`quote_map`]'s last
+/// entry answers for the whole text so far, each character read about once however often it is
+/// asked (#9963). The heredoc layout asks it after each line it folds into a command line while
+/// a quote stays open, and walking the whole command line again each time read a long text after
+/// a quote that never closes in the square of its length.
+///
+/// **Only for a text whose next character, once it grows, is a newline**, as each line the
+/// layout folds in begins with one. The walk looks at most a few characters ahead, through
+/// backslash-newlines; so a walk of the text so far stops two characters short of its end, which
+/// it reads as before, and the next question walks on from there.
+/// [`GrowingQuoteMap`] reads a text that does not grow exactly as [`quote_map`]: no look ahead
+/// from a character before that point reaches past the end, where a character added later could
+/// change it. One reaching the end looks for a backslash or a character that opens a context,
+/// and a newline is neither, so the answer is the same once a newline stands there. One reaching
+/// the last character, a backslash, can pass it only with a newline after it, which the text
+/// would hold before then only were the line the layout folded in a single backslash, which it
+/// folds as a continuation instead.
+#[derive(Default)]
+pub(crate) struct GrowingQuoteMap {
+    chars: Vec<char>,
+    found: Option<Scanned>,
+    /// Where the walk stopped, two characters short of the end of the text it last read.
+    at: QuoteWalkAt,
+    /// Whether [`GrowingQuoteMap::open_at_end`] answered since the text last grew: the next
+    /// character must then be a newline (#10074).
+    asked: bool,
+}
+
+impl GrowingQuoteMap {
+    /// `text` added at the end.
+    ///
+    /// Once [`GrowingQuoteMap::open_at_end`] has answered, `text` must begin with a newline: the
+    /// answer holds only for a text whose next character is one.
+    pub(crate) fn push_str(&mut self, text: &str) {
+        debug_assert!(
+            !self.asked || text.is_empty() || text.starts_with('\n'),
+            "a growing quote map asked grows only by a newline first, not {text:?}"
+        );
+        if !text.is_empty() {
+            self.asked = false;
+        }
+        self.chars.extend(text.chars());
+    }
+
+    /// Whether a quote is open at the end of the text so far: [`quote_map`]'s last entry.
+    ///
+    /// The text's last line must not be a lone backslash, which a newline after it would splice
+    /// away: the walk read up to it would then have looked past it.
+    pub(crate) fn open_at_end(&mut self) -> bool {
+        let n = self.chars.len();
+        debug_assert!(
+            !self.chars.ends_with(&['\\']) || (n >= 2 && self.chars[n - 2] != '\n'),
+            "a growing quote map is not asked at a line that is a lone backslash"
+        );
+        self.asked = true;
+        let found = self.found.get_or_insert_with(|| Scanned {
+            flags: Vec::new(),
+            ticks: Vec::new(),
+            comments: Vec::new(),
+            doubts: 0,
+        });
+        found.flags.resize(n + 1, false);
+        // Nothing reads the backticks; clearing them keeps a long text's from piling up, each
+        // short walk to the end listing its last two characters' again.
+        found.ticks.clear();
+        walk(
+            &self.chars,
+            Hash::Text,
+            false,
+            &mut self.at,
+            n.saturating_sub(2),
+            found,
+        );
+        // At most two characters are left, so at most two contexts close before the end: the
+        // three innermost say which is open there, and the walk copies no more than those.
+        let stack = &self.at.stack;
+        let mut to_the_end = QuoteWalkAt {
+            i: self.at.i,
+            stack: stack[stack.len().saturating_sub(3)..].to_vec(),
+            in_test: self.at.in_test,
+        };
+        debug_assert!(n.saturating_sub(to_the_end.i) <= 2);
+        walk(&self.chars, Hash::Text, false, &mut to_the_end, n, found);
+        quoted_now(&to_the_end.stack)
+    }
+}
+
+/// What [`scan`] finds in a text.
+struct Scanned {
+    /// [`quote_map`]'s answer.
+    flags: Vec<bool>,
+    /// [`backticks`]' answer.
+    ticks: Vec<(usize, Backtick)>,
+    /// Where each comment stands, its newline not in it; none where [`Hash::Text`] was read.
+    comments: Vec<std::ops::Range<usize>>,
+    /// How many `#`s it met that only #9791's rule could place ([`begins_a_comment`]).
+    doubts: usize,
+}
+
+/// What [`scan`] takes a `#` for.
+#[derive(Clone, Copy)]
+enum Hash<'a> {
+    /// An ordinary character, wherever it stands.
+    Text,
+    /// What begins a comment where a word begins ([`BEFORE_COMMENT`]): the rest of its line opens
+    /// and closes nothing. One that may be text all the same ([`begins_a_comment`]) begins one only
+    /// where `doubtful` says so, and one in `data`, the heredoc bodies no shell runs
+    /// ([`bodies_of_data`]), in order, begins none.
+    Comment {
+        doubtful: bool,
+        data: &'a [std::ops::Range<usize>],
+        /// The `#`s that are no comment for certain ([`crate::shellsubst::hashes_in_doubt`]), in
+        /// order, beside the ones the scan finds in doubt itself.
+        in_doubt: &'a [usize],
+    },
+}
+
+/// What stands before `i` once each continuation between them is spliced, and whether it is
+/// escaped; `None` at the start of the text.
+fn spliced_before(chars: &[char], i: usize) -> Option<(char, bool)> {
+    let escaped = |at: usize| {
+        let run = chars[..at].iter().rev().take_while(|&&c| c == '\\');
+        run.count() % 2 == 1
+    };
+    let mut at = i.checked_sub(1)?;
+    while chars[at] == '\n' && escaped(at) {
+        at = at.checked_sub(2)?;
+    }
+    Some((chars[at], escaped(at)))
+}
+
+/// Whether the `#` at `i`, unquoted with `top` the innermost context open there, begins a
+/// comment: `Some(true)` where it does, `Some(false)` in the middle of a word, and `None` where it
+/// may be text to the shell all the same. That is one after a `)`, which ends a word as well as a
+/// command, one after an escaped blank or operator, and one inside a `${…}`, the parentheses of a
+/// pattern (`a(b #c)`, `@(b #c)`, as [`scan`] finds them) or an open `[[` (`in_test`).
+fn begins_a_comment(chars: &[char], i: usize, top: &str, in_test: bool) -> Option<bool> {
+    let in_a_pattern = in_test || top == "{" || top == "a(";
+    match spliced_before(chars, i) {
+        Some((before, _)) if !BEFORE_COMMENT.contains(before) => Some(false),
+        Some((')', _) | (_, true)) => None,
+        _ if in_a_pattern => None,
+        _ => Some(true),
+    }
 }
 
 /// Where a backtick stands, as the shell reads it (#7423).
@@ -2504,25 +2910,120 @@ pub enum Backtick {
 /// quoting of [`quote_map`], so a quoted backtick opens nothing and `\\` before one is an escaped
 /// backslash. A backtick the shell escapes (`\``) is none of them and is not listed.
 pub fn backticks(line: &str) -> Vec<(usize, Backtick)> {
-    scan(line).1
+    scan(line, Hash::Text).ticks
 }
 
 /// [`quote_map`]'s one pass, and the backticks it walks past.
-fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
-    let mut ticks: Vec<(usize, Backtick)> = Vec::new();
+///
+/// Where `hash` reads comments, the `${` and the pattern parenthesis [`begins_a_comment`] asks
+/// about are contexts too. Neither is quoted, so they change no flag of a text with no comment.
+fn scan(line: &str, hash: Hash<'_>) -> Scanned {
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
-    let mut flags = vec![false; n + 1];
-    let mut stack: Vec<&'static str> = Vec::new();
-    fn quoted_now(stack: &[&'static str]) -> bool {
-        stack.last().is_some_and(|t| QUOTED_CONTEXTS.contains(t))
-    }
-    let mut i = 0usize;
-    while i < n {
-        let here = quoted_now(&stack);
+    let mut found = Scanned {
+        flags: vec![false; n + 1],
+        ticks: Vec::new(),
+        comments: Vec::new(),
+        doubts: 0,
+    };
+    // A word's group (`a(b #c)`) is a pattern zsh reads, and bash too behind extglob's `@?*+!`.
+    // Anywhere else bash stops at it, and zsh, which reads a text it is handed whole, refuses
+    // one whose quotes do not balance: so a text that names no zsh is read as bash reads it.
+    let zsh = matches!(hash, Hash::Comment { .. }) && line.contains("zsh");
+    let mut at = QuoteWalkAt::default();
+    walk(&chars, hash, zsh, &mut at, n, &mut found);
+    found.flags[n] = quoted_now(&at.stack);
+    found
+}
+
+/// Whether the innermost context open in `stack` is a quotation ([`QUOTED_CONTEXTS`]).
+fn quoted_now(stack: &[&'static str]) -> bool {
+    stack.last().is_some_and(|t| QUOTED_CONTEXTS.contains(t))
+}
+
+/// Where [`scan`]'s walk stands between two characters: the next one it reads, the contexts open
+/// there, and whether a `[[` stands open (its pattern's `#` may be text).
+#[derive(Default)]
+struct QuoteWalkAt {
+    i: usize,
+    stack: Vec<&'static str>,
+    in_test: bool,
+}
+
+/// [`scan`]'s one pass over `chars`, from where `at` stands to the first character at or past
+/// `until`, writing what it finds into `found`, whose `flags` hold at least one entry for each
+/// character. `zsh` says the text names zsh.
+fn walk(
+    chars: &[char],
+    hash: Hash<'_>,
+    zsh: bool,
+    at: &mut QuoteWalkAt,
+    until: usize,
+    found: &mut Scanned,
+) {
+    let n = chars.len();
+    let (mut i, mut in_test) = (at.i, at.in_test);
+    let stack = &mut at.stack;
+    let Scanned {
+        flags,
+        ticks,
+        comments,
+        doubts,
+    } = found;
+    while i < until {
+        let here = quoted_now(stack);
         flags[i] = here;
         let c = chars[i];
         let top = stack.last().copied().unwrap_or("");
+        if let Hash::Comment {
+            doubtful,
+            data,
+            in_doubt,
+        } = hash
+            && !here
+            && !within(data, i)
+        {
+            match c {
+                '[' if chars.get(i + 1) == Some(&'[') => in_test = true,
+                ']' if chars.get(i + 1) == Some(&']') => in_test = false,
+                '$' if chars.get(i + 1) == Some(&'{') => {
+                    stack.push("{");
+                    i += 2;
+                    continue;
+                }
+                '}' if top == "{" => {
+                    stack.pop();
+                }
+                '(' if i > 0
+                    && !BEFORE_COMMENT.contains(chars[i - 1])
+                    && !matches!(chars[i - 1], '=' | '$')
+                    && (zsh || matches!(chars[i - 1], '@' | '?' | '*' | '+' | '!')) =>
+                {
+                    stack.push("a(");
+                }
+                ')' if top == "a(" => {
+                    stack.pop();
+                    i += 1;
+                    continue;
+                }
+                '#' => {
+                    let placed = begins_a_comment(chars, i, top, in_test)
+                        .filter(|&begins| !begins || in_doubt.binary_search(&i).is_err());
+                    *doubts += usize::from(placed.is_none());
+                    if placed.unwrap_or(doubtful) {
+                        let start = i;
+                        // A comment in a backtick's body ends with the body (#10224).
+                        let in_ticks = hashes_read_as_text() && stack.contains(&"`");
+                        while i < n && chars[i] != '\n' && !(in_ticks && chars[i] == '`') {
+                            i += 1;
+                        }
+                        comments.push(start..i);
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
         if top != "'" && c == '\\' {
             if i + 1 < n {
                 flags[i + 1] = here;
@@ -2545,7 +3046,7 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
             if c == '\'' {
                 stack.pop();
             }
-        } else if let Some(end) = spliced_end(&chars, i, "$(") {
+        } else if let Some(end) = spliced_end(chars, i, "$(") {
             // `$\<newline>(` too: the shell removes the pair first, in `"…"` as outside.
             stack.push("(");
             flags[i + 1..end].fill(here);
@@ -2565,14 +3066,14 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
                 stack.pop();
             }
         } else if let Some(end) =
-            spliced_end(&chars, i, "$'").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$'").filter(|_| dollar_opens_quote(chars, i))
         {
             stack.push("$'");
             flags[i + 1..end].fill(here);
             i = end;
             continue;
         } else if let Some(end) =
-            spliced_end(&chars, i, "$\"").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$\"").filter(|_| dollar_opens_quote(chars, i))
         {
             // A double-quoted run whose `$` the shell drops: the same context `"` opens, so a
             // `$(`/backtick inside is live and a heredoc opener in it is real.
@@ -2587,8 +3088,7 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
         }
         i += 1;
     }
-    flags[n] = quoted_now(&stack);
-    (flags, ticks)
+    (at.i, at.in_test) = (i, in_test);
 }
 
 /// `cmd` with each ACTIVE backslash-newline removed — bash's first transformation, before tokens
@@ -2604,25 +3104,20 @@ pub fn splice_continuations(cmd: &str) -> String {
     let hashes = Hashes::of(&chars);
     let n = chars.len();
     let mut out = String::new();
-    let mut in_comment = false;
+    // Where the comment the walk is in ends.
+    let mut comment_to = 0usize;
     let mut i = 0usize;
     while i < n {
         let c = chars[i];
-        if c == '\n' {
-            in_comment = false;
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        if !in_comment
+        if i >= comment_to
             && c == '#'
             && !q[i]
             && (i == 0 || !q[i - 1])
             && hashes.begins_a_comment(&chars, i)
         {
-            in_comment = true;
+            comment_to = hashes.comment_end(&chars, i);
         }
-        if c == '\\' && i + 1 < n && chars[i + 1] == '\n' && !q[i] && !in_comment {
+        if c == '\\' && i + 1 < n && chars[i + 1] == '\n' && !q[i] && i >= comment_to {
             i += 2; // drop the backslash and the newline it splices
             continue;
         }
@@ -2630,6 +3125,157 @@ pub fn splice_continuations(cmd: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Whether `at` stands in one of `ranges`, which are in order and apart.
+fn within(ranges: &[std::ops::Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.end <= at);
+    ranges.get(next).is_some_and(|range| range.contains(&at))
+}
+
+/// Where the lines of `cmd`'s heredoc bodies stand that no shell runs as commands, or runs only
+/// as a hedge ([`crate::heredoc::LayoutLine::hedge`]): a `#` there is the body's own, and no
+/// comment. The reading that knows no comment still reads every body as it always did.
+fn bodies_of_data(cmd: &str) -> Vec<std::ops::Range<usize>> {
+    if !cmd.contains("<<") {
+        return Vec::new();
+    }
+    let mut data = Vec::new();
+    let mut start = 0usize;
+    for line in crate::heredoc::heredoc_layout(cmd) {
+        let end = start + line.text.chars().count();
+        if line.body && (line.foreign || line.hedge || !line.executed) {
+            data.push(start..end);
+        }
+        start = end + 1;
+    }
+    data
+}
+
+/// `cmd` with each comment the reading that knows comments finds blanked, its newline kept
+/// (#9829's review): the text a shell that reads the comments sees, for a caller that asks how
+/// a heredoc lays it out. A quote in a comment can hide a heredoc's opener from the layout, which
+/// knows no comment. A `#` only #9791's rule could place is taken for a comment where `doubtful`
+/// says so, and one in a heredoc body nothing runs ([`bodies_of_data`]) for none.
+pub(crate) fn comments_blanked(cmd: &str, doubtful: bool) -> String {
+    let data = bodies_of_data(cmd);
+    let Scanned { comments, .. } = scan(
+        cmd,
+        Hash::Comment {
+            doubtful,
+            data: &data,
+            in_doubt: &crate::shellsubst::hashes_in_doubt(cmd),
+        },
+    );
+    cmd.chars()
+        .enumerate()
+        .map(|(i, c)| if within(&comments, i) { ' ' } else { c })
+        .collect()
+}
+
+/// `cmd` cut at each newline that ends a line, each continuation a shell splices taken out, with
+/// its comments read: those [`scan`] finds, reading `hash`.
+fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> (Vec<String>, usize) {
+    let Scanned {
+        flags,
+        comments,
+        doubts,
+        ..
+    } = scan(cmd, hash);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut chars = cmd.chars().enumerate();
+    while let Some((i, c)) = chars.next() {
+        if c == '\n' && !flags[i] {
+            lines.push(std::mem::take(&mut line));
+        } else if c == '\\' && !flags[i] && !within(&comments, i) {
+            match chars.next() {
+                Some((_, '\n')) => {}
+                escaped => {
+                    line.push(c);
+                    line.extend(escaped.map(|(_, e)| e));
+                }
+            }
+        } else {
+            line.push(c);
+        }
+    }
+    lines.push(line);
+    (lines, doubts)
+}
+
+/// `cmd` cut at each newline that ends a line, its continuations spliced, as a reader that knows
+/// no comment finds them.
+fn lines_around_quotes(cmd: &str) -> Vec<String> {
+    let spliced = splice_continuations(cmd);
+    let quoted = quote_map(&spliced);
+    let mut lines = vec![String::new()];
+    for (i, c) in spliced.chars().enumerate() {
+        if c == '\n' && !quoted[i] {
+            lines.push(String::new());
+        } else if let Some(line) = lines.last_mut() {
+            line.push(c);
+        }
+    }
+    lines
+}
+
+/// The lines of `cmd`, a text that does not lex, as the reading now split them (#9810).
+///
+/// A quote in a comment opens nothing. A split that does not know it joins the comment's line to
+/// the next one, and the command on that line is read by no guard. So where the comments change
+/// the split, that is reported, and [`on_either_reading`] judges the text again on the split that
+/// reads them.
+///
+/// **A `#` only #9791's rule could place ([`begins_a_comment`]) is read both ways**, as every
+/// other reader reads one ([`crate::shellsubst::Hashes`]): where the lines differ with it read
+/// as a comment and as text, it is word text on this reading, and that is reported
+/// ([`met_a_hash_in_doubt`]), so [`on_either_hash_reading`] judges the text again with it read
+/// as a comment, as before #9791. Each reading is judged, so a command its quote would hide is
+/// read on the other.
+///
+/// **Fails closed where a second such `#` is met** on either reading: the shell may take one
+/// for a comment and the other for text, a split neither reading makes, so the line is reported
+/// as unreadable ([`met_an_unreadable_line`]), and the call is refused. With one alone the two
+/// readings are every split there is: both scans read alike up to the first such `#`, and a
+/// scan that meets no second one reads the rest as each reading of it does.
+fn line_split(cmd: &str) -> Vec<String> {
+    let plain = lines_around_quotes(cmd);
+    if !cmd.contains('#') {
+        return plain;
+    }
+    let data = bodies_of_data(cmd);
+    let in_doubt = crate::shellsubst::hashes_in_doubt(cmd);
+    let around = |doubtful| {
+        let hash = Hash::Comment {
+            doubtful,
+            data: &data,
+            in_doubt: &in_doubt,
+        };
+        lines_around_comments(cmd, hash)
+    };
+    let (as_comments, doubts_as_comments) = around(true);
+    let (as_text, doubts_as_text) = around(false);
+    let commented = if as_text == as_comments {
+        as_comments
+    } else if doubts_as_comments.max(doubts_as_text) > 1 {
+        met_an_unreadable_line();
+        as_comments
+    } else if hash_reading() == HashReading::AsBefore {
+        as_comments
+    } else {
+        met_a_hash_in_doubt();
+        as_text
+    };
+    if commented == plain {
+        return plain;
+    }
+    A_COMMENT_MOVED_A_LINE.set(true);
+    if COMMENTS_READ.get() {
+        commented
+    } else {
+        plain
+    }
 }
 
 /// Segment an unparseable `cmd` keeping bash's LINE structure.
@@ -2658,27 +3304,12 @@ fn fallback_walk(cmd: &str) -> (Vec<Walked>, usize) {
 
 /// [`fallback_walk`], reading a `case` only where `cases` says so ([`walk_segments_reading`]).
 fn fallback_walk_reading(cmd: &str, cases: bool) -> (Vec<Walked>, usize) {
-    let spliced = splice_continuations(cmd);
-    let chars: Vec<char> = spliced.chars().collect();
-    let q = quote_map(&spliced);
     let mut out: Vec<Walked> = Vec::new();
     let mut deepest = 0usize;
-    let mut bounds: Vec<usize> = (0..chars.len())
-        .filter(|&i| chars[i] == '\n' && !q[i])
-        .collect();
-    bounds.push(chars.len());
     // A heredoc body is a line of its own here: no `case` is read anywhere on a text that holds
     // a `<<` ([`walk_segments`]). Asked of the text once, not once a line (#9282).
     let cases = cases && !cmd.contains("<<");
-    let mut start = 0usize;
-    for cut in bounds {
-        // `start` can pass `cut` only for an empty trailing slice; Python's slice clamps.
-        let line: String = if start <= cut {
-            chars[start..cut].iter().collect()
-        } else {
-            String::new()
-        };
-        start = cut + 1;
+    for line in line_split(cmd) {
         // Python's `str.strip()`, which counts U+001C–U+001F as blank where Rust's does not.
         if line.chars().all(is_python_space) {
             continue;
@@ -2848,6 +3479,93 @@ mod tests {
         assert!(disagree.is_empty(), "{disagree:?}");
     }
 
+    /// #9963: a quote map read as its text grows a line at a time answers, after each line,
+    /// what [`quote_map`] answers for the whole text so far. Lines are made of every character
+    /// that opens, closes or escapes a context, `$` runs and backslashes at their ends among
+    /// them, joined by newlines as the heredoc layout folds them, each line also in parts as it
+    /// splices a continuation. A line that is a lone backslash the layout folds as a
+    /// continuation, so none stands last. A CR, a character of more than one byte, `#` and
+    /// braces are among them too (#10074).
+    #[test]
+    fn a_growing_quote_map_answers_what_the_quote_map_of_the_whole_text_answers() {
+        const ALPHABET: [char; 14] = [
+            '\'', '"', '$', '(', ')', '\\', '`', 'a', ' ', '\r', 'é', '#', '{', '}',
+        ];
+        let mut seed = 0x9963_u64;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut wrong = Vec::new();
+        for _ in 0..20_000 {
+            let mut map = GrowingQuoteMap::default();
+            let mut text = String::new();
+            for k in 0..next(7) + 1 {
+                let line: String = loop {
+                    let line: String = (0..next(8))
+                        .map(|_| ALPHABET[next(ALPHABET.len())])
+                        .collect();
+                    if line != "\\" {
+                        break line;
+                    }
+                };
+                if k > 0 {
+                    text.push('\n');
+                    map.push_str("\n");
+                }
+                let cut = line
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .nth(next(line.chars().count() + 1))
+                    .unwrap_or(line.len());
+                map.push_str(&line[..cut]);
+                map.push_str(&line[cut..]);
+                text.push_str(&line);
+                let whole = quote_map(&text).last().copied().unwrap_or(false);
+                if map.open_at_end() != whole {
+                    wrong.push(format!("{text:?}: the whole text says {whole}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #10074: a growing quote map answers only for a text whose next character is a newline,
+    /// so a debug build refuses to grow it by anything else once it has answered.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "grows only by a newline first")]
+    fn a_growing_quote_map_asked_mid_line_refuses_to_grow_by_more_than_a_newline() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a");
+        let _ = map.open_at_end();
+        map.push_str("b'");
+    }
+
+    /// #10074: nor is it asked at a line that is a lone backslash, which a newline after it
+    /// would splice away.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "lone backslash")]
+    fn a_growing_quote_map_is_not_asked_at_a_lone_backslash_line() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a\n\\");
+        let _ = map.open_at_end();
+    }
+
+    /// And a question followed by a newline, or by nothing at all, is what it answers.
+    #[test]
+    fn a_growing_quote_map_asked_then_grown_by_a_newline_answers_again() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a");
+        assert!(map.open_at_end());
+        map.push_str("");
+        map.push_str("\nb'");
+        assert!(!map.open_at_end());
+    }
+
     /// The segments each reading of [`on_either_reading`] gives `cmd`, in turn.
     fn segments_on_each_reading(cmd: &str) -> Vec<Vec<Vec<String>>> {
         let mut seen = Vec::new();
@@ -2915,12 +3633,52 @@ mod tests {
             "echo $(a)#b \"; run it",
         ] {
             let read = segments(cmd);
-            assert_eq!(read.len(), 2, "{cmd:?}");
+            // And once more where the text does not lex and its lines may part otherwise (#9844).
+            let lexes = !cmd.contains('"');
+            assert_eq!(read.len(), if lexes { 2 } else { 3 }, "{cmd:?}");
             assert!(holds(&read[0], "run"), "{cmd:?}: {read:?}");
             assert!(!holds(&read[1], "run"), "{cmd:?}: {read:?}");
         }
         for cmd in ["(a)#b; run it", "echo $(a) #b; run it", "echo a#b; c"] {
             assert_eq!(segments(cmd).len(), 1, "{cmd:?}");
+        }
+    }
+
+    /// #9829 after #9831: in a text that does not lex, a `#` only #9791's rule can place is
+    /// read both ways, as every other reader reads one, and the line it may hide is read on one
+    /// of them. A second such `#` leaves a split neither reading makes, and is unreadable.
+    #[test]
+    fn a_hash_in_doubt_in_a_text_that_does_not_lex_is_read_both_ways() {
+        let read = |cmd: &str| {
+            let mut readings = Vec::new();
+            let (_, unread) = unread_within(|| {
+                on_either_reading(|| -> Option<()> {
+                    readings.push(segment_argv(cmd));
+                    None
+                })
+            });
+            (readings, unread)
+        };
+        let holds = |segs: &[Vec<String>], program: &str| segs.iter().any(|s| s[0] == program);
+        for cmd in [
+            "echo *(#it's)\nrun it\necho '",
+            "echo $(true)#it's\nrun it\necho '",
+            "x=''' ' *(#1)'\n'\nrun it",
+            "python3 - <<'EOF'\nx=''' ' *(#1)'\n'\nEOF\nrun it | head -9",
+        ] {
+            let (readings, unread) = read(cmd);
+            assert_eq!(unread, None, "{cmd:?}");
+            assert!(readings.len() >= 2, "{cmd:?}: {readings:?}");
+            assert!(
+                readings.iter().any(|segs| holds(segs, "run")),
+                "{cmd:?}: {readings:?}"
+            );
+        }
+        for cmd in [
+            "echo $(true)#it's\necho *(#a'b)\nrun it\necho '",
+            "echo \\ #it's\necho $(true)#x'\nrun it\necho '",
+        ] {
+            assert_eq!(read(cmd).1, Some(Unread::NoEnd), "{cmd:?}");
         }
     }
 
@@ -2936,6 +3694,77 @@ mod tests {
                 None
             });
             assert_eq!(readings, 2);
+        }
+    }
+
+    /// And so is one with a word split inside its `${…}`: a hit reports the split too, and the
+    /// second reading is the one that splits the word at its blank.
+    #[test]
+    fn a_large_line_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+        let cmd = format!("echo ${{x:-a b}}; echo {}", "y".repeat(LARGE_READING));
+        for round in 0..3 {
+            let seen = segments_on_each_reading(&cmd);
+            assert_eq!(seen.len(), 2, "round {round}");
+            assert_eq!(seen[0][0], ["echo", "${x:-a b}"], "round {round}");
+            assert_eq!(seen[1][0], ["echo", "${x:-a", "b}"], "round {round}");
+        }
+    }
+
+    /// #10340: what a text reads as, and what that reports, is the same whichever readings filled
+    /// the kept ones before it: each text is asked on every reading there is, forwards, then
+    /// backwards, and each answer is the one read from the start on that reading.
+    #[test]
+    fn a_large_text_reads_the_same_whatever_was_read_before_it() {
+        let deep = "$(echo ".repeat(MAX_NESTING + 2) + &")".repeat(MAX_NESTING + 2);
+        let texts: Vec<String> = [
+            "echo ${x:-a b}",
+            "eval ${x:-a;b}",
+            "case x in x) run it;; esac",
+            "x=$(true) run it",
+            "f() { run it; }; x=$(true) run it",
+            "echo $(a)#b; run it",
+            "echo `a # b`; run it",
+            "setopt nointeractivecomments\necho a # b; run it",
+            "echo a # it's\nrun it\necho '",
+            "echo $(true)#it's\nrun it\necho '",
+            "echo ${x:-$(true) # a}",
+            deep.as_str(),
+        ]
+        .iter()
+        .map(|shape| format!("{shape}\necho {}", "y".repeat(LARGE_READING)))
+        .collect();
+        let mut modes = Vec::new();
+        for flags in 0..16u8 {
+            for hashes in [
+                HashReading::AsPlaced,
+                HashReading::AsBefore,
+                HashReading::OnlyCertain,
+                HashReading::NoComment,
+            ] {
+                modes.push((
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                    flags & 4 != 0,
+                    hashes,
+                    flags & 8 != 0,
+                ));
+            }
+        }
+        let read_on = |mode: ReadingNow, read: &dyn Fn() -> Vec<Reading>| {
+            BRACES_OFF.set(mode.0);
+            CASES_OFF.set(mode.1);
+            AS_BEFORE.set(mode.2);
+            HASHES.set(mode.3);
+            COMMENTS_READ.set(mode.4);
+            assert_eq!(reading_now(), mode, "the key carries every mode");
+            met_within(|| unread_within(read))
+        };
+        for text in &texts {
+            for mode in modes.iter().chain(modes.iter().rev()) {
+                let cold = read_on(*mode, &|| read_segments(text));
+                let kept = read_on(*mode, &|| segment_readings(text));
+                assert!(kept == cold, "{:?} on {mode:?}", &text[..24]);
+            }
         }
     }
 }

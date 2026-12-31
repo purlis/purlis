@@ -8,7 +8,7 @@
 //! function, `settings::layer_text`. #308 was three readers that each read the file themselves
 //! and so each skipped it. This reads every Rust file in the workspace and fails on production
 //! code that reads the local file by name anywhere but the two places that own it: `settings.rs`
-//! (`layer_text`, and the settings tab, which shows the file whatever it says) and `profiles.rs`
+//! (`layer_text`, and Settings, which shows the file whatever it says) and `profiles.rs`
 //! (the profiles loader, which refuses the profiles by the same check where they are used).
 //!
 //! It is a tripwire, not a proof: a reader that reaches the file by a path it built some other

@@ -211,3 +211,27 @@ describe("IdentityStep", () => {
     expect(changed).toHaveBeenCalled();
   });
 });
+
+describe("Skip for now (#10789)", () => {
+  it("says why the call was rejected, and can be pressed again", async () => {
+    core({
+      pool_setup_skip: () => {
+        throw new Error("the core went away");
+      },
+    });
+    render(
+      <IdentityStep
+        step={SIGNED_OUT}
+        pool="dev-box"
+        plane="p"
+        changed={() => {}}
+        onNext={() => {}}
+      />,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip for now" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+});

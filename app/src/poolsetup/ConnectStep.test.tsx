@@ -1,13 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolSetupShown, PoolSetupStep } from "../bindings";
 import { ConnectStep, overOf, routeOf, tcpRouteOf, verdictsOf } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
+import { selectNamed } from "../ui/select/select.testkit";
 
 const FINGERPRINT = "SHA256:dmeCC9oOb+c7VYVBSUAdgQchZHZQyXKWgKnGQxfh2rA";
 const CA =
@@ -120,6 +121,14 @@ afterEach(() => {
   cleanup();
   clearMocks();
 });
+
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
 
 describe("ConnectStep", () => {
   it("never says Connected, or ready to run chats, beside a pool whose add was not taken", () => {
@@ -381,11 +390,121 @@ describe("ConnectStep", () => {
           fingerprint: FINGERPRINT,
           owned: true,
           adding: expect.objectContaining({ name: "lab", image: IMAGE }),
+          start: expect.any(String),
         },
       }),
     );
     await waitFor(() => expect(props.onShown).toHaveBeenCalledWith(made));
     expect(props.changed).toHaveBeenCalled();
+    // The rest of the window lists the new pool too, with this setup closed or not (#10265).
+    expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true);
+  });
+
+  /** A machine that showed its key, waiting to be trusted. */
+  const showingItsKey = () =>
+    step({
+      next: {
+        id: "trust-machine",
+        label: "Trust this machine",
+        does: "Keeps this key for the pool.",
+        command: null,
+        url: null,
+      },
+      machine: {
+        ...tlsMachine({ route: "ssh://sam@build-box", host: "build-box", over: "ssh" }),
+        key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+      },
+    });
+  const aNewPool = (typed: string) => ({
+    making: false,
+    set: vi.fn(),
+    typed,
+    type: vi.fn(),
+    chosen: NOTHING_CHOSEN,
+    choose: vi.fn(),
+  });
+
+  it("says what Trust and create is doing and for how long, the image's download included", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calls = core({
+        runner_image_of_this_version: () => ({ state: "ours", image: "img@sha256:a" }),
+        pool_setup_trust_and_create: () => new Promise(() => undefined),
+        start_chat_step: () => ({ name: "image_pull", sent: null, gives_up_secs: null }),
+      });
+      render(
+        <ConnectStep
+          step={showingItsKey()}
+          shown={shown(showingItsKey())}
+          plane="p"
+          adding={aNewPool("lab")}
+          onShown={vi.fn()}
+          changed={vi.fn()}
+          onNext={vi.fn()}
+        />,
+      );
+      const create = await screen.findByRole("button", { name: "Trust and create the pool" });
+      await waitFor(() => expect(create).toBeEnabled());
+      fireEvent.click(create);
+      expect(await screen.findByText("0 s")).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(await screen.findByText(/^6\d s$/)).toBeInTheDocument();
+      expect(screen.getByText(/runner image/, { selector: "[role=status]" })).toBeInTheDocument();
+      // The steps read are this press's own.
+      const pressed = calls.find((call) => call.cmd === "pool_setup_trust_and_create")?.args;
+      const { start } = pressed as { start: string };
+      expect(start).toMatch(/^[0-9A-Z]{26}$/);
+      expect(calls.find((call) => call.cmd === "start_chat_step")?.args).toEqual({ start });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a pool's name is taken where it is typed, and contacts nothing with it", async () => {
+    const calls = core({
+      runner_image_of_this_version: () => ({ state: "ours", image: "img@sha256:a" }),
+    });
+    render(
+      <ConnectStep
+        step={showingItsKey()}
+        shown={{ ...shown(showingItsKey()), others: ["lab"] }}
+        plane="p"
+        adding={aNewPool("lab")}
+        onShown={vi.fn()}
+        changed={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("You already have a pool called lab.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/Reading the runner image this build/)).not.toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
+  });
+
+  it("says a sign-in may wait on the person's agent while Docker there is checked", async () => {
+    core({ pool_setup_trust: () => new Promise(() => undefined) });
+    draw(
+      step({
+        next: {
+          id: "trust-machine",
+          label: "Trust this machine",
+          does: "Keeps this key for the pool.",
+          command: null,
+          url: null,
+        },
+        machine: {
+          ...tlsMachine(),
+          route: "ssh://sam@build-box",
+          host: "build-box",
+          over: "ssh",
+          key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        },
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust this machine" }));
+    expect(await screen.findByText(/approve a sign-in, approve it there/)).toBeInTheDocument();
   });
 
   it("says why a refused add was refused, and keeps going from the pool the core kept", async () => {
@@ -440,6 +559,70 @@ describe("ConnectStep", () => {
     expect(await screen.findByText(/refused to start the runner/)).toBeInTheDocument();
     expect(props.onShown).toHaveBeenCalledWith(kept);
     expect(props.changed).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the key just confirmed when Check again follows a failed create", async () => {
+    const IMAGE = "ghcr.io/purlis/runner@sha256:" + "d".repeat(64);
+    const machine = {
+      ...tlsMachine(),
+      route: "ssh://sam@build-box",
+      host: "build-box",
+      over: "ssh",
+      key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+    };
+    const action = (id: string, label: string) =>
+      ({ id, label, does: "", command: null, url: null }) as PoolSetupStep["next"];
+    const trusting = step({ next: action("trust-machine", "Trust this machine"), machine });
+    const found = (cause: string) =>
+      step({
+        state: "attention",
+        cause,
+        findings: ["What stopped it."],
+        next: action("check-again", "Check again"),
+        machine: { ...machine, key: null },
+      });
+    const calls = core({
+      runner_image_of_this_version: () => ({ state: "ours", image: IMAGE }),
+      pool_setup_trust_and_create: () => ({
+        shown: shown(found("disk-full")),
+        breaks: [],
+        refused: null,
+      }),
+      pool_setup_connect: () => shown(trusting),
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: undefined,
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    const drawn = (one: PoolSetupStep) => (
+      <ConnectStep step={one} shown={shown(one)} plane="p" adding={adding} {...props} />
+    );
+    const sent = (cmd: string) => calls.filter((call) => call.cmd === cmd).length;
+    const { rerender } = render(drawn(trusting));
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(1));
+    rerender(drawn(found("disk-full")));
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_trust_and_create")).toBe(2));
+    expect(sent("pool_setup_connect")).toBe(0);
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(2));
+    // A sign-in nobody approved in time says nothing of the key: it is held to again too.
+    rerender(drawn(found("sign-in-late")));
+    expect(screen.getByText("The sign-in didn't finish in time")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_trust_and_create")).toBe(3));
+    expect(sent("pool_setup_connect")).toBe(0);
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(3));
+    // The core's refusal of a key that is another by now: the key is read again.
+    rerender(drawn(found("here")));
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_connect")).toBe(1));
+    expect(sent("pool_setup_trust_and_create")).toBe(3);
   });
 
   it("waits for the runner image before Trust and create the pool, and never says the build names none while it is still being read (#7871)", async () => {
@@ -944,7 +1127,10 @@ describe("ConnectStep", () => {
   });
 
   it("keeps the TLS files once all are named, the key from a vault by its names alone", async () => {
-    const calls = core({ pool_setup_tls_files: () => shown(step({})) });
+    const calls = core({
+      pool_setup_tls_files: () => shown(step({})),
+      vault_entries: () => [{ vault: "docker-box", keys: ["TLS_KEY"] }],
+    });
     draw(step({ machine: tlsMachine(), cause: "plain-tcp", state: "attention" }));
     // A tcp:// machine without its files is plain TCP, refused, until TLS is chosen.
     await userEvent.click(await screen.findByRole("button", { name: "Use TLS instead" }));
@@ -954,8 +1140,17 @@ describe("ConnectStep", () => {
     );
     await userEvent.type(screen.getByRole("textbox", { name: "Certificate" }), "/home/me/cert.pem");
     await userEvent.click(screen.getByRole("radio", { name: /In a vault entry/ }));
-    await userEvent.type(screen.getByRole("textbox", { name: "Vault" }), "docker-box");
-    await userEvent.type(screen.getByRole("textbox", { name: "Key in the vault" }), "TLS_KEY");
+    // A pasted key is refused, pointing to the vault, and nothing of it is kept (#3186).
+    fireEvent.paste(selectNamed("Vault entry"), {
+      clipboardData: { getData: () => "stand-in-literal-3186" },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /names a vault entry and never holds a secret itself/,
+    );
+    expect(await screen.findByRole("button", { name: "Open vault…" })).toBeVisible();
+    await userEvent.click(selectNamed("Vault entry"));
+    await userEvent.click(await screen.findByRole("option", { name: "TLS_KEY" }));
+    expect(JSON.stringify(calls)).not.toContain("stand-in-literal-3186");
     await waitFor(() =>
       expect(calls).toContainEqual({
         cmd: "pool_setup_tls_files",
@@ -1106,6 +1301,20 @@ describe("ConnectStep", () => {
     expect(screen.getByRole("button", { name: "Connect to lab" })).toBeEnabled();
   });
 
+  it("says why its files could not be kept (#10789)", async () => {
+    core({
+      pool_setup_tls_files: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(step({ machine: tlsMachine(), cause: "plain-tcp", state: "attention" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use TLS instead" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Authority (CA) file" }), "/a/ca.pem");
+    await userEvent.type(screen.getByRole("textbox", { name: "Certificate" }), "/a/cert.pem");
+    await userEvent.type(screen.getByRole("textbox", { name: "Key" }), "/a/key.pem");
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+  });
+
   // From a Docker context (#6268).
 
   const sshContext = {
@@ -1135,6 +1344,20 @@ describe("ConnectStep", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_connect")).toBe(false);
   });
 
+  it("says why a picked context could not be kept (#10789)", async () => {
+    core({
+      pool_setup_ssh_hosts: () => ["gpu"],
+      pool_setup_docker_contexts: () => [sshContext],
+      pool_setup_docker_context: () => {
+        throw new Error("the core went away");
+      },
+    });
+    const props = draw(step({ machine: null }));
+    await userEvent.click(await screen.findByRole("radio", { name: /build-box/ }));
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(props.changed).not.toHaveBeenCalled();
+  });
+
   it("picks the Docker context kept, and never takes its route for a machine typed", async () => {
     const calls = core({ pool_setup_docker_contexts: () => [sshContext] });
     draw(
@@ -1154,23 +1377,30 @@ describe("ConnectStep", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_docker_context")).toBe(false);
   });
 
-  it("offers a context on this machine's own socket as this machine's Docker", async () => {
-    const calls = core({
+  it("leaves out a context on this machine's own socket, which is no other machine", async () => {
+    core({
       pool_setup_ssh_hosts: () => ["gpu"],
       pool_setup_docker_contexts: () => [
+        sshContext,
         { name: "desktop-linux", current: false, over: "here", route: null, refused: null },
       ],
     });
     draw(step({ machine: null }));
-    const here = await screen.findByRole("radio", { name: /desktop-linux/ });
-    expect(screen.getByText(/This machine's own Docker/)).toBeVisible();
-    await userEvent.click(here);
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        cmd: "pool_setup_docker_context",
-        args: { name: "desktop-linux" },
-      }),
-    );
+    expect(await screen.findByRole("radio", { name: /build-box/ })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: /desktop-linux/ })).toBeNull();
+  });
+
+  it("picks and keeps no machine until the person picks one", async () => {
+    const calls = core({ pool_setup_ssh_hosts: () => ["github.com", "gpu"] });
+    draw(step({ machine: null }));
+    const first = await screen.findByRole("radio", { name: /github\.com/ });
+    // Longer than a pick waits before it is kept.
+    await new Promise((done) => setTimeout(done, 600));
+    expect(first).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /Another machine/ })).not.toBeChecked();
+    expect(calls.some((call) => call.cmd === "pool_setup_machine")).toBe(false);
+    await userEvent.click(screen.getByRole("radio", { name: /gpu/ }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_machine")).toBe(true));
   });
 
   it("offers a TLS context on Docker's API over TLS, its files the context's own", async () => {
@@ -1343,7 +1573,9 @@ describe("ConnectStep", () => {
       expect(screen.getByRole("radio", { name: /Others might, or I.m not sure/ })).toBeChecked();
       expect(screen.getByRole("radio", { name: MINE })).not.toBeChecked();
       expect(screen.queryByText(/owned/i)).toBeNull();
-      expect(screen.getByText(/in Settings › Pools, on its row/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/in Settings › Pools, under the pool's Settings/),
+      ).toBeInTheDocument();
     });
 
     it("keeps the answer for the machine trusted, before the pool is made, once Save is pressed", async () => {
@@ -1358,6 +1590,20 @@ describe("ConnectStep", () => {
         pin: PIN,
       });
       expect(calls.some((call) => call.cmd === "set_remote_pool_owned")).toBe(false);
+    });
+
+    it("says why the answer could not be kept, and can be saved again (#10789)", async () => {
+      core({
+        pool_setup_choose_owned: () => {
+          throw new Error("the core went away");
+        },
+      });
+      const props = draw(trusted(false));
+      await userEvent.click(await screen.findByRole("radio", { name: /Only me/ }));
+      await userEvent.click(saving());
+      expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+      expect(props.changed).not.toHaveBeenCalled();
+      await waitFor(() => expect(saving()).not.toHaveAttribute("aria-disabled"));
     });
 
     it("asks before taking back a made pool's mark, which forgets its logins", async () => {
@@ -1423,5 +1669,96 @@ describe("ConnectStep", () => {
       await screen.findByRole("textbox", { name: "Its address" });
       expect(screen.queryByRole("radiogroup", { name: /Who can sign in/ })).toBeNull();
     });
+  });
+});
+
+describe("a press beside a finding (#10789)", () => {
+  const next = (id: string, label: string) => ({ id, label, does: "", command: null, url: null });
+  const pinChanged = step({
+    state: "attention",
+    cause: "pool-pin-changed",
+    findings: ["build-box shows a different key than the one you trusted."],
+    next: next("check-and-trust-again", "Check and trust again"),
+  });
+  const made = (one: PoolSetupStep): PoolSetupShown => ({ ...shown(one), pool: "builds" });
+  const draw = (one: PoolSetupStep) =>
+    render(
+      <ConnectStep
+        step={one}
+        shown={made(one)}
+        plane="p"
+        onShown={() => {}}
+        changed={() => {}}
+        onNext={() => {}}
+      />,
+    );
+  const sent = (calls: { cmd: string }[], cmd: string) =>
+    calls.filter((one) => one.cmd === cmd).length;
+
+  it.each([
+    ["Check and trust again", "pool_setup_check_and_trust_again", "Check again"],
+    ["Check again", "pool_setup_check_again", "Check and trust again"],
+  ])(
+    "shows %s at work, takes no second press and holds the one beside it",
+    async (name, cmd, other) => {
+      const calls = core({ [cmd]: () => new Promise(() => {}) });
+      draw(pinChanged);
+      await userEvent.click(await screen.findByRole("button", { name }));
+      await atWork(name);
+      const beside = screen.getByRole("button", { name: other });
+      expect(beside).toHaveAttribute("aria-disabled", "true");
+      expect(beside.querySelector(".spinning")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      await userEvent.click(beside);
+      expect(
+        sent(calls, "pool_setup_check_and_trust_again") + sent(calls, "pool_setup_check_again"),
+      ).toBe(1);
+    },
+  );
+
+  it("shows Keep the pool as it is at work, and sends it once", async () => {
+    const calls = core({ pool_setup_keep_pool_as_it_is: () => new Promise(() => {}) });
+    draw(
+      step({
+        state: "attention",
+        cause: "context-moved",
+        findings: ["The context moved."],
+        next: next("connect-again", "Connect again"),
+        other: next("keep-as-it-is", "Keep the pool as it is"),
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Keep the pool as it is" }));
+    await atWork("Keep the pool as it is");
+    const again = screen.getByRole("button", { name: "Connect again" });
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    expect(again.querySelector(".spinning")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /^Keep the pool as it is/ }));
+    expect(sent(calls, "pool_setup_keep_pool_as_it_is")).toBe(1);
+  });
+
+  it("says why a pick was rejected", async () => {
+    core({
+      pool_setup_machine: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(step({ machine: null }));
+    await userEvent.type(await screen.findByRole("textbox", { name: "Its address" }), "me@gpu");
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+  });
+
+  it("says why a call was rejected, and can be pressed again", async () => {
+    core({
+      pool_setup_check_again: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(pinChanged);
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check again" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    expect(screen.queryByText(/^Checking build-box again/)).toBeNull();
   });
 });

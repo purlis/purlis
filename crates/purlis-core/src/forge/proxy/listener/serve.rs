@@ -43,6 +43,7 @@ use super::scrub::{
 };
 use super::upstream::{UpstreamRequest, UpstreamResponse};
 use super::{PushRead, PushUpdate, PushVerdict, Wiring};
+use crate::forge::mergeending::{MOST_READ, MergeEnding};
 use crate::forge::proxy::git;
 use crate::forge::proxy::{framing_is_unambiguous, header_names_are_plain, normal};
 
@@ -226,18 +227,35 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
         // A held act (slice F2): the ask is raised, and the chat is told its number and that
         // nothing was sent. The act itself waits for the person's press.
         Outcome::Held(held) => {
-            let said = Some(held.said.clone());
+            // On a native SSH host the person is asked on their desktop (#10267).
+            let desk = w
+                .desk
+                .as_ref()
+                .filter(|desk| desk.is_asked_there(&held.said));
+            // A push held for its branch has not met this machine's gate, which reads what it would
+            // publish: the desktop is never handed one the gate refuses, since the person's yes
+            // there sends it on.
+            if desk.is_some()
+                && let Some(Err(why)) = held_push_checked(w, &rh, &body)
+            {
+                return gate_refused(&mut framed.stream, &rh.target, &body, &why);
+            }
+            let said = match desk.map(|desk| desk.carry(&rh, &headers, &body)) {
+                Some(Ok(answer)) => return handed_back(&mut framed.stream, &answer),
+                Some(Err(why)) => why,
+                None => held.said,
+            };
             if git_refused(
                 &mut framed.stream,
                 &rh.method,
                 &rh.target,
                 &body,
                 held.refusal,
-                &said,
+                &Some(said.clone()),
             )? {
                 return Ok(());
             }
-            write_answer(&mut framed.stream, 403, &message(&held.said))
+            write_answer(&mut framed.stream, 403, &message(&said))
         }
         Outcome::Forward(forwarded) => {
             // A push is checked for CI files before any of it goes on (ADR 0128 D8.3): the
@@ -255,6 +273,16 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
                 };
                 match w.push.check(&w.chat, &push) {
                     PushVerdict::Forward => {}
+                    PushVerdict::OnTheDesktop => {
+                        let handed = w.desk.as_ref().map_or_else(
+                            || Err("purlis did not send this push: it needs the person's yes, and nobody can be asked here".to_owned()),
+                            |desk| desk.carry(&rh, &headers, &body),
+                        );
+                        return match handed {
+                            Ok(answer) => handed_back(&mut framed.stream, &answer),
+                            Err(why) => gate_refused(&mut framed.stream, &rh.target, &body, &why),
+                        };
+                    }
                     PushVerdict::Refuse(why) | PushVerdict::Held(why) => {
                         return gate_refused(&mut framed.stream, &rh.target, &body, &why);
                     }
@@ -278,6 +306,47 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
 /// A push's commands and pack, read from the body of its `git-receive-pack` request, or `None`
 /// where it is not pkt-lines the way git sends them.
 fn read_push(forwarded: &Forwarded, port: u16, body: &[u8]) -> Option<PushRead> {
+    read_push_to(
+        &forwarded.host,
+        port,
+        &forwarded.repo,
+        &forwarded.fast_forward_only,
+        body,
+    )
+}
+
+/// **What this machine's gate says of a push that was held before it met the gate** (#10267):
+/// `None` for a request that is no push, `Err` with why it is not sent. A push of CI files is no
+/// refusal: the desktop it goes to asks for those too.
+fn held_push_checked(w: &Wiring, rh: &RequestHead, body: &[u8]) -> Option<Result<(), String>> {
+    if gitsay::call_of(&rh.method, &rh.target) != Some(gitsay::Call::ReceivePack) {
+        return None;
+    }
+    let path = rh.target.split('?').next().unwrap_or_default();
+    let repo = path
+        .trim_start_matches('/')
+        .strip_suffix("/git-receive-pack")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let repo = repo.strip_suffix(".git").unwrap_or(&repo);
+    let Some(push) = read_push_to(&rh.host, rh.port, repo, &[], body) else {
+        return Some(Err(
+            "purlis could not read this push, so it was not sent".to_owned()
+        ));
+    };
+    Some(match w.push.check(&w.chat, &push) {
+        PushVerdict::Forward | PushVerdict::OnTheDesktop => Ok(()),
+        PushVerdict::Refuse(why) | PushVerdict::Held(why) => Err(why),
+    })
+}
+
+fn read_push_to(
+    host: &str,
+    port: u16,
+    repo: &str,
+    only_forward: &[String],
+    body: &[u8],
+) -> Option<PushRead> {
     let mut at = 0;
     let mut updates = Vec::new();
     loop {
@@ -313,7 +382,7 @@ fn read_push(forwarded: &Forwarded, port: u16, body: &[u8]) -> Option<PushRead> 
         }
         let fast_forward_only = name
             .strip_prefix("refs/heads/")
-            .is_some_and(|branch| forwarded.fast_forward_only.iter().any(|b| b == branch));
+            .is_some_and(|branch| only_forward.iter().any(|b| b == branch));
         updates.push(PushUpdate {
             old: old.to_owned(),
             new: new.to_owned(),
@@ -325,9 +394,9 @@ fn read_push(forwarded: &Forwarded, port: u16, body: &[u8]) -> Option<PushRead> 
         return None;
     }
     Some(PushRead {
-        host: forwarded.host.clone(),
+        host: host.to_owned(),
         port,
-        repo: forwarded.repo.clone(),
+        repo: repo.to_owned(),
         updates,
         pack: body.get(at..)?.to_vec(),
     })
@@ -373,6 +442,12 @@ fn gate_refused<W: Write>(out: &mut W, target: &str, body: &[u8], why: &str) -> 
         return Ok(());
     }
     write_answer(out, 403, &message(why))
+}
+
+/// The desktop's answer to a request it was handed ([`super::Desk`]), as it gave it.
+fn handed_back<W: Write>(out: &mut W, answer: &[u8]) -> io::Result<()> {
+    out.write_all(answer)?;
+    out.flush()
 }
 
 fn refused<W: Write>(out: &mut W, refusal: Refusal) -> io::Result<()> {
@@ -502,8 +577,46 @@ fn forward<W: Write>(
             drop(response);
             again(w, out, chat, &forwarded, kept, side)
         }
-        Ok(response) => answer(w, out, rh, &forwarded, response, side, false),
-        Err(e) => could_not_reach(out, &e),
+        Ok(response) => {
+            let response = ended(w, &forwarded, response);
+            answer(w, out, rh, &forwarded, response, side, false)
+        }
+        Err(e) => could_not_reach(w, out, &forwarded, &e),
+    }
+}
+
+/// **The forge's answer to `forwarded`, on its way to the chat** (#10662). What became of a carried
+/// merge is read from it and recorded here, before the chat is written a byte, so a chat that has
+/// hung up loses nothing. The answer itself is passed on whole.
+fn ended(w: &Wiring, forwarded: &Forwarded, mut response: UpstreamResponse) -> UpstreamResponse {
+    if !forwarded.is_carried_merge() {
+        return response;
+    }
+    let mut start = Vec::new();
+    let read = response
+        .body
+        .by_ref()
+        .take(MOST_READ as u64 + 1)
+        .read_to_end(&mut start);
+    let whole = (read.is_ok() && start.len() <= MOST_READ).then_some(start.as_slice());
+    let ending = forwarded.merge_ending(response.status, whole);
+    w.proxy.merge_answered(&w.chat, forwarded, &ending);
+    let rest: Box<dyn Read + Send> = match read {
+        Ok(_) => response.body,
+        Err(why) => Box::new(Broken(Some(why))),
+    };
+    UpstreamResponse {
+        body: Box::new(io::Cursor::new(start).chain(rest)),
+        ..response
+    }
+}
+
+/// The rest of an answer that broke off: the error its read ended with, and then nothing.
+struct Broken(Option<io::Error>);
+
+impl Read for Broken {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
     }
 }
 
@@ -546,12 +659,33 @@ fn send(
     })
 }
 
-fn could_not_reach<W: Write>(out: &mut W, e: &super::upstream::UpstreamError) -> io::Result<()> {
-    write_answer(
-        out,
-        502,
-        &message(&format!("purlis could not reach the forge: {e}")),
-    )
+/// The forge did not answer `forwarded`. A carried merge may have been made all the same, so its
+/// chat is told to read the request, never that the forge was not reached.
+fn could_not_reach<W: Write>(
+    w: &Wiring,
+    out: &mut W,
+    forwarded: &Forwarded,
+    e: &super::upstream::UpstreamError,
+) -> io::Result<()> {
+    let said = match forwarded.no_answer_said() {
+        Some(said) => {
+            w.proxy
+                .merge_answered(&w.chat, forwarded, &MergeEnding::NoAnswer);
+            said
+        }
+        None => format!("purlis could not reach the forge: {e}"),
+    };
+    write_answer(out, 502, &message(&said))
+}
+
+/// Why a request the forge answered `401` was not sent again, and what its chat is told.
+enum NotAgain {
+    /// Refused, in the refusal's own words.
+    Refused(Vec<u8>, Refusal),
+    /// Refused, in these words, or in the refusal's own where there are none.
+    Said(Vec<u8>, Refusal, Option<String>),
+    /// Held for the person: what they were asked.
+    Held(Vec<u8>, Refusal, String),
 }
 
 /// **The forge answered `401` to the person's credential** (#8025): the credential's source is
@@ -570,60 +704,19 @@ fn again<W: Write>(
     side: &ChatSide<'_>,
 ) -> io::Result<()> {
     let rh = chat.head;
-    let renewed = w.proxy.credential_refused(&w.chat, refused);
-    let chat_body = match (renewed, kept) {
-        (CredentialRefused::SignInAgain, Kept::Whole(body) | Kept::Start(body)) => {
-            return refuse(w, out, chat, &body, Refusal::NoCredential);
+    // A merge that was not made: the forge refused the credential, not the merge.
+    let unmerged = |sent: &Forwarded| {
+        if sent.is_carried_merge() {
+            w.proxy
+                .merge_answered(&w.chat, sent, &MergeEnding::refused_with(401));
         }
-        (CredentialRefused::SignInAgain, Kept::Nothing) => {
-            return refuse(w, out, chat, &[], Refusal::NoCredential);
-        }
-        (CredentialRefused::RetryIn(_), Kept::Whole(body) | Kept::Start(body))
-        | (CredentialRefused::Renewed, Kept::Start(body)) => {
-            return refuse(w, out, chat, &body, Refusal::CredentialRenewing);
-        }
-        (_, Kept::Nothing) => return refuse(w, out, chat, &[], Refusal::CredentialRenewing),
-        (CredentialRefused::Renewed, Kept::Whole(body)) => body,
     };
-    let inbound = Inbound {
-        head: rh,
-        headers: chat.headers,
-        body: &chat_body,
-    };
-    let (outcome, none_said) = w.proxy.handle_told(&w.chat, &inbound);
-    let mut next = match outcome {
-        Outcome::Forward(next)
-            if next.credentialed
-                && next.class == refused.class
-                && next.upstream == refused.upstream
-                && !next.same_credential(refused) =>
-        {
-            next
+    let (mut next, chat_body) = match renewed(w, chat, refused, kept) {
+        Ok(next) => next,
+        Err(why) => {
+            unmerged(refused);
+            return not_again(w, out, chat, why);
         }
-        Outcome::Refused(Refusal::NoCredential) => {
-            let said = w.proxy.no_sign_in_said(&w.chat, chat.headers, none_said);
-            if git_refused(
-                out,
-                &rh.method,
-                &rh.target,
-                &chat_body,
-                Refusal::NoCredential,
-                &said,
-            )? {
-                return Ok(());
-            }
-            return refused_saying(out, Refusal::NoCredential, said);
-        }
-        Outcome::Refused(refusal) => return refuse(w, out, chat, &chat_body, refusal),
-        // As a first held act is answered: what the person was asked.
-        Outcome::Held(held) => {
-            let said = Some(held.said.clone());
-            if git_refused(out, &rh.method, &rh.target, &chat_body, held.refusal, &said)? {
-                return Ok(());
-            }
-            return write_answer(out, 403, &message(&held.said));
-        }
-        _ => return refuse(w, out, chat, &chat_body, Refusal::CredentialRenewing),
     };
     // The refused credential is still the person's: the second answer may not hold it either.
     next.also_never(refused);
@@ -631,10 +724,88 @@ fn again<W: Write>(
     match send(w, rh, &next, body) {
         Ok(response) if response.status == 401 => {
             drop(response);
+            unmerged(&next);
             refuse(w, out, chat, &chat_body, Refusal::CredentialRenewing)
         }
-        Ok(response) => answer(w, out, rh, &next, response, side, false),
-        Err(e) => could_not_reach(out, &e),
+        Ok(response) => {
+            let response = ended(w, &next, response);
+            answer(w, out, rh, &next, response, side, false)
+        }
+        Err(e) => could_not_reach(w, out, &next, &e),
+    }
+}
+
+/// The request to send again in place of `refused`, with the chat's own body, or why there is none.
+fn renewed(
+    w: &Wiring,
+    chat: &ChatRequest<'_>,
+    refused: &Forwarded,
+    kept: Kept,
+) -> Result<(Forwarded, Vec<u8>), NotAgain> {
+    let renewed = w.proxy.credential_refused(&w.chat, refused);
+    let (body, whole) = match kept {
+        Kept::Whole(body) => (body, true),
+        Kept::Start(body) => (body, false),
+        Kept::Nothing => (Vec::new(), false),
+    };
+    match renewed {
+        CredentialRefused::SignInAgain => {
+            return Err(NotAgain::Refused(body, Refusal::NoCredential));
+        }
+        CredentialRefused::Renewed if whole => {}
+        CredentialRefused::Renewed | CredentialRefused::RetryIn(_) => {
+            return Err(NotAgain::Refused(body, Refusal::CredentialRenewing));
+        }
+    }
+    let inbound = Inbound {
+        head: chat.head,
+        headers: chat.headers,
+        body: &body,
+    };
+    let (outcome, none_said) = w.proxy.handle_again(&w.chat, &inbound, refused);
+    match outcome {
+        Outcome::Forward(next)
+            if next.credentialed
+                && next.class == refused.class
+                && next.upstream == refused.upstream
+                && !next.same_credential(refused) =>
+        {
+            Ok((next, body))
+        }
+        Outcome::Refused(Refusal::NoCredential) => {
+            let said = w.proxy.no_sign_in_said(&w.chat, chat.headers, none_said);
+            Err(NotAgain::Said(body, Refusal::NoCredential, said))
+        }
+        Outcome::Refused(refusal) => Err(NotAgain::Refused(body, refusal)),
+        // As a first held act is answered: what the person was asked.
+        Outcome::Held(held) => Err(NotAgain::Held(body, held.refusal, held.said)),
+        _ => Err(NotAgain::Refused(body, Refusal::CredentialRenewing)),
+    }
+}
+
+/// What the chat is told of a request that was not sent again.
+fn not_again<W: Write>(
+    w: &Wiring,
+    out: &mut W,
+    chat: &ChatRequest<'_>,
+    why: NotAgain,
+) -> io::Result<()> {
+    let rh = chat.head;
+    match why {
+        NotAgain::Refused(body, refusal) => refuse(w, out, chat, &body, refusal),
+        NotAgain::Said(body, refusal, said) => {
+            if git_refused(out, &rh.method, &rh.target, &body, refusal, &said)? {
+                return Ok(());
+            }
+            refused_saying(out, refusal, said)
+        }
+        NotAgain::Held(body, refusal, held) => {
+            let said = Some(held.clone());
+            if git_refused(out, &rh.method, &rh.target, &body, refusal, &said)? {
+                return Ok(());
+            }
+            write_answer(out, 403, &message(&held))
+        }
     }
 }
 

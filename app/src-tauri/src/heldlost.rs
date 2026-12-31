@@ -20,7 +20,11 @@
 //! now ([`Record::keep`]), each time that changes, and only once the launch has told the asks the
 //! last one lost ([`Record::told`]), so the first listing of an empty Asks never erases it.
 //!
-//! **Tier** (ADR 0069): Clone state, `<state>/held-acts-waiting.json` (`docs/plane-format.md`).
+//! **A held merge that waited is told so too** (#10656), from a record of its own that follows the
+//! merge asks ([`Record::of_merges`]).
+//!
+//! **Tier** (ADR 0069): Clone state, `<state>/held-acts-waiting.json` and
+//! `<state>/merges-waiting.json` (`docs/plane-format.md`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,6 +33,12 @@ use purlis_core::askoutcome::{About, Answer, Outcome};
 
 /// The record's file name, in the project's state folder.
 pub const FILE: &str = "held-acts-waiting.json";
+
+/// The file name of the merge asks' record, beside it.
+pub const MERGES_FILE: &str = "merges-waiting.json";
+
+/// The act's word of a merge ([`Waiting::act`]).
+pub const MERGE: &str = "merge";
 
 /// The record's version.
 const VERSION: u32 = 1;
@@ -46,11 +56,12 @@ const MOST_BYTES: u64 = 1024 * 1024;
 pub struct Waiting {
     /// The chat's lasting id (ADR 0066): its session number is given again after a restart.
     pub chat: String,
+    /// The ask's number, or a [`MERGE`]'s request's.
     pub ask: u64,
-    /// The act's own word (`CI-file push`, `tag`, `release`, `fork`).
+    /// The act's own word (`CI-file push`, `tag`, `release`, `fork`), or [`MERGE`].
     pub act: String,
     pub repo: String,
-    /// What it names: its branch, tag or source.
+    /// What it names: its branch, tag or source, or a merge's head.
     pub named: String,
 }
 
@@ -58,11 +69,18 @@ impl Waiting {
     /// What its chat is told once it is lost.
     pub fn outcome(&self) -> Outcome {
         Outcome {
-            about: About::HeldAct {
-                ask: self.ask,
-                act: self.act.clone(),
-                repo: self.repo.clone(),
-                named: self.named.clone(),
+            about: if self.act == MERGE {
+                About::Merge {
+                    repo: self.repo.clone(),
+                    number: self.ask,
+                }
+            } else {
+                About::HeldAct {
+                    ask: self.ask,
+                    act: self.act.clone(),
+                    repo: self.repo.clone(),
+                    named: self.named.clone(),
+                }
             },
             answer: Answer::LostInRestart,
         }
@@ -75,17 +93,17 @@ struct File {
     waiting: Vec<Waiting>,
 }
 
-/// Where project `root` keeps the record.
-pub fn path_of(root: &Path) -> PathBuf {
-    purlis_core::plane::state_dir(root).join(FILE)
+/// Where project `root` keeps the record of the name `file`.
+pub fn path_of(root: &Path, file: &str) -> PathBuf {
+    purlis_core::plane::state_dir(root).join(file)
 }
 
 /// **The asks the record names**, read and the record removed. A record that does not read
 /// names none: it says only what a chat is told, so nothing is lost but that line. One larger
 /// than [`MOST_BYTES`] names none, and one that names more than [`MOST_WAITING`] names the
 /// first of them.
-pub fn take(root: &Path) -> Vec<Waiting> {
-    let path = path_of(root);
+pub fn take(root: &Path, file: &str) -> Vec<Waiting> {
+    let path = path_of(root, file);
     let read = read_capped(&path);
     let _ = std::fs::remove_file(&path);
     read.and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
@@ -96,7 +114,7 @@ pub fn take(root: &Path) -> Vec<Waiting> {
 
 /// The file at `path`, where it is no larger than [`MOST_BYTES`]: read through a limit, so a
 /// file that grows while it is read is refused too.
-fn read_capped(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
@@ -105,8 +123,8 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// Writes `waiting` as project `root`'s record, whole, or removes it where none waits.
-fn write(root: &Path, waiting: &[Waiting]) -> std::io::Result<()> {
-    let path = path_of(root);
+fn write(root: &Path, file: &str, waiting: &[Waiting]) -> std::io::Result<()> {
+    let path = path_of(root, file);
     if waiting.is_empty() {
         return match std::fs::remove_file(&path) {
             Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
@@ -121,9 +139,8 @@ fn write(root: &Path, waiting: &[Waiting]) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let spare = path.with_extension("json.new");
-    std::fs::write(&spare, bytes)?;
-    std::fs::rename(&spare, &path)
+    // 0600, through a temp file of its own beside it, as purlis's own state is (#9928).
+    purlis_core::plane::write_private(root, &path, &bytes)
 }
 
 /// What names a chat's lasting id by its session number now.
@@ -132,6 +149,8 @@ pub type IdOf = Arc<dyn Fn(u32) -> Option<String> + Send + Sync>;
 /// **Project `root`'s record of the asks that wait**, kept by its held acts.
 pub struct Record {
     root: PathBuf,
+    /// [`FILE`] or [`MERGES_FILE`].
+    file: &'static str,
     id_of: IdOf,
     /// What was written last, and whether the launch's lost asks have been told yet: nothing is
     /// written before.
@@ -142,14 +161,25 @@ impl std::fmt::Debug for Record {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Record")
             .field("root", &self.root)
+            .field("file", &self.file)
             .finish_non_exhaustive()
     }
 }
 
 impl Record {
     pub fn new(root: PathBuf, id_of: IdOf) -> Record {
+        Record::in_file(root, FILE, id_of)
+    }
+
+    /// The record of the merge asks that wait: each [`Self::keep`]s as a [`MERGE`].
+    pub fn of_merges(root: PathBuf, id_of: IdOf) -> Record {
+        Record::in_file(root, MERGES_FILE, id_of)
+    }
+
+    fn in_file(root: PathBuf, file: &'static str, id_of: IdOf) -> Record {
         Record {
             root,
+            file,
             id_of,
             state: Mutex::new((false, Vec::new())),
         }
@@ -165,7 +195,7 @@ impl Record {
         if state.0 {
             return Vec::new();
         }
-        let lost = take(&self.root);
+        let lost = take(&self.root, self.file);
         state.0 = true;
         state.1.clear();
         lost.into_iter()
@@ -197,7 +227,7 @@ impl Record {
         if waiting == state.1 {
             return;
         }
-        match write(&self.root, &waiting) {
+        match write(&self.root, self.file, &waiting) {
             Ok(()) => state.1 = waiting,
             Err(why) => tracing::warn!(
                 "purlis: the record of the held acts that wait was not written ({why}); a \

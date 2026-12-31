@@ -27,6 +27,7 @@ import {
 } from "./test-strips";
 import { findOnCard, findResult, openChipCard } from "./actionResult.testkit";
 import { keepUnsaved, unsavedNow, type UnsavedWork } from "./unsavedWork";
+import { levelRadio } from "./settings/levels.testkit";
 
 /**
  * Making a workspace and deleting one, from the window.
@@ -550,6 +551,8 @@ describe("deleting a workspace", () => {
       // The workspace in front changed, so the theme it draws is asked of the core's theme
       // engine again (#2320): a read, from the survey the core keeps.
       "theme_in_force",
+      // And your own theme, read ahead for Settings (#10250): a read that watches nothing.
+      "theme_in_force_at",
       // And the workspace landed on has its in-plane theme pick mapped into the person's
       // choices once (#2323): it writes machine config only where there is a pick to copy, and
       // this plane picks none.
@@ -953,24 +956,27 @@ describe("picking a new workspace's repos (ADR 0055)", () => {
 });
 
 describe("a workspace's settings (charter-app#280, SE-20)", () => {
-  it("open Settings at that workspace's level from its tab's menu, on that workspace's strip", async () => {
+  it("open Settings at that workspace's level from its tab's menu, over the window", async () => {
     const { calls } = core();
     render(<App />);
     await settled();
+    const before = workspaceInFront();
+    expect(before).not.toBe("beta");
 
     await menuOn("beta");
     await userEvent.click(screen.getByRole("menuitem", { name: "Settings…" }));
 
-    expect(await screen.findByRole("region", { name: "Settings · beta" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Workspace" })).toBeChecked();
+    expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
+    expect(levelRadio("workspace")).toBeChecked();
     await vi.waitFor(() =>
       expect(calls("workspace_settings").map((one) => one.args)).toContainEqual({
         plane: PLANE,
         workspace: "beta",
       }),
     );
-    // Filed on beta, which is now the one in front.
-    expect(workspaceInFront()).toBe("beta");
+    // The work under Settings is left as it was (#10011): no workspace is brought forward.
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(workspaceInFront()).toBe(before);
   });
 
   it("untick a repo to remove it, and show the core's refusal when it holds work", async () => {

@@ -75,6 +75,8 @@ impl purlis_host::Confine for ConfinesHere {
             confining.alone,
             tell,
             askable,
+            // The window's own host keeps no chat past itself.
+            purlis_core::sandbox::hosted::Outliving::default(),
         )
         .map(|hosted| Box::new(HeldHere(hosted)) as Box<dyn purlis_host::Confining>)
     }
@@ -94,6 +96,10 @@ impl purlis_host::Confining for HeldHere {
 
     fn now(&self) -> ReachNow {
         self.0.now()
+    }
+
+    fn blocked(&self) -> Vec<String> {
+        self.0.blocked()
     }
 
     fn give_back(&self, port: u16) -> Result<(), String> {

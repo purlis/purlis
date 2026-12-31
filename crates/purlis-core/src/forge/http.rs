@@ -191,8 +191,10 @@ const MOST_BODY: u64 = 64 * 1024 * 1024;
 /// limit `x-ratelimit-*`, naming which limit in `x-ratelimit-resource`, and GitLab
 /// `ratelimit-*`, naming it in `ratelimit-name`. GitHub lists a classic token's scopes in
 /// `x-oauth-scopes`, and names an organization's SAML enforcement in `x-github-sso` (the readiness
-/// check tells that refusal from the others).
-const KEPT: [&str; 14] = [
+/// check tells that refusal from the others). GitLab names the page after this one in
+/// `x-next-page`, empty on the last (#9436); a `304` keeps its own, never a stored one, since a
+/// page unchanged says nothing of the pages after it.
+const KEPT: [&str; 15] = [
     "etag",
     "link",
     "retry-after",
@@ -207,6 +209,7 @@ const KEPT: [&str; 14] = [
     "ratelimit-name",
     "x-oauth-scopes",
     "x-github-sso",
+    "x-next-page",
 ];
 
 /// The headers that say which API a request speaks: GitHub's media type and the REST version

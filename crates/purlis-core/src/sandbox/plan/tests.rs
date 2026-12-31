@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{Beside, Plan};
-use crate::sandbox::egress::{PLAIN_PORTS, TUNNEL_PORTS};
+use crate::sandbox::egress::{self, PLAIN_PORTS, TUNNEL_PORTS};
 use crate::sandbox::reach::{By, Reach};
 use crate::sandbox::{Board, Confinement, HeldElsewhere, Placed, localport};
 
@@ -736,4 +736,87 @@ fn a_dialled_chat_parks_slots_only_at_its_own_doors_and_capped() {
     let (slot, _server) = pair();
     let (_, why) = confinement.park(one, slot).expect_err("its door is gone");
     assert_eq!(why, crate::sandbox::door::NO_DOOR);
+}
+
+/// The two listeners and the folder a session host before this one left a chat (#10269).
+fn left_by_the_last_host() -> (
+    std::net::TcpListener,
+    std::net::TcpListener,
+    tempfile::TempDir,
+) {
+    let bound = || std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let tmp = tempfile::tempdir().expect("a folder");
+    std::fs::write(tmp.path().join("notes"), "its own").expect("written");
+    (bound(), bound(), tmp)
+}
+
+fn standing_again(
+    http: std::net::TcpListener,
+    socks: std::net::TcpListener,
+    tmp: &std::path::Path,
+) -> std::io::Result<crate::sandbox::Confinement> {
+    let folders = egress::Folders {
+        tmp: Some(tmp.to_path_buf()),
+        ..egress::Folders::default()
+    };
+    Plan {
+        beside: Beside::Wrapped,
+        ..plan(Vec::new())
+    }
+    .start(super::Telling {
+        stands: Some(egress::Stands::again(http, socks, folders)?),
+        ..super::Telling::default()
+    })
+}
+
+/// **A chat whose session host was replaced keeps its network and its folder** (#10269): its proxy
+/// answers on the ports it was started with, a connection made while nobody answered among them,
+/// and its temporary folder is the one it wrote in, removed only as the confinement ends.
+#[test]
+fn a_confinement_stands_again_where_the_last_host_left_it() {
+    use std::io::{Read, Write};
+
+    let (http, socks, tmp) = left_by_the_last_host();
+    let tmp = tmp.keep();
+    let ports = [&http, &socks].map(|one| one.local_addr().expect("bound").port());
+    let mut waiting = std::net::TcpStream::connect(("127.0.0.1", ports[0])).expect("queued");
+    waiting
+        .write_all(
+            b"CONNECT not-listed.example:443 HTTP/1.1\r\nHost: not-listed.example:443\r\n\r\n",
+        )
+        .expect("sent");
+
+    let confinement = standing_again(http, socks, &tmp).expect("it stands again");
+    let placed = confinement.placed();
+    assert_eq!([placed.http, placed.socks], ports);
+    assert_eq!(placed.tmp.as_deref(), Some(tmp.as_path()));
+    assert_eq!(
+        placed.ssh, None,
+        "no route is written in a folder the chat writes"
+    );
+    let mut said = String::new();
+    waiting
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .expect("set");
+    waiting.read_to_string(&mut said).expect("answered");
+    assert!(said.starts_with("HTTP/1.1 403"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(tmp.join("notes")).expect("still there"),
+        "its own"
+    );
+    drop(confinement);
+    assert!(!tmp.exists(), "it goes as the confinement ends");
+}
+
+/// The chat could write beside its folder's name before it was taken over: a link there is never
+/// followed, and never emptied.
+#[cfg(unix)]
+#[test]
+fn a_confinement_whose_folder_is_a_link_now_does_not_stand_again() {
+    let (http, socks, elsewhere) = left_by_the_last_host();
+    let beside = tempfile::tempdir().expect("a folder");
+    let link = beside.path().join("tmp");
+    std::os::unix::fs::symlink(elsewhere.path(), &link).expect("linked");
+    standing_again(http, socks, &link).expect_err("refused");
+    assert!(elsewhere.path().join("notes").exists());
 }

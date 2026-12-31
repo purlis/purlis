@@ -35,6 +35,16 @@
   padding: var(--space-6);
 }
 
+/* A line at the window's foot (`WindowNote`): a press goes to what is under it. */
+[data-scope="popover"][data-part="root"][data-at="foot"] {
+  position: fixed;
+  inset-block-end: var(--space-8);
+  inset-inline: 0;
+  inline-size: fit-content;
+  margin-inline: auto;
+  pointer-events: none;
+}
+
 /* A menu is a list whose rows pad themselves: never narrower than a short menu reads well at,
    nor wider than a row's words need (a long name gives way to an ellipsis). A surface that needs
    another width hands `--menu-min` or `--menu-max` from its place. */

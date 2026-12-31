@@ -64,6 +64,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # A stalled checkout is tried again, not waited on; why, and the numbers, are in ci.yml's `env`.
+  GIT_HTTP_LOW_SPEED_LIMIT: "100000"
+  GIT_HTTP_LOW_SPEED_TIME: "150"
+
 jobs:
   # Whether this change touches what the stories draw (`tools/ci-scope.mjs`, #3505). Its own job
   # on the runner, not a step of `stories`: that job's container is pulled before its first step.
@@ -72,7 +77,7 @@ jobs:
     # Not for a label other than `update-baselines`: every job skips then (see `concurrency`).
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'update-baselines' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     # To read main's last run's jobs, for how many parts the stories need.
     permissions:
       contents: read
@@ -85,6 +90,16 @@ jobs:
       of: ${{ steps.parts.outputs.of }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -155,6 +170,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -265,12 +289,21 @@ jobs:
     needs: [changes, shard]
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.stories != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # The browsers this run asked for, so a shard of one it did not run is not "missing".
       STORY_BROWSERS: ${{ needs.changes.outputs.browsers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

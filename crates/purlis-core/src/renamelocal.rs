@@ -565,8 +565,7 @@ fn move_one(
 /// what cannot be is a failed line naming `purlis plugin install`: never a guard silently gone.
 fn move_plugin(local: &Local, moved: &mut Moved, m: &crate::plugin_install::Machine) {
     use crate::plugin_install as install;
-    let mut m = m.clone();
-    m.charter_dir = local.home();
+    let m = as_moved(local, m);
     let wanted = if m.bundle.is_some() {
         install::adapters().any(|a| {
             a.home(&m).is_dir()
@@ -613,13 +612,23 @@ fn unmove_plugin(local: &Local, moved: &mut Moved) {
         );
         return;
     };
-    let mut m = m.clone();
-    m.charter_dir = local.home();
+    let m = as_moved(local, m);
     if m.bundle.is_some() {
         report(moved, &install::move_ids(&m, &install::BEFORE));
     } else {
         report(moved, &Vec::from_iter(install::repoint(&m, false)));
     }
+}
+
+/// `m` with charter's directory where it is now, and with no bundle where no hook may name its purlis,
+/// one version of several (#10416): its hooks stay as they are, and only the registration follows.
+fn as_moved(local: &Local, m: &crate::plugin_install::Machine) -> crate::plugin_install::Machine {
+    let mut m = m.clone();
+    m.charter_dir = local.home();
+    if crate::runnerinstall::is_one_of_several(&m.binary) {
+        m.bundle = None;
+    }
+    m
 }
 
 /// Each harness's line, done or failed.

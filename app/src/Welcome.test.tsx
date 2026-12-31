@@ -879,9 +879,12 @@ describe("the welcome's doors (#1812)", () => {
     await person.type(within(dialog).getByLabelText("Token"), "pasted-for-the-welcome");
     await person.click(within(dialog).getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Signed in to gitlab.com as octocat.",
-    );
+    // By its words: the window also keeps an empty status of its own for a note to come (#10262).
+    expect(
+      await screen.findByText("Signed in to gitlab.com as octocat.", {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const sent = asked.find((one) => one.cmd === "forge_sign_in_with_token");
     expect(sent?.args).toMatchObject({ kind: "gitlab", host: "gitlab.com" });

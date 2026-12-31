@@ -4,8 +4,8 @@
 import { memo, useContext, useState, type ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import type { FinishedTask } from "./bindings";
-import type { Catalogued, Offer } from "./actions";
-import { catalogueMenu } from "./Menus";
+import type { Offer } from "./actions";
+import { useCatalogueMenu } from "./catalogueHere";
 import { briefTitle, useOpenBrief } from "./Brief";
 import { firstLine, foldedOf, qualifierOf, shownOf, whyNoReopen } from "./finished";
 import { PersonaMark } from "./PersonaMark";
@@ -58,14 +58,14 @@ export function finishedRows({
   onReopen,
   onLook,
   onChanges,
-  offers,
   onPress,
 }: {
   /** The chat that asked for them, by its number: what their "Finished (n)" row is keyed by. */
   session: number;
   tasks: readonly FinishedTask[];
-  /** Takes these rows away, and forgets what their tasks said (#1520): their records stay. */
-  onClear: (ids: string[]) => void;
+  /** Takes these rows away, and forgets what their tasks said (#1520): their records stay.
+   *  Answers why not, where the core refused (#10931). */
+  onClear: (ids: string[]) => Promise<string | undefined>;
   /** Reopens one as an ordinary chat; answers why not, where it could not. */
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   /** A row was opened to read its report: a task that failed has then been looked at, and
@@ -73,8 +73,7 @@ export function finishedRows({
   onLook?: (task: FinishedTask) => void;
   /** Opens what a task changed, in a tab of its own; no Changes is offered without it. */
   onChanges?: (task: FinishedTask) => void;
-  /** The catalogue a row's menu is drawn from (#1534); no menu without it. */
-  offers?: Catalogued;
+  /** Carries out a row of its menu (#1534), which the catalogue draws (`catalogueHere.tsx`). */
   onPress?: (offer: Offer) => void;
 }): ReactNode[] {
   if (tasks.length === 0) return [];
@@ -88,7 +87,6 @@ export function finishedRows({
         onReopen={onReopen}
         onLook={onLook}
         onChanges={onChanges}
-        offers={offers}
         onPress={onPress}
       />
     )),
@@ -102,7 +100,6 @@ export function finishedRows({
             onClear={onClear}
             onReopen={onReopen}
             onChanges={onChanges}
-            offers={offers}
             onPress={onPress}
           />,
         ]),
@@ -132,18 +129,26 @@ const FinishedFold = memo(function FinishedFold({
   onClear,
   onReopen,
   onChanges,
-  offers,
   onPress,
 }: {
   session: number;
   folded: readonly FinishedTask[];
-  onClear: (ids: string[]) => void;
+  onClear: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onChanges?: (task: FinishedTask) => void;
-  offers?: Catalogued;
   onPress?: (offer: Offer) => void;
 }) {
-  const clear = () => onClear(folded.map((task) => task.id));
+  // One hold and one refusal for the button and the menu's row (#10931).
+  const [clearing, setClearing] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const clear = () => {
+    if (clearing) return;
+    setClearing(true);
+    setRefused(undefined);
+    void onClear(folded.map((task) => task.id))
+      .then(setRefused)
+      .finally(() => setClearing(false));
+  };
   return (
     <TreeRow
       id={finishedLineId(session)}
@@ -165,12 +170,20 @@ const FinishedFold = memo(function FinishedFold({
               size="sm"
               excludeFromTabOrder
               tooltip="Takes these rows away, and forgets what these tasks and this chat said to each other. Each brief and report stays on its dispatch record."
+              pending={clearing}
               onPress={clear}
               className="finished-clear"
             >
               Clear finished
             </Button>
           </RowTrail>
+          {refused !== undefined && (
+            <RowBelow className="finished-below">
+              <span className="trouble" role="alert">
+                {refused}
+              </span>
+            </RowBelow>
+          )}
         </>
       }
     >
@@ -180,7 +193,6 @@ const FinishedFold = memo(function FinishedFold({
           task={task}
           onReopen={onReopen}
           onChanges={onChanges}
-          offers={offers}
           onPress={onPress}
         />
       ))}
@@ -208,15 +220,13 @@ function FinishedRow({
   onReopen,
   onLook,
   onChanges,
-  offers,
   onPress,
 }: {
   task: FinishedTask;
-  onClear?: (ids: string[]) => void;
+  onClear?: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onLook?: (task: FinishedTask) => void;
   onChanges?: (task: FinishedTask) => void;
-  offers?: Catalogued;
   onPress?: (offer: Offer) => void;
 }) {
   // A task that did not start says why at once (#1497): its report is purlis's one sentence,
@@ -239,6 +249,7 @@ function FinishedRow({
   // What it used, kept when it ended (#1500): on its name's hover, read as the pointer comes
   // on. A task still waiting to start has no record to read.
   const used = useTokensOnHover({ finished: task.id });
+  const menu = useCatalogueMenu({ on: "finished", id: task.id }, onPress);
   /** How it ended, whole: the row draws only its mark (#1687). */
   const ended = [
     state?.word,
@@ -251,7 +262,7 @@ function FinishedRow({
   const doing = (what: Promise<string | undefined>) => {
     setBusy(true);
     setRefused(undefined);
-    void what.then(setRefused).finally(() => {
+    return what.then(setRefused).finally(() => {
       setBusy(false);
       setEnding(false);
     });
@@ -260,7 +271,7 @@ function FinishedRow({
     if (cannot !== undefined || busy) return;
     setBusy(true);
     setRefused(undefined);
-    void onReopen(task)
+    return onReopen(task)
       .then(setRefused)
       .finally(() => setBusy(false));
   };
@@ -283,11 +294,7 @@ function FinishedRow({
       onHoverStart={waits === null ? used.onPointerEnter : undefined}
       onHoverEnd={waits === null ? used.onPointerLeave : undefined}
       // Its menu (#1534): the catalogue's rows for this task, where it has any.
-      menu={
-        offers === undefined || onPress === undefined
-          ? undefined
-          : catalogueMenu({ on: "finished", id: task.id }, offers, onPress)
-      }
+      menu={menu}
       onAction={() => {
         // Opened to be read: looked at.
         if (!shown) onLook?.(task);
@@ -326,7 +333,7 @@ function FinishedRow({
                 <Button
                   size="sm"
                   excludeFromTabOrder
-                  isDisabled={busy}
+                  unavailable={busy}
                   aria-label={`Try to start ${task.name} again`}
                   tooltip="Starts every chat of this project that did not come back, this one among them. It stays a task of the chat that asked."
                   onPress={() => doing(ways.retry(task).then(() => undefined))}
@@ -338,7 +345,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`Review and approve what ${task.name} would run`}
                     onPress={() => waits.approval !== null && ways.approve(task, waits.approval)}
                     className="finished-reopen"
@@ -351,7 +358,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`End ${task.name} now`}
                       onPress={() => doing(ways.end(task))}
                       className="finished-clear"
@@ -361,7 +368,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`Keep ${task.name}`}
                       onPress={() => setEnding(false)}
                       className="finished-clear"
@@ -373,7 +380,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`End task ${task.name}`}
                     tooltip="Ends the task: the chat that asked is told it failed and why, and it is not tried again. Its conversation can still be reopened as an ordinary chat."
                     onPress={() => setEnding(true)}
@@ -389,7 +396,7 @@ function FinishedRow({
               <Button
                 size="sm"
                 excludeFromTabOrder
-                aria-disabled={cannot !== undefined || busy || undefined}
+                unavailable={cannot !== undefined || busy}
                 aria-label={`Reopen ${task.name}`}
                 aria-description={cannot}
                 tooltip={
@@ -422,9 +429,10 @@ function FinishedRow({
               <Button
                 size="sm"
                 excludeFromTabOrder
+                unavailable={busy}
                 aria-label={`Clear ${task.name}`}
                 tooltip="Takes this row away, and forgets what this task and its chat said to each other. Its brief and report stay on its dispatch record."
-                onPress={() => onClear([task.id])}
+                onPress={() => doing(onClear([task.id]))}
                 className="finished-clear"
               >
                 Clear

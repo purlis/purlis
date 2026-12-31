@@ -289,6 +289,7 @@ pub const GEOMETRY: &[&str] = &[
     "--font-size-base",
     "--font-size-lg",
     "--font-size-xl",
+    "--font-size-2xl",
     "--font-weight-regular",
     "--font-weight-medium",
     "--font-weight-strong",

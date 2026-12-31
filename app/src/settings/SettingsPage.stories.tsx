@@ -29,6 +29,10 @@ const PAGES = [
 
 const KEPT = "Kept in purlis.toml, which your team sees.";
 
+/** A path longer than the side column, with a folder's name longer than it too. */
+const LONG_PATH =
+  "/Users/someone/Library/customer-billing-platform-and-its-many-experiments/dev.purlis.app/layout.json";
+
 /** The General page of the Project level, as the prototype draws it. */
 function Page({
   onEdit,
@@ -51,7 +55,7 @@ function Page({
   const [share, setShare] = useState("local");
   const [folded, setFolded] = useState<readonly string[]>([]);
   return (
-    // The view's body, as a Settings tab is drawn in it: the side column takes its height.
+    // The view's body, as Settings is drawn in it: the side column takes its height.
     <div className="view-body" style={{ blockSize: 680, inlineSize: narrow ? 640 : 1040 }}>
       <SettingsLayout
         levels={[
@@ -84,7 +88,7 @@ function Page({
               label="Default workspace"
               help="A chat that names no workspace opens here."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="default.workspace"
               control={(ids) => (
                 <Choice
@@ -103,7 +107,7 @@ function Page({
               label="Default persona"
               help="Who a new chat is, unless it names someone."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="default.persona"
               control={(ids) => (
                 <>
@@ -134,7 +138,7 @@ function Page({
                 says: "From purlis.local.toml, at the Project level: this machine only.",
               }}
               origin="From purlis.local.toml, at the Project level: this machine only."
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               moves={
                 <MenuItem id="move-shared" onAction={() => {}}>
                   Move to purlis.toml
@@ -154,7 +158,7 @@ function Page({
             <SettingRow
               label="Version lock"
               help="Hold everyone on this project to one purlis version."
-              reset={{ label: "Reset", disabled: true, onReset }}
+              reset={{ label: "Reset", nothing: true, onReset }}
               copyKey="version.lock"
               control={(ids) => (
                 <Field
@@ -170,7 +174,7 @@ function Page({
               label="Auto-save"
               help="Save on its own after a quiet spell."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="plane.auto-save"
               control={(ids) => (
                 <Choice kind="switch" ids={ids} checked={autoSave} onCheckedChange={setAutoSave} />
@@ -183,7 +187,7 @@ function Page({
               help="Replaced by memory scopes; kept until every machine has moved."
               deprecated
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="memory.share"
               control={(ids) => (
                 <Choice
@@ -356,6 +360,80 @@ export const Narrow: Story = {
     );
     const more = canvas.getByRole("button", { name: "More for Default workspace" });
     more.focus();
+    expectFocusInSight();
+  },
+};
+
+/** A page with a path in the side column and in its header, and a short field. */
+function LongPaths() {
+  const [port, setPort] = useState("7431");
+  return (
+    <div className="view-body" style={{ blockSize: 480, inlineSize: 1040 }}>
+      <SettingsLayout
+        levels={[
+          { id: "you", label: "You" },
+          { id: "project", label: "Project", edits: "customer-billing-platform" },
+          { id: "workspace", label: "Workspace", edits: "smart-ide-experiments" },
+        ]}
+        level="you"
+        onLevelChange={() => undefined}
+        about={`Kept in ${LONG_PATH}.`}
+        groups={[{ id: "phones", label: "Phones" }]}
+        group="phones"
+        onGroupChange={() => undefined}
+        filter=""
+        onFilterChange={() => undefined}
+      >
+        <SettingGroup
+          label="Phones"
+          help="Phones paired with this computer reach it over your network, each by a key of its own, and only while purlis runs here. Remove one and it reaches nothing from then on."
+          kept={`Kept in ${LONG_PATH}.`}
+          file={LONG_PATH}
+        >
+          <SettingRow
+            label="Port"
+            help="Where a phone reaches this computer."
+            reset={{ label: "Reset to 7431", nothing: true, onReset: () => undefined }}
+            control={(ids) => (
+              <Field
+                kind="text"
+                ids={ids}
+                inputMode="numeric"
+                size={6}
+                value={port}
+                onChange={setPort}
+              />
+            )}
+          />
+        </SettingGroup>
+      </SettingsLayout>
+    </div>
+  );
+}
+
+/**
+ * **Long paths and a short field** (#10161): a path longer than its column breaks inside it, in
+ * the side column and in the page's header, and a port's box is as wide as a port, not its
+ * column. The keyboard goes from the page's field to its ⋯.
+ */
+export const LongPathsAndAShortField: Story = {
+  render: () => <LongPaths />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    for (const column of [".ui-settings-side", ".ui-setting-head"]) {
+      const drawn = canvasElement.querySelector(column) as HTMLElement;
+      await expect(drawn.scrollWidth).toBeLessThanOrEqual(drawn.clientWidth);
+    }
+    const port = canvas.getByRole("textbox", { name: "Port" });
+    const box = port.closest('[data-scope="text-input"]') as HTMLElement;
+    await expect(box.getBoundingClientRect().width).toBeLessThan(160);
+    port.focus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "More for Port" }),
+      "Tab onto the row's ⋯",
+    );
     expectFocusInSight();
   },
 };

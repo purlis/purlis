@@ -9,6 +9,9 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Shown } from "./bindings";
 
+/** How long an update is kept: a day (I-6), as the core keeps it. */
+export const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
+
 /** The asks of one chat, as the Inbox draws them under its chain. */
 export type ChatGroup = {
   session: number;

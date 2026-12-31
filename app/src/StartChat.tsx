@@ -30,6 +30,7 @@ import {
 import { useChatsHere } from "./chatState";
 import { profileCommand, profilePage } from "./settings/profileAddress";
 import { Button } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { Checkbox } from "./ui/choice/Checkbox";
 import { OptionCard, OptionCards } from "./ui/choice/Radio";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -47,32 +48,8 @@ import { useStepUnderWay } from "./useStepUnderWay";
 import { RaiseLimit } from "./RaiseLimit";
 import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
+import { againSaid, typedIn } from "./secretAskSaid";
 import type { VaultEntries } from "./VaultEntryPicker";
-
-/** Whether a Secret ask's answer read a value typed in its box, which the box gives up as it is
- *  read: a picked entry, an empty box or a decline read none (#5670 review). */
-export function typedIn(given: SecretAskGiven): boolean {
-  return given.typed !== undefined && given.typed !== "";
-}
-
-/** What to press after an answer that did not go through: the same answer again, with the value
- *  typed again where its box gave it up as it was read (#5670 review, #5902). */
-export function againSaid(typed: boolean, label: string): string {
-  return typed ? `Type the value again and press ${label}.` : `Press ${label} again.`;
-}
-
-/** What the picker's Secret ask says of a refused answer (#5902): the refusal, and, where it read
- *  a value typed, which its box gave up, to type it again, after the refusal's own mark. Never
- *  after Not now (`keep`), which stores nothing. */
-export function refusedSaid(
-  refused: string,
-  typed: boolean,
-  option: { id: string; label: string },
-): string {
-  if (!typed || option.id === "keep") return refused;
-  const ended = /[.?!]$/.test(refused) ? refused : `${refused}.`;
-  return `${ended} ${againSaid(true, option.label)}`;
-}
 
 /** **Whether the picker's Secret ask's answer goes unsent** (#5902): with no ask, or while one is
  *  answered, nothing is sent and nothing said, so `unsent`, never `refused`, which would have the
@@ -606,6 +583,8 @@ export function StartChat({
   // dialog's own flag answers from the press, before the window's busy comes back.
   const [answering, setAnswering] = useState(false);
   const askBusy = answering || secretAsk?.busy === true;
+  /** Which of an unreachable pool's two ways started the chat now starting. */
+  const [started, startedBy] = usePressed<"again" | "here">(starting);
   // As of the latest render, for a start called from a press made in an earlier one.
   const byKey =
     !approves && withoutSandbox === null && !unavailable && !starting && !savingLimit && !askBusy;
@@ -1078,15 +1057,25 @@ export function StartChat({
             {trouble && poolUnavailable !== undefined && (
               <div className="start-chat-offers">
                 <Button
-                  isDisabled={starting || savingLimit || unavailable || askBusy}
-                  onPress={() => start()}
+                  pending={started === "again"}
+                  unavailable={starting || savingLimit || askBusy}
+                  isDisabled={unavailable}
+                  onPress={() => {
+                    startedBy("again");
+                    start();
+                  }}
                 >
                   Try again
                 </Button>
                 {onPoolSetup && <Button onPress={() => onPoolSetup()}>Pool setup…</Button>}
                 <Button
-                  isDisabled={starting || savingLimit || unavailable || askBusy}
-                  onPress={() => start({ pool: null })}
+                  pending={started === "here"}
+                  unavailable={starting || savingLimit || askBusy}
+                  isDisabled={unavailable}
+                  onPress={() => {
+                    startedBy("here");
+                    start({ pool: null });
+                  }}
                 >
                   Run on this machine this once
                 </Button>
@@ -1098,16 +1087,9 @@ export function StartChat({
                 key={limitOffer.hits.map((hit) => `${hit.key}:${hit.needed}`).join()}
                 offer={limitOffer}
                 action="Save to the pool and start"
-                // Held in its own words while the start's Secret ask is answered (#5670 review).
-                working={
-                  savingLimit
-                    ? "Saving…"
-                    : starting
-                      ? "Starting…"
-                      : askBusy
-                        ? "Save to the pool and start"
-                        : undefined
-                }
+                working={savingLimit ? "Saving…" : starting ? "Starting…" : undefined}
+                // Off in its own words while the start's Secret ask is answered (#5670 review).
+                held={askBusy}
                 onApply={(values) => {
                   // Nothing is saved, and so nothing started, while the ask's answer is sent.
                   if (askBusy) return;
@@ -1146,10 +1128,11 @@ export function StartChat({
           {options.ignore_fix_id && onFix && (
             <div>
               <Button
-                isDisabled={fixing}
+                pending={fixing}
+                pendingSays="Adding the ignore line…"
                 onPress={() => options.ignore_fix_id && onFix(options.ignore_fix_id)}
               >
-                {fixing ? "Adding the ignore line…" : "Add the ignore line"}
+                Add the ignore line
               </Button>
             </div>
           )}

@@ -9,10 +9,10 @@
  * `SkillEditInPlace.tsx`), and every close the window asks about through the registry
  * (`unsavedWork.ts`): a tab's, a pane's, a project's, a workspace's removal and a quit.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { listed } from "./taskAsks";
-import { useUnsavedWork, type UnsavedWork } from "./unsavedWork";
+import { keepEditing, useUnsavedWork, type UnsavedWork } from "./unsavedWork";
 
 /**
  * **The question, as it is drawn**: about the work named `names`; Save and leave waits while what
@@ -23,6 +23,8 @@ export function LeaveQuestion({
   names,
   blocked = false,
   checking = false,
+  moved = false,
+  runs = false,
   busy,
   refused,
   onKeep,
@@ -34,6 +36,12 @@ export function LeaveQuestion({
   blocked?: boolean;
   /** Whether the view's check is still to look at the work as it is: Save and leave waits. */
   checking?: boolean;
+  /** **What the work was made against changed under it** (a file changed on disk, #10005):
+   *  only Keep editing and Discard and leave are offered. */
+  moved?: boolean;
+  /** **Some of it runs rather than waits to be saved** (a pool's sign-in, #10005): a leave ends
+   *  it, and no Save and leave is offered. */
+  runs?: boolean;
   busy: boolean;
   /** Why the last Save and leave did not save, in the core's words. */
   refused?: string;
@@ -42,22 +50,30 @@ export function LeaveQuestion({
   onSave: () => void;
 }) {
   const one = names.length === 1;
+  // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
+  const [pressed, setPressed] = useState<"discard" | "save">();
   return (
     <AlertDialog
       // A save under way is waited for: an answer given meanwhile would race it.
       onClose={() => {
         if (!busy) onKeep();
       }}
-      title={`Save your changes to ${listed(names)}?`}
+      title={runs ? `Leave and end ${listed(names)}?` : `Save your changes to ${listed(names)}?`}
       titleId="unsaved-leave"
       description={
-        blocked
-          ? "You changed its text and haven't saved it, and it can't be saved as it is: the check found what stops it from loading. If you leave now, the changes are lost."
-          : one
-            ? "You changed its text and haven't saved it. If you leave now, the changes are lost."
-            : "You changed their text and haven't saved it. If you leave now, the changes are lost."
+        runs
+          ? one
+            ? "It is still running. If you leave now, it ends."
+            : "If you leave now, what isn't saved is lost and what runs ends."
+          : moved
+            ? `${one ? "The file" : "A file"} changed on disk since your edit began, so it can't be saved from here. Keep editing to choose what to keep, or discard your changes.`
+            : blocked
+              ? "You changed its text and haven't saved it, and it can't be saved as it is: the check found what stops it from loading. If you leave now, the changes are lost."
+              : one
+                ? "You changed its text and haven't saved it. If you leave now, the changes are lost."
+                : "You changed their text and haven't saved it. If you leave now, the changes are lost."
       }
-      cancel={{ children: "Keep editing", isDisabled: busy }}
+      cancel={{ children: "Keep editing", unavailable: busy }}
       alternative={{
         children: "Discard and leave",
         working: "Leaving…",
@@ -65,21 +81,30 @@ export function LeaveQuestion({
         // Unavailable while either answer works, never disabled: the keyboard stays on the one
         // pressed, for a refusal.
         "aria-disabled": busy || undefined,
-        "aria-busy": busy,
+        "aria-busy": busy && pressed === "discard",
         onPress: () => {
-          if (!busy) onDiscard();
+          if (busy) return;
+          setPressed("discard");
+          onDiscard();
         },
       }}
-      main={{
-        children: "Save and leave",
-        working: "Leaving…",
-        isDisabled: blocked || checking,
-        "aria-disabled": busy || undefined,
-        "aria-busy": busy,
-        onPress: () => {
-          if (!busy) onSave();
-        },
-      }}
+      main={
+        runs || moved
+          ? undefined
+          : {
+              children: "Save and leave",
+              working: "Leaving…",
+              // eslint-disable-next-line purlis/button-at-work -- the view's check is still to run: what the save lacks
+              isDisabled: blocked || checking,
+              "aria-disabled": busy || undefined,
+              "aria-busy": busy && pressed === "save",
+              onPress: () => {
+                if (busy) return;
+                setPressed("save");
+                onSave();
+              },
+            }
+      }
     >
       {refused !== undefined && (
         <p className="trouble" role="alert" data-testid="unsaved-refused">
@@ -123,34 +148,49 @@ export function UnsavedWorkQuestion({
   const live = useUnsavedWork().filter((one) => keys.has(one.key));
   const named = live.length > 0 ? live : asked.work;
   const checks = useChecks(live);
+  /** The ask it last answered: each ask is answered once, as what an answer shows (Settings, for
+   *  a draft) can take the focus from it, which would close it again. A next ask drawn in its
+   *  place is answered afresh. */
+  const answered = useRef<UnsavedAsk>(undefined);
+  const answer = (then: () => void) => {
+    if (answered.current === asked) return;
+    answered.current = asked;
+    onAnswered();
+    then();
+  };
+  /** Taken away unanswered, by an error in it (#11011): a save under way then leaves nothing. */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   return (
     <LeaveQuestion
       names={named.map((one) => one.name)}
       busy={busy}
       checking={checks === undefined}
       blocked={checks === false}
+      moved={checks === "moved"}
+      runs={named.some((one) => one.save === undefined)}
       refused={refused}
-      onKeep={() => {
-        onAnswered();
-        asked.kept?.();
-      }}
-      onDiscard={() => {
-        onAnswered();
-        asked.then();
-      }}
+      onKeep={() => answer(() => keepEditing(named, asked.kept))}
+      onDiscard={() => answer(asked.then)}
       onSave={() => {
         setBusy(true);
         setRefused(undefined);
         void (async () => {
           const why: string[] = [];
           for (const one of live) {
+            if (one.save === undefined) continue;
             const said = await one.save().catch((err: unknown) => String(err));
             if (said !== undefined) why.push(live.length === 1 ? said : `${one.name}: ${said}`);
           }
+          if (gone.current) return;
           setBusy(false);
           if (why.length > 0) return setRefused(why.join(" "));
-          onAnswered();
-          asked.then();
+          answer(asked.then);
         })();
       }}
     />
@@ -159,20 +199,27 @@ export function UnsavedWorkQuestion({
 
 /**
  * **Whether every work in `work` could be saved as it is**, as each view checks it: `undefined`
- * while any is still checking, and asked again as the work changes. A view that cannot check
- * is taken at its word: its save says why where it is refused.
+ * while any is still checking, `"moved"` where what any was made against changed under it, and
+ * asked again as the work changes. A view that cannot check is taken at its word: its save says
+ * why where it is refused.
  */
-function useChecks(work: readonly UnsavedWork[]): boolean | undefined {
-  const [checked, setChecked] = useState<{ of: readonly UnsavedWork[]; can: boolean }>();
+function useChecks(work: readonly UnsavedWork[]): boolean | "moved" | undefined {
+  const [checked, setChecked] = useState<{
+    of: readonly UnsavedWork[];
+    can: boolean | "moved";
+  }>();
   // The list is a new one each render; what it holds changes only as the registry does.
   const [asked, setAsked] = useState(work);
   if (asked.length !== work.length || asked.some((one, at) => one !== work[at])) setAsked(work);
   useEffect(() => {
     let live = true;
     void Promise.all(
-      asked.map((one) => (one.check ?? (() => Promise.resolve(true)))().catch(() => true)),
+      asked.map((one) =>
+        (one.check ?? (() => Promise.resolve<boolean | "moved">(true)))().catch(() => true),
+      ),
     ).then((each) => {
-      if (live) setChecked({ of: asked, can: each.every(Boolean) });
+      const can = each.includes("moved") ? "moved" : each.every((one) => one === true);
+      if (live) setChecked({ of: asked, can });
     });
     return () => {
       live = false;

@@ -20,6 +20,9 @@
 //! (FR-17), and the template a first run lays out has to be the one this install ships. Its
 //! files are nested, so they are walked rather than listed.
 //!
+//! purlis's plugin (`app/src-tauri/plugin/`) is compiled in too, for a purlis installed over SSH,
+//! which has no package to bring it (#10416).
+//!
 //! (`news/`, the Python charter's frozen news corpus, was compiled in here too until `charter
 //! news` became the app's own CHANGELOG.md, #352.)
 
@@ -44,6 +47,14 @@ fn main() {
         "template_files.rs",
         "FILES",
         "Every project template's files, as `(<template>/<path>, text)`, sorted by path.",
+    );
+    // purlis's plugin, which a purlis installed over SSH puts beside itself (#10416): the release
+    // signs the binary, and so signs these with it.
+    compile_tree(
+        "../../app/src-tauri/plugin",
+        "plugin_files.rs",
+        "FILES",
+        "Every file of purlis's plugin, as `(path, text)`, sorted by path.",
     );
     families();
     println!("cargo:rustc-env=PURLIS_BUILD_PROFILE={}", profile());
@@ -114,6 +125,10 @@ fn compile_tree(dir: &str, out: &str, konst: &str, doc: &str) {
             let entry =
                 entry.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", at.display()));
             let name = entry.file_name().to_string_lossy().into_owned();
+            // Finder leaves one in any folder it shows; it is never a file of ours.
+            if name == ".DS_Store" {
+                continue;
+            }
             let key = if under.is_empty() {
                 name
             } else {

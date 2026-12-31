@@ -62,6 +62,13 @@ stage=start
 step() {
   stage=$1
   echo "--- $1"
+  memory
+}
+# The machine's memory at each stage, so a runner that dies of it shows that in its log (#10337).
+memory() {
+  if command -v free >/dev/null 2>&1; then
+    free -m | awk '/^Mem:/ { printf "memory: %s MB used, %s MB available of %s MB\n", $3, $7, $2 }'
+  fi
 }
 annotate() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
@@ -101,6 +108,30 @@ end() {
 }
 trap end EXIT
 
+# Every test binary and program the stages below run, compiled before any cluster is made (#10337):
+# purlis-app's tests, compiled beside a running kind cluster, took the runner's memory, and
+# GitHub stopped the job four times in two days with no test failed. Each command is the very one
+# its stage runs (same package, target and flags, so the same features), with `--no-run`, so
+# the stage finds it built and only runs it. A command changed below changes here too.
+step "every test binary, compiled before the cluster"
+mkdir -p "$repo/app/dist"
+cargo test --manifest-path "$here/Cargo.toml" --locked --test on_a_kind_cluster --no-run
+cargo test --manifest-path "$here/Cargo.toml" --locked --test minting_on_a_kind_cluster --no-run
+cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli
+cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core --test it --no-run
+cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-app --lib --no-run
+if [ "$(uname -s)" = Linux ]; then
+  cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli --bin purlis -p fake-harness --bin fake-harness
+fi
+memory
+# Anything cargo still finds to compile beside the cluster (a command above out of step with its
+# stage) builds on half the machine's cores, leaving the cluster room.
+if [ -z "${CARGO_BUILD_JOBS:-}" ] && cores=$(nproc 2>/dev/null); then
+  CARGO_BUILD_JOBS=$(((cores + 1) / 2))
+  export CARGO_BUILD_JOBS
+  echo "cargo builds on $CARGO_BUILD_JOBS of $cores cores while a cluster is up"
+fi
+
 step "a registry and a kind cluster"
 docker run -d --restart=no -p "127.0.0.1:$port:5000" --name "$registry" "$registry_image" >/dev/null
 # API_PORT fixes the API server's port on this machine, where kind would otherwise pick one.
@@ -112,6 +143,8 @@ for n in $(kind get nodes --name "$cluster"); do
     docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
 done
 docker network connect kind "$registry"
+# As a cloud labels its nodes (#11092): from 1.35 on, Kubernetes copies these two onto each pod.
+kubectl --context "$context" label node --all topology.kubernetes.io/region=eu-e2e-1 topology.kubernetes.io/zone=eu-e2e-1-AD-1
 
 # Pushed, then named by the digest the registry holds.
 by_digest() {

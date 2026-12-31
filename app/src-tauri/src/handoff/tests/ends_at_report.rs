@@ -23,16 +23,6 @@ mod in_a_tab_window;
 /// A window that crashed keeps the screen of a task that had finished (#6504).
 mod after_a_crash;
 
-/// A steward chat and the one task it dispatched, on a pretend host.
-fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    (plane, host, planes, id, held, steward, task)
-}
-
 /// The task's harness says its turn ended, and the app looks at whatever waited on that, as
 /// the hook channel has it do (`dispatched::heard`).
 fn its_turn_ends(held: &Held, task: u32) {
@@ -72,9 +62,14 @@ fn settles(held: &Held, task: u32) {
 }
 
 /// The task reports mid-turn, its turn ends, and it has had its moment: purlis ends it.
-fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
+pub(super) fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
+    reports_as_and_ends(held, id, task, Outcome::Done);
+}
+
+/// [`reports_and_ends`], its report saying `outcome`.
+pub(super) fn reports_as_and_ends(held: &Held, id: &PlaneId, task: u32, outcome: Outcome) {
     works(held, task);
-    let said = reports(held, id, task);
+    let said = tasks_report(held, id, &Tickets::default(), task, outcome, None);
     assert!(
         matches!(said, Answer::Reported { .. } | Answer::Finished { .. }),
         "{said:?}"
@@ -83,7 +78,7 @@ fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
     settles(held, task);
 }
 
-fn finished_under(held: &Held, asker: u32) -> Vec<crate::finished::FinishedTask> {
+pub(super) fn finished_under(held: &Held, asker: u32) -> Vec<crate::finished::FinishedTask> {
     crate::finished::listed(held)
         .into_iter()
         .filter(|row| row.asker == asker)

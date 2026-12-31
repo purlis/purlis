@@ -11,6 +11,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { DetailedRemoteLog } from "../bindings";
 import { expectFocusInSight, tabInto, untilFocused } from "../stories.testkit";
+import { typingIsTimed } from "../typingTimes";
 import { diagnosticsGroup, untilSaid } from "./diagnostics";
 import { OnItsPage } from "./settingsStory.testkit";
 
@@ -64,6 +65,18 @@ export const Off: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(theSwitch(group)).not.toBeChecked());
     await expect(kept.until).toBeNull();
+    expectFocusInSight();
+    // And Time typing, the next stop, which the window holds itself.
+    const typing = () => within(group).getByRole("switch", { name: "Time typing" });
+    await expect(typing()).not.toBeChecked();
+    await tabInto(typing);
+    await untilFocused(typing, "Tab reaches Time typing");
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(typing()).toBeChecked());
+    await expect(typingIsTimed()).toBe(true);
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(typing()).not.toBeChecked());
+    await expect(typingIsTimed()).toBe(false);
     expectFocusInSight();
   },
 };

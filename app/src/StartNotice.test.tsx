@@ -8,7 +8,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import type { TheirAgentsMd } from "./bindings";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
 
 /**
@@ -156,9 +156,8 @@ describe("a chat's start notice", () => {
 
   it("links to Settings › You › Editor when Open file has no editor to open it in", async () => {
     const asked = core([HIDDEN], [SVC]);
-    const links: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => links.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const links: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => links.push(at));
     try {
       render(<App />);
       await openAChat();
@@ -169,11 +168,16 @@ describe("a chat's start notice", () => {
       expect(note).toHaveTextContent("Choose your editor in Settings first.");
       await userEvent.click(within(note).getByRole("button", { name: "Choose your editor" }));
       expect(links).toEqual([
-        { plane: PLANE, link: { group: "you.editor", setting: "you.editor.yours" } },
+        {
+          level: "you",
+          plane: PLANE,
+          link: { group: "you.editor", setting: "you.editor.yours" },
+          origin: { plane: PLANE, chat: 1 },
+        },
       ]);
       expect(named(asked, "open_their_agents_md")).toEqual([]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 

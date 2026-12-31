@@ -202,7 +202,7 @@ pub struct Refused {
     /// The rule, then the fix, in one sentence.
     pub reason: String,
     /// The key in `source` it is about, one step per table or key (#1292): a profile's own
-    /// table (`harness`, `<name>`), or the field of it the rule is about, so the Settings tab
+    /// table (`harness`, `<name>`), or the field of it the rule is about, so Settings
     /// links it to that profile's page. `None` for one about the whole file.
     pub key: Option<Vec<String>>,
 }
@@ -389,7 +389,7 @@ pub fn read_local(root: &Path) -> std::io::Result<Option<String>> {
 }
 
 /// [`derive`] over the two files' TEXT rather than the plane's — what the files would say, so
-/// the Settings tab can ask it of a file before it is written (charter-app#252) and
+/// Settings can ask it of a file before it is written (charter-app#252) and
 /// get the refusals the next read would give, in the same words.
 ///
 /// `local` is the local file's read: `Ok(None)` when there is none, and the error when there is

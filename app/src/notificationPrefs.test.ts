@@ -91,7 +91,8 @@ describe("quiet hours, kept in the layout file (#1989)", () => {
     });
     setQuietHours({ on: false });
     await vi.waitFor(() => expect(written()).toHaveLength(2));
-    expect(written()[1].notifications).toBeUndefined();
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(written()[1].notifications).toBeNull();
   });
 });
 
@@ -126,7 +127,8 @@ describe("how long a task works before its finish notifies (#6005, ADR 0121 deci
     expect(written()[0].notifications).toEqual({ finishedAfter: 10 });
     setFinishedAfter(5);
     await vi.waitFor(() => expect(written()).toHaveLength(2));
-    expect(written()[1].notifications).toBeUndefined();
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(written()[1].notifications).toBeNull();
   });
 });
 
@@ -155,7 +157,8 @@ describe("notifications per source (#6019, ADR 0121 decision 22)", () => {
     expect(written()[0].notifications).toEqual({ off: ["task-done"] });
     setSourceOn("task-done", true);
     await vi.waitFor(() => expect(written()).toHaveLength(2));
-    expect(written()[1].notifications).toBeUndefined();
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(written()[1].notifications).toBeNull();
   });
 });
 
@@ -179,7 +182,8 @@ describe("Remind me (#6344, ADR 0121 amended 2026-11-12)", () => {
     expect(written()[0].notifications).toEqual({ remind: "often" });
     setRemind("gently");
     await vi.waitFor(() => expect(written()).toHaveLength(2));
-    expect(written()[1].notifications).toBeUndefined();
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(written()[1].notifications).toBeNull();
   });
 
   it("is read from the file the window was handed, so it survives a restart", () => {

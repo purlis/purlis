@@ -64,6 +64,7 @@ import { AskFirst } from "../ExtensionAction";
 import { Extensions } from "../Extensions";
 import { ForgeCiPermission } from "../ForgeCiPermission";
 import { ForgeDeviceSignIn } from "../ForgeDeviceSignIn";
+import { HostForge } from "../settings/HostForge";
 import { RemoveSigningConfirm } from "../settings/signing";
 import { SigningSetupDialog } from "../SigningSetupDialog";
 import { ForgeGitLabSignIn } from "../ForgeGitLabSignIn";
@@ -71,12 +72,17 @@ import { ForgeTokenSignIn } from "../ForgeTokenSignIn";
 import { UseApplication } from "../settings/oneLogin";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
+import { PrivacyNoticeDialog } from "../PrivacyNotice";
+import { AskingDialog, UsageDataRow } from "../UsageDataQuestion";
+import { TERMS, USAGE_SAMPLE } from "../usageData.testkit";
 import { SentReports } from "../settings/SentReports";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
 import { PairPhone } from "../settings/PairPhone";
 import { RemovePhone } from "../settings/phones";
-import { DiscardHeldRunner, RemovePool } from "../settings/pools";
+import { DiscardHeldRunner } from "../settings/DiscardHeldRunner";
+import { DiscardFoundConversations, RemoveOlderRunner } from "../settings/OlderRunners";
+import { RemovePool } from "../settings/pools";
 import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
 import { RemoveIdentity } from "../AgentIdentityTab";
@@ -85,12 +91,14 @@ import { RemoveProfile } from "../settings/profiles";
 import { StopKeepingTaskScreens } from "../settings/taskScreens";
 import { SpecimenDialog } from "../specimen/Specimen";
 import { LinkWorkItem } from "../LinkWorkItem";
+import { DialogEdge } from "../DialogEdges";
 import { LiveDialog } from "../LiveDialog";
 import { NewBranch } from "../NewBranch";
 import { NewPersona } from "../NewPersona";
 import { NewProject } from "../NewProject";
 import { PublishProject } from "../PublishProject";
 import { NewVault } from "../NewVault";
+import { SecretValueDialog } from "../SecretValueDialog";
 import { AddSourceDialog } from "../SkillSources";
 import { NewWorkspace } from "../NewWorkspace";
 import { Palette } from "../Palette";
@@ -141,6 +149,12 @@ import { aTabForEachChat } from "../laidOut.testkit";
 import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
+import { ChatActs } from "../phone/ChatActs";
+import { Drafts } from "../phone/drafts";
+import { PhoneSettings } from "../phone/Settings";
+import { PhoneInbox } from "../phone/Inbox";
+import { INSTALL, NESTED, sampleHome, withAsks } from "../phone/sample";
+import { ChatTasks } from "../phone/Tasks";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -814,6 +828,75 @@ const DIALOGS: Opened[] = [
     },
   },
   {
+    name: "removing one paired computer from a phone, its confirm (#10101)",
+    file: "phone/Settings.tsx",
+    open: async () => {
+      render(
+        <PhoneSettings
+          computers={[
+            {
+              id: "studio",
+              name: "Studio Mac",
+              address: "192.168.8.23",
+              standing: { is: "reached" },
+            },
+          ]}
+          onRemove={nothing}
+          onAdd={nothing}
+          look="phone"
+          onLook={nothing}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Remove pairing…" }));
+    },
+  },
+  {
+    name: "stopping a chat from a phone, its confirm (#9912)",
+    file: "phone/ChatActs.tsx",
+    open: async () => {
+      render(
+        <ChatActs
+          chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
+          drafts={new Drafts()}
+          reached
+          waiting={0}
+          act={() => new Promise(() => undefined)}
+          unlock={() => new Promise(() => undefined)}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
+    },
+  },
+  {
+    name: "an open chat's tasks on a phone (#9915)",
+    file: "phone/Tasks.tsx",
+    open: async () => {
+      const chat = NESTED.snapshot.chats[0];
+      render(<ChatTasks chat={chat} shown={NESTED} onSwitch={nothing} />);
+      await userEvent.click(screen.getByRole("button", { name: /^9 tasks/ }));
+    },
+  },
+  {
+    name: "how long to snooze an ask on a phone (#10102)",
+    file: "phone/Inbox.tsx",
+    open: async () => {
+      const { snapshot } = withAsks([INSTALL]);
+      const { act, conversation } = sampleHome();
+      render(
+        <PhoneInbox
+          shown={{ reached: true, snapshot: { ...snapshot, finished: [] } }}
+          asks={{ waiting: [INSTALL], snoozed: [] }}
+          act={act}
+          conversation={conversation}
+          onAsk={nothing}
+          onChat={nothing}
+        />,
+      );
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Order page/ }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Snooze…" }));
+    },
+  },
+  {
     name: "a browser's downloads, in its count's popover (#6990)",
     file: "BrowserDownloads.tsx",
     open: async () => {
@@ -1250,7 +1333,7 @@ const DIALOGS: Opened[] = [
               changed: false,
             },
           ]}
-          onEnd={nothing}
+          onEnd={() => undefined}
           onSmartClose={nothing}
           onCancel={nothing}
         />,
@@ -1355,6 +1438,8 @@ const DIALOGS: Opened[] = [
             paired_at: 1_797_000_000,
             last_seen: null,
             linked: false,
+            approves: null,
+            waiting_key: null,
           }}
           onCancel={nothing}
           onRemove={nothing}
@@ -1402,19 +1487,60 @@ const DIALOGS: Opened[] = [
   },
   {
     name: "discarding a held runner's conversations",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="first" onGoOn={nothing} onCancel={nothing} />,
       ),
   },
   {
+    name: "removing an older runner by hand (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <RemoveOlderRunner
+          pool="builds"
+          older={{
+            runner: "builds-old",
+            standing: { state: "draining", chats: 0 },
+            left: ["a stash in alpha"],
+          }}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
+    name: "removing an older runner whose home holds conversations, asked again (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <DiscardFoundConversations
+          runner="builds-old"
+          work={false}
+          unread={null}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
     name: "discarding a held runner's conversations, asked again",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="again" onGoOn={nothing} onCancel={nothing} />,
       ),
+  },
+  {
+    name: "giving a machine without Docker a forge token (#10267)",
+    file: "settings/HostForge.tsx",
+    open: () => hostForge("Give a token: gitlab.com"),
+  },
+  {
+    name: "revoking the forge token of a machine without Docker (#10267)",
+    file: "settings/HostForge.tsx",
+    open: () => hostForge("Revoke token: github.com"),
   },
   {
     name: "letting an older runner go with the work it holds",
@@ -1591,7 +1717,22 @@ const DIALOGS: Opened[] = [
     name: "add a skill source",
     file: "SkillSources.tsx",
     open: async () => {
-      render(<AddSourceDialog busy={false} onCancel={nothing} onAdd={nothing} />);
+      render(<AddSourceDialog plane={PLANE} busy={false} onCancel={nothing} onAdd={nothing} />);
+    },
+  },
+  {
+    name: "a new secret for a field that names a vault entry",
+    file: "SecretValueDialog.tsx",
+    open: async () => {
+      render(
+        <SecretValueDialog
+          title="New secret"
+          doing="Add secret"
+          vaults={["ops", "team"]}
+          onWrite={() => Promise.resolve(undefined)}
+          onCancel={nothing}
+        />,
+      );
     },
   },
   {
@@ -1906,6 +2047,23 @@ const DIALOGS: Opened[] = [
     name: "the ask about a chat mid-turn",
     file: "QuitWarning.tsx",
     open: async () => render(<MidTurn chats={[ENDING]} onWait={nothing} onRestart={nothing} />),
+  },
+  {
+    name: "what stands in for a dialog that could not be drawn",
+    file: "DialogEdges.tsx",
+    open: async () => {
+      // React says the error it caught on the console, by design.
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const Broken = () => {
+        throw new Error("the dialog broke");
+      };
+      render(
+        <DialogEdge onClose={nothing}>
+          <Broken />
+        </DialogEdge>,
+      );
+      said.mockRestore();
+    },
   },
   {
     name: "the question a relaunch asks",
@@ -2390,6 +2548,8 @@ const DIALOGS: Opened[] = [
             below: ["web 7"],
             stopping: false,
             reported: false,
+            can_merge: null,
+            any_can_merge: null,
             session: 6,
             belowToo: false,
             busy: false,
@@ -2591,7 +2751,63 @@ const DIALOGS: Opened[] = [
       await userEvent.click(screen.getByRole("button", { name: "Undo turn 3…" }));
     },
   },
+  {
+    name: "the question about Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => askAboutUsageData(),
+  },
+  {
+    name: "the sample of Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => {
+      askAboutUsageData();
+      await userEvent.click(screen.getByRole("button", { name: "See exactly what's sent…" }));
+      await screen.findByRole("dialog", { name: "What usage data sends" });
+    },
+  },
+  {
+    name: "the privacy notice (#10707)",
+    file: "PrivacyNotice.tsx",
+    open: async () => render(<PrivacyNoticeDialog onClose={nothing} />),
+  },
 ];
+
+/** The question about Usage data, of a build that has a recipient, with nothing answered. */
+function askAboutUsageData() {
+  const question = { asks: true, terms: TERMS, sample: USAGE_SAMPLE };
+  render(
+    <AskingDialog
+      title="Usage data"
+      question={question}
+      answered={false}
+      unanswered="Choose first"
+      onSave={nothing}
+      onNotNow={nothing}
+    >
+      <UsageDataRow terms={TERMS} value={null} onChange={nothing} />
+    </AskingDialog>,
+  );
+}
+
+/** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
+async function hostForge(press: string) {
+  const row = (kind: string, title: string, held: string[] | null) => ({
+    kind,
+    title,
+    host: `${kind}.com`,
+    repos: ["acme/app"],
+    held,
+    create_at: `https://${kind}.com/new`,
+    tokens_at: `https://${kind}.com/tokens`,
+  });
+  mockIPC((cmd) =>
+    cmd === "native_host_forge"
+      ? [row("github", "GitHub", ["acme/app"]), row("gitlab", "GitLab", null)]
+      : null,
+  );
+  render(<HostForge pool="box" plane="/home/dev/plane" />);
+  await userEvent.click(await screen.findByRole("button", { name: press }));
+}
 
 /** Opens the menu of the vault tab's row for `key` and picks `item`. */
 async function fromTheMenuOf(key: string, item: string) {

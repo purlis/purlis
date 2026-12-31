@@ -10,7 +10,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupCheck, PoolSetupCodeSize, PoolSetupStep } from "../bindings";
-import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { expectFocusInSight, untilAtWork, untilFocused } from "../stories.testkit";
 import { TryStep } from "./TryStep";
 
 /** A line of Try it, said of what its title names, as the core tags it. */
@@ -107,6 +107,7 @@ export const Trying: Story = {
     cancel.focus();
     await untilFocused(() => cancel, "Cancel");
     await expectFocusInSight();
+    await untilAtWork(() => canvas.getByRole("button", { name: "Starting a test chat" }));
   },
 };
 

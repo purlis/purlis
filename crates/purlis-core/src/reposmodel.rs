@@ -23,18 +23,21 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod confirm;
 pub mod needs;
+pub mod proposing;
 pub mod reasons;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
+pub use confirm::{ConfirmAction, ConfirmList, Going, LeftBehind, Staying};
 pub use needs::{
     Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, checks_of, in_change,
     in_urgency_order, needs_you, open_request,
@@ -98,13 +101,26 @@ pub struct Disk {
     /// When its free space was read: the tooltip's "read 1m ago".
     pub read_at: Timestamp,
     pub pressure: Pressure,
-    /// The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-    /// D5.
+    /// The tasks waiting for disk, oldest first; Start anyway names one by its number.
     pub waiting_for_disk: Vec<WaitingTask>,
-    /// **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+    /// **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
     /// off at its threshold plus this, and a dismissed notice comes back once free space falls a
     /// further step. The window reads it here and never holds the number.
     pub hysteresis: f64,
+    /// What the last clearing under this disk's pressure cleared (R-241), until its pressure
+    /// turns off.
+    pub cleared: Option<ClearedSum>,
+}
+
+/// **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+/// lines there, one a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClearedSum {
+    pub folders: u32,
+    /// The cleared outputs' sizes as last measured, never a change in free space (C56).
+    pub bytes: f64,
+    pub at: Timestamp,
 }
 
 /// **Disk pressure** (design §5.4).
@@ -122,34 +138,24 @@ pub enum Pressure {
 }
 
 impl Pressure {
-    /// **The threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): `max(50 GB, 10%
-    /// of it)`, in decimal bytes, both numbers [`Limits::pressure_free`] and
-    /// [`Limits::pressure_part`].
-    ///
-    /// [`Limits::pressure_free`]: crate::sweep::Limits::pressure_free
-    /// [`Limits::pressure_part`]: crate::sweep::Limits::pressure_part
-    pub fn threshold(size: u64, limits: &crate::sweep::Limits) -> u64 {
-        limits.pressure_threshold(size)
-    }
-
     /// **What pressure is now** (R-256, D3.6, D3.9, design §5.4), with `free` of `size` bytes
-    /// free and pressure `was` at the last reading. A pure function:
+    /// free and pressure `was` at the last reading. A pure function, by the disk's own limits
+    /// ([`Limits::on_disk`]):
     ///
-    /// - `Floor` under [`Limits::floor`] (15 GB);
-    /// - `On` below the [threshold](Pressure::threshold);
-    /// - and, where it was on, still `On` until free space reaches the threshold plus
-    ///   [`Limits::hysteresis`] (5 GB), so the notice does not flap.
+    /// - `Floor` under its `floor`;
+    /// - `On` below its `low`, the threshold;
+    /// - and, where it was on, still `On` until free space reaches the threshold plus its
+    ///   `step`, so the notice does not flap.
     ///
-    /// [`Limits::floor`]: crate::sweep::Limits::floor
-    /// [`Limits::hysteresis`]: crate::sweep::Limits::hysteresis
+    /// [`Limits::on_disk`]: crate::sweep::Limits::on_disk
     pub fn next(free: u64, size: u64, was: &Pressure, limits: &crate::sweep::Limits) -> Pressure {
-        let threshold = Self::threshold(size, limits);
+        let on = limits.on_disk(size);
         let off_at = if was.is_on() {
-            threshold.saturating_add(limits.hysteresis)
+            on.low.saturating_add(on.step)
         } else {
-            threshold
+            on.low
         };
-        if free < limits.floor {
+        if free < on.floor {
             Pressure::Floor
         } else if free < off_at {
             // Window figures are f64 (`Disk`'s bytes); a threshold is exact far past any disk.
@@ -157,7 +163,7 @@ impl Pressure {
                 clippy::cast_precision_loss,
                 reason = "bytes as the window's f64, exact below 2^53"
             )]
-            let threshold = threshold as f64;
+            let threshold = on.low as f64;
             Pressure::On { threshold }
         } else {
             Pressure::Off
@@ -500,7 +506,7 @@ pub enum FolderNeedsYou {
 }
 
 /// **Why a row is as it is, in window words** (C65).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Reason {
     pub kind: ReasonKind,
@@ -511,7 +517,7 @@ pub struct Reason {
 
 /// **Which reason it is**: one per row of design §7.1's table of reasons. There is no
 /// `NotReadYet`: a folder not read yet is [`FolderState::NotRead`] (R-291).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ReasonKind {
@@ -540,10 +546,13 @@ pub enum ReasonKind {
     Failed,
     /// Its last commit is not shown, and why (#9112, D41).
     NoCommit,
+    /// The person's list was refused whole: something they did not see going would go. It
+    /// carries the list as it is now, each row that changed marked (R-191, R-314).
+    ListChanged(ConfirmList),
 }
 
 /// **What a button or menu item does** (design §7.1, *Where each act is carried*).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Act {
@@ -680,7 +689,7 @@ pub struct RemovedEntry {
 }
 
 /// **Whether a Removed line can be restored.**
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum RemovedRestore {
@@ -745,6 +754,18 @@ pub struct Failures {
     /// The sweep will try again by itself; else it has stopped, and only the person's Try again
     /// moves it.
     pub retrying: bool,
+}
+
+impl Failures {
+    /// **The person's own act failed, for `why`** (R-195): at once, with nothing counted and
+    /// nothing tried again by itself.
+    pub fn of_your_act(why: crate::sweep::FailWhy) -> Self {
+        Self {
+            count: 0,
+            last: why,
+            retrying: false,
+        }
+    }
 }
 
 /// **What the sweep read of a folder** (design §2.1): its own answer, held apart so every

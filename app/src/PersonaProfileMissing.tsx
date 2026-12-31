@@ -132,8 +132,8 @@ export function PersonaProfileMissing({
               </p>
             )}
             <SettingActions>
-              <Button variant="primary" type="submit" isDisabled={busy}>
-                {busy ? "Creating…" : "Create profile"}
+              <Button variant="primary" type="submit" pending={busy} pendingSays="Creating…">
+                Create profile
               </Button>
             </SettingActions>
           </Form>

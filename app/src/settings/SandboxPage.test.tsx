@@ -210,13 +210,17 @@ function core({
   localName = "charter.local.toml",
   sandbox = state(),
   hosts = [] as string[],
+  afterPress,
 }: {
   shared?: SettingsField[];
   sharedName?: string;
   localName?: string;
   sandbox?: SandboxState | null;
   hosts?: string[];
+  /** The sandbox's state once a persona's line or hosts were pressed. */
+  afterPress?: SandboxState;
 } = {}) {
+  const pressed: unknown[] = [];
   const sent: { which: SettingsWhich; edits: SettingsEdit[] }[] = [];
   const allowed: unknown[] = [];
   /** What `sandbox_state` answers from now on: the state after a change elsewhere. */
@@ -248,6 +252,11 @@ function core({
         case "allow_persona_hosts":
           allowed.push(given);
           return sandbox;
+        case "press_persona_line":
+          pressed.push(given);
+          // What the press left is what the state says from now on.
+          now.sandbox = afterPress ?? now.sandbox;
+          return now.sandbox;
         case "allow_project_expects":
           allowed.push({ ...given, expects: true });
           // What waits is kept, so nothing waits when the state is read again.
@@ -272,7 +281,7 @@ function core({
     },
     { shouldMockEvents: true },
   );
-  return { sent, allowed, now };
+  return { sent, allowed, now, pressed };
 }
 
 beforeEach(() => {
@@ -412,6 +421,90 @@ describe("Settings › Project › Sandbox", () => {
     );
     expect(within(page).queryByRole("button", { name: "Undo" })).toBeNull();
     expect(within(page).queryByRole("button", { name: "Turn the sandbox on" })).toBeNull();
+  });
+
+  // #10942: a button that goes away on its own press never leaves the keyboard on the page's body.
+  describe("the keyboard's place, once the button pressed is gone", () => {
+    /** Presses `name` from the keyboard, as a person who came to it with Tab does. */
+    async function pressed(page: HTMLElement, name: string) {
+      const button = await within(page).findByRole("button", { name });
+      act(() => button.focus());
+      expect(button).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(within(page).queryByRole("button", { name })).toBeNull());
+      expect(document.activeElement, "the focus fell to the page's body").not.toBe(document.body);
+    }
+
+    it("is the Sandbox setting after Turn the sandbox on, and Tab goes on from there", async () => {
+      core({ shared: [], sandbox: state({ on: false, said: null }) });
+      const page = await atSandbox();
+      await pressed(page, "Turn the sandbox on");
+
+      const setting = within(page).getByRole("group", { name: "Sandbox" });
+      await waitFor(() => expect(setting).toHaveTextContent("On for everyone in this project."));
+      expect(setting).toHaveFocus();
+      await userEvent.tab();
+      expect(within(setting).getByRole("button", { name: "Change your level" })).toHaveFocus();
+    });
+
+    it("is what the project expects after Allow on this machine", async () => {
+      const { allowed } = core({
+        sandbox: state({
+          expects: {
+            asked: false,
+            locked: null,
+            items: [
+              {
+                what: "service",
+                target: "com.example.helper",
+                named: "com.example.helper",
+                says: "It is a service on this machine; purlis can't tell what it does.",
+                refused: null,
+              },
+            ],
+          },
+        }),
+      });
+      const page = await atSandbox();
+      await pressed(page, "Allow on this machine");
+
+      await waitFor(() => expect(allowed).toHaveLength(1));
+      const setting = within(page).getByRole("group", { name: "This project expects" });
+      await waitFor(() => expect(setting).toHaveTextContent("Allowed on this machine"));
+      expect(setting).toHaveFocus();
+    });
+
+    it("is the persona's hosts after their Allow", async () => {
+      core({
+        sandbox: state({
+          persona_hosts: [
+            {
+              persona: "qa",
+              hosts: ["qa.example"],
+              reached: ["qa.example"],
+              tools: [],
+              digest: "d2",
+              allowed: false,
+              default: false,
+              waiting: false,
+            },
+          ],
+        }),
+      });
+      const page = await atSandbox();
+      await pressed(page, "Allow for qa chats");
+
+      expect(within(page).getByRole("group", { name: "qa's hosts" })).toHaveFocus();
+    });
+
+    it("is Internet access after its Undo, on the first of its boxes", async () => {
+      core();
+      const page = await atSandbox();
+      await userEvent.click(within(page).getByRole("checkbox", { name: "Package registries" }));
+      await pressed(page, "Undo");
+
+      expect(within(page).getByRole("checkbox", { name: "AI providers" })).toHaveFocus();
+    });
   });
 
   // R1 (2026-10-13): on by default, so the one thing the committed file ever says is `false`.
@@ -761,6 +854,7 @@ describe("Settings › Project › Sandbox", () => {
             allowed: false,
             default: false,
             waiting: false,
+            waits: ["qa-hosts"],
           },
         ],
       }),
@@ -784,7 +878,12 @@ describe("Settings › Project › Sandbox", () => {
     // Settings has the same Allow as the project's notice: the same call, the same digest.
     await userEvent.click(within(page).getByRole("button", { name: "Allow for qa chats" }));
     await waitFor(() =>
-      expect(allowed).toContainEqual({ plane: PLANE, persona: "qa", digest: "d2" }),
+      expect(allowed).toContainEqual({
+        plane: PLANE,
+        persona: "qa",
+        digest: "d2",
+        waits: ["qa-hosts"],
+      }),
     );
     expect(
       await within(page).findByText(
@@ -887,6 +986,15 @@ describe("Settings › Project › Sandbox", () => {
 
     const changes = await within(page).findByRole("list", { name: "What chats can change" });
     expect(changes).not.toHaveTextContent("package caches");
+  });
+
+  it.each(["Your hosts", "Your level"])("names the file %s is kept in once", async (label) => {
+    core();
+    render(<SettingsTab plane={PLANE} level="project" />);
+    const nav = await screen.findByRole("navigation", { name: "Groups" });
+    await userEvent.click(await within(nav).findByRole("button", { name: label }));
+    const page = await screen.findByRole("region", { name: label });
+    await waitFor(() => expect(page.textContent?.match(/Kept in/g)).toHaveLength(1));
   });
 
   it("names the files the project uses, under their purlis names too", async () => {
@@ -1029,6 +1137,72 @@ describe("values an administrator's policy locks (#1343)", () => {
       "Not turned on in this project, so chats here start in the basic sandbox.",
     );
     expect(within(status).getByRole("button", { name: "Turn the sandbox on" })).toBeInTheDocument();
+  });
+
+  it("keeps the row of a persona's hosts a policy locks out while your Allow is kept, with Revoke alone (#10177)", async () => {
+    const locked = {
+      hosts: ["10.0.0.5:6443"],
+      reached: [],
+      tools: [],
+      digest: "d",
+      allowed: false,
+      default: false,
+      waiting: false,
+    };
+    core({
+      sandbox: state({
+        persona_hosts: [
+          { ...locked, persona: "devops", hosts_held: "as-listed" },
+          { ...locked, persona: "qa" },
+        ],
+        policy: policy({ persona_hosts: true }),
+      }),
+    });
+    const page = await atSandbox();
+
+    expect(
+      await within(page).findByRole("button", { name: "Revoke devops's hosts" }),
+    ).toBeVisible();
+    expect(page).toHaveTextContent("Locked by policy: no chat reaches them. Your Allow is kept.");
+    // No Allow is offered while the policy stands, and a persona with none kept has no row.
+    expect(within(page).queryByRole("button", { name: "Allow for devops chats" })).toBeNull();
+    expect(within(page).queryByRole("button", { name: "Revoke qa's hosts" })).toBeNull();
+  });
+
+  it("says a Revoke took a locked persona's hosts Allow back, and keeps the keyboard's place (#10177)", async () => {
+    const devops = {
+      persona: "devops",
+      hosts: ["10.0.0.5:6443"],
+      reached: [],
+      tools: [],
+      digest: "d",
+      allowed: false,
+      default: false,
+      waiting: false,
+    };
+    const locked = policy({ persona_hosts: true });
+    const { pressed } = core({
+      sandbox: state({ persona_hosts: [{ ...devops, hosts_held: "as-listed" }], policy: locked }),
+      afterPress: state({ persona_hosts: [devops], policy: locked }),
+    });
+    const page = await atSandbox();
+    const revoke = await within(page).findByRole("button", { name: "Revoke devops's hosts" });
+    revoke.focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(pressed).toHaveLength(1));
+    // The row went, and what it did is said in a region that did not go with it.
+    await waitFor(() =>
+      expect(within(page).queryByRole("button", { name: "Revoke devops's hosts" })).toBeNull(),
+    );
+    const said = within(page).getByText(
+      "You took back your Allow of devops's hosts on this machine.",
+    );
+    expect(said).toHaveAttribute("role", "status");
+    // The keyboard is still where it was, and Tab goes on from there.
+    expect(document.activeElement).not.toBe(document.body);
+    await userEvent.tab();
+    expect(within(page).getByRole("button", { name: "Show devops" })).toHaveFocus();
   });
 
   it("says which hosts policy allows, and that a persona's own are locked out", async () => {

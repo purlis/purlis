@@ -35,12 +35,12 @@ export function sameShown(one: Shown | undefined, other: Shown | undefined): boo
 
 /** What a chat's shown state is read from beside the board: its row's facts (`RowFacts`), of
  *  which its question is read here, from the asks registry (#4564). A chat that is no task
- *  leaves `report` and `outcome` out. */
+ *  leaves `report`, `outcome` and `request` out. */
 export type ShownOf = {
   session: number;
   /** A shell tab, which shows no state until something reports one. */
   shell: boolean;
-} & Partial<Pick<RowFacts, "report" | "outcome">> &
+} & Partial<Pick<RowFacts, "report" | "outcome" | "request">> &
   Pick<RowFacts, "harness">;
 
 /**
@@ -58,6 +58,7 @@ export function useShownState({
   shell,
   report = null,
   outcome = null,
+  request = null,
   harness,
 }: ShownOf): Shown | undefined {
   const below = useTasksBelow(session);
@@ -65,7 +66,8 @@ export function useShownState({
   const question = useQuestionStanding(session);
   return useChatsSelect(
     useChatsHere(),
-    (states) => shownFrom(states, below, question, { session, shell, report, outcome, harness }),
+    (states) =>
+      shownFrom(states, below, question, { session, shell, report, outcome, request, harness }),
     sameShown,
   );
 }
@@ -76,7 +78,7 @@ function shownFrom(
   states: ChatStates,
   below: TasksBelow,
   question: QuestionStanding | undefined,
-  { session, shell, report = null, outcome = null, harness }: ShownOf,
+  { session, shell, report = null, outcome = null, request = null, harness }: ShownOf,
 ): Shown | undefined {
   return shownState({
     board: markOf(states, session, shell),
@@ -86,7 +88,12 @@ function shownFrom(
     task:
       report === null
         ? null
-        : { report, outcome, asking: question?.level === "with-asker" ? question.asker : null },
+        : {
+            report,
+            outcome,
+            asking: question?.level === "with-asker" ? question.asker : null,
+            request,
+          },
     harness,
     tasksAtWork: tasksAtWorkOf(states, below),
     ownWork: ownWorkOf(states, session),
@@ -140,6 +147,7 @@ export const ChatPersonaState = memo(function ChatPersonaState({
   shell,
   report = null,
   outcome = null,
+  request = null,
   harness,
   changed = false,
   who: standIn,
@@ -154,7 +162,7 @@ export const ChatPersonaState = memo(function ChatPersonaState({
    *  up by, handed the mark it turns into dots in place of. The badge stays beside it. */
   grip?: (mark: ReactNode) => ReactNode;
 }) {
-  const shown = useShownState({ session, shell, report, outcome, harness });
+  const shown = useShownState({ session, shell, report, outcome, request, harness });
   const who = persona ?? "terminal";
   const said = shown === undefined ? who : `${who}, ${shown.word}`;
   const drawn =

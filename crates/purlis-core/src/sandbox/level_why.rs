@@ -38,6 +38,8 @@ pub enum Why {
     ChainUnread,
     /// A peer started it on the host, where no level of the person's is read.
     PeerStart,
+    /// It came from the person's paired phone, and always runs in the sandbox.
+    PhoneStart,
 }
 
 impl Why {
@@ -76,6 +78,11 @@ impl Why {
                                   whole chain of chats that asked, so it stays at the project's \
                                   own level or stricter. A chat you start in the window takes \
                                   your level."
+                .to_owned(),
+            Self::PhoneStart => "You started this chat from your phone, or a chat you started \
+                                 there asked for it. Such a chat always runs in the sandbox, at \
+                                 the project's own level or stricter. A chat you start in the \
+                                 window takes your level."
                 .to_owned(),
             Self::PeerStart => "A peer started this chat on its host, where your level is not \
                                 read, so it takes the project's own. A chat you start in the \
@@ -165,6 +172,25 @@ fn why_of(
     if level != in_the_window {
         match made {
             Made::Unnamed => return Why::PeerStart,
+            Made::Phone => return Why::PhoneStart,
+            // The chats that asked would leave it lower: the phone is what holds it.
+            Made::Asked {
+                how,
+                above,
+                from_a_phone: true,
+            } if your_level(
+                root,
+                persona,
+                locks,
+                &Made::Asked {
+                    how: *how,
+                    above: above.clone(),
+                    from_a_phone: false,
+                },
+            ) != Some(level) =>
+            {
+                return Why::PhoneStart;
+            }
             Made::Asked {
                 above: Some(above), ..
             } if !above.is_empty() => return Why::AskedByStricter,

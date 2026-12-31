@@ -65,7 +65,7 @@
 //! npm packages named in any config — into one JavaScript realm. A plugin loaded beside the
 //! shim can replace the globals it calls. The shim takes its own references to the few it
 //! needs when it loads ([`shim`]), which closes the plain monkey-patch of a later plugin and
-//! not a determined one. charter reports what else opencode loads (the settings tab's plugin
+//! not a determined one. charter reports what else opencode loads (Settings' plugin
 //! list; `charter doctor` for the Python charter's shim) rather than claiming a containment it
 //! does not have. ADR 0058 lists what else is not covered. This is the
 //! limit the Python charter's `foreign_plugins` named, and it is the same class as a project

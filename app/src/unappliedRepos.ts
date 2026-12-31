@@ -13,7 +13,7 @@ import type { PlaneId } from "./bindings";
  * Held as changes rather than as the ticked set, so a read of the disk settles them: a tick the
  * disk already agrees with (cloned or removed from somewhere else meanwhile) is dropped, and
  * nothing that was not a change is held over a later change on disk. Apply lets go of them all.
- * They live as long as the window (D-1192-b): the Settings tab cannot tell this row when it
+ * They live as long as the window (D-1192-b): Settings cannot tell this row when it
  * closes yet.
  */
 export type Unapplied = { readonly add: ReadonlySet<string>; readonly remove: ReadonlySet<string> };

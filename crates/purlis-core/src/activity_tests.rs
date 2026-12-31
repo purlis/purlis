@@ -82,6 +82,7 @@ fn reports(root: &Path, id: &str, outcome: Outcome, text: &str, said: Option<&st
                 said: said.map(str::to_owned),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -139,6 +140,7 @@ fn a_message_is_kept_on_its_task_s_record_with_its_time_and_kind() {
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }]
     );
     assert!(dispatchrecord::sound(&record));
@@ -409,6 +411,61 @@ fn a_handoff_is_not_a_task_and_is_on_no_timeline() {
     assert_eq!(timeline(&root, &steward()).lines, []);
 }
 
+/// The reports on the lines of chat `steward()`'s one task, in order.
+fn report_lines(root: &Path) -> Vec<String> {
+    let lines = timeline(root, &steward()).lines;
+    let reports = lines.into_iter().filter(|line| line.kind == Kind::Report);
+    reports.map(|line| line.text).collect()
+}
+
+/// An ending with the report `text`, of `outcome`.
+fn sent(outcome: Outcome, text: &str) -> dispatchrecord::Ending {
+    dispatchrecord::Ending {
+        report: Some(dispatchrecord::Report {
+            outcome,
+            text: text.to_owned(),
+            changed: Default::default(),
+            rest: Default::default(),
+        }),
+        usage: None,
+    }
+}
+
+/// #10649, #10650: whichever way its wait ends, the last report is drawn once.
+#[test]
+fn a_task_whose_wait_is_over_has_each_report_it_sent_once_two_the_same_included() {
+    let (_d, root) = project();
+    let (asker, worker) = (steward(), chat(2, "w"));
+    let id = started(&root, &asker, &worker, "build it", "2026-09-24T10:00:00Z");
+    for when in ["2026-09-24T10:05:00Z", "2026-09-24T10:30:00Z"] {
+        let fixed = sent(Outcome::Done, "Fixed the build.");
+        assert!(dispatchrecord::reported_while_waiting(&root, &id, fixed, at(when)).unwrap());
+    }
+    let closed = at("2026-09-24T11:00:00Z");
+    assert!(dispatchrecord::wait_over(&root, &id, "It merged.", None, closed).unwrap());
+
+    assert_eq!(
+        report_lines(&root),
+        ["Fixed the build.", "Fixed the build."]
+    );
+}
+
+#[test]
+fn a_task_that_reports_the_same_twice_in_a_row_has_both_reports() {
+    let (_d, root) = project();
+    let (asker, worker) = (steward(), chat(2, "w"));
+    let id = started(&root, &asker, &worker, "build it", "2026-09-24T10:00:00Z");
+    let blocked = || sent(Outcome::Blocked, "Still blocked on the VPN.");
+    assert!(dispatchrecord::close(&root, &id, blocked(), at("2026-09-24T10:05:00Z")).unwrap());
+    let again = at("2026-09-24T10:30:00Z");
+    assert!(dispatchrecord::reported_again(&root, &id, blocked(), again).unwrap());
+
+    assert_eq!(
+        report_lines(&root),
+        ["Still blocked on the VPN.", "Still blocked on the VPN."]
+    );
+}
+
 #[test]
 fn a_task_the_person_stopped_ends_its_lines_with_stopped() {
     let (_d, root) = project();
@@ -525,6 +582,7 @@ fn a_report_that_lists_its_files_is_not_read_for_more_in_its_words() {
         ],
         commits: vec!["3a823aab".to_owned()],
         branch: Some("fix/rollout".to_owned()),
+        rest: Default::default(),
     };
 
     assert_eq!(paths_named(&changed), ["deploy/values.yaml", "README.md"]);
@@ -862,6 +920,7 @@ fn a_task_s_report_in_purlis_s_words_is_the_task_s_and_only_the_app_s_ending_is_
             outcome: Outcome::Failed,
             text: crate::handback::UNREPORTED.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -976,6 +1035,7 @@ fn two_tasks_sent_to_one_folder_share_a_place_and_a_task_on_its_own_branch_share
             workspace: Some("alpha".to_owned()),
             folder: Some(folder.to_owned()),
             worktree: None,
+            rest: Default::default(),
         };
         dispatchrecord::open(&root, opening, at(when)).unwrap();
     };
@@ -1112,6 +1172,7 @@ fn the_person_s_answer_is_kept_with_who_said_it_and_the_timeline_says_it_is_thei
             by: Some(dispatchrecord::By::Person),
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }
     );
     assert!(dispatchrecord::sound(&record));

@@ -26,6 +26,9 @@
 //! 5. **How the open requests merge** (#8855): on GitHub, one read a round at most, for every
 //!    open request the RequestCache keeps of the repo ([`MergesSeen::merging`]).
 //!
+//! 6. **How a request a task waits on ended** (#10650): the list is the one reader of it, and
+//!    [`crate::requestends::Reader`] confirms and tells it, before anything above is done.
+//!
 //! **Making a folder due removes nothing** (R-221). The sweeper's judge decides, and only
 //! `merged::holding`'s whole-commit check and ancestry test on the local tip reach
 //! `InMergedRequest`: a spoofed or stale entry finishes nothing.
@@ -64,6 +67,15 @@ pub(crate) trait Heads: Send + Sync {
         key: &WatchKey,
         caller: &Caller,
     ) -> Result<Vec<purlis_core::forge::pr::Merging>, ForgeError>;
+
+    /// **Where request `number` of `key`'s repo stands** (#10650): the forge's `state`, asked
+    /// only of one the closed list names that a task waits on.
+    fn state(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+        number: u64,
+    ) -> Result<purlis_core::forge::pr::State, ForgeError>;
 }
 
 /// **The commit each of `branches` is at in clone `at`** (#9071): each one read for certain, from
@@ -90,6 +102,8 @@ pub(crate) struct MergesSeen {
     limits: Limits,
     watches: OnceLock<Weak<MergeWatches>>,
     state: Mutex<State>,
+    /// What the lists say of the requests tasks wait on.
+    ends: crate::requestends::Reader,
 }
 
 /// **A held project's sweeper**, as registered: its token, its hand, and the RequestCache
@@ -98,6 +112,8 @@ struct Handing {
     token: u64,
     hand: Hand,
     cache: Arc<RequestCache>,
+    /// Its tasks that wait on a request ([`MergesSeen::waited_by`]).
+    waiting: Option<Arc<dyn crate::requestends::Waiting>>,
 }
 
 /// **When a clone whose fetch failed is fetched again**: `at`, on the shared clock's monotonic
@@ -196,6 +212,7 @@ impl MergesSeen {
             limits,
             watches: OnceLock::new(),
             state: Mutex::default(),
+            ends: crate::requestends::Reader::default(),
         })
     }
 
@@ -224,10 +241,29 @@ impl MergesSeen {
         let mut state = lock(&self.state);
         state.tokens = state.tokens.wrapping_add(1);
         let token = state.tokens;
-        state
-            .hands
-            .insert(plane.to_path_buf(), Handing { token, hand, cache });
+        let handing = Handing {
+            token,
+            hand,
+            cache,
+            waiting: None,
+        };
+        state.hands.insert(plane.to_path_buf(), handing);
         token
+    }
+
+    /// The project at `plane`, registered under `token`, has the tasks `waiting` answers waiting
+    /// on requests, and is told of each that ends.
+    pub(crate) fn waited_by(
+        &self,
+        plane: &Path,
+        token: u64,
+        waiting: Arc<dyn crate::requestends::Waiting>,
+    ) {
+        if let Some(handing) = lock(&self.state).hands.get_mut(plane)
+            && handing.token == token
+        {
+            handing.waiting = Some(waiting);
+        }
     }
 
     /// The RequestCache the sweeper of the project at `plane` reads, where one is registered.
@@ -290,14 +326,62 @@ impl MergesSeen {
     pub(crate) fn heard(&self, key: &WatchKey, read: &Read) -> u32 {
         let Ok(polled) = read else {
             // Nothing is read on a failed list, and the next round may read as before.
-            return u32::from(lock(&self.state).settling.contains_key(key));
+            return u32::from(lock(&self.state).settling.contains_key(key))
+                .saturating_add(self.ends.unsettled(key));
         };
         let Some(watches) = self.watches.get().and_then(Weak::upgrade) else {
             return 0;
         };
         let clones = watches.clones_of(key);
+        // First: a fetch of the clone may take minutes.
+        let unsettled = self.ended(key, polled, &clones);
         self.made_due(key, polled, &clones);
         self.merging(key, matches!(polled, Polled::Changed(_)), &clones)
+            .saturating_add(unsettled)
+    }
+
+    /// **Tells each task that waits on a request of `key`'s repo that it ended** (#10650), where
+    /// the list names it and the forge confirms it. Answers how many it could not confirm, each
+    /// read again next round.
+    fn ended(
+        &self,
+        key: &WatchKey,
+        polled: &Polled<Vec<purlis_core::forge::pr::Closed>>,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+    ) -> u32 {
+        let projects: BTreeMap<&Path, Arc<dyn crate::requestends::Waiting>> = {
+            let state = lock(&self.state);
+            clones
+                .iter()
+                .filter_map(|(at, _)| {
+                    let waiting = state.hands.get(&at.plane)?.waiting.clone()?;
+                    Some((at.plane.as_path(), waiting))
+                })
+                .collect()
+        };
+        // Asked outside the lock: it reads the project's own records.
+        let waiting = projects
+            .into_iter()
+            .flat_map(|(plane, project)| {
+                project
+                    .waiting()
+                    .into_iter()
+                    .filter(|one| {
+                        clones.iter().any(|(at, _)| {
+                            at.plane == plane && at.ws == one.ws && at.repo == one.repo
+                        })
+                    })
+                    .map(|one| (Arc::clone(&project), one))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        // Background, as the watch's own reads are.
+        let caller = Caller::window()
+            .as_account(key.account.clone())
+            .background();
+        self.ends.heard(key, polled, waiting, &|number| {
+            self.heads.state(key, &caller, number)
+        })
     }
 
     /// Steps 1-4 of [`MergesSeen::heard`]: what a changed list makes due, the fetch and the
@@ -690,6 +774,21 @@ impl Heads for OfTheForge {
             host: key.account.host.clone(),
         };
         forge.backend().open_mergeability(caller, &key.path)
+    }
+
+    fn state(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+        number: u64,
+    ) -> Result<purlis_core::forge::pr::State, ForgeError> {
+        let forge = purlis_core::forge::Forge {
+            kind: key.account.kind,
+            host: key.account.host.clone(),
+        };
+        forge
+            .backend()
+            .state(caller, &key.path, &crate::requestends::by_number(number))
     }
 }
 

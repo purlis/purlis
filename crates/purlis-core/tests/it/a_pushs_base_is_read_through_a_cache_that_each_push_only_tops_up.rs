@@ -124,6 +124,7 @@ impl Scene {
         FromForge {
             url: self.forge.to_string_lossy().into_owned(),
             helper: None,
+            leave: None,
             cache: Some(self.cache().for_a_push(PUSH)),
         }
     }

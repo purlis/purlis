@@ -13,9 +13,10 @@ import { yourEditor } from "../yourEditor";
 import { chatsListPrefs } from "../chatsListPrefs";
 import { forgetGroups, linkToGroup } from "./links";
 import { chooseInRow, offeredInRow } from "./rowMenu.testkit";
+import { levelRadio } from "./levels.testkit";
 
 /**
- * **The Settings tab at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
+ * **Settings at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
  * level switcher, a nav of groups, and the chosen group on the right. Driven the way a person
  * drives it — pick a group, change a value — and read back from what is on screen and from what
  * the value now is, never from the tab's insides.
@@ -42,17 +43,16 @@ const group = (name: string) => within(nav()).getByRole("button", { name });
 const shown = () => screen.getByRole("region", { name: /./ });
 const slider = (name: RegExp) => screen.getByRole("slider", { name });
 
-describe("the Settings tab, at the You level", () => {
+describe("Settings, at the You level", () => {
   it("opens at You, with Text, Editor, Chats list and This machine in the nav and Text's settings on the right", () => {
     render(<SettingsTab />);
 
+    // With no project, Project and Workspace are offered out of reach (spec #9987 story 79).
     const levels = screen.getByRole("radiogroup", { name: "Level" });
-    expect(
-      within(levels)
-        .getAllByRole("radio")
-        .map((one) => one.closest("label")?.textContent),
-    ).toEqual(["You"]);
-    expect(within(levels).getByRole("radio", { name: "You" })).toBeChecked();
+    expect(within(levels).getAllByRole("radio")).toHaveLength(3);
+    expect(levelRadio("project")).toBeDisabled();
+    expect(levelRadio("workspace")).toBeDisabled();
+    expect(levelRadio("you")).toBeChecked();
     expect(
       within(nav())
         .getAllByRole("button")
@@ -83,10 +83,14 @@ describe("the Settings tab, at the You level", () => {
     expect(screen.queryByRole("radiogroup", { name: "Your editor" })).not.toBeInTheDocument();
   });
 
-  it("says the You level is this machine's, and where it is kept", () => {
-    render(<SettingsTab />);
+  it("says once that the You level is this machine's, and once where the page is kept (#10161)", () => {
+    const { container } = render(<SettingsTab />);
 
-    expect(screen.getByText(`This machine only, in every project. Kept in ${PATH}.`)).toBeVisible();
+    expect(container.querySelector(".ui-settings-about")).toHaveTextContent(
+      /^This machine only, in every project\.$/,
+    );
+    expect(shown().querySelector(".ui-setting-where")).toHaveTextContent(`Kept in ${PATH}.`);
+    expect(container.textContent?.split(PATH)).toHaveLength(2);
   });
 
   it("shows only the Editor group's settings once Editor is picked", async () => {
@@ -249,7 +253,7 @@ describe("your editor, in Settings", () => {
   });
 });
 
-describe("the Settings tab, by keyboard", () => {
+describe("Settings, by keyboard", () => {
   it("moves between groups with the arrow keys, and Enter shows the one reached", async () => {
     render(<SettingsTab />);
 
@@ -316,7 +320,7 @@ describe("a link that names a setting (NO-7, #1292)", () => {
   afterEach(() => forgetGroups());
 
   it("focuses the setting in its own tab, not a row of that name elsewhere in the window", async () => {
-    // What a second Settings tab of the same level, split beside this one, draws first.
+    // What a second Settings view of the same level, split beside this one, draws first.
     render(
       <>
         <div data-setting="you.editor.yours">

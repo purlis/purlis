@@ -78,8 +78,8 @@ fn a_claude_code_chats_commands_cannot_read_or_write_its_profiles_sign_in_file()
         "{settings:?}"
     );
     // Its Read and Edit tools run in its own process, which a deny rule holds.
-    assert!(settings.deny.contains(&format!("Read(/{file})")));
-    assert!(settings.deny.contains(&format!("Edit(/{file})")));
+    assert!(settings.keeps("Read", &file));
+    assert!(settings.keeps("Edit", &file));
     // And a command purlis runs for the chat is held to it too.
     assert!(applied.confines().denied.iter().any(|denial| {
         denial.path == Path::new(&file)

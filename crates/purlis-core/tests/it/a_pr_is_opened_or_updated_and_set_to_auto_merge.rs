@@ -1364,7 +1364,7 @@ mod prs {
                 PUSHED,
                 &landing()
             ),
-            Ok(())
+            Ok(pr::Enqueued { position: None })
         );
         assert!(was_asked(&probed) && was_asked(&queued));
     }
@@ -1436,7 +1436,7 @@ mod prs {
                 PUSHED,
                 &landing()
             ),
-            Ok(())
+            Ok(pr::Enqueued { position: None })
         );
         assert!(was_asked(&merged) && was_asked(&trained));
     }

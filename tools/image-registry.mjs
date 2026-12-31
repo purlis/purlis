@@ -12,9 +12,12 @@
 //   node tools/image-registry.mjs anonymous DIGEST...
 //       `served` when the registry serves each digest to a puller who has not signed in; exits 1
 //       when it refuses one, or when its answers do not show that it serves.
-//   node tools/image-registry.mjs order SHA
+//   node tools/image-registry.mjs order SHA [dev-lane]
 //       `main: <why>` when the image of SHA may be tagged `main`, `sha-only: <why>` when it may
-//       not (an image of a later commit holds `main`); exits 1 when it cannot place SHA.
+//       not (an image of a later commit holds `main`); exits 1 when it cannot place SHA. With
+//       `dev-lane`, the same of the dev-lane image (#9610), in the same package: its moving tag is
+//       `dev-lane` and its commit's tag `dev-lane-sha-<commit>`, and it answers `dev-lane: <why>`
+//       or `sha-only: <why>`.
 //
 // Needs IMAGE (`ghcr.io/<owner>/<package>`, the workflow's own name for the image it pushes, so
 // the package asked about is the one pushed to), GH_TOKEN (the job's token, which may read the
@@ -113,40 +116,53 @@ export async function anonymousPull({ repository, digests, get }) {
   return "served";
 }
 
-/** The commit of the image tagged `main` (from its `sha-<commit>` tag), or `null` when none is. */
-function commitTaggedMain({ org, name, api }) {
+/**
+ * A lane of tags in one package: the tag that moves, and the prefix of the tag naming a commit.
+ * `main` and `sha-<commit>` are the runner image's; the dev-lane image (#9610) has its own, so
+ * neither lane's tags are read as the other's.
+ */
+export const LANES = {
+  main: { moving: "main", commit: "sha-" },
+  "dev-lane": { moving: "dev-lane", commit: "dev-lane-sha-" },
+};
+
+/** The commit of the image tagged `lane.moving` (from its `<lane.commit><commit>` tag), or `null` when none is. */
+function commitTaggedMain({ org, name, api, lane = LANES.main }) {
+  const named = new RegExp(`^${lane.commit}([0-9a-f]{40})$`);
   for (let page = 1; ; page += 1) {
     const listed = JSON.parse(api([`orgs/${org}/packages/container/${name}/versions?per_page=100&page=${page}`]));
     if (!Array.isArray(listed)) throw new Error("the forge's list of the package's versions is not a list");
     if (listed.length === 0) return null;
     for (const version of listed) {
       const tags = version?.metadata?.container?.tags ?? [];
-      if (!tags.includes("main")) continue;
-      const sha = tags.map((tag) => /^sha-([0-9a-f]{40})$/.exec(tag)?.[1]).find(Boolean);
-      if (!sha) throw new Error(`the image tagged main names no commit (its tags: ${tags.join(", ")})`);
+      if (!tags.includes(lane.moving)) continue;
+      const sha = tags.map((tag) => named.exec(tag)?.[1]).find(Boolean);
+      if (!sha) throw new Error(`the image tagged ${lane.moving} names no commit (its tags: ${tags.join(", ")})`);
       return sha;
     }
   }
 }
 
 /**
- * Whether the image of `sha` may be tagged `main`: `{ main, why }`. `main` only moves forward:
- * to a later commit than the one it holds, to the same commit again (a run finishing), or, when
- * `main` was rewritten, to its current tip. Throws when it cannot place `sha`.
+ * Whether the image of `sha` may be tagged `main` (or `lane.moving`): `{ main, why }`. The tag
+ * only moves forward: to a later commit than the one it holds, to the same commit again (a run
+ * finishing), or, when `main` was rewritten, to its current tip. Throws when it cannot place
+ * `sha`.
  */
-export function mainTag({ org, name, repo, sha, api }) {
-  const held = commitTaggedMain({ org, name, api });
-  if (held === null) return { main: true, why: "no image is tagged main yet" };
-  if (held === sha) return { main: true, why: `the image tagged main is already of ${sha}` };
+export function mainTag({ org, name, repo, sha, api, lane = LANES.main }) {
+  const tag = lane.moving;
+  const held = commitTaggedMain({ org, name, api, lane });
+  if (held === null) return { main: true, why: `no image is tagged ${tag} yet` };
+  if (held === sha) return { main: true, why: `the image tagged ${tag} is already of ${sha}` };
   const relation = JSON.parse(api([`repos/${repo}/compare/${held}...${sha}`])).status;
-  if (relation === "ahead") return { main: true, why: `${sha} is after ${held}, which main holds` };
+  if (relation === "ahead") return { main: true, why: `${sha} is after ${held}, which ${tag} holds` };
   if (relation === "behind") {
-    return { main: false, why: `${sha} is older than ${held}, which main holds, and main only moves forward` };
+    return { main: false, why: `${sha} is older than ${held}, which ${tag} holds, and ${tag} only moves forward` };
   }
   if (relation === "diverged") {
     const tip = JSON.parse(api([`repos/${repo}/commits/main`])).sha;
     return tip === sha
-      ? { main: true, why: `${held}, which main holds, is not in main's history, and ${sha} is main's tip` }
+      ? { main: true, why: `${held}, which ${tag} holds, is not in main's history, and ${sha} is main's tip` }
       : { main: false, why: `${sha} and ${held} diverged, and ${sha} is not main's tip` };
   }
   throw new Error(`the compare of ${held} with ${sha} answered ${JSON.stringify(relation)}, which says nothing about their order`);
@@ -178,11 +194,12 @@ async function main([command, ...rest]) {
     console.log(visibility({ ...pkg, api: ghApi }));
   } else if (command === "anonymous" && rest.length > 0) {
     console.log(await anonymousPull({ repository: `${pkg.org}/${pkg.name}`, digests: rest, get: httpGet }));
-  } else if (command === "order" && rest.length === 1) {
-    const order = mainTag({ ...pkg, repo, sha: rest[0], api: ghApi });
-    console.log(`${order.main ? "main" : "sha-only"}: ${order.why}`);
+  } else if (command === "order" && (rest.length === 1 || (rest.length === 2 && rest[1] === "dev-lane"))) {
+    const lane = LANES[rest[1] ?? "main"];
+    const order = mainTag({ ...pkg, repo, sha: rest[0], api: ghApi, lane });
+    console.log(`${order.main ? lane.moving : "sha-only"}: ${order.why}`);
   } else {
-    throw new Error("usage: image-registry.mjs visibility | anonymous DIGEST... | order SHA");
+    throw new Error("usage: image-registry.mjs visibility | anonymous DIGEST... | order SHA [dev-lane]");
   }
 }
 

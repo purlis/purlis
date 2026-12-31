@@ -12,7 +12,7 @@
 // does, because it would otherwise refuse every tool call in every opencode on the machine
 // once that purlis moved. `purlis doctor` names a copy whose purlis is gone.
 
-const BINARY = process.env.CHARTER_HOOK_BINARY || ""
+const BINARY = process.env.PURLIS_HOOK_BINARY || ""
 
 // How a hook's stderr begins when the app did not take its line.
 const NOT_TAKEN = "purlis: the app did not take this"
@@ -65,7 +65,7 @@ const ROUTES = {
   }
 }
 
-const TIMEOUTS = {"sessionstart":5,"userpromptsubmit":5,"userpromptexpansion":5,"pretooluse":10,"pretooluse-read":5,"pretooluse-edit":5,"pretooluse-dispatch":5,"posttooluse":5,"posttooluse-skill":5,"posttooluse-dispatch":5,"posttooluse-blocked":5,"posttooluse-ownwork":5,"posttoolusefailure-blocked":5,"posttoolusefailure-purlis":5,"permissiondenied":5,"notification":5,"stop":5,"stopfailure":5,"subagentstop":5,"sessionend":5,"taskquestion":10}
+const TIMEOUTS = {"sessionstart":15,"userpromptsubmit":15,"userpromptexpansion":15,"pretooluse":10,"pretooluse-read":5,"pretooluse-edit":5,"pretooluse-dispatch":5,"posttooluse":15,"posttooluse-skill":15,"posttooluse-dispatch":15,"posttooluse-blocked":15,"posttooluse-ownwork":15,"posttoolusefailure-blocked":15,"posttoolusefailure-purlis":15,"permissiondenied":15,"notification":15,"stop":15,"stopfailure":15,"subagentstop":15,"sessionend":15,"taskquestion":10}
 
 const DEFAULT_PRE = "pretooluse"
 
@@ -199,7 +199,7 @@ export const PurlisPlugin = async (plugin, options) => {
 
   // `purlis hook <word>` with `payload` on stdin: its exit status, stdout and stderr.
   const run = async (word, payload, sid) => {
-    if (!BINARY) return { code: -1, out: "", err: "no purlis to run (CHARTER_HOOK_BINARY is not set)", missing: true }
+    if (!BINARY) return { code: -1, out: "", err: "no purlis to run (PURLIS_HOOK_BINARY is not set)", missing: true }
     let child
     try {
       child = spawn([BINARY, "hook", word], {

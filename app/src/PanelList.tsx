@@ -170,7 +170,7 @@ export function PanelList({
   offerFor?: (id: string) => Offer | undefined;
   /** Run one of the extension's own actions this row offers (charter-app#341). A list with no
    *  handler draws no action buttons: a button that does nothing is not drawn. */
-  onAct?: (row: PanelRow, action: RowAction) => void;
+  onAct?: (row: PanelRow, action: RowAction) => void | Promise<void>;
   /**
    * Why the row actions are off, when they are: a read-only project's sentence (#826), since
    * the core refuses an extension's action there whatever it does. Each is still drawn, with
@@ -476,7 +476,7 @@ function Row({
    *  show the match themselves. */
   snippet?: Snippet;
   onRun?: (id: string, kept?: boolean) => void;
-  onAct?: (row: PanelRow, action: RowAction) => void;
+  onAct?: (row: PanelRow, action: RowAction) => void | Promise<void>;
   /** Why the row's actions are off: {@link PanelList}'s `actsOff`. */
   actsOff?: string;
   /** Its context menu: {@link PanelList}'s `menuOf`. */
@@ -606,9 +606,9 @@ function Row({
               <Button
                 key={action.id}
                 size="sm"
-                aria-disabled={actsOff !== undefined || undefined}
+                unavailable={actsOff !== undefined}
                 tooltip={actsOff}
-                onPress={actsOff === undefined ? () => onAct(row, action) : undefined}
+                onPress={() => onAct(row, action)}
                 className="row-action"
               >
                 {action.title}

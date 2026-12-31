@@ -235,17 +235,17 @@ impl Node {
         }
     }
 
-    /// This tree with every pane of a chat `gone` names taken out, and where `focused` (a path
-    /// into it, or `None` where the focus is not in it) is now: a split that loses one child
-    /// is its other child, and a focus that was in the child taken out goes to the one kept.
-    /// `None` where nothing is left.
-    fn without(
+    /// This tree with every pane `gone` names taken out, and where `focused` (a path into it,
+    /// or `None` where the focus is not in it) is now: a split that loses one child is its
+    /// other child, and a focus that was in the child taken out goes to the one kept. `None`
+    /// where nothing is left.
+    pub(super) fn without(
         self,
-        gone: &dyn Fn(u32) -> bool,
+        gone: &dyn Fn(&Pane) -> bool,
         focused: Option<&[Side]>,
     ) -> Option<(Self, Option<Vec<Side>>)> {
         match self {
-            Self::Pane(Pane::Chat(number)) if gone(number) => None,
+            Self::Pane(pane) if gone(&pane) => None,
             Self::Pane(pane) => Some((Self::Pane(pane), focused.map(|_| Vec::new()))),
             Self::Split(split) => {
                 let Split {
@@ -346,7 +346,8 @@ impl Layout {
     pub fn without(mut self, gone: impl Fn(u32) -> bool) -> Self {
         for tab in &mut self.tabs {
             let tree = std::mem::replace(&mut tab.tree, Node::Pane(Pane::Empty));
-            match tree.without(&gone, Some(&tab.focused)) {
+            let chat_gone = |pane: &Pane| matches!(pane, Pane::Chat(number) if gone(*number));
+            match tree.without(&chat_gone, Some(&tab.focused)) {
                 Some((tree, focused)) => {
                     tab.focused = tree.to_a_pane(&focused.unwrap_or_default());
                     tab.tree = tree;

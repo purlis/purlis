@@ -376,6 +376,31 @@ pub(super) fn asks_to_delete_head(body: &[u8], content_type: Option<&str>) -> bo
     }
 }
 
+/// GitLab's flag, on a merge request's merge, that goes past the project's merge train.
+const SKIP_TRAIN_KEY: &str = "skip_merge_train";
+
+/// **What of a REST merge's body as it was sent asks to go ahead of the merges that wait**
+/// (#10668): [`SKIP_TRAIN_KEY`], in any case, with any value but `false` or a JSON `null`. A key in
+/// another case is the forge's to read, and a body that does not read may hold one, so each counts.
+pub(super) fn jumps_the_queue(body: &[u8], content_type: Option<&str>) -> Option<&'static str> {
+    let given = match commands::parse(body, content_type) {
+        Ok(Some(body)) => {
+            let in_json = body.json.as_ref().and_then(|j| j.as_object());
+            let in_json = in_json.into_iter().flatten().any(|(key, value)| {
+                key.eq_ignore_ascii_case(SKIP_TRAIN_KEY)
+                    && !(value.is_null() || *value == false || *value == "false")
+            });
+            in_json
+                || body.form.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case(SKIP_TRAIN_KEY) && value != "false"
+                })
+        }
+        Ok(None) => false,
+        Err(_) => true,
+    };
+    given.then_some(SKIP_TRAIN_KEY)
+}
+
 /// **The head a REST merge pins** (#7848): its body's one `sha`, as [`pins_its_head`] reads it,
 /// or `None` where it pins none.
 pub(super) fn merge_pin(kind: Kind, body: &[u8], content_type: Option<&str>) -> Option<String> {
@@ -417,6 +442,8 @@ pub(super) fn opens_from(
         branch: branch.to_owned(),
         oid,
         deletes_on_merge: None,
+        number: None,
+        base_ref: None,
     };
     owns(repo, &head(String::new()), write)
         || (write == HeadWrite::Open
@@ -1335,27 +1362,27 @@ fn check_body(
         .then(|| merge_method_word(body))
         .flatten();
     let mut set_aside = method_word.is_some();
-    let mut texts = body.strings.iter().filter(|text| {
-        let skip = set_aside && Some(text.as_str()) == method_word.as_deref();
-        set_aside &= !skip;
-        !skip
-    });
-    if texts.any(|text| commands::has_merge_command(text))
-        || body
-            .labels
-            .iter()
-            .any(|label| commands::is_merge_label(label) || commands::label_has_control(label))
+    let texts: Vec<&str> = body
+        .strings
+        .iter()
+        .map(String::as_str)
+        .filter(|text| {
+            let skip = set_aside && Some(*text) == method_word.as_deref();
+            set_aside &= !skip;
+            !skip
+        })
+        .collect();
+    if body
+        .labels
+        .iter()
+        .any(|label| commands::is_merge_label(label) || commands::label_has_control(label))
     {
         return Err(Refusal::MergeCommand);
     }
+    if let Some(refused) = commands::refused_on(kind, &texts) {
+        return Err(refused);
+    }
     if kind == Kind::GitLab {
-        if body
-            .strings
-            .iter()
-            .any(|text| commands::has_quick_action(text))
-        {
-            return Err(Refusal::QuickAction);
-        }
         // An issue moved under an epic or a parent lives in a group the chat did not record.
         if body_keys(body).any(|k| GITLAB_PARENT_KEYS.contains(&k.to_ascii_lowercase().as_str())) {
             return Err(Refusal::OtherRepo);
@@ -1740,6 +1767,8 @@ fn owned_branch(
             branch: branch.to_owned(),
             oid,
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         });
     match head {
         Some(head) if owns(repo, &head, HeadWrite::Merge) => Ok(head.oid),
