@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798738618278,
+  "lastUpdate": 1798739966321,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94710,6 +94710,48 @@ window.BENCHMARK_DATA = {
             "value": 101.513277,
             "unit": "ms",
             "extra": "median of 5 runs: 100.778, 100.914, 101.513, 101.776, 102.899 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d0df8fb51721c09f3f642c373079aa68391b13db",
+          "message": "Dragging a pane's edge lays its terminal out once (#11106) (#11162)\n\n* test: count what dragging a pane's edge costs its terminal and its head (#11106)\n\nOne drag of thirty steps fits two terminals 60 times and tells their\nprograms 60 sizes; forty pixels draw a pane's head forty times. Red on\npurpose: the mend follows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5RQ50TRME3DKBKJ1G172FJ\nPurlis-Persona: steward\n\n* fix: lay a terminal out once for a dragged edge, not at every step (#11106)\n\nA terminal beside an edge that is held keeps its columns until the hand has\nbeen still for 100 ms, then is fitted once. Nothing waits for the drag to\nend, so a release that never comes loses no size. Any other change of size\nis fitted at once, as before.\n\nA pane keeps the step its width is on, not the width, so its head is drawn\nonly where a part comes or goes.\n\nThe drag test's stand-in layout also says where each element is: without it\nthe library took a gap with no handle for the edge.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5RQ50TRME3DKBKJ1G172FJ\nPurlis-Persona: steward\n\n* test: count what a side column and the Panel cost the window as they are dragged (#11106)\n\nForty pixels of either side column or of the Panel draw the project view and\nits pane forty times each, where nothing drawn changes. Two cases of the\nterminal test are named by what they show: a hand that rests, not an end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5RQ50TRME3DKBKJ1G172FJ\nPurlis-Persona: steward\n\n* fix: draw the window for a dragged side column or Panel only where something folds (#11106)\n\nThe room of the panes and of the chat strip was kept in the project view's\nstate, so each pixel of such an edge drew the view and every pane head. The\npixels are held outside state now, and the view is drawn again at once where a\nside folds, a split is refused or a tab comes or goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5RQ50TRME3DKBKJ1G172FJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T14:13:59Z",
+          "tree_id": "051342c4ef4c627e625037d68135c13768764d14",
+          "url": "https://github.com/purlis/purlis/commit/d0df8fb51721c09f3f642c373079aa68391b13db"
+        },
+        "date": 1798739942690,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5292560000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.513, 0.523, 0.529, 0.532, 0.537 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.186881,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.118, 16.122, 16.187, 16.188, 16.342 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.17737550000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.746, 101.030, 102.177, 102.679, 103.564 ms"
           }
         ]
       }
