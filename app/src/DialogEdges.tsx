@@ -93,10 +93,18 @@ function Drawn({ onDrawn }: { onDrawn: () => void }) {
 
 /**
  * **The dialogs a project or the window asks, each with a boundary of its own**, so one added to
- * the list has one without saying so. The one around them all draws them afresh once: a dialog
- * that throws as it closes takes its own boundary with it, and must not take what is under it.
+ * the list has one without saying so. **And each has a place of its own**, by where it is written:
+ * a dialog that throws as it closes takes its own boundary with it, and ends at its place's, which
+ * stays. So what is typed in one beside it stays too (#11035). A group written as one (a fragment,
+ * a list) is one place.
  */
 export function DialogEdges({ children }: { children: ReactNode }) {
+  const places: ReactNode[] = Array.isArray(children) ? children : [children];
+  return places.map((one, at) => <Place key={at}>{one}</Place>);
+}
+
+/** One place in the list, there while nothing is asked in it: it draws what it holds afresh once. */
+function Place({ children }: { children: ReactNode }) {
   const each = flat(children);
   return (
     <DialogEdge of={each.map((one) => String(one.key)).join(" ")} redraws>
