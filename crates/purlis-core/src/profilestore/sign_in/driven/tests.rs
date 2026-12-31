@@ -1284,6 +1284,73 @@ fn what_is_typed_reaches_a_login_in_a_terminal_alone() {
     assert!(piped.typed("yes\n").is_err());
 }
 
+/// **A sign-in whose terminal said success is saved after its view is closed** (#10170): the
+/// stand-in says it succeeded, then saves what it signed in with a moment later, as a harness
+/// that prints before it writes. Its view goes away between the two: the login still runs to its
+/// end, its status check is asked, and it ends signed in, with what it saved there.
+#[cfg(unix)]
+#[test]
+fn a_login_left_after_it_said_success_still_saves_and_is_checked() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let saved = folder.path().join(".credentials.json");
+    let login = stand_in(&format!(
+        "echo 'Login successful.'; sleep 1; echo '{{}}' > '{}'",
+        saved.display()
+    ));
+    let checked = saved.clone();
+    let driving = in_a_terminal(&login, LONGEST, move || {
+        if checked.exists() {
+            Standing::SignedIn
+        } else {
+            Standing::SignedOut
+        }
+    })
+    .expect("runs");
+    let mut printed = String::new();
+    while !printed.contains("Login successful") {
+        match next(&driving) {
+            Event::Printed { text } => printed.push_str(&text),
+            other => panic!("the login ended before it said success: {other:?}"),
+        }
+    }
+
+    driving.leave(Duration::from_secs(30));
+
+    let last = loop {
+        let event = next(&driving);
+        if event.is_last() {
+            break event;
+        }
+    };
+    assert_eq!(last, Event::SignedIn);
+    assert!(saved.exists(), "the login saved what it signed in with");
+}
+
+/// **A login left that does not end by itself is ended within the time it was left for**
+/// (#10170), saying why: no view is there to cancel it.
+#[cfg(unix)]
+#[test]
+fn a_login_left_unfinished_is_ended_within_its_bound() {
+    let login = stand_in("echo 'Paste code here if prompted >'; exec sleep 600");
+    let driving = in_a_terminal(&login, LONGEST, || Standing::SignedOut).expect("runs");
+    assert!(matches!(next(&driving), Event::Printed { .. }));
+
+    driving.leave(Duration::from_secs(1));
+
+    let last = loop {
+        let event = next(&driving);
+        if event.is_last() {
+            break event;
+        }
+    };
+    assert_eq!(
+        last,
+        Event::Failed {
+            why: LEFT_UNFINISHED.to_owned()
+        }
+    );
+}
+
 /// A stand-in that prints a login's page and waits, as Codex's does, until `gate` exists; it
 /// leaves `gate` with `.ended` added as its last act, where it ends by itself.
 #[cfg(unix)]

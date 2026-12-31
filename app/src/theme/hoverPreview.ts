@@ -96,6 +96,19 @@ export function showing(): boolean {
   return shown !== null;
 }
 
+/**
+ * **Puts `theme` under the card shown**, for the window's own draw of what is in force (#10250):
+ * it goes back once the card is left, and nothing is drawn before, so no terminal is told of it
+ * under a card. Answers whether it did: with no card shown, or its cards out of the document, the
+ * theme is the window's to draw.
+ */
+export function keepUnderPreview(theme: Theme): boolean {
+  if (shown !== null && within !== null && !within.isConnected) putBack();
+  if (shown === null) return false;
+  back = theme;
+  return true;
+}
+
 /** Draws what is in force underneath again, and stops watching. */
 function restore(): void {
   if (leaving !== undefined) {

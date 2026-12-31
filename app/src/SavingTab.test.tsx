@@ -3,12 +3,12 @@
 
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import { findStripNamed } from "./test-strips";
-import type { PlaneSaving, RepoSaving } from "./bindings";
+import type { LaidOut, PlaneSaving, RepoSaving } from "./bindings";
 import { stripNamed } from "./test-strips";
 
 /**
@@ -109,6 +109,171 @@ describe("the save indicator, in the window", () => {
   });
 });
 
+describe("the title bar's Update, in the window (#10789)", () => {
+  it("shows its press at work until the update answers, and not on Save", async () => {
+    let end: (said: unknown) => void = () => undefined;
+    let asked = 0;
+    mockIPC((cmd) => {
+      if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+      if (["opened_chats", "chats_that_would_not_start", "running_sessions"].includes(cmd))
+        return [];
+      if (cmd === "chat_states") return [];
+      if (cmd === "plane_sidebar")
+        return { root: PLANE, personas: [], persona: null, unfiled: [], workspaces: [] };
+      if (cmd === "plane_saving") return standing({ behind: 2 });
+      if (cmd === "update_project") {
+        asked += 1;
+        return new Promise((answer) => (end = answer));
+      }
+      return null;
+    });
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+    // By keyboard: with every box at 0 × 0 here, a click is also a press on a panel's resize handle.
+    act(() => update.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(asked).toBe(1));
+    await waitFor(() => expect(update.querySelector(".spinning")).not.toBeNull());
+    expect(update).toHaveAttribute("aria-busy", "true");
+    expect(update).toHaveFocus();
+    const save = bar.getByRole("button", { name: "Save the project" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save.querySelector(".spinning")).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    expect(asked).toBe(1);
+
+    act(() =>
+      end({ outcome: "left", reason: "unsaved", said: "Left.", files: [], whole: true, lines: [] }),
+    );
+    await waitFor(() => expect(update).not.toHaveAttribute("aria-busy"));
+    expect(update.querySelector(".spinning")).toBeNull();
+    expect(save).not.toHaveAttribute("aria-disabled");
+    expect(update).toHaveFocus();
+  });
+});
+
+describe("the keyboard when the title bar's Save and Update go (#10977)", () => {
+  /** The core whose plane has `before` to act on until `act` is asked, and nothing after. */
+  function coreUntil(
+    act: string,
+    before: Partial<PlaneSaving>,
+    answer: unknown,
+    layout: LaidOut | null = null,
+  ): { asked: () => number } {
+    let done = false;
+    let asked = 0;
+    mockIPC((cmd) => {
+      if (cmd === "reopened_layout") return layout;
+      if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+      if (["opened_chats", "chats_that_would_not_start", "running_sessions"].includes(cmd))
+        return [];
+      if (cmd === "chat_states") return [];
+      if (cmd === "plane_sidebar")
+        return { root: PLANE, personas: [], persona: null, unfiled: [], workspaces: [] };
+      if (cmd === "plane_saving")
+        return done ? standing({ stage: "saved", changed: [] }) : standing(before);
+      if (cmd === act) {
+        done = true;
+        asked += 1;
+        return answer;
+      }
+      return null;
+    });
+    return { asked: () => asked };
+  }
+
+  it("goes from Save to the project's standing beside it once nothing is left to save", async () => {
+    coreUntil("save_plane", {}, ["\u2713 Committed"]);
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const save = await bar.findByRole("button", { name: "Save the project" });
+    act(() => save.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(save).not.toBeInTheDocument());
+    expect(bar.getByRole("button", { name: "Saving: Saved" })).toHaveFocus();
+  });
+
+  it("goes from Update to the project's standing beside it once nothing is left to bring in", async () => {
+    coreUntil(
+      "update_project",
+      { stage: "saved", changed: [], behind: 2 },
+      { outcome: "updated", said: "Updated.", files: [], whole: true, lines: [] },
+    );
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+    act(() => update.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(update).not.toBeInTheDocument());
+    expect(bar.getByRole("button", { name: "Saving: Saved" })).toHaveFocus();
+  });
+
+  it("goes there from Update too while Saving is open in a tab window of its own", async () => {
+    const elsewhere: LaidOut = {
+      strip: null,
+      tabs: [
+        {
+          workspace: null,
+          pinned: false,
+          window: 1,
+          front: true,
+          focused: "",
+          tree: {
+            kind: "view",
+            view: {
+              from: null,
+              view: "saving",
+              key: "",
+              title: "Saving",
+              workspace: null,
+              at: 0,
+              active: true,
+              pinned: false,
+            },
+          },
+        },
+      ],
+    };
+    const { asked } = coreUntil(
+      "update_project",
+      { stage: "saved", changed: [], behind: 2 },
+      { outcome: "updated", said: "Updated.", files: [], whole: true, lines: [] },
+      elsewhere,
+    );
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+    // That window's tab is not this one's.
+    expect(screen.queryByRole("tab", { name: "Saving" })).toBeNull();
+    act(() => update.focus());
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(update).not.toBeInTheDocument());
+    // This window opened its own Saving, which took the update, once.
+    expect(asked()).toBe(1);
+    expect(screen.getByRole("tab", { name: "Saving" })).toBeInTheDocument();
+    expect(bar.getByRole("button", { name: "Saving: Saved" })).toHaveFocus();
+  });
+
+  it("stays where the person has gone meanwhile", async () => {
+    coreUntil("save_plane", {}, ["\u2713 Committed"]);
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const save = await bar.findByRole("button", { name: "Save the project" });
+    act(() => save.focus());
+    await userEvent.keyboard("{Enter}");
+    const about = bar.getAllByRole("button").at(-1) as HTMLElement;
+    act(() => about.focus());
+
+    await waitFor(() => expect(save).not.toBeInTheDocument());
+    expect(about).toHaveFocus();
+  });
+});
+
 describe("the project rail (charter-app#302, #2915)", () => {
   it("marks a project with unsaved work, and not one with nothing left to save", async () => {
     core();
@@ -117,7 +282,8 @@ describe("the project rail (charter-app#302, #2915)", () => {
     const dot = () => rail.querySelector('[data-scope="rail"][data-part="unsaved"]');
 
     await waitFor(() => expect(dot()).not.toBeNull());
-    expect(within(rail).getByRole("tab", { description: /unsaved work/ })).toBeTruthy();
+    // Its words say what is unsaved (#10005): its files here.
+    expect(within(rail).getByRole("tab", { description: /uncommitted files/ })).toBeTruthy();
 
     // Saved from the bar: the dot goes with the work.
     await userEvent.click(

@@ -1,0 +1,39 @@
+{
+  "source": "Hand-written in the shape GitHub answered for purlis/purlis's own main on 2026-12-27 (gh api, GitHub REST API version 2022-11-28), docs.github.com/en/rest, repos/rules: Get rules for a branch, and branches: Get a branch, trimmed to the fields purlis reads, with the contract scene's repo and stand-in names; the classic protection is switched on here",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/main?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"type\": \"deletion\", \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 42}, {\"type\": \"required_status_checks\", \"parameters\": {\"strict_required_status_checks_policy\": false, \"do_not_enforce_on_create\": false, \"required_status_checks\": [{\"context\": \"gate\", \"integration_id\": 15368}]}, \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 42}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/branches/main"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"name\": \"main\", \"protected\": true, \"protection\": {\"enabled\": true, \"required_status_checks\": {\"enforcement_level\": \"everyone\", \"contexts\": [\"web\"], \"checks\": [{\"context\": \"web\", \"app_id\": null}]}}}",
+        "err": "",
+        "status": 200
+      }
+    }
+  ]
+}

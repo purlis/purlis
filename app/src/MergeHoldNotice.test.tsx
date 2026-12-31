@@ -47,11 +47,27 @@ const FACTS: MergeShown = {
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
+  app_unchecked: false,
+  waiting: [],
+  failed: [],
+  unknown: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  key_only: false,
+  reason: null,
+  owner: null,
+  pushes_unread: null,
+  vouch: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -75,6 +91,7 @@ const hold: Shown = {
     number: 12,
     head: HEAD,
     facts: FACTS,
+    queues: false,
     performing: null,
   },
   risk: {
@@ -189,6 +206,7 @@ describe("a held merge on its chat's pane", () => {
         number: 12,
         head: "89abcdef",
         facts: FACTS,
+        queues: false,
         performing: null,
       },
       risk: {
@@ -242,7 +260,8 @@ describe("a held merge on its chat's pane", () => {
         repo: "o/r",
         number: 12,
         head: HEAD,
-        facts: { ...FACTS, checks: "FAILED" },
+        facts: { ...FACTS, checks: "FAILED", question: 2 },
+        queues: false,
         performing: null,
       },
     };
@@ -295,7 +314,7 @@ describe("a held merge on its chat's pane", () => {
   });
 
   it("asks once more only of what the re-read found, never of what it replaced (R-150)", async () => {
-    const sent = core({ ruleset: "protects" });
+    const sent = core({ ruleset: "protects", question: 2 });
     const { rerender } = render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
     await userEvent.click(screen.getByRole("button", { name: "Merge" }));
     await vi.waitFor(() => expect(sent("reread_held_merge")).toHaveLength(1));
@@ -311,7 +330,7 @@ describe("a held merge on its chat's pane", () => {
             ...hold,
             answer: {
               ...hold.answer,
-              facts: { ...FACTS, read_at: REREAD_AT, ruleset: "protects" },
+              facts: { ...FACTS, read_at: REREAD_AT, ruleset: "protects", question: 2 },
             } as Shown["answer"],
           },
         ]}
@@ -356,6 +375,161 @@ describe("a held merge on its chat's pane", () => {
     await read();
     await userEvent.click(screen.getByRole("button", { name: "Merge" }));
     await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+  });
+
+  /** The hold, its row showing `facts` over the first read's. */
+  const showing = (facts: Partial<MergeShown>): Shown => ({
+    ...hold,
+    answer: { ...hold.answer, facts: { ...FACTS, ...facts } } as Shown["answer"],
+  });
+
+  it("keeps an open confirmation while checks pass under it (#10785)", async () => {
+    const sent = core({ checks: "RUNNING" });
+    const running = showing({ checks: "RUNNING", digest: "d-running" });
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[running]} />,
+    );
+    await confirming();
+
+    rerender(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
+
+    expect(buttons()).toEqual(["Merge", "Cancel"]);
+    await read();
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+  });
+
+  it("keeps the question where the press could not read the forge, so one more press acts (#10785)", async () => {
+    const sent = core();
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
+    await confirming();
+    await read();
+    rejects.with = new Error("purlis could not read the rules that protect its base");
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(notice().textContent).toContain("could not read the rules"));
+
+    expect(buttons()).toEqual(["Merge", "Cancel"]);
+    rejects.with = undefined;
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+    expect(sent("reread_held_merge")).toHaveLength(1);
+  });
+
+  it("offers no Merge while a required check runs, and names a red one that isn't required (#10785)", () => {
+    core();
+    const waiting: Shown = {
+      ...showing({
+        checks: "RUNNING",
+        by_required: true,
+        waiting: ["gate"],
+        other_red: ["lint"],
+        changed: "its checks went from PASSED to RUNNING",
+      }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[waiting]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      `Required checks RUNNING as of ${clock(READ_AT)}. Waiting for required checks: gate. Failed, but not required: lint.`,
+    );
+    expect(notice().textContent).toContain(
+      "Since you were asked, its checks went from PASSED to RUNNING.",
+    );
+  });
+
+  it("names a required check that failed, and says a re-run brings the press back (#10798)", () => {
+    core();
+    const failed: Shown = {
+      ...showing({ checks: "FAILED", by_required: true, failed: ["gate", "web"] }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[failed]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      `Required checks FAILED as of ${clock(READ_AT)}. Failed: gate, web. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.`,
+    );
+  });
+
+  it.each([
+    [["gate"], false, "Failed: gate. Re-run it on the forge", "You can merge once it passes."],
+    [["gate"], true, "Failed: gate. Re-run it on the forge", "You can enqueue once it passes."],
+    [
+      ["gate", "web"],
+      true,
+      "Failed: gate, web. Re-run them on the forge",
+      "You can enqueue once they pass.",
+    ],
+  ])("says of %j, queued %s, what brings its press back (#11058)", (failed, queues, does, then) => {
+    core();
+    const { answer } = showing({ checks: "FAILED", by_required: true, failed });
+    const asked = { ...hold, answer: { ...answer, queues } as Shown["answer"] };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
+
+    expect(notice().textContent).toContain(`${does}, or have the chat push a fix. ${then}`);
+  });
+
+  it.each([
+    [["gate"], "this required check passed: gate."],
+    [["gate", "web"], "these required checks passed: gate, web."],
+  ])(
+    "says it can't tell the state of %j, that it asks again, and the way out (#10798, #11058)",
+    (unknown, whether) => {
+      core();
+      const asked: Shown = {
+        ...showing({ checks: "UNKNOWN", unknown }),
+        options: hold.options.filter((one) => one.id === "dont-merge"),
+      };
+      render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[asked]} />);
+
+      expect(buttons()).toEqual(["Don't merge", "View changes"]);
+      expect(notice().textContent).toContain(
+        `purlis can't tell whether ${whether} It asks the forge again by itself. You can also merge the request on the forge.`,
+      );
+    },
+  );
+
+  it("says GitHub confirms the app of a required check a status passed, and offers Merge (#10785)", () => {
+    core();
+    const facts = { by_required: true, unconfirmed: ["codecov/patch", "vercel"] };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[showing(facts)]} />);
+
+    expect(buttons()).toContain("Merge");
+    expect(notice().textContent).toContain(
+      `Required checks PASSED as of ${clock(READ_AT)}. Passed, app not confirmed: codecov/patch, vercel. GitHub confirms which app posted a status when it merges.`,
+    );
+  });
+
+  it("says why a status alone offers no Merge where the sign-in can bypass the rule (#10785)", () => {
+    core();
+    const alone: Shown = {
+      ...showing({ by_required: true, unconfirmed: ["gate"], app_unchecked: true }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[alone]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      "Only a commit status passed gate, not the check of the app its rule names. The sign-in purlis uses can bypass that rule, so GitHub wouldn't check which app posted it. Merge it on GitHub, or wait for the app's own check.",
+    );
+    expect(notice().textContent).not.toContain("GitHub confirms");
+  });
+
+  it("says why the required checks can't be read and what to do, and never that it asks again (#10785)", () => {
+    core();
+    const refused: Shown = {
+      ...showing({ required_refused: "GitHub gave a full page of rules. Merge it on the forge" }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[refused]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      "purlis can't read which checks its base requires: GitHub gave a full page of rules. Merge it on the forge. ",
+    );
+    expect(notice().textContent).not.toContain("by itself");
+    expect(notice().textContent).not.toContain("put that right");
   });
 
   it("offers nothing to remember (R-143)", () => {

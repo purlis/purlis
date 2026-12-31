@@ -26,13 +26,14 @@ import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
 import { List, ListBox, ListOption, ListRow, ListRowSection, type Selection } from "./List";
 import { ListFilter, noMatchSaid, useListFilter } from "./ListFilter";
-import { ListFoldSection } from "./Fold";
+import { ListFoldLine, ListFoldSection } from "./Fold";
+import { placesOf } from "./place";
 import { AimedList, AimedOption } from "./AimedList";
 import { TextArea, TextField } from "../field/Field";
 import { Select } from "../select/Select";
-import { RowBelow, RowDescription, RowLabel, RowLead, RowTrail } from "./Row";
+import { RowBelow, RowDepth, RowDescription, RowLabel, RowLead, RowTrail } from "./Row";
 import { Badge } from "../badge/Badge";
-import { TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
+import { TOOLTIP_CLOSE_DELAY, TOOLTIP_DELAY } from "../tooltip/Tooltip";
 
 /** Twenty-eight personas, as Start a chat lists them (R164: a list over about seven is filtered). */
 const PERSONAS = [
@@ -318,6 +319,170 @@ export const ForAFinger: Story = {
   },
 };
 
+/** Chats with the tasks they started, as the phone's Chats list them: each task one step in. */
+function TasksUnderTheirChats() {
+  const [, first, last] = placesOf([1, 2, 2, 1]);
+  const [said, setSaid] = useState("Nothing opened");
+  return (
+    <div style={{ inlineSize: "22rem" }}>
+      <List aria-label="Chats" size="touch" onAction={(key) => setSaid(`Opened ${String(key)}`)}>
+        <ListRow id="checkout" place={placesOf([1, 2])[0]} textValue="Checkout page, Chat, Working">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Checkout page</RowLabel>
+          <RowTrail>2m</RowTrail>
+        </ListRow>
+        <ListRow id="tests" place={first} textValue="Payment tests, Task, Waiting on you">
+          <RowLead>
+            <Star aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Payment tests</RowLabel>
+          <RowTrail>4m</RowTrail>
+        </ListRow>
+        <ListRow id="copy" place={last} textValue="Button copy, Task, Idle">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Button copy</RowLabel>
+          <RowTrail>1h</RowTrail>
+        </ListRow>
+        <ListRow id="hours" textValue="Opening hours, Chat, Idle">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Opening hours</RowLabel>
+          <RowTrail>3h</RowTrail>
+        </ListRow>
+      </List>
+      <p role="status">{said}</p>
+    </div>
+  );
+}
+
+/**
+ * **A row one step in** (#10100): a task stands under the chat that started it, its mark under
+ * the chat's words, on the guide from the chat's mark that turns into each task's mark and ends
+ * at the last one's. The arrows walk chats and tasks as one list, and a task is heard as one.
+ */
+export const OneStepIn: Story = {
+  render: () => <TasksUnderTheirChats />,
+  play: async ({ canvas, userEvent }) => {
+    const list = canvas.getByRole("grid", { name: "Chats" });
+    const chat = await within(list).findByRole("row", { name: "Checkout page, Chat, Working" });
+    const task = within(list).getByRole("row", { name: "Payment tests, Task, Waiting on you" });
+    const last = within(list).getByRole("row", { name: "Button copy, Task, Idle" });
+    const part = (row: HTMLElement, name: string) =>
+      row.querySelector(`[data-part="${name}"]`) as HTMLElement;
+    // The task's mark stands where its chat's words start.
+    const words = part(chat, "label").getBoundingClientRect().left;
+    for (const one of [task, last])
+      await expect(Math.abs(part(one, "lead").getBoundingClientRect().left - words)).toBeLessThan(
+        1,
+      );
+    // The guide runs down from the chat, through the first task, and ends at the last one's mark.
+    await expect(guides(chat)).toEqual(["0px", "0px", "0px", "0px", "1px"]);
+    await expect(guides(task)).toEqual(["1px", "0px", "0px", "0px", "0px"]);
+    await expect(guides(last)).toEqual(["0px", "0px", "0px", "0px", "0px"]);
+    await expect(getComputedStyle(last, "::after").borderBlockEndWidth).toBe("1px");
+    await userEvent.tab();
+    await untilFocused(() => chat, "One step in: Tab lands on the first chat");
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => task, "One step in: Down moves to the task under it");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("Opened tests"));
+  },
+};
+
+/** The guides drawn down a row, each by its width: one a step, then the one from its own mark. */
+const guides = (row: HTMLElement) =>
+  getComputedStyle(row, "::before")
+    .backgroundSize.split(", ")
+    .map((size) => size.split(" ")[0]);
+
+/** Six levels of one tree, a row each, but the last, which has two. */
+const DEEP = [1, 2, 3, 4, 5, 6, 6, 2];
+
+/** A tree past the last step drawn, with the line that folds what is under its second row. */
+function ATreeOfRows() {
+  const [folded, setFolded] = useState(false);
+  const levels = folded ? [1, 2, 3, 2] : [1, 2, 3, ...DEEP.slice(2)];
+  const places = placesOf(levels);
+  return (
+    <div style={{ inlineSize: "22rem" }}>
+      <List aria-label="Chats" size="touch">
+        {levels.map((level, at) =>
+          at === 2 ? (
+            <ListFoldLine
+              key="fold"
+              id="fold"
+              place={places[at]}
+              says="5 tasks"
+              heard="5 tasks under Row 2, 2 working"
+              folded={folded}
+              onFoldedChange={setFolded}
+            >
+              2 working
+            </ListFoldLine>
+          ) : (
+            <ListRow
+              key={at === levels.length - 1 ? "last" : at}
+              id={at === levels.length - 1 ? "last" : at}
+              place={places[at]}
+              current={at === 1 ? "page" : undefined}
+              textValue={
+                at === levels.length - 1 ? "The last row" : `Row ${at + 1}, level ${level}`
+              }
+            >
+              <RowLead>
+                <CircleDashed aria-hidden="true" />
+              </RowLead>
+              <RowLabel>{at === levels.length - 1 ? "The last row" : `Row ${at + 1}`}</RowLabel>
+              <RowBelow clamp={1}>
+                <RowDepth level={level}>{`Level ${level} · `}</RowDepth>
+                What it did last
+              </RowBelow>
+            </ListRow>
+          ),
+        )}
+      </List>
+    </div>
+  );
+}
+
+/**
+ * **A list drawn as a tree** (#9915): four steps at most, a deeper row on the last one with its level
+ * in words, the guides past what is deeper, the row it is at, and the line that folds what belongs
+ * to a row, which the keyboard reaches, folds and unfolds as a group's.
+ */
+export const ATree: Story = {
+  render: () => <ATreeOfRows />,
+  play: async ({ canvas, userEvent }) => {
+    const row = (name: string | RegExp) => canvas.getByRole("row", { name });
+    const lead = (name: string | RegExp) =>
+      (row(name).querySelector('[data-part="lead"]') as HTMLElement).getBoundingClientRect().left;
+    await waitFor(() => expect(row("Row 8, level 6")).toBeVisible());
+    await expect(lead(/level 4/)).toBeGreaterThan(lead(/level 3/));
+    await expect(Math.abs(lead("Row 8, level 6") - lead("Row 6, level 5"))).toBeLessThan(1);
+    await expect(within(row("Row 8, level 6")).getByText("Level 6 ·")).toBeVisible();
+    await expect(within(row(/level 4/)).getByText("Level 4 ·")).not.toBeVisible();
+    // The guide from the first row passes everything deeper, down to the last row's mark.
+    await expect(guides(row("Row 8, level 6"))[0]).toBe("1px");
+    await expect(row(/level 2/)).toHaveAttribute("aria-current", "page");
+    const line = row("5 tasks under Row 2, 2 working");
+    await expect(line.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await untilFocused(() => line, "A tree: Down moves to the line that folds a row's own");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByRole("row", { name: /level 4/ })).toBeNull());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(row(/level 4/)).toBeVisible());
+  },
+};
+
 /** Skills as the Skill studio's Library lists them: a name and its tags, then a line under. */
 function LinesUnder() {
   return (
@@ -523,7 +688,7 @@ export const ALineCutShortReadsWhole: Story = {
     await expect(tipShown(), "A reason that fits shows no tooltip").toBeNull();
     // A line cut short: its whole words under the pointer, and Esc takes them down.
     await userEvent.hover(cutRow);
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     await stillOneLine("Under the pointer");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(tipShown()).toBeNull());
@@ -531,14 +696,14 @@ export const ALineCutShortReadsWhole: Story = {
     // And under the keyboard, at once, by the row's words.
     await userEvent.tab();
     await untilFocused(() => cutRow, "Cut short: Tab lands on the first row");
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     await stillOneLine("Under the keyboard");
     await userEvent.keyboard("{ArrowDown}");
     await untilFocused(() => fitsRow, "Cut short: Down moves to the row whose line fits");
     await waitFor(() => expect(tipShown()).toBeNull());
     await userEvent.keyboard("{ArrowUp}");
     await untilFocused(() => cutRow, "Cut short: Up comes back to the row cut short");
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     expectFocusInSight();
   },
 };
@@ -831,6 +996,12 @@ function AcrossTheWindow() {
   );
 }
 
+/**
+ * **How long a tooltip has to come up**: the window's own delay, and time for a page that is slow to
+ * draw. `waitFor`'s own second left half of one, which a busy runner has spent (#10979).
+ */
+const TIP_COMES = { timeout: TOOLTIP_DELAY + 2_500 };
+
 /** The tooltip shown now, which is drawn in the page and not in the story's frame. */
 const tipShown = () => document.querySelector<HTMLElement>('[role="tooltip"]');
 
@@ -840,7 +1011,7 @@ async function expectReadable(where: string) {
     const up = tipShown();
     if (up === null) throw new Error(`${where}: the tooltip is not up`);
     return up;
-  });
+  }, TIP_COMES);
   const box = tip.getBoundingClientRect();
   // Its words are long enough to fill the family's widest: 320 px, or the window less its edges.
   const widest = Number.parseFloat(getComputedStyle(tip).maxInlineSize);
@@ -1558,10 +1729,10 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
     await userEvent.hover(folder(canvas, 2));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[2].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[2].tip), TIP_COMES);
     await userEvent.unhover(folder(canvas, 2));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip), TIP_COMES);
     await expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
     const tip = tipShown()?.getBoundingClientRect();
     if (tip === undefined) throw new Error("A row tip: no tooltip is up");
@@ -1578,7 +1749,7 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     // The pointer's next rest on the row brings it back (#5038).
     await userEvent.unhover(folder(canvas, 3));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip), TIP_COMES);
   },
 };
 

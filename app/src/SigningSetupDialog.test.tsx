@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type {
@@ -83,10 +83,14 @@ let state: SigningState;
 let sent: { cmd: string; args: Record<string, unknown> }[];
 /** How the next key is made: kept, or refused by macOS. */
 let makeRefused: string | undefined;
+/** What the core waits for before it makes the key or checks, where a test holds it. */
+let held: Promise<void> | undefined;
 /** What adding the key answers. */
 let addAnswers: "added" | "needs_permission";
 /** Whether GitHub's public list has the key yet. */
 let listed: boolean;
+/** Why asking GitHub for that list is refused, where it is. */
+let listRefused: string | undefined;
 /** What Check answers. */
 let checked: SigningCheck;
 /** The account's verified addresses. */
@@ -129,9 +133,11 @@ beforeEach(() => {
   state = structuredClone(OFF);
   sent = [];
   makeRefused = undefined;
+  held = undefined;
   addAnswers = "added";
   shownRefused = undefined;
   listed = false;
+  listRefused = undefined;
   checked = VERIFIED;
   emails = {
     emails: [
@@ -147,15 +153,18 @@ beforeEach(() => {
     value: { writeText: vi.fn(() => Promise.resolve()) },
     configurable: true,
   });
+  const after = <T,>(said: () => T) => (held === undefined ? said() : held.then(said));
   mockIPC((cmd, args) => {
     sent.push({ cmd, args: (args ?? {}) as Record<string, unknown> });
     switch (cmd) {
       case "signing_state":
         return structuredClone(state);
       case "signing_make_key":
-        if (makeRefused !== undefined) throw makeRefused;
-        state = { ...state, on: true };
-        return "SHA256:q3VbT1sM";
+        return after(() => {
+          if (makeRefused !== undefined) throw makeRefused;
+          state = { ...state, on: true };
+          return "SHA256:q3VbT1sM";
+        });
       case "forge_signing_permission_start":
         return CODE;
       case "forge_signing_permission_wait":
@@ -179,12 +188,13 @@ beforeEach(() => {
       case "signing_add_key":
         return addAnswers;
       case "signing_key_listed":
+        if (listRefused !== undefined) throw listRefused;
         return listed;
       case "signing_key_shown":
         if (shownRefused !== undefined) throw shownRefused;
         return { fingerprint: "SHA256:q3VbT1sM", public_key: PUBLIC };
       case "signing_check":
-        return checked;
+        return after(() => checked);
       case "signing_emails":
         return emails;
       case "signing_accounts_keys":
@@ -270,6 +280,41 @@ describe("SigningSetupDialog", () => {
     expect(await within(dialog).findByText("Verified on GitHub ✓")).toBeTruthy();
   });
 
+  it("keeps the keyboard on Make my key and on Check again while each works, for a refusal (#10789)", async () => {
+    const holding = () => {
+      let go: () => void = () => undefined;
+      held = new Promise((done) => (go = done));
+      return () => act(async () => go());
+    };
+    const pressed = async (name: string) => {
+      const go = holding();
+      const button = await screen.findByRole("button", { name });
+      await userEvent.click(button);
+      await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+      expect(button).not.toHaveAttribute("disabled");
+      expect(button).toHaveFocus();
+      await go();
+      return button;
+    };
+    state = structuredClone(OFF);
+    makeRefused = "macOS said no.";
+    const { unmount } = render(<SigningSetupDialog onClose={vi.fn()} />);
+    const make = await pressed("Make my key");
+    await screen.findByRole("alert");
+    expect(make).toHaveTextContent("Try again");
+    expect(make).toHaveFocus();
+    unmount();
+
+    held = undefined;
+    state = { ...structuredClone(ON), accounts: [{ ...ACCOUNT, may_add: true }] };
+    checked = { ...VERIFIED, verified: false, reason: "unknown_key" };
+    render(<SigningSetupDialog onClose={vi.fn()} />);
+    await screen.findByRole("alert");
+    const check = await pressed("Check again");
+    await screen.findByRole("alert");
+    expect(check).toHaveFocus();
+  });
+
   it("after the permission is declined, copies the key, opens GitHub's page and carries on once the key is there", async () => {
     state = structuredClone(ON);
     addAnswers = "needs_permission";
@@ -302,6 +347,33 @@ describe("SigningSetupDialog", () => {
     expect(dialog).toHaveTextContent("Waiting for it to appear on octocat");
     listed = true;
     await userEvent.click(within(dialog).getByRole("button", { name: "I've added it" }));
+    expect(await within(dialog).findByText("Verified on GitHub ✓")).toBeTruthy();
+  });
+
+  it("says on I've added it that the key is not there yet, or why GitHub could not be asked (#10931)", async () => {
+    state = structuredClone(ON);
+    addAnswers = "needs_permission";
+    render(<SigningSetupDialog onClose={vi.fn()} />);
+    const dialog = await theDialog();
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: "I'll add it myself" }),
+    );
+    const added = await within(dialog).findByRole("button", { name: "I've added it" });
+    expect(dialog).not.toHaveTextContent("doesn't list it yet");
+
+    await userEvent.click(added);
+    await waitFor(() => expect(dialog).toHaveTextContent("GitHub doesn't list it yet."));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    listRefused = "purlis could not reach github.com.";
+    await userEvent.click(added);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(listRefused);
+    expect(dialog).not.toHaveTextContent("doesn't list it yet");
+    // It goes on waiting, and the next press asks again.
+    expect(dialog).toHaveTextContent("Waiting for it to appear on octocat");
+    listRefused = undefined;
+    listed = true;
+    await userEvent.click(added);
     expect(await within(dialog).findByText("Verified on GitHub ✓")).toBeTruthy();
   });
 

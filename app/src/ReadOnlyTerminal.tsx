@@ -74,6 +74,9 @@ export interface ReadOnlyTerminalProps {
   noteShown?: boolean;
   cols: number;
   rows: number;
+  /** Where its cursor stands, of a screen that is still going: drawn still, as an outline. None
+   *  for a screen that is over. */
+  cursor?: { row: number; column: number };
   /** The theme it is drawn in: the one in force when not given. */
   theme?: Theme;
   /** Its text size: the window's terminal text size (`textSizes().terminal`), or a fixed one. */
@@ -158,6 +161,7 @@ export function ReadOnlyTerminal({
   noteShown = true,
   cols,
   rows,
+  cursor,
   theme,
   fontSize,
   onWriting,
@@ -193,8 +197,19 @@ export function ReadOnlyTerminal({
   });
   // Read once, as it is drawn: a later write of the same screen is the same picture.
   const told = useRef(onWriting);
+  // What is drawn: the screen, then its cursor put in its place or hidden. A screen that is over
+  // has none. xterm draws no cursor before its first focus, which this never takes, or its return
+  // to the main screen (`?1047l`), which moves nothing here.
+  const drawing =
+    screen +
+    (cursor === undefined
+      ? "\u001b[?25l"
+      : `\u001b[?1047l\u001b[${cursor.row + 1};${cursor.column + 1}H`);
+  const wanted = useRef(drawing);
+  const written = useRef<string>(undefined);
   useLayoutEffect(() => {
     told.current = onWriting;
+    wanted.current = drawing;
   });
   // A layout effect, so the terminal is opened and its screen handed over in the commit the page
   // renders in, and a page that waits on it knows what to wait on.
@@ -229,14 +244,14 @@ export function ReadOnlyTerminal({
     const linked = still || linkHands === undefined ? undefined : linkPane(pane, linkHands);
     linkedNow.current = linked;
     let live = true;
-    // No cursor: what it showed is over.
-    const written = new Promise<void>((done) =>
-      pane.write(`${screen}\u001b[?25l`, () => {
+    written.current = wanted.current;
+    const whole = new Promise<void>((done) =>
+      pane.write(wanted.current, () => {
         if (live) setLines(linesOf(pane));
         done();
       }),
     );
-    told.current?.(written);
+    told.current?.(whole);
     return () => {
       live = false;
       drawn.current = null;
@@ -245,7 +260,21 @@ export function ReadOnlyTerminal({
       linkedNow.current = undefined;
       pane.dispose();
     };
-  }, [screen, cols, rows, theme, fontSize, still, linkHands]);
+  }, [cols, rows, theme, fontSize, still, linkHands]);
+  // A screen that moved is written over the one before in one write, so a screen that is followed
+  // never blinks and the person's place, size and find bar stay.
+  useLayoutEffect(() => {
+    const pane = drawn.current?.pane;
+    if (pane === undefined || written.current === drawing) return;
+    written.current = drawing;
+    const whole = new Promise<void>((done) =>
+      pane.write(`\u001bc${drawing}`, () => {
+        if (drawn.current?.pane === pane) setLines(linesOf(pane));
+        done();
+      }),
+    );
+    told.current?.(whole);
+  }, [drawing]);
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     const now = drawn.current;

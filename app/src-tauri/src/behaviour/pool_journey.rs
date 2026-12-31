@@ -9,13 +9,16 @@
 //! the container is removed outside purlis and the runner made again; an update is followed.
 //! Each step checks what the window would show.
 //!
-//! Two things stand in, and only these. **The sign-in**: no account signs in on CI, so the
+//! Three things stand in, and only these. **The sign-in**: no account signs in on CI, so the
 //! profile's folder on the runner is given a credentials file of a token no service would take,
 //! as Claude Code's own login writes it, and Claude Code itself says it is signed in there. No
 //! model answers. **The image's name**: an update is followed only between images of purlis's
 //! own name, and this build's is in the job's registry, so the `docker` this test's pool uses
 //! is the real one, told the job's registry wherever a command names purlis's, and naming
-//! purlis's again in what it answers. The digests are real.
+//! purlis's again in what it answers. The digests are real. **The runner contract**: both
+//! images say one older than this build's (`tests/parity/build-images.sh`), so each update the
+//! journey makes is one its runner has to follow (#10066): one within the contract keeps the
+//! runner, which `purlis_core::pools`'s own tests hold.
 
 use purlis_core::profilestore::onrunner::{self, Kept};
 use purlis_core::profilestore::sign_in::Standing;
@@ -85,7 +88,7 @@ fn a_docker_of_the_jobs_registry(folder: &Path) -> purlis_core::dockerpool::Dock
 }
 
 /// Bytes that do not compress, different for each `seed`.
-fn data(seed: usize, size: usize) -> Vec<u8> {
+pub(super) fn data(seed: usize, size: usize) -> Vec<u8> {
     use sha2::{Digest as _, Sha256};
     let mut bytes = Vec::with_capacity(size + 32);
     let mut block = Sha256::digest(seed.to_le_bytes()).to_vec();
@@ -177,7 +180,64 @@ fn the_desktops_profile(machine: &Machine, root: &Path, folder: &Path) {
 /// The pool's runner now: an update and Make the runner again change it.
 fn the_runner(machine: &Machine, pool: &str) -> OnTheRunner {
     let kept = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner is kept");
-    OnTheRunner::in_a_container(machine.docker.clone(), kept.made.container.as_str(), pool)
+    // Through the pool's own engine, which may be on another machine.
+    let docker = machine.for_pool(pool).expect("its engine answers").docker;
+    OnTheRunner::in_a_container(docker, kept.made.container.as_str(), pool)
+}
+
+/// The variable naming an image beside the parity one in the other machine's registry: the parity
+/// image with a layer more (`tests/remote-docker/up.sh`), so a pool there can move to it.
+const REMOTE_NEXT_IMAGE: &str = "REMOTE_DOCKER_TEST_REGISTRY_DOWN_IMAGE";
+
+/// Moves a pool on another machine to its next image, as [`moved_to`] does.
+fn moved_there(machine: &Machine, pool: &str) {
+    let next = std::env::var(REMOTE_NEXT_IMAGE).expect("tests/remote-docker/up.sh names it");
+    moved_to(machine, pool, &next);
+}
+
+/// Moves a pool to the image `next`, its old runner draining with no look at it yet. An update
+/// goes only between images of purlis's own name, so this is the person's change of image.
+fn moved_to(machine: &Machine, pool: &str, next: &str) {
+    let next = purlis_core::dockerpool::Image::pinned(next).expect("named by digest");
+    let docker = machine.for_pool(pool).expect("its engine answers").docker;
+    docker.declared(&next).expect("it is there");
+    purlis_core::pools::change_kind(
+        &machine.config,
+        &docker,
+        pool,
+        purlis_core::runnerimage::Kind::Runner,
+        &next,
+        &machine.desktop().expect("this desktop").pinned(),
+    )
+    .expect("the pool moves")
+    .expect("a runner of its own");
+}
+
+/// Moves a pool on this machine to `next`, as an update does, its old runner kept by a chat.
+fn moved_here(machine: &Machine, next: &purlis_core::dockerpool::Image) {
+    crate::poolfollow::follow_and_drain(
+        machine,
+        Some(next),
+        &|_| Ok(1),
+        &|_| Ok(Vec::new()),
+        &crate::runnerlinks::repos_held_on,
+    );
+}
+
+/// The two images of a pool on this machine, where the job names them, and its `docker`.
+fn the_journeys_images() -> Option<(String, purlis_core::dockerpool::Image)> {
+    use purlis_core::dockerpool::{Image, PURLIS_RUNNER_IMAGE};
+    let (Ok(image), Ok(next)) = (std::env::var(IMAGE), std::env::var(NEXT_IMAGE)) else {
+        assert!(
+            std::env::var_os(PARITY).is_none(),
+            "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
+        );
+        return None;
+    };
+    Some((
+        format!("{PURLIS_RUNNER_IMAGE}@{image}"),
+        Image::pinned(&format!("{PURLIS_RUNNER_IMAGE}@{next}")).expect("named by digest"),
+    ))
 }
 
 /// Keeps `kept` on pool `pool`'s runner over a link of its own, as a start and a pool's row do
@@ -295,12 +355,17 @@ fn the_settings_went_whole_to(runner: &OnTheRunner, folder: &Path) {
 
 /// The test's sign-in on `runner`: a credentials file as Claude Code's own login writes it,
 /// of a token no service would take. See the module's words.
+///
+/// It holds nothing to renew with: a wrapped Claude Code renews a token the service refuses
+/// (#10438), and one whose renewal is refused too empties this file, as 2.1.357 was seen to. The
+/// journey's chats would then sign the profile out, and it follows that sign-in from runner to
+/// runner.
 fn signed_in_on(runner: &OnTheRunner) {
     let there = the_settings_on(runner);
     runner.runs(
         false,
         &format!("umask 077 && cat > '{there}/.credentials.json'"),
-        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":"parity-not-a-token","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
+        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":null,"expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
     );
 }
 
@@ -633,7 +698,8 @@ fn in_the_journey(
 
     step("an update is followed");
     // Follow an update: new chats start on a runner of the new image, the old one keeps its
-    // chat until it ends, and then it is removed and its sign-ins follow.
+    // chat until it ends. Its conversations are then carried to the new one (#10753), and it is
+    // removed with no press, its sign-ins following.
     let chats_on = |to: &ToARunner| crate::runnerlinks::chats_on(to);
     // What the runner holds is proved against this project's folder, as a window's own drain
     // proves it against each project the machine knows.
@@ -727,25 +793,14 @@ fn in_the_journey(
         .input(old_chat, b"\x1b")
         .expect("the chat on the draining runner is reached");
     target.sessions.close(old_chat).expect("it closes");
-    let deadline = Instant::now() + LONG;
-    let said = loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            None,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break said;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        std::thread::sleep(Duration::from_secs(1));
-    };
-    assert_eq!(
-        crate::poolfollow::waiting_on(&machine.config, pool),
-        0,
-        "{said:?}"
+    let its_conversations = the_conversations_on(&runner);
+    assert!(!its_conversations.is_empty(), "its chats left some");
+    its_older_runner_goes(machine, &chats_on, &left_on);
+    assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
+    let carried = the_conversations_on(&followed);
+    assert!(
+        its_conversations.iter().all(|one| carried.contains(one)),
+        "{its_conversations:?} are where Claude Code resumes them: {carried:?}"
     );
     assert_eq!(
         target.sessions.reconnecting(),
@@ -786,28 +841,26 @@ fn in_the_journey(
 
     step("an update with no chat running");
     // The plain way (#4248): nothing runs, and the project's link is still on the old runner. The
-    // update replaces it at once, its sign-ins follow, and a new chat just starts on the new one.
-    // The closed chat's branches come back on a thread of their own, and the runner waits for
-    // them: the first look may find their fetch still running.
-    let deadline = Instant::now() + LONG;
-    let mut image = Some(first);
-    loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            image,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        image = None;
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    // pool's runner is had to keep the profile as the window's row has it, through this machine's
+    // own docker, which a look by itself does through the desktop's. The closed chats'
+    // conversations are carried (#10753), the sign-ins follow, and a new chat just starts on it.
+    crate::poolfollow::follow_and_drain(
+        machine,
+        Some(first),
+        &|_| Ok(1),
+        &left_on,
+        &crate::runnerlinks::repos_held_on,
+    );
+    the_row_says(machine, pool, &Standing::SignedOut);
+    let its_conversations = the_conversations_on(&followed);
+    its_older_runner_goes(machine, &chats_on, &left_on);
     assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
     let updated = the_runner(machine, pool);
+    let carried = the_conversations_on(&updated);
+    assert!(
+        its_conversations.iter().all(|one| carried.contains(one)),
+        "{its_conversations:?} are where Claude Code resumes them: {carried:?}"
+    );
     assert_ne!(
         updated.container(),
         followed.container(),
@@ -878,6 +931,48 @@ fn in_the_journey(
         0,
         "{said:?}"
     );
+}
+
+/// Looks until the older runner is gone, with no press (#10753). A closed chat's branches come back
+/// on a thread of their own, and the runner waits for them: the first look may find their fetch
+/// still running.
+fn its_older_runner_goes(
+    machine: &Machine,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+) {
+    let deadline = Instant::now() + LONG;
+    loop {
+        let said = crate::poolfollow::follow_and_drain(
+            machine,
+            None,
+            chats_on,
+            left_on,
+            &crate::runnerlinks::repos_held_on,
+        );
+        let draining = purlis_core::runners::draining(&machine.config).expect("read");
+        if draining.is_empty() {
+            return;
+        }
+        assert!(
+            draining.iter().all(|kept| !kept.held),
+            "its conversations were not all carried: {said:?}"
+        );
+        assert!(Instant::now() < deadline, "it never went: {said:?}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Each transcript of the journey's profile on `runner`, by its place among them.
+fn the_conversations_on(runner: &OnTheRunner) -> Vec<String> {
+    runner
+        .prints(&format!(
+            "cd '{}/projects' && find . -name '*.jsonl'",
+            the_settings_on(runner)
+        ))
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether `file` is anywhere under `folder`.
@@ -1155,34 +1250,34 @@ mod a_chat_on_a_pool_its_workspace_left {
     }
 }
 
-/// **A runner stopped before an update keeps a home that holds a chat's conversation, and the
-/// conversation comes back to the pool's runner** (#4633, ruled 2026-11-02), on real containers:
-/// the home is read by a container of the new image as Docker runs it, and the conversation lands
-/// where Claude Code resumes it on the new runner.
-mod a_stopped_runners_conversation_comes_back {
+/// **A runner stopped as it drained goes without a press, and its chats' conversations are on the
+/// pool's runner** (#10753), on real containers: the home is read and copied from by containers of
+/// the new image as Docker runs them, and each conversation lands where Claude Code resumes it.
+mod a_stopped_runners_conversations_are_carried {
     use super::*;
 
     #[test]
     fn in_a_docker_pool() {
-        use purlis_core::dockerpool::{Image, PURLIS_RUNNER_IMAGE};
-        let (Ok(image), Ok(next)) = (std::env::var(IMAGE), std::env::var(NEXT_IMAGE)) else {
-            assert!(
-                std::env::var_os(PARITY).is_none(),
-                "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
-            );
+        let Some((image, next)) = the_journeys_images() else {
             return;
         };
         let scripts = tempfile::tempdir().expect("a folder for its docker");
         let docker = a_docker_of_the_jobs_registry(scripts.path());
-        let (_target, machine, pool) =
-            a_window_on_a_pool_of(&format!("{PURLIS_RUNNER_IMAGE}@{image}"), docker);
-        let next =
-            Image::pinned(&format!("{PURLIS_RUNNER_IMAGE}@{next}")).expect("named by digest");
-        let old = the_runner(&machine, &pool);
-        let old_name = purlis_core::runners::runner_for(&machine.config, &pool)
-            .expect("its runner")
-            .name()
-            .to_owned();
+        let (_target, machine, pool) = a_window_on_a_pool_of(&image, docker);
+        are_carried(&machine, &pool, || moved_here(&machine, &next));
+    }
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((_target, machine, pool, _again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        are_carried(&machine, &pool, || moved_there(&machine, &pool));
+    }
+
+    fn are_carried(machine: &Machine, pool: &str, moves: impl FnOnce()) {
+        let old = the_runner(machine, pool);
+        let old_kept = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
         // A chat's transcript in a made profile's folder, its subagent's beside it, and one in
         // Claude Code's default folder: each where the harness keeps it.
         let conversations = [
@@ -1201,50 +1296,23 @@ mod a_stopped_runners_conversation_comes_back {
                 format!("{{\"said\":\"{conversation}\"}}\n").as_bytes(),
             );
         }
-        let stopped = purlis_core::forklock::output(
-            std::process::Command::new(machine.docker.program()).args([
-                "container",
-                "stop",
-                old.container(),
-            ]),
-        )
-        .expect("docker runs");
-        assert!(stopped.status.success(), "{stopped:?}");
-
-        let said = crate::poolfollow::follow_and_drain(
-            &machine,
-            Some(&next),
-            &|_| panic!("a stopped runner is not asked"),
-            &|_| panic!("a stopped runner is not asked"),
-            &crate::runnerlinks::repos_held_on,
-        );
-
-        assert!(
-            said.iter()
-                .any(|line| line.contains(&old_name)
-                    && line.contains("holds its chats' conversations")),
-            "{said:?}"
-        );
-        let held = purlis_core::runners::named(&machine.config, &old_name)
-            .expect("read")
-            .expect("the old runner is kept");
-        assert!(held.draining && held.held, "{held:?}");
-
-        // The pool's runner has the places they go to, as once the window keeps the pool's
-        // profile there and Claude Code ran: bring back makes none of them (#4633).
-        the_runner(&machine, &pool).runs(
+        // The pool's runner has the profile's place, as once the window keeps the pool's profile
+        // there. Claude Code's default folder is not there: a carry makes it.
+        moves();
+        let now = the_runner(machine, pool);
+        assert_ne!(now.container(), old.container(), "a runner of its own");
+        now.runs(
             false,
-            "umask 077 && mkdir -p \"$HOME/.local/share/purlis/profiles/work/config\" \"$HOME/.claude\"",
+            "umask 077 && mkdir -p \"$HOME/.local/share/purlis/profiles/work/config\"",
             b"",
         );
-        let brought =
-            purlis_core::pools::bring_back(&machine.config, &machine.docker, &old_name, None)
-                .expect("its conversations are brought back");
+        let docker = machine.for_pool(pool).expect("its engine answers").docker;
+        docker.stop(&old_kept.made).expect("it stops");
 
-        assert_eq!((brought.found, brought.left), (3, 0), "{brought:?}");
-        assert!(brought.removed.is_some_and(|removed| removed.forgotten));
-        let now = the_runner(&machine, &pool);
-        assert_ne!(now.container(), old.container(), "a runner of its own");
+        its_older_runner_goes(machine, &|to| crate::runnerlinks::chats_on(to), &|_| {
+            Ok(Vec::new())
+        });
+
         for conversation in conversations {
             assert_eq!(
                 now.prints(&format!("cat \"$HOME/{conversation}\"")),
@@ -1253,9 +1321,476 @@ mod a_stopped_runners_conversation_comes_back {
             );
         }
         assert!(
-            purlis_core::runners::named(&machine.config, &old_name)
+            purlis_core::runners::named(&machine.config, old_kept.name())
                 .expect("read")
                 .is_none()
+        );
+    }
+}
+
+/// **A stopped older runner held for its chats' conversations loses its build outputs and nothing
+/// else** (#10754), on real containers: its home is cleared by a container of the pool's image, as
+/// the engine runs it, over a chat's branch folder that the chat itself made its work in. **The home
+/// is copied to a small disk of the test's own, filled to the floor**, where an ended chat's outputs
+/// do not wait their hour: no test can move back when a file last changed. The machine's own disk is
+/// never filled.
+mod a_stopped_older_runner_loses_its_build_outputs_alone {
+    use super::*;
+    use crate::poolfollow::{Stopped, stopped_homes_cleared};
+    use purlis_core::dockerpool::{Docker, Made};
+
+    const CLONE: &str = "web";
+    const TASK: &str = "fix-login-1a2b";
+
+    /// A chat's program: it commits a file, leaves a tracked one changed and another untracked,
+    /// and builds.
+    const PROGRAM: &str = "#!/bin/sh\n\
+        [ \"$1\" = login ] && [ \"$2\" = status ] && exit 0\n\
+        for word in \"$@\"; do [ \"$word\" = --version ] && { echo 'codex-cli 0.147.0'; exit 0; }; done\n\
+        echo done > task.txt\n\
+        purlis worktree commit -m 'the task' task.txt || exit 1\n\
+        echo '# changed' >> Cargo.toml\n\
+        echo untracked > notes.md\n\
+        mkdir -p target/debug && echo made > target/debug/made && echo 'BUILT.'\n\
+        read line\n";
+
+    /// How large the small disk is, in MiB.
+    const DISK_MIB: u64 = 512;
+
+    /// Leaves half of the floor, a tenth of the disk, free on the small disk, and refuses any other.
+    const FILLS_THE_DISK: &str = r#"set -e
+set -- $(df -P -B1 "$HOME" | tail -n 1)
+[ "$2" -le 536870912 ] || { echo "not the small disk: $*" >&2; exit 1; }
+[ "$4" -le $(($2 / 20)) ] || fallocate -l $(($4 - $2 / 20)) "$HOME/fills-the-disk""#;
+
+    /// **A stopped runner's home on a small disk of its own**: a sized volume in memory, there while
+    /// a container that only sleeps mounts it. The runner is kept with that home until this is
+    /// dropped, which puts its own back and removes the disk, however the test ends.
+    struct SmallDisk<'a> {
+        docker: &'a Docker,
+        config: &'a Path,
+        own: Made,
+        there: Made,
+        keeps: String,
+    }
+
+    impl<'a> SmallDisk<'a> {
+        fn of(docker: &'a Docker, config: &'a Path, own: &Made) -> SmallDisk<'a> {
+            let volume = format!("{}-small-home", own.runner.container());
+            let mut there = own.clone();
+            there.runner = own
+                .runner
+                .clone()
+                .named_as_kept(own.runner.tag().map(str::to_owned), Some(volume.clone()));
+            let disk = SmallDisk {
+                docker,
+                config,
+                own: own.clone(),
+                there,
+                keeps: format!("{volume}-keeps"),
+            };
+            let user = own.runner.user();
+            let sized = format!("o=size={DISK_MIB}m,uid={0},gid={0},mode=0700", user.uid());
+            ran(
+                docker,
+                &[
+                    "volume",
+                    "create",
+                    "--driver",
+                    "local",
+                    "--opt",
+                    "type=tmpfs",
+                    "--opt",
+                    "device=tmpfs",
+                    "--opt",
+                    &sized,
+                    &volume,
+                ],
+            );
+            let (user, image) = (user.spelled(), own.runner.image().as_str());
+            let to = mount(&disk.there, own.runner.home());
+            ran(
+                docker,
+                &[
+                    "run",
+                    "--detach",
+                    "--rm",
+                    "--name",
+                    &disk.keeps,
+                    "--network",
+                    "none",
+                    "--user",
+                    &user,
+                    "--mount",
+                    &to,
+                    "--entrypoint",
+                    "sleep",
+                    image,
+                    "1200",
+                ],
+            );
+            let from = format!("{},readonly", mount(own, "/from"));
+            ran(
+                docker,
+                &[
+                    "run",
+                    "--rm",
+                    "--network",
+                    "none",
+                    "--user",
+                    &user,
+                    "--mount",
+                    &from,
+                    "--mount",
+                    &to,
+                    "--entrypoint",
+                    "cp",
+                    image,
+                    "-a",
+                    "/from/.",
+                    own.runner.home(),
+                ],
+            );
+            disk.keep(&disk.there).expect("kept with the small disk");
+            disk
+        }
+
+        fn keep(&self, made: &Made) -> Result<(), purlis_core::runners::Refused> {
+            let locked = purlis_core::runners::lock(self.config);
+            purlis_core::runners::note_locked(
+                self.config,
+                self.own.runner.name(),
+                |kept| kept.made = made.clone(),
+                &locked,
+            )
+        }
+    }
+
+    impl Drop for SmallDisk<'_> {
+        fn drop(&mut self) {
+            let _ = self.keep(&self.own);
+            let volume = self.there.runner.volume();
+            for words in [
+                ["container", "rm", "--force", self.keeps.as_str()],
+                ["volume", "rm", "--force", volume.as_str()],
+            ] {
+                if let Ok(mut command) = self.docker.command() {
+                    let _ = purlis_core::forklock::output(command.args(words));
+                }
+            }
+        }
+    }
+
+    fn mount(made: &Made, at: &str) -> String {
+        format!("type=volume,source={},target={at}", made.runner.volume())
+    }
+
+    /// What `docker` prints for `words`.
+    fn ran(docker: &Docker, words: &[&str]) -> String {
+        let mut command = docker.command().expect("a bare docker command");
+        let out = purlis_core::forklock::output(command.args(words)).expect("docker runs");
+        assert!(out.status.success(), "{words:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn in_a_docker_pool() {
+        // The image that carries the chat's program, as the one that ships does not. The pool
+        // moves from it to the one that ships.
+        let (Ok(image), Ok(next)) = (std::env::var(DOCKER_POOL_IMAGE), std::env::var(NEXT_IMAGE))
+        else {
+            assert!(
+                std::env::var_os(PARITY).is_none(),
+                "{PARITY} is set and {DOCKER_POOL_IMAGE} or {NEXT_IMAGE} names no runner image"
+            );
+            return;
+        };
+        let docker =
+            Docker::at(std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()));
+        let (target, machine, pool, again) = a_window_again_on_a_pool_of(&image, docker);
+        it_does(&target, &machine, &pool, &again, || {
+            moved_to(&machine, &pool, &format!("{REGISTRY_NAME}@{next}"));
+        });
+    }
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((target, machine, pool, again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        it_does(&target, &machine, &pool, &again, || {
+            moved_there(&machine, &pool)
+        });
+    }
+
+    /// What `script` prints in `made`'s home, its runner stopped.
+    fn in_its_home(docker: &Docker, made: &Made, script: &str) -> String {
+        let (user, image) = (made.runner.user().spelled(), made.runner.image().as_str());
+        let home = mount(made, made.runner.home());
+        ran(
+            docker,
+            &[
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--user",
+                &user,
+                "--mount",
+                &home,
+                "--entrypoint",
+                "sh",
+                image,
+                "-c",
+                script,
+            ],
+        )
+    }
+
+    fn it_does(
+        target: &Target,
+        machine: &Machine,
+        pool: &str,
+        again: &AWindowAgain,
+        moves: impl FnOnce(),
+    ) {
+        let old = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
+        let docker = machine.for_pool(pool).expect("its engine answers").docker;
+
+        // The person's clone, and the branch folder a chat works in on the runner.
+        let clone = target.root.join("workspaces").join(WORKSPACE).join(CLONE);
+        std::fs::create_dir_all(&clone).expect("its clone");
+        git(&clone, &["init", "-q", "-b", "main"]);
+        git(&clone, &["config", "user.name", "Person"]);
+        git(&clone, &["config", "user.email", "person@example.invalid"]);
+        git(&clone, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("written");
+        std::fs::write(clone.join(".gitignore"), "target/\n").expect("written");
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "one"]);
+        let trees = target.root.join("workspaces").join(WORKSPACE);
+        let tree = trees.join(".worktrees").join(CLONE).join(TASK);
+        std::fs::create_dir_all(tree.parent().expect("a parent")).expect("its folder");
+        let cut = tree.display().to_string();
+        git(&clone, &["worktree", "add", "-q", "-b", TASK, &cut]);
+        let bin = tempfile::tempdir().expect("a folder for the harness");
+        let program = stand_in::program(bin.path(), "codex", PROGRAM);
+        a_profile_of(target, "codex", "work", &program);
+
+        let id = target
+            .sessions
+            .open_named(
+                None,
+                &Named {
+                    workspace: Some(WORKSPACE.to_owned()),
+                    folder: Some(tree),
+                    ..named("the task", false)
+                },
+                purlis_core::sandbox::plan::Hearing::default(),
+                &|_| {},
+            )
+            .expect("the task starts on the runner")
+            .number;
+        Pane::on(target, id).shows_within("BUILT.", LONG);
+        target.sessions.close(id).expect("it closes");
+        again.cut();
+
+        // A conversation and a sign-in, where a harness keeps them.
+        let kept = [
+            ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e7c1d.jsonl",
+            ".local/share/purlis/profiles/work/config/.credentials.json",
+        ];
+        let runner = the_runner(machine, pool);
+        for file in kept {
+            let folder = Path::new(file).parent().expect("a folder").display();
+            runner.runs(
+                false,
+                &format!("umask 077 && mkdir -p \"$HOME/{folder}\" && cat > \"$HOME/{file}\""),
+                file.as_bytes(),
+            );
+        }
+
+        moves();
+        purlis_core::pools::hold(&machine.config, old.name()).expect("held");
+        docker.stop(&old.made).expect("it stops");
+        let disk = SmallDisk::of(&docker, &machine.config, &old.made);
+        in_its_home(&docker, &disk.there, FILLS_THE_DISK);
+
+        let project =
+            purlis_core::scaffold::planefile::id_to_hold_by(&target.root).expect("its id");
+        // Words of a shell: its data home is a pattern, which quotes would keep as it is.
+        let folder = format!(
+            "{}/{}/{project}/workspaces/{WORKSPACE}/.worktrees/{CLONE}/{TASK}",
+            purlis_core::datahome::IN_A_RUNNER_CONTAINER,
+            purlis_core::datahome::PROJECTS,
+        );
+        let work = format!(
+            "cd {folder} && git rev-parse HEAD '{TASK}' && git log -1 --format=%s && \
+             git status --porcelain && cat task.txt Cargo.toml notes.md && \
+             cd \"$HOME\" && cat '{}' '{}' && ls fills-the-disk",
+            kept[0], kept[1]
+        );
+        let built = format!("ls -d {folder}/target 2>/dev/null || echo none");
+        let before = in_its_home(&docker, &disk.there, &work);
+        assert!(
+            before.contains("the task\n M Cargo.toml\n?? notes.md\n"),
+            "{before}"
+        );
+        assert_ne!(in_its_home(&docker, &disk.there, &built).trim(), "none");
+
+        let said = stopped_homes_cleared(machine, Stopped::Draining);
+
+        assert!(
+            said.iter()
+                .any(|line| line.contains("build outputs are cleared")),
+            "{said:?}"
+        );
+        assert_eq!(in_its_home(&docker, &disk.there, &built).trim(), "none");
+        assert_eq!(
+            in_its_home(&docker, &disk.there, &work),
+            before,
+            "its branch, its uncommitted files, its conversation and its sign-in are as they were"
+        );
+        assert_eq!(
+            stopped_homes_cleared(machine, Stopped::Draining),
+            Vec::<String>::new(),
+            "once a stop"
+        );
+        drop(disk);
+
+        // The runner starts while a clearing has its home: the clearing goes first.
+        let with = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
+        let label = purlis_core::runners::desktop_label(&machine.config);
+        let args = with.made.clear_home_args(&old.made, &label);
+        ran(
+            &docker,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let resumed = docker.resumed(&old.made).expect("it starts");
+        assert!(resumed.started);
+        let names = ran(
+            &docker,
+            &["container", "ls", "--all", "--format", "{{.Names}}"],
+        );
+        assert!(
+            !names.lines().any(|name| name == old.made.clear_container()),
+            "neither the clearing nor the start's hold is left: {names}"
+        );
+    }
+}
+
+/// **A start whose answer was lost does not cost a pool its sign-ins** (#10845), on a real
+/// container: it is paused as a chat's start is sent to it, for longer than a link lives unheard,
+/// so the answer is lost. The pool is untrusted then, and trusted again on the same runner once
+/// that has said what the start did.
+mod a_lost_start_is_checked {
+    use super::*;
+    use purlis_core::runnertaint::{Standing, pool_ran_unsandboxed, standing};
+
+    /// The pool's container paused, and unpaused however the test ends.
+    struct Paused<'a> {
+        docker: &'a purlis_core::dockerpool::Docker,
+        container: String,
+    }
+
+    impl Paused<'_> {
+        fn asks(&self, verb: &str) -> bool {
+            purlis_core::forklock::output(
+                self.docker
+                    .command()
+                    .expect("a docker command")
+                    .args([verb, &self.container]),
+            )
+            .is_ok_and(|said| said.status.success())
+        }
+    }
+
+    impl Drop for Paused<'_> {
+        fn drop(&mut self) {
+            if !self.asks("unpause") {
+                tracing::warn!("{} was not unpaused", self.container);
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_docker_pool() {
+        let Ok(image) = std::env::var(DOCKER_POOL_IMAGE) else {
+            assert!(
+                std::env::var_os(PARITY).is_none(),
+                "{PARITY} is set and {DOCKER_POOL_IMAGE} names no runner image: the parity job built none"
+            );
+            return;
+        };
+        let docker = purlis_core::dockerpool::Docker::at(
+            std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
+        );
+        let (target, machine, pool, _again) = a_window_again_on_a_pool_of(&image, docker);
+        let bin = tempfile::tempdir().expect("a folder for the harness");
+        let harness =
+            stand_in::claude_code(bin.path(), "claude", "#!/bin/sh\nprintf 'UP.'\nread line\n");
+        // A harness chat, which a runner starts inside its sandbox: a bare shell has none there.
+        a_profile(&target, "work", &harness);
+        let first = target
+            .sessions
+            .open_named(
+                None,
+                &named("start here", false),
+                Hearing::default(),
+                &|_| {},
+            )
+            .expect("it starts on the runner")
+            .number;
+        Pane::on(&target, first).shows_within("UP.", LONG);
+        assert_eq!(standing(&machine.config, &pool), None, "it is sandboxed");
+        let container = the_runner(&machine, &pool).container().to_owned();
+
+        let paused: Mutex<Option<Paused<'_>>> = Mutex::new(None);
+        // Announced once all a start asks of the runner before it is sent is answered.
+        let pauses = |_: u32| {
+            let pausing = Paused {
+                docker: &machine.docker,
+                container: container.clone(),
+            };
+            assert!(pausing.asks("pause"), "the runner is paused");
+            *paused.lock().expect("the pause") = Some(pausing);
+        };
+        target
+            .sessions
+            .open_named(
+                None,
+                &named("carry on here", false),
+                Hearing::default(),
+                &pauses,
+            )
+            .expect_err("a paused runner answers no start");
+        // As the start fails, with nothing in between.
+        assert!(
+            matches!(
+                standing(&machine.config, &pool),
+                Some(Standing::Checking(_))
+            ),
+            "its lost start is being checked: {:?}",
+            standing(&machine.config, &pool)
+        );
+        assert!(
+            pool_ran_unsandboxed(&machine.config, &pool),
+            "no sign-in there while it is not known"
+        );
+
+        drop(paused.lock().expect("the pause").take());
+        let deadline = Instant::now() + LONG;
+        while let Some(still) = standing(&machine.config, &pool) {
+            assert!(
+                matches!(still, Standing::Checking(_)) && Instant::now() < deadline,
+                "the runner did not say what the start did: {still:?}"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert_eq!(
+            the_runner(&machine, &pool).container(),
+            container,
+            "on the runner it had, not one made again"
         );
     }
 }

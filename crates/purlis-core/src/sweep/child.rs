@@ -148,8 +148,26 @@ pub fn find(data: &Path, mark: ulid::Ulid) -> Result<Found, Refused> {
         [key] => key.clone(),
         _ => return Err(Refused::Ambiguous(mark)),
     };
-    let state = states.path().join(&key);
-    let untrusted = |why: String| Refused::NotThisProject { mark, why };
+    of_its_root(data, states.path().join(&key)).map_err(|why| Refused::NotThisProject { mark, why })
+}
+
+/// **Every project's app state in the data home `data`**, each as [`find`] trusts one: what waits
+/// in a disk's trash may be any of theirs (R-238). One it does not trust is left out.
+pub fn every_state(data: &Path) -> Vec<Found> {
+    let Ok(states) = HeldDirectory::open_below(data, Path::new(crate::appstate::DIR)) else {
+        return Vec::new();
+    };
+    states
+        .names()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|key| of_its_root(data, states.path().join(key)).ok())
+        .collect()
+}
+
+/// The project of the app state `state`, by its `root` file, which must name the project whose
+/// clone key names that folder; or why it is not trusted.
+fn of_its_root(data: &Path, state: PathBuf) -> Result<Found, String> {
     let root = purlis_same_user::PrivateDirectory::open_existing(&state)
         .and_then(|state| state.open_file(crate::appstate::ROOT_FILE))
         .and_then(|file| {
@@ -158,16 +176,16 @@ pub fn find(data: &Path, mark: ulid::Ulid) -> Result<Found, Refused> {
             file.take(MOST_ROOT_BYTES).read_to_string(&mut text)?;
             Ok(text)
         })
-        .map_err(|why| untrusted(format!("its root file could not be read: {why}")))?;
+        .map_err(|why| format!("its root file could not be read: {why}"))?;
     let plane = PathBuf::from(root.trim());
     if !plane.is_absolute() {
-        return Err(untrusted("its root file names no absolute path".to_owned()));
+        return Err("its root file names no absolute path".to_owned());
     }
     if crate::appstate::in_data(data, &plane) != state {
-        return Err(untrusted(format!(
+        return Err(format!(
             "its root file names {}, whose state is another folder",
             plane.display()
-        )));
+        ));
     }
     let project_state = crate::names::state(&plane);
     Ok(Found {

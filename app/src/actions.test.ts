@@ -6,7 +6,6 @@ import { drivenBy } from "./browserDriving";
 import { browserView } from "./browsers";
 import { DRAFT, memoryKey, memoryView, type MemoryRef } from "./memories";
 import { describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
 import {
   aim,
   catalogue,
@@ -82,13 +81,8 @@ import { withSessionRows } from "./sessionOffers";
 import { ANSWER_SAYS, BRIEF_SAYS, answerId, answerRows, briefId, briefRows } from "./actions";
 import { listedChat, type ListedChat } from "./chatsTree";
 import type { QuestionStanding } from "./taskQuestions";
-import {
-  SETTINGS_LINK,
-  forgetGroups,
-  settingsPlace,
-  useShownGroup,
-  type SettingsLinkAsk,
-} from "./settings/links";
+import { forgetGroups } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { everySetting } from "./settings/search";
 import {
   noTabs,
@@ -152,7 +146,10 @@ function doing(): Doing & { calls: string[] } {
     restartWithoutSandbox: note("restartWithoutSandbox"),
     restartInSandbox: note("restartInSandbox"),
     moveChat: note("moveChat"),
-    endChat: note("endChat"),
+    endChat: async (session) => {
+      note("endChat")(session);
+      return { ok: true };
+    },
     askPersona: note("askPersona"),
     useSkill: note("useSkill"),
     listLinks: note("listLinks"),
@@ -340,7 +337,7 @@ function doing(): Doing & { calls: string[] } {
     openWorkspaceSettings: note("openWorkspaceSettings"),
     switchLive: note("switchLive"),
     renameWorkspace: note("renameWorkspace"),
-    openSettingsTab: note("openSettingsTab"),
+    showSettingsAtFocus: note("showSettingsAtFocus"),
     openYourSettings: note("openYourSettings"),
     readAgain: note("readAgain"),
     taskBranch: note("taskBranch"),
@@ -426,22 +423,6 @@ const run = (offers: readonly Offer[], id: string, hands: Doing) => {
   if (!offer) throw new Error(`no row called ${id}`);
   return perform(offer, hands);
 };
-
-/** The group shown at a Settings place, read the way a Settings tab reads it. */
-function shownAt(place: string): string | undefined {
-  const { result, unmount } = renderHook(() => useShownGroup(place));
-  const group = result.current?.group;
-  unmount();
-  return group;
-}
-
-/** The setting a link last named at a Settings place, until a tab has focused it. */
-function settingAt(place: string): string | undefined {
-  const { result, unmount } = renderHook(() => useShownGroup(place));
-  const setting = result.current?.setting;
-  unmount();
-  return setting;
-}
 
 describe("the one list of actions", () => {
   it("offers every verb the window has, on an empty window", () => {
@@ -797,7 +778,7 @@ describe("the one list of actions", () => {
       expect(row?.title).toBe("Settings…");
       expect(row?.available).toBe(true);
       await run(offers, "settings.show", hands);
-      expect(hands.calls).toEqual(["openSettingsTab"]);
+      expect(hands.calls).toEqual(["showSettingsAtFocus"]);
       expect(offers.filter((one) => /preferences/i.test(one.title))).toEqual([]);
     }
   });
@@ -817,7 +798,7 @@ describe("the one list of actions", () => {
 
   it("offers one row per Settings group, You's with no project open too (#1201)", async () => {
     // You's groups are the machine's, so they are there with or without a project, as Your
-    // settings… is; with none, the group is shown at You's place and Your settings… opens it.
+    // settings… is; with none, the window is asked for the group with no project named.
     forgetGroups();
     const alone = catalogue(now());
     expect(
@@ -841,10 +822,16 @@ describe("the one list of actions", () => {
       "Your settings: Profiles",
       "Your settings: Previews",
     ]);
-    const hands = doing();
-    await run(alone, "settings.group:you.editor", hands);
-    expect(hands.calls).toEqual(["openYourSettings"]);
-    expect(shownAt(settingsPlace("you"))).toBe("you.editor");
+    const asked: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => asked.push(at));
+    try {
+      const hands = doing();
+      await run(alone, "settings.group:you.editor", hands);
+      expect(hands.calls).toEqual([]);
+      expect(asked).toEqual([{ level: "you", link: { group: "you.editor" } }]);
+    } finally {
+      hear();
+    }
   });
 
   it("finds Your settings: Reports by each of its other words, and says none of them (#5688)", () => {
@@ -902,36 +889,45 @@ describe("the one list of actions", () => {
       "Your settings: Text › Window text size",
     );
 
-    const asked: SettingsLinkAsk[] = [];
-    const hear = (event: Event) => asked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, hear);
+    const asked: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => asked.push(at));
     try {
       await run(offers, "settings.setting:project.saving.plane.mode", doing());
       await run(offers, "settings.setting:workspace.live.live:web", doing());
       expect(asked).toEqual([
         {
+          level: "project",
           plane: "/p/one",
           link: { group: "project.saving", setting: "project.saving.plane.mode" },
         },
         {
+          level: "workspace",
           plane: "/p/one",
+          workspace: "web",
           link: { group: "workspace.live", workspace: "web", setting: "workspace.live.live" },
         },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, hear);
+      hear();
     }
   });
 
-  it("offers You's settings with no project open, landing on the field at You's place (#2920)", async () => {
+  it("offers You's settings with no project open, each asking the window for its field (#2920)", async () => {
     forgetGroups();
     const alone = catalogue(now());
     expect(alone.some((one) => one.id.startsWith("settings.setting:project."))).toBe(false);
-    const hands = doing();
-    await run(alone, "settings.setting:you.editor.yours", hands);
-    expect(hands.calls).toEqual(["openYourSettings"]);
-    expect(shownAt(settingsPlace("you"))).toBe("you.editor");
-    expect(settingAt(settingsPlace("you"))).toBe("you.editor.yours");
+    const asked: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => asked.push(at));
+    try {
+      const hands = doing();
+      await run(alone, "settings.setting:you.editor.yours", hands);
+      expect(hands.calls).toEqual([]);
+      expect(asked).toEqual([
+        { level: "you", link: { group: "you.editor", setting: "you.editor.yours" } },
+      ]);
+    } finally {
+      hear();
+    }
   });
 
   it("offers the project's groups and the focused workspace's, each a link into Settings (#1201)", async () => {
@@ -952,9 +948,8 @@ describe("the one list of actions", () => {
     );
     expect(rows.every((one) => one.available)).toBe(true);
 
-    const asked: SettingsLinkAsk[] = [];
-    const hear = (event: Event) => asked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, hear);
+    const asked: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => asked.push(at));
     try {
       const hands = doing();
       await run(offers, "settings.group:project.saving", hands);
@@ -963,12 +958,17 @@ describe("the one list of actions", () => {
       // Every one through the window's link, which brings the tab forward and the keyboard in.
       expect(hands.calls).toEqual([]);
       expect(asked).toEqual([
-        { plane: "/p/one", link: { group: "project.saving" } },
-        { plane: "/p/one", link: { group: "workspace.repos", workspace: "web" } },
-        { plane: "/p/one", link: { group: "you.text" } },
+        { level: "project", plane: "/p/one", link: { group: "project.saving" } },
+        {
+          level: "workspace",
+          plane: "/p/one",
+          workspace: "web",
+          link: { group: "workspace.repos", workspace: "web" },
+        },
+        { level: "you", plane: "/p/one", link: { group: "you.text" } },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, hear);
+      hear();
     }
   });
 
@@ -990,16 +990,15 @@ describe("the one list of actions", () => {
     expect(rows[0]?.note).toBe("The project's Settings, at the profile claude.");
     expect(rows.every((one) => one.available)).toBe(true);
 
-    const asked: SettingsLinkAsk[] = [];
-    const hear = (event: Event) => asked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, hear);
+    const asked: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => asked.push(at));
     try {
       await run(offers, "settings.group:project.harness.profile.claude", doing());
       expect(asked).toEqual([
-        { plane: "/p/one", link: { group: "project.harness.profile.claude" } },
+        { level: "project", plane: "/p/one", link: { group: "project.harness.profile.claude" } },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, hear);
+      hear();
     }
   });
 
@@ -2133,7 +2132,7 @@ describe("carrying out a row", () => {
         "toggleRegion:navigation",
         "toggleRegion:aside",
         "toggleRegion:panel",
-        "openSettingsTab",
+        "showSettingsAtFocus",
         "openYourSettings",
         "installCli",
         // Links in this pane… (#6332): each drawn pane's own.
@@ -2947,7 +2946,9 @@ describe("the palette at fifty chats", () => {
     // group and its Hibernate after, a setting's row. 1500 since G12a (#7208): the project's
     // Repo locks group and its lock row, a setting's row. 1501 since W6: Open work, for the
     // workspace in front. 1506 since #9759: Your settings: Phones, and its four settings' rows.
-    expect(offers).toHaveLength(1506);
+    // 1507 since #10682: Your settings: Diagnostics › Time typing, a setting's row.
+    // 1508 since #10585: Your settings: Phones › Older chats, a setting's row.
+    expect(offers).toHaveLength(1508);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

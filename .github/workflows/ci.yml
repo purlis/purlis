@@ -150,6 +150,24 @@ env:
   # try up to 10 s, so 10 tries ride out about a minute of a dead resolver; a run with a network
   # that works never waits on it.
   CARGO_NET_RETRY: "10"
+  # git gives up on a transfer under 100 kB/s for 150 seconds, in every step, so `actions/checkout`
+  # tries again (it tries 3 times) on a new connection. GitHub sometimes stalls partway through a
+  # fetch, and git's own default waits for ever: on 2026-12-26, 16 of 4,550 checkouts took 5 to 64
+  # minutes where the median took 74 s. Three of them held a job of `rust (fmt, clippy, test)` to
+  # its 45-minute limit, and the queue dropped #10481, #10480 and #10545 for it. One that broke off
+  # by itself after 62 minutes was tried again and took 66 s. 99 in 100 checkouts end inside 135 s,
+  # so 150 rarely cuts a healthy one short, and then costs it a retry. `stories.yml` and `docs.yml`
+  # set the same.
+  #
+  # **A checkout step has 5 minutes, and a second step tries once more (#10780).** The limit above
+  # did not end every stall: on 2026-12-27 a story shard's fetch said nothing for 29 minutes, until
+  # the job's own limit. So the first checkout has `timeout-minutes` and `continue-on-error`, and
+  # the step after it is the same checkout, run only when the first one's outcome is `failure`,
+  # which is what a step over its limit ends as. No action of this repository can hold the pair:
+  # it is not on the runner before the checkout. `tools/checkout-stall.test.mjs` holds every
+  # workflow a merge can wait on to this, and each job's own limit to room for both tries.
+  GIT_HTTP_LOW_SPEED_LIMIT: "100000"
+  GIT_HTTP_LOW_SPEED_TIME: "150"
 
 # **Every job that runs on a push to main has chosen what its red means (#4471).** `ci` ending
 # `failure` on main stops both `release.yml` and `tools/land.mjs`, whichever job did it. So a job
@@ -161,7 +179,7 @@ jobs:
   changes:
     name: what this change touches
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
@@ -178,8 +196,18 @@ jobs:
       pool-setup: ${{ steps.scope.outputs.pool-setup }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent: what the change is.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
           persist-credentials: false
       - name: The scopes this change needs
@@ -237,12 +265,24 @@ jobs:
     runs-on: ubuntu-24.04
     # Each read of GitHub's API is tried for about three minutes (`RETRY_SECONDS`) before the job
     # names the outage in an error: room for one read's whole wait and the rest's answers.
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/workflows
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -293,23 +333,16 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # **Swap for the build's one large compile** (#7200). Compiling `purlis_app_lib`'s tests is
-      # one rustc of 12.1 to 12.4 GB (measured on all four parts, 2026-11-20, with and without
-      # debug info: dropping the debug info changed nothing), and the machine peaks at 14.1 to
-      # 15.4 of the runner's 16.0 GB with the image's 4 GB of swap beside it. A part that
-      # overlaps it with another large compile ran out and the runner shut down (exit 143, "the
-      # runner has received a shutdown signal"). 12 GB of swap on the runner's temporary disk
-      # turns that into a slower build, not a dead runner; a build that fits never touches it.
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Kept from before the split as a margin: the 12 GB compile is `rust-build-app`'s now, and
-      # this build does not meet it. Costs a second.
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
-          free -m
+      # this build does not meet it.
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -406,22 +439,14 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # **Swap for the build's one large compile** (#7200). Compiling `purlis_app_lib`'s tests is
-      # one rustc of 12.1 to 12.4 GB (measured on all four parts, 2026-11-20, with and without
-      # debug info: dropping the debug info changed nothing), and the machine peaks at 14.1 to
-      # 15.4 of the runner's 16.0 GB with the image's 4 GB of swap beside it. A part that
-      # overlaps it with another large compile ran out and the runner shut down (exit 143, "the
-      # runner has received a shutdown signal"). 12 GB of swap on the runner's temporary disk
-      # turns that into a slower build, not a dead runner; a build that fits never touches it.
-      # The compile this is for is this job's alone since the split.
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
-          free -m
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -524,6 +549,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # purlis's own Linux sandbox (#1040) needs Landlock ABI 6 (Linux 6.12), and its tests run
       # in this job and never skip. The runner's kernel and its Landlock, as a notice on the run,
       # so a red sandbox test is read against them without the job's log. A report: it never
@@ -653,9 +685,10 @@ jobs:
       # output and of its own skills catalogue, and what it takes in mid-chat, printed on
       # `measured:` lines for ADR 0102's and ADR 0099's amendments of 2026-11-09. The version
       # purlis supports, this runner's build of it from npm with no install scripts run, pointed
-      # at a loopback port that refuses: no model is called and no credential is used. The tests
-      # fail only on a Codex that is missing or another version, never on what it did, and are
-      # `#[ignore]`d everywhere else.
+      # at a loopback port that refuses, or at a stand-in model there: no model is called and no
+      # credential is used. The tests fail on a Codex that is missing or another version, and all
+      # but one never on what it did: that one (#10601) holds what a key leaves in Codex's prompt,
+      # which purlis's rule for the prompt rests on. They are `#[ignore]`d everywhere else.
       - name: Codex, measured
         if: matrix.part == 3
         run: |
@@ -772,6 +805,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # purlis's own Linux sandbox (#1040) needs Landlock ABI 6 (Linux 6.12), and its tests run
       # in this job and never skip. The runner's kernel and its Landlock, as a notice on the run,
       # so a red sandbox test is read against them without the job's log. A report: it never
@@ -885,14 +925,14 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # `rust-build-app`'s, for the same one large rustc of `purlis_app_lib`'s tests (#7200).
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -959,6 +999,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1).
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
@@ -1045,6 +1092,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: git-lfs
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1085,6 +1139,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1126,6 +1187,9 @@ jobs:
       # that turned one on; a build line it cannot read whole, a feature flag on one, or a
       # `test-support` feature the list leaves out is an error too.
       - run: node tools/release-features.mjs
+      # The listener workflow's path filter lists every crate and file purlis-core is built from,
+      # as `cargo metadata` and the sources say (#10537).
+      - run: node tools/listener-paths.mjs
       # `purlis-session-protocol/bench` so the latency bench, which only that feature builds, is
       # linted too (SC-16).
       - run: cargo clippy --workspace --all-targets --locked --features purlis-session-protocol/bench -- -D warnings
@@ -1142,6 +1206,64 @@ jobs:
       - run: cargo clippy -p purlis-app --lib --tests --locked -- -D warnings
       - run: |
           cargo metadata --no-deps --format-version 1 --locked | jq -e '.packages[] | select(.name == "purlis-app" or .name == "purlis-core") | (.features["forge-wiring"] != null) and ((.features.default // []) | index("forge-wiring") != null)' > /dev/null || { echo "::error::forge-wiring must exist and be a default feature of purlis-app and purlis-core"; exit 1; }
+  # **Clippy on macOS** (#10498): `lint` compiles no `cfg(target_os = "macos")` code, so nothing
+  # held it to the lints, `disallowed-methods` among them. In the merge queue alone, where
+  # `rust-checks` reads it, since pull requests' macOS jobs hold the queue's runners back
+  # (2026-11-02, above). A group that changes no crate with macOS code ends in seconds, and
+  # `ci-scope.test.mjs` fails when such a crate is missing below. The app's own
+  # tests are left out: that one build is the slowest here (see `forgeroute-macos`). The limit is
+  # well under the 90 minutes after which the queue drops a group whose required check has not
+  # ended.
+  lint-macos:
+    name: rust (clippy, macos-latest)
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: The commit this change is measured against
+        id: base
+        uses: ./.github/actions/change-base
+      - name: Whether this change touches a crate that holds macOS code
+        id: scope
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD)
+          if echo "$changed" | grep -qE '^(crates/(browser-engine|crash-handler|host|linux-sandbox|purlis-cli|purlis-core|same-user|skills|stand-in|studio-probe|terminal)/|app/src-tauri/|vendor/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no crate that holds macOS code has changed; not linted here"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+      # Main's macOS `app` cache, and nothing saved: the repository's caches are over their 10 GB.
+      # A `CARGO_*` variable on the job would change the key.
+      - if: steps.scope.outputs.run == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app
+          save-if: false
+      - name: Clippy
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          mkdir -p app/dist
+          cargo clippy --workspace --exclude purlis-app --all-targets --locked -- -D warnings
+          cargo clippy -p purlis-app --lib --bins --locked -- -D warnings
   # nextest does not run doctests, so cargo does, in a job of its own (#4255). In `rust`'s part 2
   # this step was 3 of the 5 minutes that made that part the slowest (22.8 against 17.6 to 18.4,
   # 2026-10-31), and no part needs it: the workspace has no doctest yet, so the 3 minutes are
@@ -1159,6 +1281,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1188,6 +1317,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1224,6 +1361,13 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -1243,9 +1387,10 @@ jobs:
   # build, every part of `rust` and the app's tests under `e2e` are. `!cancelled()` so a red one
   # still reports here as red, not as skipped, which a required check would count as passing.
   # Skipped is green only when the change touched nothing Rust reads (`changes`).
+  # Clippy on macOS runs in the merge queue alone, and must pass there (#10498).
   rust-checks:
     name: rust (fmt, clippy, test)
-    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
+    needs: [changes, lint, lint-macos, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
     if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
@@ -1253,10 +1398,15 @@ jobs:
         env:
           SCOPE: ${{ needs.changes.outputs.rust }}
           RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-app-e2e.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
+          EVENT: ${{ github.event_name }}
+          MACOS: ${{ needs.lint-macos.result }}
         run: |
           if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success success"; fi
           echo "scope: ${SCOPE:-unknown}, results: $RESULTS"
           test "$RESULTS" = "$want"
+          if [ "$EVENT" = merge_group ]; then macos=success; else macos=skipped; fi
+          echo "clippy on macOS: $MACOS"
+          test "$MACOS" = "$macos"
   # **The parity suite against a Docker pool** (#2045, spec #2041): the behaviour suite
   # (`app/src-tauri/src/behaviour.rs`) on its Docker pool target, each behaviour on a pool of its
   # own whose runner is a container of this build's runner image, reached through `docker exec`
@@ -1287,9 +1437,18 @@ jobs:
       PURLIS_PARITY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # Every commit: what the change is (the base's tip, or the commit before a push), and
           # purlis's whole history, which the whole first send's matrix sends (#9340, D9.4).
+          fetch-depth: 0
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 0
       - name: The commit this change is measured against
         id: base
@@ -1306,11 +1465,13 @@ jobs:
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
           echo "$changed"
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(first_send|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-forge|fake-harness|fixture-forge|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|driver|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/src/(heldact/pushread|forge/(hostroute|proxy/listener|runobjects|runprotection))(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite)(\.rs$|/)|crates/purlis-core/tests/support/(first_send|native_forge|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the host, the protocol, the sandbox or the browsers has changed; the parity suite is not run against Docker"
           fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 11
@@ -1368,6 +1529,8 @@ jobs:
           runner="seccomp=$PWD/crates/purlis-core/src/dockerpool/seccomp.json"
           contained "$runner" a_socket_never_bound_does_not_listen
           contained "$runner" a_server_on_a_socket_the_chat_bound_listens
+          # The runner image's own GNU tar opens the folders it unpacks into with `openat2` (#10408).
+          contained "$runner" tar_unpacks_an_archive
           # A thread's own descriptor table is tried on the host (`rust`): a container's
           # default profile refuses `unshare`, so no thread makes one there.
           contained default a_socket_never_bound_does_not_listen
@@ -1400,7 +1563,7 @@ jobs:
         run: >-
           tools/no-orphans.sh --reap --
           cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test it -E 'test(/^(a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back|a_chat_moves_to_a_docker_pools_runner_and_back)::/)'
+          --test it -E 'test(/^(a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back|a_chat_moves_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite::on_docker)::/)'
       # **A whole first send, cell by cell** (#9340, D9.3 and D9.4): purlis's whole history to a
       # fresh runner, a generated repository to it and its successor at the default and half memory,
       # a runner home filled until the send does not fit, a container stopped, a `docker exec`
@@ -1454,6 +1617,15 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -1470,11 +1642,13 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(first_send|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-forge|fake-harness|fixture-forge|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|driver|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/src/(heldact/pushread|forge/(hostroute|proxy/listener|runobjects|runprotection))(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite)(\.rs$|/)|crates/purlis-core/tests/support/(first_send|native_forge|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the pools or the SSH route has changed; the parity suite is not run against Docker on another machine"
           fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 11
@@ -1534,6 +1708,13 @@ jobs:
       FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1667,6 +1848,17 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
             --profile ci --retries 0 --no-tests fail \
             --test-threads 1 -E 'test(/^an_ssh_runner_host_outlives_the_sign_out_and_a_restart::/)'
+      # **The drivers' conformance suite on a native SSH host** (#10266): the cases a Docker pool
+      # passes in `parity`, on that same machine: this build's purlis installed there, its host kept
+      # by the account's systemd, and a chat started in a scope of its own. Run whatever the step
+      # above found, so each step's result is its own.
+      - name: The drivers' conformance suite on a native SSH host
+        if: ${{ !cancelled() && steps.systemd.outcome == 'success' }}
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^every_driver_passes_one_conformance_suite::on_an_ssh_host::/)'
       - name: What the other machines ran and said, if a test failed
         if: failure()
         run: |
@@ -1704,8 +1896,17 @@ jobs:
       FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # purlis's whole history, which the whole first send's remote cells send (#9340).
+          fetch-depth: 0
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 0
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
@@ -1916,6 +2117,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Nothing Rust reads has changed
         if: needs.changes.outputs.rust == 'false'
         run: echo "::notice::nothing Rust reads has changed; the licences and advisories are not checked"
@@ -1977,6 +2185,13 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -2010,7 +2225,7 @@ jobs:
           npm test -- \
             e2e/dialogs.test.ts e2e/fakeGitLab.test.ts e2e/fence.test.ts e2e/gitAnswer.test.ts e2e/recordedForge.test.ts \
             e2e/standInForge.test.ts e2e/upgrade.test.ts src/LoopPauseAsk.window.test.tsx src/PersonaMark.test.tsx src/StripMarks.test.tsx \
-            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/layoutProjects.test.ts src/phone/home.test.ts src/settings/linkedGroups.test.ts \
+            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/keptUpdates.rust.test.ts src/layoutProjects.test.ts src/phone/home.test.ts src/settings/linkedGroups.test.ts \
             src/specimen/Specimen.test.tsx src/theme/consentToggles.test.ts src/theme/contrast.test.ts src/theme/core.test.ts \
             src/theme/forced-colors.test.ts src/theme/grounds.test.ts src/theme/railIcons.vendor.test.ts src/theme/registry.test.ts \
             src/theme/theme.test.ts src/theme/themeIds.test.ts src/theme/tint.test.ts src/ui/buildingDoc.test.ts src/ui/field/fieldHelp.guard.test.ts \
@@ -2063,9 +2278,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent, the base branch's tip: main
           # as it is now, which is what the change is measured against.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - name: The commit this change is measured against
         id: base
@@ -2167,6 +2391,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: host-bench
@@ -2251,9 +2482,18 @@ jobs:
       checks: read
     steps: &app-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent, main as it is now: the cold
           # start below is measured against main's build of it (#1866).
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - name: Nothing the app is built from has changed
         if: needs.changes.outputs.app == 'false'
@@ -2444,7 +2684,10 @@ jobs:
   #
   # The tests run as a normal user, not the container's root: root reads a file whose mode
   # says nobody may, and a test about refusing such a file would pass or fail for the wrong
-  # reason. The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
+  # reason. They run under nextest, as `rust` and `macos-tests` run theirs, each in a process of
+  # its own: under `cargo test` a secret one test remembered was masked in another's text, and the
+  # guard oracle's drain, which kills every process below its own, reached its neighbours'
+  # (#10598). The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
   # is held on the Ubuntu runners, not inside a container. No build cache: it would be evicted
   # within hours and saving it costs minutes, so only the crate registry is kept.
   fedora:
@@ -2454,10 +2697,18 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
-      # An init that reaps, as every desktop has. Without it PID 1 is the runner's
-      # `tail -f /dev/null`, a killed orphan stays a zombie, and the executor's tests that a
-      # helper is stopped read the zombie as still running (seen on this job's first run).
-      options: --init
+      # `--pid=host`: the system's own pid namespace, the one a person's Fedora runs purlis in. In
+      # one of the container's own, what runs above purlis is hidden, so purlis takes itself for a
+      # sandboxed chat's process (`hookwire/reach.rs`) and refuses what a terminal may do. That
+      # failed over 130 tests a night from 2026-11-18, the first with #6999 (#10598).
+      #
+      # It also puts the runner's own processes above the tests', and those reap a killed orphan.
+      # `--init` was here for that: with PID 1 the runner's `tail -f /dev/null`, an orphan stayed a
+      # zombie, and the executor's tests that a helper is stopped read it as still running.
+      #
+      # `--cap-add=SYS_PTRACE`: Docker's seccomp profile allows `pidfd_getfd`, which a session host
+      # calls to take over a terminal, only with it. The tests' user does not hold the capability.
+      options: --pid=host --cap-add=SYS_PTRACE
     env:
       CARGO_TARGET_DIR: /home/ci/target
       FEDORA: "44"
@@ -2474,6 +2725,12 @@ jobs:
       # test. `openssl-devel` is only the library's headers. `ssh` (`openssh-clients`), which the
       # CLI's test of a chat's ssh route runs through it (#3536): here, where `nc` is ncat, is
       # where the route once failed.
+      #
+      # For the same reason (#10598): `strace` and `systemd-tmpfiles` (`systemd`), which the guard
+      # oracle runs; `lsof`, which says whether a chat's background command still runs; `man`,
+      # which the merge guard trusts only where it is installed; and `docker` (`docker-cli`),
+      # without which `purlis pool doctor` stops before the check its test reads. `setsid`
+      # (`util-linux`) starts the tests, below.
       - name: Fedora's build dependencies for Tauri, and a display to start the app in
         timeout-minutes: 15
         run: |
@@ -2482,9 +2739,11 @@ jobs:
             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
             libappindicator-gtk3-devel librsvg2-devel \
             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
-            nmap-ncat openssh-clients python3
-          test -x /usr/bin/nc
-          test -x /usr/bin/ssh
+            nmap-ncat openssh-clients python3 \
+            strace lsof man-db systemd docker-cli util-linux
+          for program in nc ssh strace lsof man systemd-tmpfiles docker setsid; do
+            command -v "$program" || { echo "::error::Fedora's packages above gave no $program"; exit 1; }
+          done
           openssl version
           cat /etc/fedora-release
           got=$(. /etc/os-release && echo "$VERSION_ID")
@@ -2492,16 +2751,34 @@ jobs:
             echo "::warning::the image runs Fedora $got, but docs/platforms.md says Fedora $FEDORA: update the row and this job"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
       # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
       - uses: ./.github/actions/pinned-gh
-      # A user to build and test as, owning the checkout, with its own rustup.
+      # In a system folder too, as Ubuntu's image has one: a test gives `gh` only those on its PATH.
+      - name: The pinned gh, in a system folder
+        run: install -m 0755 "$(command -v gh)" /usr/local/bin/gh
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # Out of root's folders, where the user below may not look.
+      - name: nextest, for every user
+        run: install -m 0755 "$(command -v cargo-nextest)" /usr/local/bin/cargo-nextest
+      # A user to build and test as, owning the checkout, with its own rustup. Its uid is never the
+      # runner's own, 1001: the container shares the runner's pid namespace, and
+      # `no-orphans.sh --reap` below kills what this uid left running.
       - name: A normal user, with Rust
         run: |
-          useradd --create-home --uid 1001 ci || useradd --create-home ci
+          useradd --create-home --uid 4200 ci
           chown -R ci: "$GITHUB_WORKSPACE"
           init=/tmp/rustup-init
           curl --proto =https --tlsv1.2 -sSfo "$init" \
@@ -2513,6 +2790,7 @@ jobs:
       # repository's caches turned over in under three hours at their 10 GB, so it was gone by
       # then and only pushed out caches the gates read.
       - name: Build the app
+        id: build
         run: |
           chown -R ci: /home/ci
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" sh -c \
@@ -2524,15 +2802,35 @@ jobs:
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             cargo fetch --locked
+      # The programs the tests look for beside their own binary, as `rust-build` builds them:
+      # without `sandbox-probe`, the tests of a chat's real sandbox fail or try nothing.
+      - name: The probes and the fake harness the tests run
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
       # Under `tools/no-orphans.sh`, as the `rust` job runs its tests (#923, #965), inside
       # `runuser` so the check counts the `ci` user's processes, the ones the tests start.
-      # `--reap` is safe here: the container is the job's own.
+      # `--reap` is safe here: nothing else on the runner has that user's uid.
+      #
+      # `setsid` gives them a process group of that user's own. The step's is led by its shell,
+      # which is root's, so purlis could not read which sockets its own group holds.
+      #
+      # The tests that need a Docker engine are left out, as in `rust`.
       - name: The core's and the CLI's tests, as a normal user
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
-            tools/no-orphans.sh --reap -- \
-            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --no-fail-fast
+            setsid --wait tools/no-orphans.sh --reap -- \
+            cargo nextest run --locked -p purlis-core -p purlis-terminal -p purlis-cli --profile ci \
+            -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+      # nextest runs no doctests. This and the start below run whatever the tests said, so a red
+      # night still says whether the app starts.
+      - name: The core's and the CLI's doctests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --doc
       - name: The app starts and draws a window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             APP=/home/ci/target/debug/purlis-app LIMIT_MS=20000 CEILING_MS=30000 \
@@ -2593,6 +2891,13 @@ jobs:
       CARGO_BUILD_JOBS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       # J1 and the usage smoke, in whichever part holds them, fail on CI on any other gh.
       - uses: ./.github/actions/pinned-gh
@@ -2647,6 +2952,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2657,12 +2971,18 @@ jobs:
         with:
           directory: app
       - uses: ./.github/actions/rust-toolchain
-      - name: The Rust target for the simulator
-        run: rustup target add aarch64-apple-ios-sim
+      - name: The Rust targets for the simulator and for an iPhone
+        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - name: The machine
         run: |
           sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
           xcodebuild -version
+      # Usage data's crate is made for the phone too, and the bridge does not link it yet (#10702):
+      # until it does, this is what says that it builds for one (#10806). A library needs no signing.
+      - name: Usage data's crate, for an iPhone
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: cargo build --locked -p purlis-usage-data --target aarch64-apple-ios
       - name: The app's tests
         run: sh ios/test.sh
       - name: The test results
@@ -2686,6 +3006,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -2744,6 +3073,15 @@ jobs:
       TESTS: -p studio-probe -p purlis-core -p purlis-cli --lib --test it --test a_studio_extension_is_confined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -2879,6 +3217,15 @@ jobs:
         kind: [plain, vite, next, dial-plain, dial-express, dial-vite, dial-refused]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -2925,6 +3272,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # On every change: the whole-tree guards below link with mold too (`RUSTFLAGS` above), so a
       # change that leaves Rust out of scope needs the linker as much as the replay does.
       - name: The linker
@@ -2964,6 +3318,7 @@ jobs:
           a_no_seed_mark_is_made_only_in_the_window::
           only_attendance_compares_permission_mode_with_bypass::
           seven_unsafe_blocks::
+          the_runner_image_and_its_plugin_change_only_with_the_runner_contract::
           no_old_name_is_spelled_in_the_window_or_its_assets::
           every_deferral_names_its_ticket::
           every_repo_path_comes_from_the_resolver::
@@ -3061,6 +3416,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps: &scenario-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # bubblewrap and socat: Claude Code's Linux sandbox runs through them, and a project
       # purlis makes runs its chats sandboxed (ADR 0067 §1).
       # Cached and bounded, as the `rust` job's (#1477): this is the step that took 1,285 s on
@@ -3771,6 +4133,13 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

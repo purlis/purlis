@@ -25,6 +25,11 @@
 //!   start again** on that row starts it told to carry on, while its dispatch still runs
 //!   ([`still_at_work`]). Only **End task** on that row (or Forget, for a chat listed across
 //!   the window, [`NotBack::LetGo`]) ends it, and then its asking chat is told.
+//! - **One that waits on its request comes back waiting** (#10653, [`Owed::Waiting`]): asleep,
+//!   where it slept or was at rest with nothing asked of it; told to carry on, where it was sent
+//!   a message it has not reported on; started with its usual wake line, where work of its own
+//!   was cut off. One nothing can resume is left out ([`AtLaunch::waits_ended`]): its wait ends,
+//!   with the last report it sent, and never as a task that sent none.
 //! - **A brief is not dispatched a second time** ([`dispatched_before`]). A chat cut off in the
 //!   middle of `purlis dispatch` never read its answer, and asks again when it carries on:
 //!   the same brief, to the same persona, while the task that brief started before the chat's
@@ -94,6 +99,10 @@ pub struct AtLaunch {
     /// nothing was listening (#8471), by the number they were recorded under, which is what their
     /// runner is recorded by: each comes back ended with it, unstarted.
     back_without_its_runner: Vec<u32>,
+    /// The tasks left out of it that waited on their request, in the record's order (#10653).
+    pub waits_ended: Vec<Chat>,
+    /// The tasks of [`Self::back`] that wait on their request, by chat id.
+    waits: Vec<String>,
     /// The tasks that are told to carry on as they start, by chat id.
     carry_on: Vec<String>,
     /// The tasks listed under an asking chat the record brings back, by chat id: the ones
@@ -157,6 +166,11 @@ impl AtLaunch {
     /// record brings back: one that is reported for where it does not start.
     pub fn is_a_listed_task(&self, id: &str) -> bool {
         self.listed.iter().any(|listed| listed == id)
+    }
+
+    /// Whether the chat with the id `id` comes back as a task that waits on its request.
+    pub fn waits(&self, id: &str) -> bool {
+        self.waits.iter().any(|one| one == id)
     }
 
     /// **Whether `chat`, one of [`Self::back`]'s, comes back ended with its runner** (#8471): a
@@ -229,9 +243,29 @@ fn its_dispatch<'a>(
     running: &'a [dispatchrecord::Record],
     chat: &Chat,
 ) -> Option<&'a dispatchrecord::Record> {
+    let owes = chat.from.as_ref()?.report == Owed::Due;
+    owes.then(|| the_dispatch(root, running, chat)).flatten()
+}
+
+/// [`its_dispatch`], for a task that waits on its request (#10653), with the request's number.
+fn its_waiting_dispatch<'a>(
+    root: &Path,
+    running: &'a [dispatchrecord::Record],
+    chat: &Chat,
+) -> Option<(&'a dispatchrecord::Record, u64)> {
+    let request = chat.from.as_ref()?.report.request()?;
+    Some((the_dispatch(root, running, chat)?, request))
+}
+
+/// The running dispatch the store has of task `chat`, whatever it owes.
+fn the_dispatch<'a>(
+    root: &Path,
+    running: &'a [dispatchrecord::Record],
+    chat: &Chat,
+) -> Option<&'a dispatchrecord::Record> {
     let from = chat.from.as_ref()?;
     let id = chat.identity.id.as_deref()?;
-    if from.mode != Mode::Task || from.report != Owed::Due {
+    if from.mode != Mode::Task {
         return None;
     }
     let folder = chat
@@ -255,6 +289,50 @@ fn its_dispatch<'a>(
 /// meanwhile, by another hand, leaves a chat that is told nothing.
 pub fn still_at_work(root: &Path, running: &[dispatchrecord::Record], chat: &Chat) -> bool {
     its_dispatch(root, running, chat).is_some()
+        || its_waiting_dispatch(root, running, chat).is_some()
+}
+
+/// How a task that waits on its request comes back at a launch (#10653).
+enum WaitsHow {
+    /// As its entry says: hibernated, or its program ran on.
+    AsItIs,
+    /// It was at rest with nothing asked of it: it comes back asleep.
+    Asleep,
+    /// It was sent a message it has not reported on.
+    CarriesOn,
+    /// Work of its own, or a turn, was cut off: its wake line says so.
+    Started,
+    /// Nothing can resume it.
+    Ends,
+}
+
+impl WaitsHow {
+    /// `chat`'s, by its `dispatch`: `left` that its program runs on, `gone` that its runner went.
+    fn of(
+        root: &Path,
+        chat: &Chat,
+        dispatch: &dispatchrecord::Record,
+        left: bool,
+        gone: bool,
+    ) -> Self {
+        let told = dispatch.waits.as_ref().is_some_and(|waits| waits.fix_owed)
+            || chat
+                .number
+                .is_some_and(|number| !crate::dispatchtalk::waiting(root, number).is_empty());
+        if left {
+            Self::AsItIs
+        } else if gone || chat.resume.is_none() {
+            Self::Ends
+        } else if chat.hibernated.is_some() {
+            Self::AsItIs
+        } else if told {
+            Self::CarriesOn
+        } else if crate::wakeline::of_chat(chat, false).is_some() {
+            Self::Started
+        } else {
+            Self::Asleep
+        }
+    }
 }
 
 /// **What a launch does with the tasks of `record` that had not reported** (#1513): `running`
@@ -309,6 +387,8 @@ pub fn at_launch_where(
     let mut back_without_its_runner = Vec::new();
     let mut back = Vec::new();
     let mut restored = Vec::new();
+    let mut waits = Vec::new();
+    let mut waits_ended = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for chat in &record.chats {
         let first = chat
@@ -316,6 +396,40 @@ pub fn at_launch_where(
             .id
             .as_ref()
             .is_some_and(|id| seen.insert(id.clone()));
+        if let Some((dispatch, request)) = its_waiting_dispatch(root, running, chat)
+            && first
+        {
+            let left = left_running(chat);
+            let gone = !left && runner_of(chat).is_some_and(|now| now != Whereabouts::Kept);
+            let id = chat.identity.id.clone().unwrap_or_default();
+            let mut chat = chat.clone();
+            match WaitsHow::of(root, &chat, dispatch, left, gone) {
+                WaitsHow::Ends => {
+                    waits_ended.push(chat);
+                    continue;
+                }
+                WaitsHow::CarriesOn => {
+                    listed.push(id.clone());
+                    carry_on.push(id.clone());
+                }
+                WaitsHow::Asleep => {
+                    chat.hibernated = Some(reopen::Hibernation {
+                        by: reopen::HibernatedBy::Idle,
+                        at: u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0),
+                    });
+                }
+                WaitsHow::Started => listed.push(id.clone()),
+                WaitsHow::AsItIs => {}
+            }
+            restored.push(UnderItsAsker::of(
+                record,
+                &chat,
+                Standing::Waits { request },
+            ));
+            waits.push(id);
+            back.push(chat);
+            continue;
+        }
         let stands = if first {
             vouched(root, record, running, chat)
         } else {
@@ -408,7 +522,11 @@ pub fn at_launch_where(
     }
     let news = news_of(root, &back, running, restored);
     // A tab left showing a chat that is not coming back shows its own chat again.
-    let gone: Vec<u32> = not_resumed.iter().filter_map(|chat| chat.number).collect();
+    let gone: Vec<u32> = not_resumed
+        .iter()
+        .chain(&waits_ended)
+        .filter_map(|chat| chat.number)
+        .collect();
     for chat in &mut back {
         if chat.shows.is_some_and(|shown| gone.contains(&shown)) {
             chat.shows = None;
@@ -423,6 +541,8 @@ pub fn at_launch_where(
         with_its_runner,
         left_behind,
         back_without_its_runner,
+        waits_ended,
+        waits,
         carry_on,
         listed,
         news,
@@ -666,6 +786,7 @@ pub fn end_at_launch(
             outcome: Outcome::Failed,
             text: not_brought_back(why),
             changed: dispatchrecord::Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -914,8 +1035,22 @@ pub struct Owing {
     pub id: String,
     /// The chat that asked, as the record names it: whose chat it is handed to.
     pub asker: ChatRef,
+    /// The task's chat, by its lasting id, where the record names one.
+    pub by: Option<String>,
     /// The report, as the chat that asked is told it.
     pub report: Handback,
+}
+
+/// The last report `record`'s task sent while it waits on its request, as [`report_of`] rebuilds one:
+/// it is kept among the earlier ones, since it ended nothing.
+pub fn last_while_waiting(root: &Path, record: &dispatchrecord::Record) -> Option<Handback> {
+    let last = record.earlier.last()?.report.clone();
+    let as_ended = dispatchrecord::Record {
+        report: Some(last),
+        ended_by: None,
+        ..record.clone()
+    };
+    report_of(root, &as_ended)
 }
 
 /// `record`'s report as the chat that asked is told it, rebuilt from the record: its own
@@ -1058,14 +1193,24 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
             Some(Owing {
                 id: record.id,
                 asker: record.asker.chat,
+                by: record.worker.chat.id,
                 report,
             })
         })
         .collect()
 }
 
+/// One report [`hand_to`] left for the chat that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOver {
+    /// The dispatch's record.
+    pub id: String,
+    /// The file it waits in for that chat's next turn.
+    pub file: PathBuf,
+}
+
 /// **Hands the reports [`take_back`] took to chat `chat`**, the chat that asked, reopened and
-/// started: each is left for its own next turn. Answers how many were left.
+/// started: each is left for its own next turn. Answers each one left, with its file.
 ///
 /// **Left first, then claimed** ([`dispatchrecord::delivered_late`], under the store's lock):
 /// the app dying between the two leaves the report with the chat and still owed on its
@@ -1073,15 +1218,16 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
 /// the one whose claim comes second takes back what it left. A copy kept for the workspace
 /// again meanwhile goes with the claim. **A report that cannot be written for the chat is
 /// given back** as a start that did not happen gives it back ([`give_back`]).
-pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
-    let mut handed = 0;
+pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> Vec<HandedOver> {
+    let mut handed = Vec::new();
     for one in owing {
         let owed =
             dispatchrecord::read(root, &one.id).is_some_and(|record| record.undelivered.is_some());
         if !owed {
             continue;
         }
-        let Ok(file) = handback::leave_at(root, For::Chat(chat), &one.report) else {
+        let left = handback::leave_of(root, For::Chat(chat), &one.report, one.by.as_deref());
+        let Ok(file) = left else {
             give_back(root, std::slice::from_ref(one));
             continue;
         };
@@ -1090,7 +1236,10 @@ pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
                 if let Some(name) = claimed.kept.as_deref() {
                     handback::withdraw(root, name);
                 }
-                handed += 1;
+                handed.push(HandedOver {
+                    id: one.id.clone(),
+                    file,
+                });
             }
             // Handed over by another reopen meanwhile: this copy is not the chat's to read.
             _ => handback::took(root, &file),
@@ -1128,7 +1277,8 @@ pub fn give_back(root: &Path, owing: &[Owing]) {
 
 /// `one`'s report, kept for the workspace it was asked from again: the name it is kept under.
 fn kept_for_its_workspace(root: &Path, one: &Owing) -> Option<String> {
-    let file = handback::leave_at(root, For::Place(&one.report.to_workspace), &one.report).ok()?;
+    let place = For::Place(&one.report.to_workspace);
+    let file = handback::leave_of(root, place, &one.report, one.by.as_deref()).ok()?;
     handback::kept_name(root, &file)
 }
 

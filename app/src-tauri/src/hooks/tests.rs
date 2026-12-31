@@ -2855,6 +2855,80 @@ fn a_running_chats_spooled_line_is_recorded_once_the_chat_is_heard_from_again() 
     assert!(!spool::holds_lines(&spooling, 7), "the spool is empty");
 }
 
+/// #10234: a line heard from one chat has that chat's read-here folder read, by the id its number is
+/// given, and leaves every other chat's as it is.
+#[cfg(unix)]
+#[test]
+fn a_line_heard_from_one_chat_reads_its_read_here_folder_and_no_other_chats() {
+    use purlis_core::hookwire::{VaultReadHereAsk, spool};
+    use purlis_core::secrets::readherespool;
+    const SEVEN: &str = "01J9CHAT000000000000000007";
+    const EIGHT: &str = "01J9CHAT000000000000000008";
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = Where {
+        within: dir.path().to_path_buf(),
+        socket: dir.path().join(".purlis/app/hooks.sock"),
+    };
+    let plane: PlaneId = serde_json::from_value(serde_json::json!(dir.path())).expect("a plane id");
+    let root = plane.root().to_path_buf();
+    let hooks =
+        Hooks::listening_on(plane, &at, Arc::new(|_| {}), Arc::new(|_| {})).expect("listening");
+    hooks.ids_by(Arc::new(|chat| match chat {
+        7 => Some(SEVEN.to_owned()),
+        8 => Some(EIGHT.to_owned()),
+        _ => None,
+    }));
+    let all = crate::vaults::read_here_spool().expect("a spool");
+    let started = |id: &str, key: &str| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+        let folder = readherespool::ready(&all, &root, id, &key).expect("made");
+        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None, None)
+            .expect("kept");
+        (folder, key)
+    };
+    let keeps = |chat: u32, token: &_, (folder, key): &(PathBuf, _)| {
+        let read = VaultReadHereAsk {
+            chat,
+            vault: "team".to_owned(),
+            keys: vec!["TOKEN".to_owned()],
+        };
+        readherespool::append(folder, token, key, &read).expect("a line");
+    };
+    let lines = |folder: &Path| std::fs::read_dir(folder).expect("listed").count();
+    let (seven, eight) = (hooks.token_for(7), hooks.token_for(8));
+    let (sevens, eights) = (started(SEVEN, "7a"), started(EIGHT, "8b"));
+    keeps(8, &eight, &eights);
+
+    // Twice: the second look is after the whole of the first, on the one thread that looks.
+    for call in ["toolu_one", "toolu_two"] {
+        keeps(7, &seven, &sevens);
+        assert_eq!(lines(&sevens.0), 1);
+        let call = purlis_core::hookwire::ToolCall {
+            chat: 7,
+            tool_hook: "posttooluse".to_owned(),
+            tool: Some("Read".to_owned()),
+            call: Some(call.to_owned()),
+            args: None,
+            decision: purlis_core::hookwire::Decision::None,
+            rule: None,
+            arm: None,
+            hook_ms: 1,
+            agent: None,
+            at_ms: 0,
+            skill: None,
+        };
+        let delivered = purlis_core::hookwire::deliver_tool(&at.socket, Some(&seven), &call)
+            .expect("delivered");
+        assert_eq!(delivered, purlis_core::hookwire::Delivered::Taken);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while lines(&sevens.0) > 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(lines(&sevens.0), 0, "the heard chat's line is read");
+    }
+    assert_eq!(lines(&eights.0), 1, "the other chat's line was read too");
+}
+
 #[test]
 fn the_run_a_clear_begins_is_told_with_the_conversation_it_moved_to() {
     // ADR 0066's `clear`: the event log begins the run, and the record has to hold it as
@@ -3774,6 +3848,71 @@ fn exec_through(
     all
 }
 
+/// A prompt the session host drained late (#10601) is heard only from the host its chat runs on.
+#[test]
+fn a_prompt_heard_late_is_told_from_the_host_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{PromptHeardLate, Speaker, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let (tells, told) = std::sync::mpsc::channel();
+    hooks.when_prompt_unheard({
+        let tells = Mutex::new(tells);
+        Arc::new(move |unheard| tells.lock().unwrap().send(unheard).unwrap())
+    });
+    let late = |chat| {
+        Heard::PromptLate(PromptHeardLate {
+            chat,
+            speaker: Speaker::default(),
+        })
+    };
+    let heard = || match told.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(PromptUnheard::Late(late)) => late.chat,
+        other => panic!("not a prompt heard late: {other:?}"),
+    };
+
+    here.take(1, 1, late(7), Arc::new(|_| {}));
+    here.take(1, 2, late(3), Arc::new(|_| {}));
+    assert_eq!(heard(), 3, "chat 7 is not this machine's host's");
+    builds.take(2, 1, late(7), Arc::new(|_| {}));
+    assert_eq!(heard(), 7);
+}
+
+/// A prompt drained after its turn's end was said is heard after that end, however slowly the end
+/// is taken.
+#[test]
+fn a_prompt_heard_late_is_told_in_its_place_among_the_reports() {
+    use purlis_core::hookwire::{Conversation, PromptHeardLate, Report, Speaker, relay::Heard};
+    let (hooks, _here, builds) = routed_hearing();
+    let (tells, told) = std::sync::mpsc::channel();
+    hooks.when_reported({
+        let tells = Mutex::new(tells.clone());
+        Arc::new(move |_: &Report| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            tells.lock().unwrap().send("the end of its turn").unwrap();
+        })
+    });
+    hooks.when_prompt_unheard({
+        let tells = Mutex::new(tells);
+        Arc::new(move |_| tells.lock().unwrap().send("its prompt").unwrap())
+    });
+    let ended = Report {
+        chat: 7,
+        event: purlis_core::state::Event::Stop,
+        conversation: Conversation::Named("one".to_owned()),
+        pid: None,
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    let late = PromptHeardLate {
+        chat: 7,
+        speaker: Speaker::default(),
+    };
+    builds.take(2, 1, Heard::Report(ended), Arc::new(|_| {}));
+    builds.take(2, 2, Heard::PromptLate(late), Arc::new(|_| {}));
+    let next = || told.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(next(), Ok("the end of its turn"));
+    assert_eq!(next(), Ok("its prompt"));
+}
+
 /// A runner's host says the commit it made for a chat of its own (#9796), and no other host says
 /// one of it.
 #[test]
@@ -3793,6 +3932,81 @@ fn a_commit_is_heard_from_the_runner_its_chat_is_on_alone_and_at_once() {
     builds.take(2, 1, Heard::Committed(made.clone()), Arc::new(|_| {}));
     // Told as the line is taken, so a report taken after it knows of the commit.
     assert_eq!(*told.lock().unwrap(), [made]);
+}
+
+/// #10619: told as the line is taken, for its chat is answered next, and only by that chat's host.
+#[test]
+fn a_chat_named_for_an_untaken_value_is_heard_from_its_own_host_alone_and_at_once() {
+    use purlis_core::hookwire::{ValueUntaken, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<ValueUntaken>>> = Arc::default();
+    hooks.when_a_value_is_untaken({
+        let told = Arc::clone(&told);
+        Arc::new(move |untaken| told.lock().unwrap().push(untaken))
+    });
+    let untaken = ValueUntaken { chat: 7 };
+
+    here.take(1, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [untaken]);
+}
+
+/// A runner's host's report of an undeclared run (#9736) is heard only from the host its chat runs
+/// on: one host can't draw a Notice on another's chat.
+#[test]
+fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{UndeclaredProgram, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<UndeclaredProgram>>> = Arc::default();
+    hooks.when_undeclared({
+        let told = Arc::clone(&told);
+        Arc::new(move |asked| told.lock().unwrap().push(asked))
+    });
+    let asked = UndeclaredProgram {
+        chat: 7,
+        persona: "devops".into(),
+        program: "psql".into(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+
+    here.take(1, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [asked]);
+}
+
+/// A runner's host's report of a process ended for want of memory (#10429) is heard only from the
+/// host its chat runs on, as an undeclared run is.
+#[test]
+fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{MemoryEnded, ProcessEnded, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
+    hooks.when_memory_ended({
+        let told = Arc::clone(&told);
+        Arc::new(move |ended| told.lock().unwrap().push(ended))
+    });
+    let ended = MemoryEnded {
+        chat: 7,
+        total: 44 << 30,
+        process: Some(ProcessEnded {
+            program: "rustc".into(),
+            used: 12 << 30,
+            chat_used: 24 << 30,
+            share: 13 << 30,
+            chats: 3,
+        }),
+    };
+
+    here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [ended]);
 }
 
 #[test]
@@ -3824,6 +4038,23 @@ fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     // The pool's link ending leaves this machine's as it was.
     builds.unlinked(2);
     assert_eq!(exec_through(&here, 1, 20, 3).len(), 2);
+}
+
+/// The home is this machine's host: a pool's link that ends is none to it, nor is one from before.
+#[test]
+fn a_projects_home_is_waited_for_as_the_link_its_lines_come_over_ends_and_no_other() {
+    let (_hooks, here, builds) = routed_hearing();
+    here.linked(1);
+    builds.linked(2);
+    let awaited = || here.home().awaited_for_tests();
+
+    builds.unlinked(2);
+    assert_eq!(awaited(), 0, "a pool's");
+    here.linked(3);
+    here.unlinked(1);
+    assert_eq!(awaited(), 0, "the lines come over another by now");
+    here.unlinked(3);
+    assert_eq!(awaited(), 1);
 }
 
 #[test]
@@ -3858,6 +4089,42 @@ fn an_ask_heard_over_a_link_knows_the_runner_its_host_said_it_reached() {
         None
     );
     assert_eq!(reached_over_the_link(), None);
+}
+
+/// **A turn's report is heard knowing the runner its link reached too** (#10438), through the queue
+/// that keeps a project's lines in order: a chat on a draining runner says nothing of its pool's
+/// sign-ins. The next line, over a link whose host does not say, knows none.
+#[test]
+fn a_report_heard_in_order_knows_the_runner_its_link_reached() {
+    use purlis_core::hookwire::relay::Heard;
+    use purlis_core::hookwire::{Conversation, Report};
+    let (hooks, _here, builds) = routed_hearing();
+    let (told, heard) = std::sync::mpsc::channel();
+    hooks.when_reported(Arc::new(move |report: &Report| {
+        let _ = told.send((report.chat, heard_from_a_pool(), reached_over_the_link()));
+    }));
+    builds.linked(2);
+    let report = || {
+        Heard::Report(Report {
+            chat: 7,
+            event: purlis_core::state::Event::Stop,
+            conversation: Conversation::Named("one".to_owned()),
+            pid: None,
+            agent: None,
+            detail: purlis_core::state::Detail::default(),
+        })
+    };
+    let pool = Some("builds".to_owned());
+    let old = Some("builds/old".to_owned());
+    builds.take_reached(2, old.clone(), 1, report(), Arc::new(|_| {}));
+    builds.take_reached(2, None, 2, report(), Arc::new(|_| {}));
+    let next = || {
+        heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("heard")
+    };
+    assert_eq!(next(), (7, pool.clone(), old));
+    assert_eq!(next(), (7, pool, None));
 }
 
 /// A refused write of a repository's git folder that was there as a Claude Code chat started, or
@@ -4319,5 +4586,61 @@ fn a_credentials_kind_from_the_hook_never_offers_a_grant_whatever_the_path() {
             (BlockOffer::Brokered, None, credentials.clone()),
             "{operation:?}"
         );
+    }
+}
+
+/// #10619: once this window's link to its host ends, a chat of this machine asks in its home, so
+/// what was answered here of an ask that timed out answers no request after it. A runner's chat
+/// has its asks in a window alone, and a pool's link that ends changes nothing for any.
+#[test]
+fn an_answer_kept_for_a_chats_same_request_goes_as_the_link_to_its_host_ends() {
+    use purlis_core::harness::asks::{Admitted, Answerer};
+    use purlis_core::harness::hooked::Source;
+    use std::time::Instant;
+    const ON_A_RUNNER: u32 = 7;
+    let person = Answerer::admitted(Admitted::LocalUi).expect("the window answers");
+    let asks_to_run = |command: &str| {
+        serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    for kept in ["allow", "deny"] {
+        let (hooks, here, builds) = routed_hearing();
+        here.linked(1);
+        builds.linked(2);
+        let raise = |chat: u32, command: &str| {
+            hooks
+                .asks()
+                .raise(
+                    &chat.to_string(),
+                    Source::ClaudeCode,
+                    &asks_to_run(command),
+                    Instant::now(),
+                )
+                .expect("raised")
+        };
+        for chat in [3, 4, ON_A_RUNNER] {
+            let held = raise(chat, "npm test");
+            hooks.asks().lapse(&held.raised.id, Instant::now());
+            hooks
+                .answer(chat, &held.raised.id.to_string(), kept, person)
+                .expect("kept");
+        }
+
+        builds.unlinked(2);
+        let still = raise(4, "npm test").answered.try_recv();
+        assert_eq!(still.expect("kept").id, kept, "a pool's link ended");
+        let lapsed = raise(3, "npm run lint").raised.id;
+        hooks.asks().lapse(&lapsed, Instant::now());
+
+        here.unlinked(1);
+
+        assert!(hooks.asks().lapsed(Instant::now()).is_empty());
+        let again = raise(3, "npm test");
+        assert!(again.answered.try_recv().is_err(), "asked again: {kept}");
+        let on_a_runner = raise(ON_A_RUNNER, "npm test").answered.try_recv();
+        assert_eq!(on_a_runner.expect("kept").id, kept);
     }
 }

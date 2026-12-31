@@ -86,6 +86,14 @@ async function startEditing(user: ReturnType<typeof userEvent.setup>) {
 /** The question a leave asks, once it is up. */
 const question = () => screen.findByRole("alertdialog", { name: "Save your changes to deploy?" });
 
+/** Save can be pressed: something changed, and the text now typed has been checked. */
+const savable = () =>
+  waitFor(() => {
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    expect(save).not.toHaveAttribute("aria-disabled");
+  });
+
 describe("Edit, in place", () => {
   it("turns the Text tab into the editor, and Stop editing back", async () => {
     core();
@@ -183,7 +191,7 @@ describe("Edit, in place", () => {
     const user = userEvent.setup();
     typeIn(await startEditing(user), "More.\n");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    await savable();
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(asked.find((one) => one.cmd === "skill_save")?.args).toMatchObject({
@@ -207,7 +215,7 @@ describe("Edit, in place", () => {
     const user = userEvent.setup();
     typeIn(await startEditing(user), "More.\n");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    await savable();
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/changed on disk/)).toBeInTheDocument();
     expect(screen.getByTestId("skill-unsaved")).toBeInTheDocument();
@@ -224,8 +232,8 @@ describe("Edit, in place", () => {
     expect((await editorText()).textContent).toContain("More.");
     expect(screen.getByTestId("skill-unsaved")).toBeInTheDocument();
     // Never saved on the word of a lint not yet asked of the text drawn afresh.
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
+    await savable();
   });
 });
 
@@ -339,7 +347,7 @@ describe("the editor's unsaved text, as the window's unsaved work (#3929)", () =
     typeIn(await startEditing(user), "More.\n");
 
     const [work] = unsavedIn(PLANE);
-    expect(await work.save()).toBeUndefined();
+    expect(await work.save?.()).toBeUndefined();
     expect(asked.filter((one) => one.cmd === "skill_save").map((one) => one.args)).toEqual([
       expect.objectContaining({ plane: PLANE, name: "deploy", was: TEXT, now: `${TEXT}More.\n` }),
     ]);
@@ -357,7 +365,7 @@ describe("the editor's unsaved text, as the window's unsaved work (#3929)", () =
     typeIn(await startEditing(user), "More.\n");
 
     const [work] = unsavedIn(PLANE);
-    expect(await work.save()).toBe("nothing was saved: its frontmatter names no description:");
+    expect(await work.save?.()).toBe("nothing was saved: its frontmatter names no description:");
     expect(skillEditIn(STUDIO_HISTORY)?.now).toBe(`${TEXT}More.\n`);
     expect(unsavedIn(PLANE)).toHaveLength(1);
   });

@@ -71,7 +71,7 @@ export function NewVault({
         </>
       }
       // The guided set-up draws its own answers in the footer (`VaultSignIn`).
-      cancel={{ isDisabled: making, onPress: onCancel }}
+      cancel={{ unavailable: making, onPress: onCancel }}
       main={{
         children: making ? "Creating…" : "Create vault",
         reserve: ["Create vault", "Creating…"],

@@ -47,7 +47,7 @@ USER 0:0
 
 # build-essential (cc, make, the C library's headers) and pkg-config: what purlis's crates'
 # build scripts call (bundled SQLite, ring). curl: what a lane fetches with. xz-utils: to unpack
-# Node's release here. apt asks the archive for a file up to five more times before it fails the
+# Node's release here. unzip: what `tools/story-baselines-pull.mjs` unpacks a run's pictures with. apt asks the archive for a file up to five more times before it fails the
 # build (#5176).
 #
 # The toolchain is the one the repository's `rust-toolchain.toml` names, with its components
@@ -56,17 +56,19 @@ USER 0:0
 # manifest, and is then removed with its proxies. With no rustup, a project's own toolchain file
 # is not read on a runner: every crate there builds with this toolchain.
 #
-# Node, npm and corepack go under /usr/local, from Node's own release, as Node's images place
-# them. Nothing is written under the image's home: the step runs with root's own `HOME`, not the
+# Node and npm go under /usr/local, from Node's own release, as Node's images place them.
+# Corepack, which Node 24 also ships, is removed: it fetches a package manager the repository
+# does not use (ADR 0078 rejected pnpm), so none is reached through it. Nothing is written under the image's home: the step runs with root's own `HOME`, not the
 # image's, whose folder seeds every runner's home volume.
 RUN --mount=type=bind,from=dev-programs,target=/dev-programs \
     --mount=type=bind,source=rust-toolchain.toml,target=/toolchain/rust-toolchain.toml \
     apt-get --option Acquire::Retries=5 update \
  && apt-get --option Acquire::Retries=5 install --yes --no-install-recommends \
-      build-essential pkg-config curl xz-utils \
+      build-essential pkg-config curl unzip xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && tar --extract --xz --file /dev-programs/node.tar.xz --directory /usr/local \
       --strip-components=1 --no-same-owner \
+ && rm -rf /usr/local/bin/corepack /usr/local/lib/node_modules/corepack \
  && export HOME=/root RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/tmp/rustup-cargo \
  && /dev-programs/rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
  && cd /toolchain \

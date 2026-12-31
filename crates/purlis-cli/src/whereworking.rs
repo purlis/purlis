@@ -21,9 +21,9 @@ use crate::brokered::NotTaken;
 /// How long the command and the tool wait on the app.
 const ASKED_WITHIN: Duration = Duration::from_secs(10);
 
-/// How long a hook waits on the app, for each of the ask and the answer: it holds a chat's
-/// start or a turn, and the harness gives `sessionstart` five seconds in all, so an app that
-/// is slow costs the line and never the briefing or the turn.
+/// How long a hook waits on the app, for each of the ask and the answer, inside what its asks
+/// have together ([`crate::hookwait`]): it holds a chat's start or a turn, so an app that is slow
+/// costs the line and never the briefing or the turn.
 const A_HOOK_WAITS: Duration = Duration::from_millis(750);
 
 /// What came of asking the app where this chat is working.
@@ -129,11 +129,32 @@ pub fn tool() -> (Result<String, String>, Vec<hookwire::framed::Attached>) {
     (said, attached)
 }
 
+/// [`asked`], as a chat's hook asks it.
+///
+/// **Asked only while the hook will still hear the whole answer out** (#10297): by answering, the
+/// app counts the chat as told, so an answer that came once the hook had stopped waiting would be
+/// news no turn is ever told. Not asked, it is the next turn's.
+fn asked_by_a_hook(tell: Tell) -> Option<Asked> {
+    crate::hookwait::asked_by(move |until| {
+        what_the_app_said(crate::brokered::asked_while(
+            where_working(tell),
+            A_HOOK_WAITS,
+            || is_heard_out(std::time::Instant::now(), until),
+        ))
+    })
+    .answer()
+}
+
+/// Whether an ask made `now` ends, answered or not, before a hook that waits `until` stops.
+fn is_heard_out(now: std::time::Instant, until: std::time::Instant) -> bool {
+    until.saturating_duration_since(now) > A_HOOK_WAITS
+}
+
 /// What a chat's start briefing says of where it is working, where the app has anything to
 /// say. From then that is what the app counts the chat as told.
 pub fn briefing(now: jiff::Timestamp) -> Option<String> {
-    match asked(Tell::Start, A_HOOK_WAITS) {
-        Asked::Working(working) => awareness::briefing(&working.picture, &local(now)),
+    match asked_by_a_hook(Tell::Start) {
+        Some(Asked::Working(working)) => awareness::briefing(&working.picture, &local(now)),
         _ => None,
     }
 }
@@ -141,8 +162,8 @@ pub fn briefing(now: jiff::Timestamp) -> Option<String> {
 /// The one line a turn is told when where the chat is working has changed since it was last
 /// told, and nothing when it has not.
 pub fn update(now: jiff::Timestamp) -> Option<String> {
-    match asked(Tell::Turn, A_HOOK_WAITS) {
-        Asked::Working(working) => awareness::update(&working, &local(now)),
+    match asked_by_a_hook(Tell::Turn) {
+        Some(Asked::Working(working)) => awareness::update(&working, &local(now)),
         _ => None,
     }
 }
@@ -172,5 +193,20 @@ pub fn chats(args: &serde_json::Map<String, serde_json::Value>) -> Result<String
         Err(NotTaken::NotAChat) => Err(awareness::NOT_A_CHAT.to_owned()),
         Err(NotTaken::NoConnection) => Err(NO_CONNECTION.to_owned()),
         Err(NotTaken::AppGone) => Err(APP_GONE.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #10297: an answer the hook no longer hears is news the app counts as told.
+    #[test]
+    fn a_hook_asks_where_it_works_only_while_it_will_hear_the_answer_out() {
+        let now = std::time::Instant::now();
+        assert!(is_heard_out(now, now + A_HOOK_WAITS * 2));
+        assert!(!is_heard_out(now, now + A_HOOK_WAITS));
+        assert!(!is_heard_out(now, now + A_HOOK_WAITS / 2));
+        assert!(!is_heard_out(now + A_HOOK_WAITS, now));
     }
 }

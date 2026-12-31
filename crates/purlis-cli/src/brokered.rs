@@ -178,10 +178,24 @@ pub fn asked(
     make: impl FnOnce(u32) -> Ask,
     within: std::time::Duration,
 ) -> Result<std::io::Result<Answer>, NotTaken> {
+    asked_while(make, within, || true)
+}
+
+/// [`asked`], where `still` holds once the app is found and just before it is asked: for an ask
+/// the app acts on by answering, made by a caller that may have stopped waiting by then. An ask
+/// not made is [`NotTaken::Dropped`].
+pub fn asked_while(
+    make: impl FnOnce(u32) -> Ask,
+    within: std::time::Duration,
+    still: impl FnOnce() -> bool,
+) -> Result<std::io::Result<Answer>, NotTaken> {
     let reached = match the_chat_s_connection(within)? {
         Ok(reached) => reached,
         Err(why) => return Ok(Ok(Answer::No { why })),
     };
+    if !still() {
+        return Err(NotTaken::Dropped);
+    }
     let mut asking = hookwire::Asking::over(reached.stream, reached.token);
     Ok(asking.ask(&make(reached.chat), within))
 }

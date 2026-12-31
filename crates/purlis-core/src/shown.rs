@@ -88,6 +88,46 @@ pub fn readable(value: &str, limit: usize) -> String {
     }
 }
 
+/// **`text` with what stands between `://` and `@` in an address taken out**: a user, and the
+/// password or token beside it. An address ends at a blank or a double quote, and its last `@` is
+/// the one read, since a password may hold one; an image's digest (`name@sha256:…`) is none. What
+/// stands where a port would and isn't one is a password a blank parted from its `@`: it goes up to
+/// the next `@`, or with its word where there is none.
+pub fn without_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(scheme) = rest.find("://") {
+        let (before, after) = rest.split_at(scheme + 3);
+        out.push_str(before);
+        let ends = after
+            .find(|c: char| c.is_whitespace() || c == '"')
+            .unwrap_or(after.len());
+        let word = &after[..ends];
+        let user = word
+            .rmatch_indices('@')
+            .map(|(at, _)| at)
+            .find(|at| !word[*at..].starts_with("@sha256:"));
+        let authority = word.split('/').next().unwrap_or_default();
+        let parted = !authority.starts_with('[')
+            && authority.split_once(':').is_some_and(|(_, port)| {
+                port.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+                    .contains(|c: char| !c.is_ascii_digit())
+            });
+        rest = match (user, parted) {
+            (Some(at), _) => &after[at + 1..],
+            (None, true) => after
+                .find('@')
+                .map_or(&after[ends..], |at| &after[at + 1..]),
+            (None, false) => {
+                out.push_str(word);
+                &after[ends..]
+            }
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
 /// [`readable`] at the ordinary budget, which is what nearly every caller wants.
 pub fn short(value: &str) -> String {
     readable(value, DISPLAY_LIMIT)
@@ -334,6 +374,37 @@ pub fn sentence_at(template: &str, fields: &[(&str, Slot)], limit: usize) -> Str
 #[cfg(test)]
 mod report_line_tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_shown_without_its_user_password_or_token() {
+        for (said, shown) in [
+            (
+                "https://me:pw@registry/v2/: denied",
+                "https://registry/v2/: denied",
+            ),
+            ("https://token@registry/v2/", "https://registry/v2/"),
+            // A password may hold what an address does, and be parted by a blank.
+            ("https://me:p/w@x@registry/v2/", "https://registry/v2/"),
+            ("https://me:p w@registry/v2/", "https://registry/v2/"),
+            ("https://me:cut off", "https:// off"),
+            (
+                "Get \"https://a:b@one/\": then \"ssh://c@two\"",
+                "Get \"https://one/\": then \"ssh://two\"",
+            ),
+        ] {
+            assert_eq!(without_userinfo(said), shown, "{said}");
+        }
+        for whole in [
+            "Get \"https://ghcr.io:443/v2/\": denied for me@example",
+            "https://ghcr.io: no such host",
+            "tcp://[::1]:2375 is refused",
+            "unix:///var/run/docker.sock",
+            "https://ghcr.io/purlis/runner@sha256:0f0f",
+            "ghcr.io/purlis/runner@sha256:0f0f",
+        ] {
+            assert_eq!(without_userinfo(whole), whole);
+        }
+    }
 
     #[test]
     fn a_newline_cannot_forge_a_second_line() {

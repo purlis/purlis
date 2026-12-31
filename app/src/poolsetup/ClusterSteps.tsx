@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { GetHelp } from "./GetHelp";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -275,7 +276,7 @@ export function CheckStep({
         <Action
           does={also?.does ?? step.next.does}
           main={step.next.label}
-          busy={needsPlugin && folder.trim() === ""}
+          lacks={needsPlugin && folder.trim() === ""}
           onMain={needsPlugin ? keepFolder : onRecheck}
         >
           {also && (also.id === "send-to-admin" || also.id === "stop-waiting") && (
@@ -331,10 +332,13 @@ function OperatorImage({ open, changed }: { open: boolean; changed: () => void }
 function PartLine({
   part,
   busy,
+  held,
   onApply,
 }: {
   part: PoolSetupPart;
   busy: boolean;
+  /** Another part is being applied: one at a time. */
+  held: boolean;
   onApply: (part: PoolSetupPart) => void;
 }) {
   const next = part.next;
@@ -345,12 +349,7 @@ function PartLine({
       title={part.name}
       trail={
         pressable && (
-          <Button
-            variant="primary"
-            isDisabled={busy}
-            aria-busy={busy}
-            onPress={() => onApply(part)}
-          >
+          <Button variant="primary" pending={busy} unavailable={held} onPress={() => onApply(part)}>
             {next.label}
           </Button>
         )
@@ -383,11 +382,14 @@ export function InstallStep({
     if (applying !== undefined) return;
     setFailed(undefined);
     setApplying(part.id);
-    void commands.poolSetupInstall(part.id).then((answer) => {
-      setApplying(undefined);
-      if (answer.status === "error") setFailed({ part, why: answer.error });
-      changed();
-    });
+    void commands
+      .poolSetupInstall(part.id)
+      .then((answer) => {
+        if (answer.status === "error") setFailed({ part, why: answer.error });
+        changed();
+      })
+      .catch((why: unknown) => setFailed({ part, why: whyOf(why) }))
+      .finally(() => setApplying(undefined));
   };
   const naming = step.parts.some((part) => part.next?.id === "choose-operator-image");
   return (
@@ -401,7 +403,13 @@ export function InstallStep({
       {step.parts.length > 0 && (
         <CheckList aria-label="Parts of the install">
           {step.parts.map((part) => (
-            <PartLine key={part.id} part={part} busy={applying === part.id} onApply={apply} />
+            <PartLine
+              key={part.id}
+              part={part}
+              busy={applying === part.id}
+              held={applying !== undefined && applying !== part.id}
+              onApply={apply}
+            />
           ))}
         </CheckList>
       )}
@@ -427,7 +435,7 @@ export function InstallStep({
       {step.state !== "done" && <OperatorImage open={naming} changed={changed} />}
       {step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
       {step.undo && (
-        <Disclosure label="Uninstalling" level={2} className="pool-setup-fold">
+        <Disclosure label="Uninstalling" level={5} className="pool-setup-fold">
           <div className="pool-setup-fold-body">
             <p className="pool-setup-does">{step.undo.note}</p>
             <CodeBlock label="Commands" text={step.undo.text} />
@@ -738,9 +746,9 @@ export function ClusterPoolStep({
             value={vouch}
             onChange={setVouch}
             inputMode="numeric"
-            placeholder="5"
+            placeholder="20"
             error={vouchMinutes === null && vouch.trim() !== "" ? VOUCH_WRONG : undefined}
-            help="In minutes, as this pool's own limit. If the cluster's operator hasn't vouched for your runner by then, purlis says why it stopped waiting. Recommended: 5."
+            help="In minutes, as this pool's own limit. Time the cluster spends adding a machine or downloading the runner image isn't counted, up to an hour in all. After that, purlis says why it stopped waiting. Recommended: 20."
           />
         </Options>
       )}
@@ -790,14 +798,14 @@ export function ClusterPoolStep({
           }
           main={claiming.key === null ? CHECK_THE_KEY : PIN_AND_ADD}
           onMain={() => void claim(claiming)}
-          busy={busy}
+          pressing={busy}
         />
       ) : checkingAgain ? (
         <Action
           does="Pins the key the pool names now, only if it is the one you pasted. Your runner stays the one paired here."
           main={PIN_AGAIN}
           onMain={() => void pinAgain()}
-          busy={busy}
+          pressing={busy}
         />
       ) : next?.id === "remove-pool" ? (
         <Action does={next.does} main={next.label} onMain={onOpenPools} />
@@ -805,7 +813,7 @@ export function ClusterPoolStep({
         <Action
           does={next.does}
           main={next.label}
-          busy={busy}
+          pressing={busy}
           onMain={() => void (making ? create() : readKey())}
         />
       ) : (

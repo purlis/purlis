@@ -77,6 +77,7 @@ fn host_armed(harness: Harness, here: &Here) -> (Vec<String>, Vec<(String, Strin
         git_hooks: None,
         skill_sets: Some(here.sets.clone()),
         chat_settings: None,
+        read_here: None,
     };
     let linked = purlis_core::hoststart::plane_skills_laid_out(
         true,
@@ -233,6 +234,7 @@ fn a_chat_on_no_persona_in_that_workspace_gets_none_of_them() {
         git_hooks: None,
         skill_sets: Some(here.sets.clone()),
         chat_settings: None,
+        read_here: None,
     };
 
     let linked = purlis_core::hoststart::plane_skills_laid_out(

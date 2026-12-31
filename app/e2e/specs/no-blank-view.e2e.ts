@@ -19,7 +19,7 @@ import { closesTheTabsItOpens, focusWorkspace, runFromThePalette, tabNames } fro
  * a view tab by its palette row (`reach.ts`).
  *
  * **A view tab and its view are one piece** (#3147, the operator's ruling of 2026-10-24): every
- * view tab it opens, Settings, a vault, a persona and the shared memory among them, carries no
+ * view tab it opens, a vault, a persona and the shared memory among them, carries no
  * title of its own (no heading, and nowhere its tab's name as words of its own), starts with no
  * band of its own fill, draws none of its pane's actions while it is alone in its tab (#5318), and
  * is in the panel its chosen tab names.
@@ -257,14 +257,13 @@ function drawn(what: string, body: Body): void {
 /**
  * The palette's rows that open a view tab on the fixture project and read only the project, by
  * what is typed, their id and the tab's title where it is known. A workspace's Open changes is
- * left out: it asks the forge as it opens, which a scenario run does not reach.
+ * left out: it asks the forge as it opens, which a scenario run does not reach. Settings is no
+ * view tab: it covers the window, with a heading of its own (#10011).
  */
 const VIEW_TABS: { typed: string; id: string; title: string | null }[] = [
   { typed: "Open dispatches", id: "dispatches.show", title: "Dispatches" },
   { typed: "Open shared memory", id: "memory.shared", title: "Shared memory" },
   { typed: "Open Skill studio", id: "skills.studio", title: "Skill studio" },
-  // At the focused workspace's level, as the palette opens it there (`PlaneView`).
-  { typed: "Settings", id: "settings.show", title: "Settings · alpha" },
   { typed: "Show what steward is", id: "persona.show:steward", title: "steward" },
 ];
 

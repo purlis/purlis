@@ -60,6 +60,7 @@ fn line_in(
         &At {
             cwd: Some(cwd),
             hook_socket: socket,
+            read_here: None,
             confinement: Some(confinement),
             no_opt_out: false,
             purlis: None,
@@ -121,6 +122,7 @@ fn on_linux_an_opencode_chat_runs_inside_purlis_s_own_wrap() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: Some(purlis),
@@ -242,6 +244,7 @@ fn the_wrapped_line_runs_the_whole_harness_under_sandbox_exec() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -473,6 +476,7 @@ fn in_its_own_profile_a_chat_writes_only_what_a_turn_writes_at_the_floor_too() {
             config: Some(PathBuf::from(format!("{work}/config/opencode"))),
             cache: None,
             planes: Vec::new(),
+            projects: Vec::new(),
             profiles: Some(PathBuf::from("/Users/op/data/profiles")),
         };
         let profile = opencode::profile(
@@ -546,6 +550,7 @@ fn opencodes_data_folder_and_every_folder_above_it_stay_where_they_are() {
             config: None,
             cache: None,
             planes: Vec::new(),
+            projects: Vec::new(),
             profiles: None,
         };
         let profile = opencode::profile(
@@ -604,7 +609,7 @@ fn every_later_code_name_is_denied_at_any_depth_of_the_chat_directory() {
         .replace('.', "\\\\.");
     assert!(
         profile.contains(&format!(
-            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$\"))"
+            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$\"))"
         )),
         "{profile}"
     );
@@ -791,6 +796,7 @@ fn a_wrapped_chat_with_no_directory_or_no_confinement_is_refused() {
             &At {
                 cwd: None,
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -804,6 +810,7 @@ fn a_wrapped_chat_with_no_directory_or_no_confinement_is_refused() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -1170,14 +1177,11 @@ mod live {
         assert!(!store.join("forged.json").exists());
     }
 
-    /// What waits to be told to a chat on its next turn (D-T59-19) is read under the wrap: the
-    /// wrap is around the whole harness, so the hook that delivers a report runs inside it and
-    /// reads the report's file. It is never written there (#3721): the hook asks the app over
-    /// the hook socket to take what it read (`TookHandbacks`), and the app removes the file, so
-    /// no chat can put a line in purlis's voice into another chat's turn.
+    /// What waits to be told to a chat on its next turn (D-T59-19) is neither read, listed nor
+    /// removed under the wrap, though the wrap is around the whole harness and the hook that hands a
+    /// report over runs inside it: that hook asks the app for it over the hook socket (#10619).
     #[test]
-    fn a_report_left_for_a_wrapped_chat_is_read_by_its_hook_under_the_wrap_and_removed_only_by_the_app()
-     {
+    fn a_report_left_for_a_wrapped_chat_is_neither_read_nor_listed_nor_removed_under_the_wrap() {
         use crate::active::Place;
         use crate::handback::{self, For, Handback};
 
@@ -1215,13 +1219,12 @@ mod live {
         let confinement = applied.confine().expect("confined").expect("a wrap");
         let line = line_in(&applied, &cwd, None, &confinement).expect("starts");
 
-        // What the hook does under the wrap: read the file.
         let read = run(&line, &format!("cat '{}'", file.display()));
-        assert!(read.status.success(), "{read:?}");
-        assert!(
-            String::from_utf8_lossy(&read.stdout).contains("the queue is clear"),
-            "{read:?}"
-        );
+        assert!(!read.status.success(), "{read:?}");
+        assert!(read.stdout.is_empty(), "{read:?}");
+        let listed = run(&line, &format!("ls '{}'", waiting.display()));
+        assert!(!listed.status.success(), "{listed:?}");
+        assert!(listed.stdout.is_empty(), "{listed:?}");
         // Removing it is the app's, never the chat's.
         let removed = run(&line, &format!("rm '{}'", file.display()));
         assert!(!removed.status.success(), "{removed:?}");
@@ -1527,6 +1530,7 @@ fn stated(harness: Harness, plane: &Path, cwd: &Path, machine: &Machine) -> Stat
             &At {
                 cwd: Some(cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: confinement.as_ref(),
                 no_opt_out: false,
                 purlis: None,
@@ -1695,7 +1699,7 @@ fn every_denial_class_is_held_by_every_harness_charter_compiles_for() {
                         let escaped = root.display().to_string().replace('.', "\\\\.");
                         (
                             format!(
-                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$"
+                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$"
                             ),
                             false,
                         )

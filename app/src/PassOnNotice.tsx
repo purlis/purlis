@@ -55,16 +55,26 @@ export function usePassOn(plane: PlaneId): ReadonlyMap<number, PassOnShown> {
 }
 
 /**
+ * **Which of the tasks `ids` joined since the list's first draw `first`** (#9842, #9960), by
+ * their numbers: every one not drawn then, so a later change, a Cancel included, never takes a
+ * mark away. A task that left is not listed, so it carries none.
+ */
+export function joinedSince(first: readonly number[], ids: readonly number[]): number[] {
+  return ids.filter((one) => !first.includes(one));
+}
+
+/**
  * **Which of `waiting` joined after the list was first drawn here** (#9842), by their numbers: a
- * task joining under a name already listed is new too. Empty at the first draw.
+ * task joining under a name already listed is new too. Empty at the first draw, and kept until
+ * the row goes, which it does once the person answers.
  */
 function useJoined(waiting: readonly WaitingShown[]): readonly number[] {
   const ids = waiting.map((one) => one.id);
   const listing = ids.join(",");
-  const [drawn, setDrawn] = useState(() => ({ listing, ids, joined: [] as number[] }));
+  const [drawn, setDrawn] = useState(() => ({ listing, first: ids, joined: [] as number[] }));
   if (drawn.listing !== listing) {
-    const joined = ids.filter((one) => !drawn.ids.includes(one));
-    setDrawn({ listing, ids, joined });
+    const joined = joinedSince(drawn.first, ids);
+    setDrawn({ listing, first: drawn.first, joined });
     return joined;
   }
   return drawn.joined;
@@ -98,7 +108,7 @@ export function PassOnTasks({
   const cancel = (id: number) => {
     if (busy) return;
     setBusy(true);
-    void commands
+    return commands
       .cancelPassOnTask(plane, root, id)
       .then((done) => onSaid(done.status === "error" ? done.error : done.data))
       .catch((err: unknown) => onSaid(`purlis could not cancel it: ${String(err)}`))
@@ -115,10 +125,8 @@ export function PassOnTasks({
           <Button
             size="sm"
             aria-label={`Cancel task ${inertly(one.name)}`}
-            isDisabled={busy}
-            onPress={(press) => {
-              if (mayAct(press.target)) cancel(one.id);
-            }}
+            unavailable={busy}
+            onPress={(press) => (mayAct(press.target) ? cancel(one.id) : undefined)}
           >
             Cancel task
           </Button>
@@ -188,18 +196,20 @@ export function PassOnNotice({
   // The tasks by their numbers (#9842): a task joining under a name already listed is new too.
   const ids = root.waiting.map((one) => one.id);
   const listing = ids.join(",");
+  // Marked new against the first draw until the person answers (#9960), never against the
+  // listing just before, so a Cancel or a later join keeps the earlier marks.
   const [drawn, setDrawn] = useState(() => ({
     listing,
     at: drawnAt(),
-    ids,
+    first: ids,
     joined: [] as number[],
   }));
   if (drawn.listing !== listing) {
     setDrawn({
       listing,
       at: drawnAt(),
-      ids,
-      joined: ids.filter((one) => !drawn.ids.includes(one)),
+      first: drawn.first,
+      joined: joinedSince(drawn.first, ids),
     });
     setSaid(undefined);
   }
@@ -218,12 +228,14 @@ export function PassOnNotice({
     if (busy || tooSoon()) return;
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .answerPassOn(plane, root.session, run, ids)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
         else {
           setConfirming(false);
+          // Answered: the list now drawn is the one the person read, so marks start over.
+          setDrawn((was) => ({ ...was, first: ids, joined: [] }));
           onAnswered?.(done.data);
         }
       })
@@ -247,10 +259,8 @@ export function PassOnNotice({
             <Button
               size="sm"
               variant="grants"
-              isDisabled={busy}
-              onPress={(press) => {
-                if (mayAct(press.target)) answer(true);
-              }}
+              unavailable={busy}
+              onPress={(press) => (mayAct(press.target) ? answer(true) : undefined)}
             >
               Run them without the sandbox
             </Button>
@@ -258,7 +268,7 @@ export function PassOnNotice({
             <Button
               size="sm"
               autoFocus
-              isDisabled={busy}
+              unavailable={busy}
               onPress={() => {
                 setConfirming(false);
                 confirmButton.current?.focus();

@@ -15,7 +15,7 @@ use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, Held, HeldSink, Outcome, Refusal};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{GHES, ObjectsWithHeads, Scene, is_refused};
+use crate::support::forge_proxy::{GHES, ObjectsWithHeads, Scene, is_refused, own_and_vouched};
 
 /// The id the forge's own read gave chat-a's `Acme/App`.
 const ID: u64 = 812_345_678;
@@ -55,7 +55,7 @@ fn holding(mode: Mode) -> (Scene, Asks, Lines) {
                 .push((chat.to_owned(), said.to_owned()));
         },
     );
-    // The forge keeps the head once merged, so a carried merge deletes nothing (#7848).
+    // The head is the chat's own push on each host, so a merge pinned to it is the chat's to make.
     let objects = ObjectsWithHeads::default()
         .pull("acme/app", "PR_kwDO_app", 7, "acme/app", "fix")
         .deleting("acme/app", "PR_kwDO_app", 7, false);
@@ -67,6 +67,7 @@ fn holding(mode: Mode) -> (Scene, Asks, Lines) {
         &[("github.com", ID), (GHES, GHES_ID)],
         move |proxy| {
             proxy
+                .with_standing(Arc::new(own_and_vouched(&"1".repeat(40))))
                 .with_held(Box::new(sink))
                 .with_merge_stance(Arc::new(stance))
         },
@@ -76,7 +77,7 @@ fn holding(mode: Mode) -> (Scene, Asks, Lines) {
 
 /// The held acts' exact requests, as a path under the repo and a body.
 fn acts() -> Vec<(&'static str, &'static str, String)> {
-    let sha = "a".repeat(40);
+    let sha = "1".repeat(40);
     vec![
         ("PUT", "pulls/7/merge", format!(r#"{{"sha":"{sha}"}}"#)),
         ("POST", "releases", r#"{"tag_name":"v1.0.0"}"#.to_owned()),
@@ -312,7 +313,7 @@ fn a_ghes_read_in_the_repositories_form_is_read_as_its_repos_form() {
 fn a_merge_in_the_repositories_form_under_log_is_forwarded_and_logged_by_the_repos_name() {
     purlis_core::unsteered!();
     let (s, asks, lines) = holding(Mode::Log);
-    let body = format!(r#"{{"sha":"{}"}}"#, "a".repeat(40));
+    let body = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
     for (host, target, repo) in [
         (
             "api.github.com",

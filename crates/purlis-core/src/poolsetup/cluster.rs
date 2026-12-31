@@ -20,6 +20,8 @@ use purlis_cluster_doctor::{self as doctor, Cluster, Controller, Unanswered, Ver
 
 use crate::clusterpool::Kubectl;
 
+pub mod nodes;
+
 /// The namespace the operator is installed in, as the install makes it.
 pub const SYSTEM_NAMESPACE: &str = "purlis-system";
 
@@ -100,6 +102,9 @@ pub struct ClusterFacts {
     pub doctor_took: Option<std::time::Duration>,
     /// What the chosen context's cluster holds of the install, where it was read.
     pub installed: Option<Result<Installed, String>>,
+    /// Whether the cluster's nodes run a kernel a runner's chats start on, where a pool can be
+    /// added now: until then doctor says it.
+    pub kernels: Option<doctor::Kernels>,
     /// The cluster's Pools, by name, where its operator runs and they could be listed (#4494).
     pub pools: Option<Vec<String>>,
     /// **Whether the person joins their team's install** (#4495): purlis's definitions are served
@@ -323,6 +328,10 @@ impl Cluster for Asked<'_> {
             (false, "no") => Ok(false),
             _ => Err(Unanswered::Failed(crate::shown::short(&answer.said))),
         }
+    }
+
+    async fn nodes(&self) -> Result<Vec<doctor::Node>, Unanswered> {
+        nodes::listed(self)
     }
 
     async fn marked_namespaces(&self) -> Result<Vec<String>, Unanswered> {
@@ -628,12 +637,15 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
     let read = installed(&on);
     if read.is_err() && joins(&on) {
         facts.joining = true;
+        // Before the nodes: both share one time, and a slow list of nodes costs only its note.
         facts.pools = pools_of(&on);
+        facts.kernels = Some(nodes::kernels(&on, &context));
         return facts;
     }
     facts.installed = Some(read);
     if facts.operator_runs() {
         facts.pools = pools_of(&on);
+        facts.kernels = Some(nodes::kernels(&on, &context));
     }
     if !facts.operator_runs() {
         let watch = super::timing::Stopwatch::start("cluster", &context);
@@ -925,6 +937,14 @@ pub fn checks_of(facts: &Facts) -> Vec<super::Check> {
             took_ms: if at == 0 { took } else { None },
             waiting_on: if at == 0 { waited.clone() } else { None },
         })
+        .chain(report.notes.iter().map(|note| Check {
+            about: CheckOf::Cluster,
+            verdict: Verdict::Skip,
+            title: note.clone(),
+            more: None,
+            took_ms: None,
+            waiting_on: None,
+        }))
         .chain(report.findings.iter().map(|finding| Check {
             about: CheckOf::Cluster,
             verdict: if finding.install {
@@ -1076,7 +1096,10 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
 /// The questions doctor asks, as kubectl commands.
 pub(super) fn doctor_by_hand(on: &str) -> String {
     let (namespace, controller) = doctor::AGENT_SANDBOX_CONTROLLER;
-    let mut lines = vec![format!("kubectl{on} version")];
+    let mut lines = vec![
+        format!("kubectl{on} version"),
+        format!("kubectl{on} get nodes --output wide"),
+    ];
     for (name, _) in doctor::AGENT_SANDBOX_DEFINITIONS {
         lines.push(format!("kubectl{on} get customresourcedefinitions {name}"));
     }
@@ -1106,7 +1129,7 @@ pub(super) fn doctor_by_hand(on: &str) -> String {
 /// `None` where there is no cluster pool of that name. Its runner is what this machine keeps of
 /// its claim, and nothing is asked of the cluster for it; its sign-ins are asked of the runner
 /// only where the person marked the pool as their own, through the gate a profile passes there.
-pub(super) fn pool_kept(
+pub(crate) fn pool_kept(
     here: &super::Here<'_>,
     name: &str,
 ) -> Result<Option<super::PoolFacts>, crate::runners::Refused> {
@@ -1119,16 +1142,17 @@ pub(super) fn pool_kept(
         return Ok(None);
     };
     let kept = runners::cluster_runner_for(here.config, name)?;
-    let runner = if kept.is_some() {
+    let mut runner = if kept.is_some() {
         Runner::Running
     } else {
         Runner::None
     };
-    let sign_ins = match (&kept, here.kubectl) {
+    let untrusted = super::untrusted(here.config, name);
+    let sign_ins = match (untrusted, &kept, here.kubectl) {
         _ if !pool.owned() => SignIns::NotYours,
-        _ if crate::runnertaint::pool_ran_unsandboxed(here.config, name) => SignIns::Tainted,
-        (None, _) | (_, Err(_)) => SignIns::NotAsked,
-        (Some((cluster, kept)), Ok(kubectl)) => {
+        (Some(untrusted), _, _) => untrusted,
+        (None, None, _) | (None, _, Err(_)) => SignIns::NotAsked,
+        (None, Some((cluster, kept)), Ok(kubectl)) => {
             let default = here
                 .plane
                 .and_then(|root| crate::profiles::current(root).default);
@@ -1139,7 +1163,19 @@ pub(super) fn pool_kept(
                 kept,
                 &crate::pools::vouched_now,
             ) {
-                Err(why) => SignIns::CannotTell(crate::shown::short(&why)),
+                // One asleep is vouched for by no one, which is no reason to doubt whose it is.
+                Err(why) => match cluster
+                    .kubectl(kubectl)
+                    .all_within(READ_WITHIN)
+                    .resting(&kept.claimed.namespace, &kept.claimed.name)
+                {
+                    Some(crate::clusterpool::Resting::Asleep) => {
+                        runner = Runner::Asleep;
+                        SignIns::NotAsked
+                    }
+                    Some(crate::clusterpool::Resting::ComingBack) => SignIns::ComingBack,
+                    None => SignIns::CannotTell(crate::shown::short(&why)),
+                },
                 Ok(judged) => {
                     let mut read = Vec::new();
                     let mut unread = None;
@@ -1192,8 +1228,17 @@ pub(super) fn pool_kept(
 }
 
 /// **The Pool step on a cluster** (#4494): with no pool here yet, a Pool of the cluster's to
-/// claim a runner of, or one to make there first; with one, what it is.
+/// claim a runner of, or one to make there first, and whether its nodes can run one; with one,
+/// what it is.
 pub(super) fn pool_reading(facts: &Facts) -> Reading {
+    let mut reading = pool_itself(facts);
+    if facts.pool.is_none() {
+        nodes::say(&mut reading, facts.cluster.kernels.as_ref());
+    }
+    reading
+}
+
+fn pool_itself(facts: &Facts) -> Reading {
     if let Some(pool) = &facts.pool {
         if let Some(kept) = &pool.cluster {
             match &kept.now {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::phones::Gave;
 
 const HOME: &str = "01J9HME0000000000000000000";
 const PHONE: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
@@ -13,7 +14,12 @@ fn record() -> PhoneRecord {
         name: "Sam's iPhone".into(),
         link_key: "aa".into(),
         device_key: "bb".into(),
-        signing_key: "cc".into(),
+        approves: HeldKey::OldKey {
+            key: "cc".into(),
+            until: u64::MAX,
+        },
+        waiting: None,
+        gave: Gave::default(),
         paired_at: 5,
         last_seen: None,
     }
@@ -123,7 +129,9 @@ async fn the_right_number_writes_the_record_and_then_tells_the_phone() {
     let (pairing, spent) = waiting();
     let phones = phones();
 
-    assert_eq!(pairing.confirmed(NUMBER, &phones), Ok(PHONE.to_owned()));
+    let paired_as = pairing.confirmed(NUMBER, &phones).unwrap();
+    assert_eq!(paired_as.device, PHONE);
+    assert_eq!(paired_as.replaced, None);
 
     assert_eq!(paired(&phones), 1);
     assert_eq!(*spent.heard.borrow(), Heard::Paired(PHONE.into()));

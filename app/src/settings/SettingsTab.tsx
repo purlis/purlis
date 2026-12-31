@@ -29,12 +29,14 @@ import { atCreation } from "../windowprefs";
 import {
   Choice,
   Field,
+  focusSetting,
   FOUND_PAGE,
   noneFound,
   SettingGroup,
   SettingRow,
   SettingsLayout,
   type Badge,
+  type LevelOffer,
   type RowIds,
 } from "./components";
 import { heldIn, keysOf, type Driven, type Files } from "./driver";
@@ -64,10 +66,21 @@ import {
 } from "./links";
 import { collectionFile, kept, projectGroups, useProjectLevel } from "./project";
 import { named, RawEditor, RawLinks, type RawDraft, type RawFile } from "./RawToml";
+import {
+  askedFor,
+  editorOpened,
+  sameDraft,
+  setDraft,
+  useDraft,
+  useEditorAsked,
+  useUnsavedDrafts,
+  type DraftOf,
+} from "./drafts";
 import { useWorkspaceLevel, workspaceGroups } from "./workspace";
 import { youGroups } from "./you";
 import { CollectionView, type Asked } from "./Collection";
 import { landOnTheSetting, useEnteringFocus } from "./entering";
+import { useStepBack } from "./stepBack";
 import { OutLink } from "./OutLink";
 import { standingIn, type Standing } from "./standing";
 import {
@@ -77,6 +90,7 @@ import {
   useReadOnlySaid,
 } from "../ReadOnlyLine";
 import { LivesHere } from "../LivesHere";
+import { DrawingBoundary, DrawingBroke } from "../DrawingBoundary";
 import { ColorWell } from "../ui/choice/ColorWell";
 import { Button } from "../ui/button/Button";
 import { MenuItem, MenuSection, MenuWords } from "../ui/menu/Menu";
@@ -108,6 +122,7 @@ export function SettingsTab({
   workspace,
   level = "you",
   onLevelChange,
+  projectName,
 }: {
   /** The project the tab is in; without one only You is offered. */
   plane?: PlaneId;
@@ -115,14 +130,35 @@ export function SettingsTab({
   workspace?: string;
   level?: Level;
   onLevelChange?: (level: Level) => void;
+  /** **What the person calls the project**: given, each level is named with what it edits,
+   *  "Project ‹project›" and "Workspace ‹workspace›" (spec #9987 story 29), in its accessible name
+   *  and its tooltip; its segment draws the level alone (#10161). */
+  projectName?: string;
 }) {
-  const offered = LEVELS.filter(
-    (one) =>
-      one.id === "you" ||
-      (one.id === "project" && plane !== undefined) ||
-      (one.id === "workspace" && plane !== undefined && workspace !== undefined),
-  );
-  const at = offered.some((one) => one.id === level) ? level : "you";
+  const named = (one: LevelOffer): LevelOffer =>
+    projectName === undefined
+      ? one
+      : one.id === "project"
+        ? { ...one, edits: projectName }
+        : one.id === "workspace" && workspace !== undefined
+          ? { ...one, edits: workspace }
+          : one;
+  // With no project open, Project and Workspace are offered out of reach, and say why (spec
+  // #9987 story 79): the same Settings as with one, at You.
+  const offered: readonly LevelOffer[] =
+    plane === undefined
+      ? LEVELS.filter((one) => one.id !== "persona").map((one) =>
+          one.id === "you" ? one : { ...one, unavailable: NO_PROJECT },
+        )
+      : LEVELS.filter(
+          (one) =>
+            one.id === "you" ||
+            one.id === "project" ||
+            (one.id === "workspace" && workspace !== undefined),
+        ).map(named);
+  const at = offered.some((one) => one.id === level && one.unavailable === undefined)
+    ? level
+    : "you";
   const change = (to: string) => onLevelChange?.(to as Level);
   if (at === "workspace" && plane !== undefined && workspace !== undefined)
     return (
@@ -147,8 +183,11 @@ export function SettingsTab({
   );
 }
 
+/** Why Project and Workspace are out of reach with no project open (spec #9987 story 79). */
+export const NO_PROJECT = "Open a project to change its settings";
+
 type Switcher = {
-  levels: readonly { id: Level; label: string }[];
+  levels: readonly LevelOffer[];
   onLevelChange: (level: string) => void;
   /** The workspace the tab is about, whose level the search finds in too (#2920). */
   workspace?: string;
@@ -157,7 +196,8 @@ type Switcher = {
 function YouLevel({ plane, ...switcher }: Switcher & { plane?: PlaneId }) {
   // The Pools group is listed with or without a pool (the person's ruling of 2026-10-30): it
   // says what a pool is until one is added.
-  const groups = useMemo(() => youGroups(plane), [plane]);
+  const { workspace } = switcher;
+  const groups = useMemo(() => youGroups(plane, workspace), [plane, workspace]);
   const where = atCreation().layout.path || "the layout file";
   return (
     <Shown
@@ -165,7 +205,8 @@ function YouLevel({ plane, ...switcher }: Switcher & { plane?: PlaneId }) {
       place={settingsPlace("you")}
       plane={plane}
       {...switcher}
-      about={`This machine only, in every project. Kept in ${where}.`}
+      // Where it applies, once. The file is the page's header's to say (`kept`, #10161).
+      about="This machine only, in every project."
       kept={{ says: `Kept in ${where}.`, file: where }}
       groups={groups}
     />
@@ -488,7 +529,9 @@ function Shown({
   const elsewhere = useMemo(
     () =>
       everySetting({ plane, workspace, skillStudio }).filter(
-        (one) => one.level !== level && levels.some((offered) => offered.id === one.level),
+        (one) =>
+          one.level !== level &&
+          levels.some((offered) => offered.id === one.level && offered.unavailable === undefined),
       ),
     [plane, workspace, skillStudio, level, levels],
   );
@@ -516,7 +559,7 @@ function Shown({
    * Done once per link: the place forgets the setting once it is focused. Asked again as the
    * level is read and its groups are declared, since a link can land before either.
    *
-   * The row is looked for in this tab's own element (#1292): a second Settings tab of the same
+   * The row is looked for in this view's own element (#1292): a second Settings view of the same
    * level, split beside this one, draws a row by the same name.
    */
   const target = shown?.setting;
@@ -524,13 +567,31 @@ function Shown({
   useEffect(() => {
     if (target !== undefined) landOnTheSetting(place, own.current);
   }, [linked, place, target, drawn, declared]);
-  /** Every way into Settings leaves the keyboard on the nav's current group (#1206). */
+  /** Every way into Settings leaves the keyboard on its heading, or the linked setting (#10000). */
   useEnteringFocus(place, own);
   /** Which of the nav's groups are open, as the window keeps it (R47). */
   const folds = useFolds();
-  /** What is typed into each file's text, kept while a group is looked at. */
-  const [drafts, setDrafts] = useState<Partial<Record<string, RawDraft>>>({});
   const rawFile = raw.find((one) => one.id === editing);
+  /** The files with a draft not saved, each marked in the nav (#10005). */
+  const drafted = useUnsavedDrafts();
+  /** **Keep editing on a draft's question** (#10005): its editor opened, once per ask. Opened
+   *  during render, React's way for state that follows a value that changed. */
+  const asked = useEditorAsked();
+  const askedHere =
+    asked === undefined
+      ? undefined
+      : raw.find((one) => {
+          const of = draftOf(one.id, plane, workspace);
+          return of !== undefined && askedFor(asked, of);
+        })?.id;
+  const [opened, setOpened] = useState(0);
+  if (asked !== undefined && askedHere !== undefined && asked.at !== opened) {
+    setOpened(asked.at);
+    setEditing(askedHere);
+  }
+  useEffect(() => {
+    if (askedHere !== undefined) editorOpened();
+  }, [askedHere]);
   /** Whether Edit as TOML on the shared file is how a manifest that does not read is mended. */
   const mendable = useReadOnlyMendable();
   /** Whether the file on screen is still written on a read-only project ({@link OffUnless}). */
@@ -548,6 +609,35 @@ function Shown({
     setSearchPage(FOUND_PAGE);
     change();
   };
+  /**
+   * **Esc's rungs that are this level's** (#10000, spec #9987 § Keys and focus): a file's text
+   * on screen is put away first, its draft kept, and the keyboard goes to the file's link; else a
+   * filter that holds anything is cleared, the keyboard in its box. Neither: Settings closes.
+   */
+  const [leftFile, setLeftFile] = useState<{ file: string }>();
+  useStepBack((inAnotherEditor) => {
+    if (rawFile !== undefined) {
+      setEditing(undefined);
+      setLeftFile({ file: named(rawFile.file) });
+      return true;
+    }
+    if (searching && !inAnotherEditor) {
+      searchFor(() => {
+        setFilter("");
+        setSetHere(false);
+      });
+      own.current?.querySelector<HTMLElement>('input[type="search"]')?.focus();
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    if (leftFile === undefined) return;
+    const link = [
+      ...(own.current?.querySelectorAll<HTMLElement>(".ui-settings-raw button") ?? []),
+    ].find((one) => one.textContent === leftFile.file);
+    link?.focus();
+  }, [leftFile]);
   /** A group's matches at this level, among every match: each with its control, but the fields
    *  of a collection's entries, which are changed in its page's list and are a way there. */
   const hereRows = (one: SettingsGroup): ReactNode[] => {
@@ -637,122 +727,160 @@ function Shown({
       found={rawFile ? undefined : howMany}
       foot={
         raw.length > 0 && waiting === undefined ? (
-          <RawLinks files={raw} editing={rawFile?.id} onEdit={setEditing} />
+          <RawLinks
+            files={raw}
+            editing={rawFile?.id}
+            drafted={(id) => {
+              const of = draftOf(id, plane, workspace);
+              return of !== undefined && drafted.some((one) => sameDraft(one, of));
+            }}
+            onEdit={setEditing}
+          />
         ) : undefined
       }
     >
-      {waiting ?? (
-        <>
-          {standing.length + mend.length > 0 && (
-            <div className="ui-settings-standing">
-              <p className="note">purlis does not take this from the files as they stand:</p>
-              <ul>
-                {standing.map(({ why, to }, at) => (
-                  <li key={at} className="trouble">
-                    {why}
-                    {to && (
-                      <>
-                        {" "}
-                        <Button size="sm" onPress={() => linkToGroup(place, to.group, to.setting)}>
-                          {`Go to ${to.label}`}
-                        </Button>
-                      </>
-                    )}
-                  </li>
+      {/* **A page is held at its own edge** (#10944): the list of pages beside it still works, and
+          another page picked is drawn as ever. */}
+      <DrawingBoundary
+        of={rawFile ? `raw/${rawFile.id}` : onFound ? FOUND_PAGE : (group?.id ?? "")}
+        instead={(again, at) => <DrawingBroke what="page" onAgain={again} at={at} />}
+      >
+        {waiting ?? (
+          <>
+            {standing.length + mend.length > 0 && (
+              <div className="ui-settings-standing">
+                <p className="note">purlis does not take this from the files as they stand:</p>
+                <ul>
+                  {standing.map(({ why, to }, at) => (
+                    <li key={at} className="trouble">
+                      {why}
+                      {to && (
+                        <>
+                          {" "}
+                          <Button
+                            size="sm"
+                            onPress={() => linkToGroup(place, to.group, to.setting)}
+                          >
+                            {`Go to ${to.label}`}
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {mend.map((where) => (
+                  <p key={where} className="note">
+                    {where}
+                  </p>
                 ))}
-              </ul>
-              {mend.map((where) => (
-                <p key={where} className="note">
-                  {where}
-                </p>
-              ))}
-            </div>
-          )}
-          {/* **A read-only project's committed files are read, not written** (#826, FR-24,
+              </div>
+            )}
+            {/* **A read-only project's committed files are read, not written** (#826, FR-24,
               #1759): each control that writes one is off with the project's sentence as its
               reason, decided by the file it writes ({@link stillWritten}); the nav, the filter
               and the links still work. */}
-          {rawFile ? (
-            <OffUnless on={rawOn}>
-              <RawEditor
-                key={rawFile.id}
-                raw={rawFile}
-                // The text is CodeMirror's, which the fieldset cannot turn off on its own.
-                off={!rawOn && readOnly !== undefined}
-                draft={drafts[rawFile.id]}
-                onDraft={(to) =>
-                  setDrafts((was) => ({
-                    ...was,
-                    [rawFile.id]: typeof to === "function" ? to(was[rawFile.id]) : to,
-                  }))
+            {rawFile ? (
+              <OffUnless on={rawOn}>
+                <KeptRawEditor
+                  key={rawFile.id}
+                  raw={rawFile}
+                  of={draftOf(rawFile.id, plane, workspace)}
+                  // The text is CodeMirror's, which the fieldset cannot turn off on its own.
+                  off={!rawOn && readOnly !== undefined}
+                />
+              </OffUnless>
+            ) : onFound ? (
+              <FoundPage
+                title={
+                  howMany === 0
+                    ? "No setting found"
+                    : `${howMany ?? estimate} ${(howMany ?? estimate) === 1 ? "setting" : "settings"} found`
                 }
-              />
-            </OffUnless>
-          ) : onFound ? (
-            <FoundPage
-              title={
-                howMany === 0
-                  ? "No setting found"
-                  : `${howMany ?? estimate} ${(howMany ?? estimate) === 1 ? "setting" : "settings"} found`
-              }
-              blurb={
-                howMany === 0
-                  ? noneFound(filter, setHere)
-                  : setHere
-                    ? "Set at this level."
-                    : "Across every page and level."
-              }
-              onCount={setCounted}
-            >
-              {foundHere.map((one) => (
-                <FoundSection key={one.id} label={`${labelOf(level)} › ${one.label}`}>
-                  {hereRows(one)}
-                </FoundSection>
-              ))}
-              {foundElsewhere.flatMap(({ level: at, groups: found }) =>
-                found.map((one) => (
-                  <FoundSection key={one.id} label={`${labelOf(at)} › ${one.label}`}>
-                    {[...one.settings, ...(one.after ?? [])].map((setting) => (
-                      <ElsewhereRow
-                        key={setting.id}
-                        setting={setting}
-                        page={one.label}
-                        onGo={() => land(at, one.id, setting.id)}
-                      />
-                    ))}
+                blurb={
+                  howMany === 0
+                    ? noneFound(filter, setHere)
+                    : setHere
+                      ? "Set at this level."
+                      : "Across every page and level."
+                }
+                onCount={setCounted}
+              >
+                {foundHere.map((one) => (
+                  <FoundSection key={one.id} label={`${labelOf(level)} › ${one.label}`}>
+                    {hereRows(one)}
                   </FoundSection>
-                )),
-              )}
-            </FoundPage>
-          ) : (
-            group && (
-              <ShownGroup
-                key={group.id}
-                level={level}
-                group={group}
-                onlySet={setHere}
-                filtering={searching}
-                kept={kept}
-                raw={raw}
-                onEdit={setEditing}
-                driver={driver}
-                onNew={create}
-                adding={asking?.group === group.id ? asking.asked : undefined}
-                // SE-22's link, at this level: it lands on the group and clears the filter. A
-                // referrer at another level carries its own link, which the project's window
-                // follows (`referrerElsewhere` in links.ts, #1241), so this is never asked.
-                reachable={(to) => levelOf(to) === level && declared.some((one) => one.id === to)}
-                onGo={(to) => linkToGroup(place, to)}
-                onAction={
-                  plane === undefined ? undefined : (action) => askSettingsAction(plane, action)
-                }
-              />
-            )
-          )}
-        </>
-      )}
-      {children}
+                ))}
+                {foundElsewhere.flatMap(({ level: at, groups: found }) =>
+                  found.map((one) => (
+                    <FoundSection key={one.id} label={`${labelOf(at)} › ${one.label}`}>
+                      {[...one.settings, ...(one.after ?? [])].map((setting) => (
+                        <ElsewhereRow
+                          key={setting.id}
+                          setting={setting}
+                          page={one.label}
+                          onGo={() => land(at, one.id, setting.id)}
+                        />
+                      ))}
+                    </FoundSection>
+                  )),
+                )}
+              </FoundPage>
+            ) : (
+              group && (
+                <ShownGroup
+                  key={group.id}
+                  level={level}
+                  group={group}
+                  onlySet={setHere}
+                  filtering={searching}
+                  kept={kept}
+                  raw={raw}
+                  onEdit={setEditing}
+                  driver={driver}
+                  onNew={create}
+                  adding={asking?.group === group.id ? asking.asked : undefined}
+                  // SE-22's link, at this level: it lands on the group and clears the filter. A
+                  // referrer at another level carries its own link, which the project's window
+                  // follows (`referrerElsewhere` in links.ts, #1241), so this is never asked.
+                  reachable={(to) => levelOf(to) === level && declared.some((one) => one.id === to)}
+                  onGo={(to) => linkToGroup(place, to)}
+                  onAction={
+                    plane === undefined ? undefined : (action) => askSettingsAction(plane, action)
+                  }
+                />
+              )
+            )}
+          </>
+        )}
+        {children}
+      </DrawingBoundary>
     </SettingsLayout>
+  );
+}
+
+/** **Which draft a level's file `id` holds** (`drafts.ts`): a project's own two, or the
+ *  workspace's manifest; none with no project. */
+function draftOf(id: string, plane?: PlaneId, workspace?: string): DraftOf | undefined {
+  if (plane === undefined) return undefined;
+  if (id === "workspace")
+    return workspace === undefined ? undefined : { plane, file: id, workspace };
+  return id === "shared" || id === "local" ? { plane, file: id } : undefined;
+}
+
+/**
+ * **A file's editor, its draft kept by the window** (#10005, `drafts.ts`): it survives Done, a
+ * retarget and Back. A file of no project's keeps its draft only while it is drawn.
+ */
+function KeptRawEditor({ raw, of, off }: { raw: RawFile; of: DraftOf | undefined; off: boolean }) {
+  const [own, setOwn] = useState<RawDraft>();
+  const kept = useDraft(of);
+  return (
+    <RawEditor
+      raw={raw}
+      off={off}
+      draft={of === undefined ? own : kept}
+      onDraft={(to) => (of === undefined ? setOwn(to) : setDraft(of, named(raw.file), to))}
+    />
   );
 }
 
@@ -1135,10 +1263,10 @@ function ShownBy({ useShown, children }: { useShown: () => boolean; children: Re
 
 /** A live setting's row, badged by the level that holds it, if one does (#5696). */
 export function LiveRow({ setting, onlySet = false }: { setting: LiveSetting; onlySet?: boolean }) {
-  const { control, reset, grouped, error, undo, heldBy } = setting.useControl();
+  const { control, reset, grouped, wide, error, undo, heldBy } = setting.useControl();
   // Set at this level exactly while its Reset is in reach (R53, R58): the mark says so, and Set
   // here draws it (#2920).
-  const set = reset !== undefined && !reset.disabled;
+  const set = reset !== undefined && !reset.nothing;
   if (onlySet && !set) return null;
   return (
     <SettingRow
@@ -1148,6 +1276,7 @@ export function LiveRow({ setting, onlySet = false }: { setting: LiveSetting; on
       help={setting.help}
       reset={reset}
       grouped={grouped}
+      wide={wide}
       error={error}
       undo={undo}
       badge={heldBy}
@@ -1326,7 +1455,8 @@ function FileRow({
           ? undefined
           : {
               label: setting.resets ?? "Reset",
-              disabled: writing || !mayTakeOut,
+              nothing: !mayTakeOut,
+              writing,
               onReset: () => project.reset(setting),
             }
       }
@@ -1444,6 +1574,7 @@ function FileRow({
             ids={ids}
             value={value}
             inputMode={setting.numeric ? "numeric" : undefined}
+            size={setting.numeric ? 8 : undefined}
             onChange={setDraft}
             onCommit={commit}
           />
@@ -1485,13 +1616,21 @@ function Status({
     <div
       id={ids.id}
       role="group"
+      // Focusable by script alone: the button goes once pressed, and the keyboard stays here.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
       <p>{setting.status?.(value) ?? value}</p>
       {turnOn !== undefined && value === "" && (
-        <Button isDisabled={writing} onPress={() => onWrite(turnOn.value)}>
+        <Button
+          pending={writing}
+          onPress={() => {
+            onWrite(turnOn.value);
+            focusSetting(ids.id);
+          }}
+        >
           {turnOn.label}
         </Button>
       )}

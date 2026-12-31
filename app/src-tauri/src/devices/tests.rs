@@ -854,10 +854,13 @@ fn home(pool: &str, volume: &str) -> HomeOf {
 #[test]
 fn the_disk_a_pool_holds_is_its_kept_runners_homes_together_a_draining_ones_included() {
     let held = BTreeMap::from([
-        ("purlis-runner-builds-home".to_owned(), 1_500_000_000),
-        ("purlis-runner-builds-0-9-0-home".to_owned(), 250_000_000),
-        ("purlis-runner-docs-home".to_owned(), 4_096),
-        ("someone-elses".to_owned(), 9_000_000_000),
+        ("purlis-runner-builds-home".to_owned(), Some(1_500_000_000)),
+        (
+            "purlis-runner-builds-0-9-0-home".to_owned(),
+            Some(250_000_000),
+        ),
+        ("purlis-runner-docs-home".to_owned(), Some(4_096)),
+        ("someone-elses".to_owned(), Some(9_000_000_000)),
     ]);
     let shown = disk_of(
         &["builds".to_owned(), "docs".to_owned(), "empty".to_owned()],
@@ -876,16 +879,19 @@ fn the_disk_a_pool_holds_is_its_kept_runners_homes_together_a_draining_ones_incl
                     pool: "builds".to_owned(),
                     kilobytes: 1_750_000,
                     not_listed: 0,
+                    size_not_known: 0,
                 },
                 PoolDisk {
                     pool: "docs".to_owned(),
                     kilobytes: 4,
                     not_listed: 0,
+                    size_not_known: 0,
                 },
                 PoolDisk {
                     pool: "empty".to_owned(),
                     kilobytes: 0,
                     not_listed: 0,
+                    size_not_known: 0,
                 },
             ]
         }
@@ -902,7 +908,7 @@ fn a_runner_whose_home_docker_does_not_list_is_counted_apart_never_as_nothing() 
         ],
         Ok(BTreeMap::from([(
             "purlis-runner-builds-home".to_owned(),
-            2_000,
+            Some(2_000),
         )])),
     );
     assert_eq!(
@@ -912,6 +918,35 @@ fn a_runner_whose_home_docker_does_not_list_is_counted_apart_never_as_nothing() 
                 pool: "builds".to_owned(),
                 kilobytes: 2,
                 not_listed: 1,
+                size_not_known: 0,
+            }]
+        }
+    );
+}
+
+/// **A home Docker listed with no size is counted apart from one it did not list** (#3856).
+#[test]
+fn a_runner_whose_home_docker_lists_with_no_size_is_counted_as_size_not_known() {
+    let shown = disk_of(
+        &["builds".to_owned()],
+        &[
+            home("builds", "purlis-runner-builds-home"),
+            home("builds", "purlis-runner-builds-0-9-0-home"),
+            home("builds", "purlis-runner-builds-0-9-1-home"),
+        ],
+        Ok(BTreeMap::from([
+            ("purlis-runner-builds-home".to_owned(), Some(2_000)),
+            ("purlis-runner-builds-0-9-0-home".to_owned(), None),
+        ])),
+    );
+    assert_eq!(
+        shown,
+        DiskHeld::Read {
+            pools: vec![PoolDisk {
+                pool: "builds".to_owned(),
+                kilobytes: 2,
+                not_listed: 1,
+                size_not_known: 1,
             }]
         }
     );
@@ -1038,4 +1073,56 @@ fn harmless_parameters_addresses_digests_and_image_names_show_as_they_are() {
     ] {
         assert_eq!(shown_safely(said), said);
     }
+}
+
+/// **A held runner's Notice names the chats by why** (#10753): one no project knows is counted, and
+/// a name is shown safely.
+#[cfg(unix)]
+#[test]
+fn the_chats_not_carried_are_named_by_why() {
+    use purlis_core::dockerpool::{LeftConversation, NotCopied};
+    let left = |id: Option<&str>, profile: Option<&str>, why| LeftConversation {
+        id: id.map(str::to_owned),
+        profile: profile.map(str::to_owned),
+        why,
+    };
+    let names = BTreeMap::from([
+        ("one".to_owned(), "Fix the login".to_owned()),
+        ("two".to_owned(), "Do\u{202e}cs".to_owned()),
+    ]);
+    let mut not_carried = purlis_core::pools::NotCarried {
+        rule: None,
+        left: vec![
+            left(Some("one"), None, NotCopied::Opencode),
+            left(None, None, NotCopied::Opencode),
+            left(Some("two"), Some("work"), NotCopied::NoProfile),
+            left(Some("three"), Some("work"), NotCopied::NoProfile),
+        ],
+    };
+
+    let said = not_carried_said(&not_carried, &names);
+    assert_eq!(
+        said,
+        [
+            NotCarriedChats {
+                why: NotCarriedWhy::Opencode,
+                chats: vec!["Fix the login".to_owned()],
+                unnamed: 0,
+            },
+            NotCarriedChats {
+                why: NotCarriedWhy::NoProfile {
+                    profile: Some("work".to_owned()),
+                },
+                chats: vec![shown_safely("Do\u{202e}cs")],
+                unnamed: 1,
+            },
+        ]
+    );
+
+    // A rule keeps all of them, whatever the read said of each.
+    not_carried.rule = Some(purlis_core::pools::NoCarry::AnotherUser);
+    let said = not_carried_said(&not_carried, &names);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].why, NotCarriedWhy::AnotherUser);
+    assert_eq!((said[0].chats.len(), said[0].unnamed), (2, 1));
 }

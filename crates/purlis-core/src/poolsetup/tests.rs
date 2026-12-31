@@ -7,6 +7,7 @@ use crate::dockerpool::tests::{FakeDocker, inspected};
 fn facts(engine: Engine) -> Facts {
     Facts {
         engine,
+        stopped: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -224,7 +225,8 @@ fn every_step_a_person_is_on_says_what_to_do_next() {
         on_a_pool(Runner::Gone, SignIns::NotAsked),
         on_a_pool(Runner::OnAnotherEngine, SignIns::NotAsked),
         on_a_pool(Runner::OnlyDraining, SignIns::NotAsked),
-        on_a_pool(Runner::Running, SignIns::Tainted),
+        on_a_pool(Runner::Running, SignIns::Tainted("why".into())),
+        on_a_pool(Runner::Running, SignIns::Checking("why".into())),
         on_a_pool(Runner::Running, SignIns::NeedsProject),
         Facts {
             identity: Identity::CannotTell,
@@ -638,6 +640,55 @@ fn read_tells_docker_missing_from_docker_not_answering_from_docker_ready() {
     }
 }
 
+/// **What stopped Docker is said in its own words**, and a socket purlis won't use is never called
+/// a Docker that isn't running: opening the Docker app would mend nothing.
+#[test]
+fn read_says_why_docker_is_not_used() {
+    let config = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let silent = a_docker_that_does_not_answer(scripts.path());
+    let where_step = |docker: &Docker, engine: Result<PathBuf, String>| {
+        let here = Here {
+            config: config.path(),
+            plane: None,
+            docker: Some(docker),
+            engine,
+            kubectl: Err(NO_KUBECTL),
+        };
+        read(&here, None)
+            .unwrap()
+            .step(StepId::Where)
+            .unwrap()
+            .clone()
+    };
+    // Docker ran and failed, whatever the look at its socket said: in the very same words even.
+    let words = silent.answers().unwrap_err().0;
+    for looked in [Ok("/var/run/docker.sock".into()), Err(words)] {
+        let stopped = where_step(&silent, looked);
+        assert!(
+            stopped.findings[0].contains("isn't answering"),
+            "{:?}",
+            stopped.findings
+        );
+        assert_eq!(stopped.findings[1], "Docker said: Cannot connect");
+        assert_eq!(stopped.next.unwrap().id, ActionId::StartDocker);
+    }
+    // purlis ran none: what a run is given can't be made where a file stands in its folder's place.
+    let in_the_way = scripts.path().join("a-file");
+    std::fs::write(&in_the_way, "").unwrap();
+    let not_run = silent.clone().with_settings_in(in_the_way);
+    let why = not_run.answers().unwrap_err().0;
+    let refused = where_step(&not_run, Ok("/var/run/docker.sock".into()));
+    assert_eq!(refused.findings.len(), 1, "{:?}", refused.findings);
+    assert!(refused.findings[0].contains(&why), "{:?}", refused.findings);
+    assert!(
+        !refused.findings[0].contains("isn't answering"),
+        "{:?}",
+        refused.findings
+    );
+    assert_eq!(refused.next.unwrap().id, ActionId::CheckAgain);
+}
+
 #[test]
 fn read_refuses_a_pool_this_machine_has_not() {
     let config = tempfile::tempdir().unwrap();
@@ -840,9 +891,19 @@ fn a_docker_that_answers_and_is_not_on_this_machine_reads_as_elsewhere() {
 
 #[test]
 fn a_tainted_pool_needs_attention_and_offers_a_new_runner() {
-    let setup = answer(&on_a_pool(Runner::Running, SignIns::Tainted));
+    let setup = answer(&on_a_pool(Runner::Running, SignIns::Tainted("why".into())));
     assert_eq!(states(&setup)[2], Attention);
     assert_eq!(next(&setup, StepId::Signins), ActionId::RemovePool);
+}
+
+/// A new runner is not what helps there: the check ends by itself (#10845).
+#[test]
+fn a_pool_whose_lost_start_is_being_checked_says_so_and_offers_another_look() {
+    let why = "purlis is checking what chat 7's start did";
+    let setup = answer(&on_a_pool(Runner::Running, SignIns::Checking(why.into())));
+    assert_eq!(states(&setup)[2], Attention);
+    assert_eq!(setup.step(StepId::Signins).unwrap().findings, [why]);
+    assert_eq!(next(&setup, StepId::Signins), ActionId::CheckAgain);
 }
 
 #[test]
@@ -864,7 +925,7 @@ fn a_skip_does_not_hide_what_needs_attention() {
         .insert("dev-box".into(), vec![StepId::Signins]);
     let setup = of(
         Kind::Docker,
-        &on_a_pool(Runner::Running, SignIns::Tainted),
+        &on_a_pool(Runner::Running, SignIns::Tainted("why".into())),
         &chose,
     );
     assert_eq!(states(&setup)[2], Attention);
@@ -1261,8 +1322,8 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
             "builds".to_owned(),
             InThePicker::NotOffered(
                 "old-kernel-box runs Linux 6.8.0-45-generic, and purlis's sandbox needs Linux \
-                 6.12 or later, so no chat on this pool will start. Pool setup says how to \
-                 update it."
+                 6.12 or later, so no chat on this pool will start. `purlis pool doctor` \
+                 says how to update it."
                     .into()
             )
         )]
@@ -1284,7 +1345,7 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
             "builds".to_owned(),
             InThePicker::NotOffered(
                 "old-kernel-box's kernel doesn't have Landlock turned on, so no chat on this \
-                 pool will start. Pool setup says how to turn it on."
+                 pool will start. `purlis pool doctor` says how to turn it on."
                     .into()
             )
         )]
@@ -1388,6 +1449,102 @@ fn adding_a_pool_with_only_docker_chosen_starts_at_where() {
     start_adding(config.path()).unwrap();
 
     assert_eq!(read_choices(config.path()).unwrap().kind, None);
+}
+
+#[test]
+fn adding_a_pool_says_the_half_typed_setup_it_dropped() {
+    let config = tempfile::tempdir().unwrap();
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    choose_name(config.path(), Some("builds")).unwrap();
+
+    let left = start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        left,
+        Some(Left {
+            pool: None,
+            name: Some("builds".to_owned()),
+            kind: Some(Kind::Docker),
+        })
+    );
+}
+
+#[test]
+fn adding_a_pool_says_a_setup_dropped_with_only_its_kind_chosen() {
+    let config = tempfile::tempdir().unwrap();
+    choose_kind(config.path(), Kind::RemoteDocker).unwrap();
+
+    let left = start_adding(config.path()).unwrap().expect("a setup");
+
+    assert_eq!(
+        (left.pool, left.name, left.kind),
+        (None, None, Some(Kind::RemoteDocker))
+    );
+}
+
+#[test]
+fn adding_a_pool_says_a_setup_dropped_with_only_its_name_typed() {
+    let config = tempfile::tempdir().unwrap();
+    choose_name(config.path(), Some("builds")).unwrap();
+
+    let left = start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        left,
+        Some(Left {
+            pool: None,
+            name: Some("builds".to_owned()),
+            kind: None,
+        })
+    );
+}
+
+#[test]
+fn adding_a_pool_names_the_pool_whose_setup_it_replaced() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    choose_pool(config.path(), "dev-box").unwrap();
+
+    let left = start_adding(config.path()).unwrap().expect("a setup");
+
+    assert_eq!(left.pool.as_deref(), Some("dev-box"));
+}
+
+#[test]
+fn adding_a_pool_with_nothing_chosen_replaced_nothing() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(start_adding(config.path()).unwrap(), None);
+    // Nor does a second Add, once the first dropped what there was.
+    choose_name(config.path(), Some("builds")).unwrap();
+    start_adding(config.path()).unwrap();
+    assert_eq!(start_adding(config.path()).unwrap(), None);
+}
+
+/// Who is told is one for the process, and other tests keep proofs too, so this counts only its
+/// own calls' thread.
+#[test]
+fn the_window_is_told_as_a_pool_gains_its_proof_and_not_again() {
+    thread_local! {
+        static TOLD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    telling_of_tried(Box::new(|| TOLD.with(|told| told.set(told.get() + 1))));
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    choose_pool(config.path(), "dev-box").unwrap();
+
+    chat_started_on(config.path(), "gone", 6).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 0, "no pool gained one");
+    chat_started_on(config.path(), "dev-box", 7).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 1);
+    chat_started_on(config.path(), "dev-box", 8).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 1, "it had its proof");
+    tried(config.path(), "dev-box", 9).unwrap();
+    assert_eq!(
+        TOLD.with(std::cell::Cell::get),
+        2,
+        "Try it says so each time"
+    );
 }
 
 #[test]
@@ -1650,4 +1807,18 @@ fn a_pools_last_check_is_told_by_its_findings_cause_word_or_passed() {
         None,
         "a pool on this machine"
     );
+}
+
+/// Every runner counts as one a chat ran on without the sandbox then, a new one too, so removing
+/// the pool helps nothing (#10845).
+#[test]
+fn a_pool_whose_marks_cannot_be_read_is_not_offered_a_new_runner() {
+    let config = tempfile::tempdir().unwrap();
+    assert!(untrusted(config.path(), "dev-box").is_none(), "none marked");
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+        .unwrap()
+        .replace_file("runners-unsandboxed.json", b"not json")
+        .unwrap();
+    let kept = untrusted(config.path(), "dev-box");
+    assert!(matches!(kept, Some(SignIns::Checking(_))), "{kept:?}");
 }

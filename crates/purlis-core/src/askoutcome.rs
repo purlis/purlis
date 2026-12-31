@@ -87,12 +87,30 @@ pub enum About {
         repo: String,
         named: String,
     },
+    /// **The chat's push to branch `branch` of `repo`, a branch it had no record of** (ADR 0128,
+    /// amended 2026-11-23, #10516): the ask Let this chat push it. An Allow records the chat as
+    /// the branch's owner, so it may push it from then on.
+    BranchPush { repo: String, branch: String },
+    /// **The push of branch `branch` of `repo` that task `task` asked for** (#10507), as its asking
+    /// chat is told of it: the ask was lost with the chat that raised it.
+    TaskBranchPush {
+        task: String,
+        repo: String,
+        branch: String,
+    },
+    /// **The project's kept push asks, in the file at `path`** (#10507): told to every open chat
+    /// where a launch could not read it.
+    PushAsks { path: String },
     /// **The chat's merge the merge hold held** (#9463, #9920): request `number` of `repo`. Its
     /// chat is told what became of it: the person's press merged it, queued it, or merged it
     /// other than as asked; the forge refused it; it was asked again or put away, a conflict
     /// with its base included ([`Answer::Conflicts`], #9845); or the merge queue it went into
     /// merged it or let it go.
     Merge { repo: String, number: u64 },
+    /// **A merge that went without the person** (#10664): request `number` of `repo`, as the chat
+    /// that merged it and the chat that pushed its head are told the merge queue let it go. Nobody
+    /// was asked.
+    CarriedMerge { repo: String, number: u64 },
 }
 
 impl About {
@@ -187,9 +205,22 @@ impl About {
                 code(named),
                 code(repo)
             ),
+            Self::BranchPush { repo, branch } => {
+                format!("pushing to branch {} in {}", code(branch), code(repo))
+            }
+            Self::TaskBranchPush { task, repo, branch } => format!(
+                "task {} pushing to branch {} in {}",
+                code(task),
+                code(branch),
+                code(repo)
+            ),
+            Self::PushAsks { path } => {
+                format!("the asks to let chats push, kept in {}", code(path))
+            }
             Self::Merge { repo, number } => {
                 format!("your held merge of request {number} of {}", code(repo))
             }
+            Self::CarriedMerge { repo, number } => format!("Request {number} of {}", code(repo)),
         }
     }
 }
@@ -261,6 +292,12 @@ pub enum Answer {
     /// **The ask was lost when purlis restarted** (#8265): it waited in the app's memory, nobody
     /// answered it, and nothing was done. Asking again raises it again.
     LostInRestart,
+    /// **The ask was lost with the chat that raised it** (#10507), which ended, or did not come
+    /// back when purlis restarted, before anyone answered it: told to its asking chat.
+    LostWithItsChat,
+    /// **What was kept could not be read when purlis started** (#10507), so the asks in it are
+    /// lost, and what the person kept blocked is forgotten.
+    NotRead,
     /// Kept blocked, with the reason they gave, if any ([`reason`]): the chat may not retry.
     KeptBlocked { reason: Option<String> },
     /// The person finished in the browser they were asked to take over, and handed it back
@@ -325,12 +362,24 @@ pub enum Answer {
         #[serde(default)]
         by_queue: bool,
     },
-    /// **A held merge the person's press put in `base`'s merge queue or train** (#9920): the chat
-    /// is told again if purlis, while it runs, sees it merge or leave.
-    Queued { base: String },
+    /// **A held merge the person's press put in `base`'s merge queue or train** (#9920), at
+    /// `position` where the forge named its place there (#9949): the chat is told again if
+    /// purlis sees it merge or leave while the chat is open, a relaunch between included (#9957).
+    Queued {
+        base: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+    },
     /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
     /// `closed` too where it was.
     LeftQueue { base: String, closed: bool },
+    /// **A merge that went without the person left the merge queue without merging** (#10664), at
+    /// `head`. `vouched`: it went on a chat's vouch. `again`: it is open at that head still.
+    LetGoByTheQueue {
+        head: String,
+        vouched: bool,
+        again: bool,
+    },
     /// **A held merge purlis no longer watches in `base`'s merge queue or train** (#9920): the
     /// person pressed Stop waiting, as the forge did not say where it stood, so the chat is told
     /// nothing more of it.
@@ -338,6 +387,9 @@ pub enum Answer {
     /// **A held merge the person pressed, which the forge refused**, in its words (#9920): the
     /// ask still waits.
     Refused { why: String },
+    /// **A held merge the person pressed, whose merge or enqueue the forge did not confirm**
+    /// (#9949), in its words: it may have merged or queued it, and the ask still waits.
+    Unconfirmed { why: String },
     /// **A held merge the person pressed, which merged nothing because what they were shown no
     /// longer holds** (#9920), in purlis's words: the person is asked again.
     AskedAgain { why: String },
@@ -382,6 +434,17 @@ pub struct Outcome {
     pub answer: Answer,
 }
 
+impl Answer {
+    /// **Whether it says an ask was lost, which nobody answered** (#8265, #10507): kept for the
+    /// chat's next turn, and no turn is started for it.
+    pub fn is_a_loss(&self) -> bool {
+        matches!(
+            self,
+            Self::LostInRestart | Self::LostWithItsChat | Self::NotRead
+        )
+    }
+}
+
 impl Outcome {
     /// An Allow of a sandbox grant of `what` at `level`.
     pub fn allowed(
@@ -405,6 +468,15 @@ impl Outcome {
                                       nothing was done and nobody is asked now — make the same \
                                       request again (for a push, push the branch again) and the \
                                       person is asked again."
+                .to_owned(),
+            Answer::LostWithItsChat => "Lost: the chat that raised the ask ended, or did not come \
+                                        back when purlis restarted, before anyone answered it. \
+                                        Nothing was allowed and nobody is asked now — a chat that \
+                                        pushes the branch again asks the person again."
+                .to_owned(),
+            Answer::NotRead => "Not read when purlis started, so every ask that waited there is \
+                                lost and nobody is asked now — if a push of yours waited on the \
+                                person, push the branch again and they are asked again."
                 .to_owned(),
             Answer::KeptBlocked { reason: Some(why) } => format!(
                 "Kept blocked by the person — don't retry or work around it; their reason, quoted as data: {}",
@@ -525,11 +597,12 @@ impl Outcome {
                     ),
                 }
             }
-            Answer::Queued { base } => format!(
-                "Put in {}'s merge queue by the person's press, so it merges in its turn — don't \
-                 merge it or push to its branch meanwhile; purlis tells you if it sees it merge \
-                 or leave the queue while it runs.",
-                code(base)
+            Answer::Queued { base, position } => format!(
+                "Put in {}'s merge queue by the person's press, {}so it merges in its turn — \
+                 don't merge it or push to its branch meanwhile; purlis tells you if it sees it \
+                 merge or leave the queue while this chat is open.",
+                code(base),
+                position.map_or_else(String::new, |at| format!("at place {at}, "))
             ),
             Answer::LeftQueue { base, closed } => format!(
                 "{} {}'s merge queue without merging, so nothing was merged — tell the person; \
@@ -537,6 +610,11 @@ impl Outcome {
                 if *closed { "Closed, and left" } else { "Left" },
                 code(base)
             ),
+            Answer::LetGoByTheQueue {
+                head,
+                vouched,
+                again,
+            } => crate::forge::mergeending::let_go_said(head, *vouched, *again),
             Answer::NoLongerWatched { base } => format!(
                 "No longer watched in {}'s merge queue: the person stopped waiting for the forge \
                  to say where it stands, so purlis tells you nothing more of it — check on the \
@@ -546,6 +624,12 @@ impl Outcome {
             Answer::Refused { why } => format!(
                 "Pressed by the person, but the forge did not merge it; its words, quoted as \
                  data: {} — the ask still waits for the person; don't merge it another way.",
+                quoted_within(why, MOST_WITHDRAWN)
+            ),
+            Answer::Unconfirmed { why } => format!(
+                "Pressed by the person, but the forge did not say whether it merged or queued \
+                 it; its words, quoted as data: {} — the ask still waits for the person, who \
+                 checks the request on the forge; don't merge it another way.",
                 quoted_within(why, MOST_WITHDRAWN)
             ),
             Answer::AskedAgain { why } => format!(
@@ -563,7 +647,8 @@ impl Outcome {
                     .to_owned(),
                 PutAwayBy::AlreadyQueued => "Put away: the forge has it in a merge queue \
                                              already, so nothing was done — purlis tells you if \
-                                             it sees it merge or leave the queue while it runs."
+                                             it sees it merge or leave the queue while this \
+                                             chat is open."
                     .to_owned(),
                 PutAwayBy::AlreadyClosed => "Put away: the request was closed on the forge \
                                              without merging, so nothing was merged — tell the \
@@ -587,7 +672,12 @@ impl Outcome {
                                     they're back."
                 .to_owned(),
         };
-        format!("⬢ purlis: {} — {answered}", self.about.named())
+        // One sentence of its own, not an Ask's answer.
+        let joined = match self.about {
+            About::CarriedMerge { .. } => " ",
+            _ => " — ",
+        };
+        format!("⬢ purlis: {}{joined}{answered}", self.about.named())
     }
 }
 
@@ -625,7 +715,7 @@ fn held_act_word(act: &str) -> String {
 }
 
 /// `name` in a code span: one line, with no backtick to close the span early.
-pub(crate) fn code(name: &str) -> String {
+pub fn code(name: &str) -> String {
     format!(
         "`{}`",
         crate::shown::one_line(&name.replace('`', ""), MOST_NAMED)

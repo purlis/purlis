@@ -7,6 +7,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { LiveSetting } from "./groups";
 import { projectRunsOnSetting, runsOnGroup } from "./runsOn";
+import { hearWritten } from "./written";
 
 /** Where each level's setting is, as the store answers (#4536). */
 const PLANE = "plane-1" as never;
@@ -15,8 +16,10 @@ let pool: string | null;
 let here: boolean;
 let project: string | null;
 let pools: string[];
+let refusal: string | undefined;
 
 beforeEach(() => {
+  refusal = undefined;
   asked = [];
   pool = null;
   here = false;
@@ -27,6 +30,7 @@ beforeEach(() => {
     if (cmd === "chats_run_on") return { pool, here, project, pools };
     if (cmd === "project_chats_run_on") return { pool: project, pools };
     asked.push([cmd, given]);
+    if (refusal !== undefined) throw refusal;
     if (cmd === "set_project_chats_run_on") {
       project = (given.pool as string | null) ?? null;
       return { pool: project, pools };
@@ -69,6 +73,37 @@ describe("Runs on at the project (#4536)", () => {
     await waitFor(() => expect(machine).not.toBeDisabled());
     await userEvent.click(machine);
     await waitFor(() => expect(project).toBeNull());
+  });
+
+  /** How many changes the window heard: Back's chat offers its restart on one (#10161). */
+  const heard = () => {
+    const told = { times: 0 };
+    stopHearing = hearWritten(() => (told.times += 1));
+    return told;
+  };
+  let stopHearing = () => {};
+  afterEach(() => stopHearing());
+
+  it("tells the window of a change, so Back's chat can offer to restart", async () => {
+    const told = heard();
+    render(<Control setting={setting()} />);
+    const builds = await screen.findByRole("radio", { name: /Pool builds/ });
+    await waitFor(() => expect(builds).not.toBeDisabled());
+    expect(told.times).toBe(0);
+    await userEvent.click(builds);
+    await waitFor(() => expect(told.times).toBe(1));
+  });
+
+  it("tells it nothing of a change that was refused", async () => {
+    const told = heard();
+    render(<Control setting={setting()} />);
+    const builds = await screen.findByRole("radio", { name: /Pool builds/ });
+    await waitFor(() => expect(builds).not.toBeDisabled());
+    refusal = "the pool is gone";
+    await userEvent.click(builds);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await waitFor(() => expect(builds).not.toBeDisabled());
+    expect(told.times).toBe(0);
   });
 
   it("offers a way to add a pool while there is none", async () => {

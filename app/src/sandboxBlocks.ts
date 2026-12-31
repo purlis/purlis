@@ -21,6 +21,7 @@
  * (#1353), so no Notice says a vault ran for a host it did not.
  */
 import { useCallback, useEffect, useState } from "react";
+import { dequal } from "dequal";
 import { listen } from "./here";
 import { asksMoved } from "./asks";
 import { marked, markOf } from "./invisible";
@@ -92,6 +93,9 @@ export function hostsOf(block: HeldBlock): readonly string[] {
   return block.hosts ?? [block.target];
 }
 
+/** `block` with its hosts written out, so one first told and one told again compare. */
+const listed = (block: HeldBlock): HeldBlock => ({ ...block, hosts: hostsOf(block) });
+
 /** `block` listing `hosts`: the first is its target. */
 function listing(block: HeldBlock, hosts: readonly string[]): HeldBlock {
   return { ...block, target: hosts[0] ?? null, hosts };
@@ -124,6 +128,9 @@ function withoutHostsOf(block: HeldBlock, of: readonly string[]): HeldBlock | un
  * `blocks` with `told` as its chat's newest, said once and within the bound. A host joins the
  * block of its operation and kind that is up, which then offers Allow only at the levels every
  * host it lists may be allowed at (#1343).
+ *
+ * **`blocks` itself where `told` says nothing new**: a chat's sandbox can say one block many times
+ * a minute, and a copy would draw everything that reads the blocks again for each.
  */
 export function blocked(blocks: Blocks, told: ChatBlocked, now = performance.now()): Blocks {
   const held = blocks[told.session] ?? [];
@@ -140,6 +147,9 @@ export function blocked(blocks: Blocks, told: ChatBlocked, now = performance.now
       ...(known ? (was.joined === undefined ? {} : { joined: was.joined }) : { joined: now }),
     };
   }
+  // The newest already, and the same but for how it lists its one host (`hostsOf`).
+  if (was !== undefined && was === held[held.length - 1] && dequal(listed(was), listed(newest)))
+    return blocks;
   return { ...blocks, [told.session]: [...mine, newest].slice(-AT_MOST_PER_CHAT) };
 }
 
@@ -307,10 +317,12 @@ export function useSandboxBlocks(plane: PlaneId | undefined): {
       try {
         const unlisten = await listen<ChatBlocked>("chat-sandbox-blocked", (event) => {
           if (gone || event.payload.plane !== plane) return;
-          setHeld((was) => ({
-            plane,
-            blocks: blocked(was.plane === plane ? was.blocks : NONE, event.payload),
-          }));
+          setHeld((was) => {
+            const before = was.plane === plane ? was.blocks : NONE;
+            const blocks = blocked(before, event.payload);
+            // Said again and nothing new: the state held stands, so nothing is drawn for it.
+            return blocks === before && was.plane === plane ? was : { plane, blocks };
+          });
         });
         if (gone) unlisten();
         else stop = unlisten;

@@ -11,6 +11,7 @@ import {
   type InstallSetReview,
   type OfferedSkill,
   type OfferedSource,
+  type PlaneId,
   type PolicyRefused,
   type ReviewSkill,
   type SkillChanged,
@@ -55,6 +56,8 @@ import {
   type StudioSource,
 } from "./studioSources";
 import type { Change as StudioChange } from "./SkillPage";
+import { NewSecret, SecretField } from "./SecretField";
+import type { VaultEntry } from "./VaultEntryPicker";
 import { SetChoosePage, SetReviewPage, applySet, memberKey, setTitle } from "./SkillSetReview";
 import { SetUpdateReviewPage, applySetUpdate } from "./SkillSetUpdateReview";
 import { installGoesOver } from "./makeRoom";
@@ -341,7 +344,7 @@ export function SkillSourcesPage({
     then?: Parameters<StudioChange>[2],
   ) => {
     const from = at;
-    change(
+    return change(
       label,
       () =>
         run().then((answer) => {
@@ -578,6 +581,7 @@ export function SkillSourcesPage({
       {page}
       {adding !== undefined && (
         <AddSourceDialog
+          plane={plane}
           offered={adding.offered}
           busy={busy}
           onCancel={() => setAdding(undefined)}
@@ -654,7 +658,7 @@ function SourcesList({
             size="sm"
             variant="primary"
             icon={<Plus aria-hidden="true" />}
-            isDisabled={busy}
+            unavailable={busy}
             tooltip={busy ? BUSY : undefined}
             onPress={() => onAdd()}
           >
@@ -730,7 +734,7 @@ function SourcesList({
                   action={
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       tooltip={busy ? BUSY : undefined}
                       onPress={() => onAdd()}
                     >
@@ -810,7 +814,7 @@ function SourcesList({
                   <ButtonRow size="sm">
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       tooltip={busy ? BUSY : undefined}
                       aria-label={`Add ${one.name}`}
                       onPress={() => onAdd(one)}
@@ -828,42 +832,78 @@ function SourcesList({
   );
 }
 
+/** What was typed in Add source… when the person left it for a vault (#3186), by project and
+ *  offered source: Settings closes for that, so it is kept here until the form is back. */
+const leftForAVault = new Map<string, SourceTyped>();
+type SourceTyped = {
+  url: string;
+  branch: string;
+  folder: string;
+  entry: VaultEntry | undefined;
+  kept: SkillSource["kept"];
+};
+
 /** **Add source…**: the repository and who can browse it, with its branch, its folder and its
  *  sign-in under More. Filled in with an offered source, it is the step that asks before that
  *  source is added. */
 export function AddSourceDialog({
+  plane,
   offered,
   busy,
   onCancel,
   onAdd,
 }: {
+  plane: PlaneId;
   offered?: OfferedSource;
   busy: boolean;
   onCancel: () => void;
   onAdd: (source: SkillSource) => void;
 }) {
-  const [url, setUrl] = useState(offered?.source.remote.url ?? "");
-  const [branch, setBranch] = useState(offered?.source.remote.branch ?? "");
-  const [folder, setFolder] = useState(offered?.source.folder ?? "");
-  const [vault, setVault] = useState("");
-  const [key, setKey] = useState("");
-  const [kept, setKept] = useState<SkillSource["kept"]>(offered?.source.kept ?? "shared");
+  const formOf = `${plane}\u0000${offered?.source.remote.url ?? ""}`;
+  const [left] = useState(() => leftForAVault.get(formOf));
+  const [url, setUrl] = useState(left?.url ?? offered?.source.remote.url ?? "");
+  const [branch, setBranch] = useState(left?.branch ?? offered?.source.remote.branch ?? "");
+  const [folder, setFolder] = useState(left?.folder ?? offered?.source.folder ?? "");
+  const [entry, setEntry] = useState(left?.entry);
+  // A new secret is asked for in this dialog's place, and this one comes back as it was, on the
+  // field it left from: no dialog opens another.
+  const [making, setMaking] = useState<readonly string[]>();
+  // Back from a vault, it is on that field too.
+  const [asked, setAsked] = useState(left !== undefined);
+  const [kept, setKept] = useState(left?.kept ?? offered?.source.kept ?? "shared");
   const blank = (text: string) => (text.trim() === "" ? null : text.trim());
   const missing = url.trim() === "";
   const why = missing ? "Type the repository first." : busy ? BUSY : undefined;
   const add = () => {
     if (why !== undefined) return;
+    leftForAVault.delete(formOf);
     onAdd({
       remote: { url: url.trim(), branch: blank(branch), label: url.trim() },
       folder: blank(folder),
-      vault: blank(vault),
-      key: blank(key),
+      vault: entry?.vault ?? null,
+      key: entry?.key ?? null,
       kept,
       label: url.trim(),
     });
   };
+  if (making !== undefined)
+    return (
+      <NewSecret
+        plane={plane}
+        vaults={making}
+        vault={entry?.vault}
+        onMade={(to) => {
+          setEntry(to);
+          setMaking(undefined);
+        }}
+        onCancel={() => setMaking(undefined)}
+      />
+    );
   return (
     <Dialog
+      initialFocus={
+        asked ? (dialog) => dialog.querySelector<HTMLElement>(".secret-field button") : undefined
+      }
       title={offered === undefined ? "Add a source" : `Add ${offered.name}`}
       description={
         offered === undefined ? (
@@ -875,7 +915,10 @@ export function AddSourceDialog({
           </span>
         )
       }
-      onClose={onCancel}
+      onClose={() => {
+        leftForAVault.delete(formOf);
+        onCancel();
+      }}
       data-testid="skill-source-add"
       main={{
         children: "Add source",
@@ -913,7 +956,7 @@ export function AddSourceDialog({
           />
         )}
       />
-      <Disclosure label="More: branch, folder, sign-in">
+      <Disclosure label="More: branch, folder, sign-in" defaultExpanded={asked}>
         <SettingRow
           label="Branch"
           help="Empty for the repository's own default."
@@ -925,14 +968,25 @@ export function AddSourceDialog({
           control={(ids) => <Field kind="text" ids={ids} value={folder} onChange={setFolder} />}
         />
         <SettingRow
-          label="Signs in with vault"
-          help="For a private repository: the vault, then the entry that holds its token. The token stays in the vault, and only this machine signs in with it."
-          control={(ids) => <Field kind="text" ids={ids} value={vault} onChange={setVault} />}
-        />
-        <SettingRow
-          label="Entry"
-          help="The entry in that vault."
-          control={(ids) => <Field kind="text" ids={ids} value={key} onChange={setKey} />}
+          label="Signs in with"
+          help="For a private repository: the vault entry that holds its token. The token stays in the vault, and only this machine signs in with it."
+          grouped
+          control={(ids) => (
+            <SecretField
+              ids={ids}
+              plane={plane}
+              picked={entry}
+              onPick={setEntry}
+              onLeave={() => {
+                leftForAVault.set(formOf, { url, branch, folder, entry, kept });
+                onCancel();
+              }}
+              onNew={(vaults) => {
+                setAsked(true);
+                setMaking(vaults);
+              }}
+            />
+          )}
         />
       </Disclosure>
     </Dialog>
@@ -1122,7 +1176,7 @@ function SourcePage({
           {source.kind === "git" && (
             <Button
               size="sm"
-              isDisabled={busy}
+              unavailable={busy}
               tooltip={busy ? BUSY : undefined}
               onPress={() => {
                 // Keeping the skills is what it starts from, each time it opens.

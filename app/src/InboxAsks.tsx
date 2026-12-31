@@ -38,12 +38,21 @@ import { blankOf, marksIn, markOf } from "./invisible";
 import { AskWrites } from "./AskWrites";
 import { LoginSite, useTypedSite } from "./LoginSite";
 import { RunFacts, SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { AskDecision, REASON_TYPED_MOST, waysOf } from "./AskDecision";
 import { RuleOffer, ruleMadeOf } from "./AskRules";
 import { SecretFillSite } from "./SecretFillNotice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
+import {
+  CHECKING,
+  confirmationOf,
+  fallbackConfirm,
+  mergingSaid,
+  performingOf,
+  rereadMerge,
+} from "./mergeHold";
+import { WorkingFor } from "./WorkingFor";
 import { Button, ButtonRow, IconButton } from "./ui/button/Button";
 import {
   MessageBody,
@@ -62,6 +71,12 @@ import { ChatActions } from "./ChatActions";
 import { shownState } from "./shownState";
 import { highRisk } from "./asksSame";
 import { Badge } from "./ui/badge/Badge";
+import { Disclosure } from "./ui/disclosure/Disclosure";
+import { Pending } from "./ui/pending/Pending";
+import { ProgressBar } from "./ui/meter/Meter";
+import { mintStartId } from "./startId";
+import { useStepUnderWay } from "./useStepUnderWay";
+import { givesUpSaid, paceSaid, sentSaid, stepSaid } from "./poolsetup/stepWords";
 
 import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
@@ -314,6 +329,8 @@ export const DECISIONS: ReadonlySet<Shown["source"]> = new Set<Shown["source"]>(
   "let-chat-push",
   // A dispatch that names a pool, approved on its row once or kept (#9677).
   "pool-move",
+  // A dispatch a chat on a pool's runner asked for, approved or refused on its row (#9922).
+  "runner-dispatch",
 ]);
 
 /** The option id only a block loop's pause offers: its lead, Tell it to stop trying (`pauses.rs`). */
@@ -636,8 +653,18 @@ export function Ask({
   const id = useId();
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** **The answer whose press is out, and where it was pressed** (#10789): its button alone says
+   *  it works. One option can stand on the row, in the question it asks once more and as a rule. */
+  const [pressed, setPressed] = useState<{ id: string; at: "row" | "sure" | "rule" }>();
   /** Choose…'s boxes are open under the row, on Trust these clones (R-337). */
   const [choosing, setChoosing] = useState(false);
+  /** A held dispatch's brief is open in its card (#9922). */
+  const [briefOpen, setBriefOpen] = useState(false);
+  /** **The Start this card named as Approve was pressed** (#9606), while its answer is out. */
+  const [pressedStart, setPressedStart] = useState<string>();
+  /** **A held dispatch's start under way** (#9606): the core's, whichever window approved it,
+   *  else the one this card's Approve named. */
+  const starting = ask.dispatch?.starting ?? (busy ? pressedStart : undefined);
   /** Why the person keeps it blocked, if they say: told to the chat with the answer. */
   const [reason, setReason] = useState("");
   /** The site as the person changed it, on a login's ask (#4595). */
@@ -656,7 +683,10 @@ export function Ask({
     of: string;
   }>();
   const question = confirmationOf(ask);
-  const asking = askedOf?.of === question ? askedOf : undefined;
+  // Nor does it hold while a held merge's press is not offered (#10785), as on its Notice.
+  const offered =
+    ask.answer.via !== "merge-hold" || ask.options.some((one) => one.id === askedOf?.option.id);
+  const asking = askedOf?.of === question && offered ? askedOf : undefined;
   /** **Asked once more before it acts** (ADR 0121 decision 8, Q268, Q269): a high-risk ask, and
    *  a held merge whatever its risk, in its own sentence or purlis's. */
   const twice = ask.risk != null || ask.answer.via === "merge-hold";
@@ -701,6 +731,8 @@ export function Ask({
     asking === undefined ? "" : `confirming ${asking.option.id}`,
     // Choose…'s boxes, just opened, are drawn anew too (R-337).
     choosing ? "choosing" : "",
+    // A dispatch's brief opened or folded moves its answers (#9922): Approve waits to settle.
+    briefOpen ? "brief" : "",
   ].join("\n");
   /** Its watch to be seen, once its row is attached (`useSettledPlace`). */
   const seenAttached = useRef<() => void>(undefined);
@@ -743,6 +775,7 @@ export function Ask({
   const trustChosen = (chosen: readonly CloneToVouch[]) => {
     if (busy) return;
     setBusy(true);
+    setPressed(undefined);
     setSaid(undefined);
     void trustEach(plane, chosen)
       .then((refused) => {
@@ -771,6 +804,7 @@ export function Ask({
       // of what the forge says now, and shown once the row does.
       if (busy) return;
       setBusy(true);
+      setPressed({ id: option.id, at: "row" });
       setSaid(undefined);
       void rereadMerge(plane, ask)
         .catch((err: unknown) => ({ refused: String(err), question: undefined }))
@@ -805,7 +839,14 @@ export function Ask({
       return;
     }
     setBusy(true);
+    setPressed({
+      id: option.id,
+      at: asRule ? "rule" : asking?.option.id === option.id ? "sure" : "row",
+    });
     setSaid(undefined);
+    // A held dispatch's Approve names its Start (#9606): its card says each step by it.
+    const start = ask.answer.via === "runner-dispatch" && option.allows ? mintStartId() : undefined;
+    setPressedStart(start);
     // A secret's values are read from their boxes as the answer is pressed, and the boxes
     // emptied: only now, once the row has settled (#5080).
     const got = given?.();
@@ -825,6 +866,7 @@ export function Ask({
               got?.remember,
               got?.run,
               got?.named,
+              start,
             )
           : {
               refused: waits === false ? SETTLED_ELSEWHERE : NOT_CHECKED_THERE,
@@ -833,7 +875,9 @@ export function Ask({
       )
       .then(({ refused, live, opened, said: answeredSaid, allowedList }) => {
         if (refused !== undefined) {
-          setSaid(refused);
+          // A secret's box gave its value up as it was read: the ask waits on, and says to type
+          // it again, as the start dialog's does (#5902).
+          setSaid(got === undefined ? refused : refusedSaid(refused, typedIn(got), option));
           return;
         }
         // A dialog of the window's was opened, where the person decides (qw356): the ask
@@ -856,6 +900,62 @@ export function Ask({
         // Whatever it answered, the list is read again: a refusal may mean it went elsewhere.
         asksMoved(plane);
       });
+  };
+
+  /** **A held dispatch's brief, whole, folded in its card** (#9922): read there before Approve,
+   *  never on a page of its own. The chat's words, drawn as text. */
+  const briefFold = ask.dispatch != null && (
+    <Disclosure
+      label="Brief"
+      size="sm"
+      className="inbox-brief"
+      isExpanded={briefOpen}
+      onExpandedChange={setBriefOpen}
+    >
+      <p className="inbox-brief-text">{ask.dispatch.brief}</p>
+    </Disclosure>
+  );
+
+  /** **What a held dispatch would start, listed whole** (#9922 review): who it runs as, where it
+   *  works and runs, its profile, and what the chat that asked can do with it once it starts,
+   *  as its own tab listed them. Never cut: its line may be. */
+  const facts = ask.dispatch?.facts;
+  const factsList = facts != null && (
+    <div role="group" aria-label="What it would start" className="inbox-dispatch-facts">
+      <dl className="runner-dispatch-facts">
+        <dt>Runs as</dt>
+        <dd>{facts.persona ?? "no persona"}</dd>
+        {facts.name !== "" && (
+          <>
+            <dt>Task</dt>
+            <dd>{facts.name}</dd>
+          </>
+        )}
+        <dt>Works in</dt>
+        <dd>{facts.works}</dd>
+        <dt>Runs on</dt>
+        <dd>{facts.runs_on}</dd>
+        <dt>Profile</dt>
+        <dd>{facts.profile ?? "none this machine offers"}</dd>
+        {facts.long && (
+          <>
+            <dt>Runs</dt>
+            <dd>long-running</dd>
+          </>
+        )}
+      </dl>
+      <p className="ui-text-secondary">
+        {facts.handoff
+          ? "It hands the chat's work off. Once it starts, the new chat runs with this persona's tools and access here."
+          : "Once it starts, the new chat runs with this persona's tools and access here, and the chat that asked can send it more instructions, read what it says, and get its report."}
+      </p>
+    </div>
+  );
+
+  /** Whether `option`'s button at `at` is the one at work, or off while something else is. */
+  const work = (option: Offered, at: "row" | "sure") => {
+    const pending = busy && pressed?.id === option.id && pressed.at === at;
+    return { pending, unavailable: away && !pending };
   };
 
   const body =
@@ -912,11 +1012,13 @@ export function Ask({
             onChange={setReason}
           />
         )}
+        {factsList}
+        {briefFold}
         {!secretNotice && (
           <ButtonRow className="inbox-answers" role="group" aria-label={`Answers to ${who}`}>
             {shape.offers.map((option) => (
               // Never `disabled` while busy: a disabled button drops the keyboard to the page
-              // (#1700). It says it is busy, and `answer` sends nothing a second time.
+              // (#1700). The one pressed says it works, and `answer` sends nothing a second time.
               <Button
                 key={option.id}
                 // The answer the source suggests is the primary one, in its place (#2241): a
@@ -928,8 +1030,10 @@ export function Ask({
                   grants(option) ? "grants" : option.preselected === true ? "primary" : "secondary"
                 }
                 className={option.allows ? "inbox-answer allows" : "inbox-answer"}
-                aria-disabled={away || undefined}
-                aria-busy={away || undefined}
+                {...work(option, "row")}
+                pendingSays={
+                  ask.answer.via === "merge-hold" && option.allows ? CHECKING : undefined
+                }
                 aria-expanded={twice && option.allows ? asking?.option.id === option.id : undefined}
                 onPress={() => answerOrAsk(option)}
               >
@@ -946,13 +1050,13 @@ export function Ask({
             <Button
               variant={grants(asking.option) ? "grants" : "primary"}
               className="inbox-answer allows"
-              aria-disabled={away || undefined}
-              aria-busy={away || undefined}
+              {...work(asking.option, "sure")}
+              pendingSays={mergingSaid(ask)}
               onPress={() => answer(asking.option, asking.given)}
             >
               {asking.said}
             </Button>
-            <Button variant="secondary" onPress={() => setAsking(undefined)}>
+            <Button variant="secondary" unavailable={busy} onPress={() => setAsking(undefined)}>
               Cancel
             </Button>
           </ButtonRow>
@@ -1085,7 +1189,12 @@ export function Ask({
               their read, the ruleset state with the gap beside it, and the title last, as text
               the chat may have written. */}
         {ask.answer.via === "merge-hold" && (
-          <MergeRowFacts plane={plane} ask={ask} facts={ask.answer.facts} />
+          <MergeRowFacts
+            plane={plane}
+            ask={ask}
+            facts={ask.answer.facts}
+            queues={ask.answer.queues}
+          />
         )}
         {/* Said on the row itself, not only behind its Answer (#9156). */}
         {running !== undefined && <p className="inbox-merge ui-text-secondary">{running}</p>}
@@ -1149,7 +1258,12 @@ export function Ask({
             #6013): Answer, where it is answered here, which opens its form in the row and reads
             Cancel while it is open (#5651, ADR 0119 decision 7); then, on every ask of a chat,
             Go to chat, Snooze and Stop. A decision's answers are its Answer, on its row. */}
-      {shape.decision && ask.source !== "dispatch" ? (
+      {/* **A held dispatch's start, until the runner answers** (#9606): each step in plain
+            words, in place of its answers. What it started, or why not, is said once it ends. */}
+      {starting !== undefined && (
+        <DispatchStarting start={starting} pool={ask.dispatch?.pool ?? null} />
+      )}
+      {shape.decision && ask.source !== "dispatch" && starting === undefined ? (
         // **A decision's answers, on its row** (#5998): as a chat pane's band draws them, with
         // Go to chat after them. An edit's change is drawn above them, and they wait for it
         // (#1146).
@@ -1161,6 +1275,8 @@ export function Ask({
               </AskWrites>
             </MessageForm>
           )}
+          {factsList}
+          {briefFold}
           <AskDecision
             id={`${id}-form`}
             who={who}
@@ -1169,6 +1285,7 @@ export function Ask({
             holdsEvery={holdsEveryAnswer(ask)}
             ready={ask.writes == null || ask.writes.kind === "not-shown" || changeDrawn}
             busy={busy}
+            pressed={pressed?.at === "rule" ? undefined : pressed?.id}
             reason={shape.reason}
             mayAct={mayAct}
             confirm={ask.risk?.confirm}
@@ -1200,6 +1317,7 @@ export function Ask({
             ask={ask}
             who={who}
             busy={busy}
+            pressed={pressed?.at === "rule" ? pressed.id : undefined}
             mayAct={mayAct}
             onMake={(option) => answer(option, undefined, "", true)}
           />
@@ -1234,6 +1352,14 @@ export function Ask({
             always drawn (#5998). */}
       {(shape.decision ? ask.source === "dispatch" : open) && body !== null && (
         <MessageForm id={`${id}-form`}>{body}</MessageForm>
+      )}
+      {busy && starting === undefined && (
+        <WorkingFor
+          line
+          reads={
+            ask.answer.via === "merge-hold" && pressed?.id === "merge" && running === undefined
+          }
+        />
       )}
       {said !== undefined && (
         <p className="inbox-refused" role="status">
@@ -1340,7 +1466,8 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
             size="sm"
             variant={empty ? "quiet" : "primary"}
             aria-label={`Send reply to ${who}`}
-            aria-disabled={empty || undefined}
+            pending={busy}
+            unavailable={empty}
           />
         }
       />
@@ -1417,7 +1544,8 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Shown; task: st
             size="sm"
             variant={empty ? "quiet" : "primary"}
             aria-label={`Send answer to ${task}`}
-            aria-disabled={empty || undefined}
+            pending={sending}
+            unavailable={empty}
           />
         }
       />
@@ -1619,23 +1747,71 @@ export function landOnGroupIn(plane: PlaneId, session: number, source?: Shown["s
 /** **A merge row's facts, and its View changes** (T1-40, T1-41; R-302): what the forge said of
  *  the request, what the person has seen of its head, and the press that shows its changes and
  *  marks the head viewed. Where it showed nothing, its words say why. */
-function MergeRowFacts({ plane, ask, facts }: { plane: string; ask: Shown; facts: MergeShown }) {
+function MergeRowFacts({
+  plane,
+  ask,
+  facts,
+  queues,
+}: {
+  plane: string;
+  ask: Shown;
+  facts: MergeShown;
+  queues: boolean;
+}) {
   const changes = useViewChanges(plane, ask);
   return (
     <>
       <p className="inbox-merge ui-text-secondary">
-        <MergeFacts facts={facts} />{" "}
-        <Button
-          variant="link"
-          size="sm"
-          aria-busy={changes.busy || undefined}
-          onPress={changes.view}
-        >
+        <MergeFacts facts={facts} queues={queues} />{" "}
+        <Button variant="link" size="sm" pending={changes.busy} onPress={changes.view}>
           {VIEW_CHANGES}
         </Button>
         {changes.refused !== undefined && ` ${changes.refused}`}
       </p>
       {changes.dialog}
     </>
+  );
+}
+
+/**
+ * **A held dispatch's start, in its card** (#9606): the step under way for Start `start`, in plain
+ * words, read each second as Start chat reads it (`useStepUnderWay`), with how much of a large
+ * send has gone and the seconds since Approve. The last step said is kept between steps.
+ *
+ * **A send is a bar** (#9928): the MiB gone of how many, with its rate, the time it needs yet and
+ * when it gives up within the pool's Longest code send, the words the chat that asked is told.
+ */
+function DispatchStarting({ start, pool }: { start: string; pool: string | null }) {
+  const readStep = useCallback(() => commands.startChatStep(start), [start]);
+  const { step, seconds } = useStepUnderWay(true, readStep, true);
+  const sending = step?.sent ?? null;
+  // A send under way large enough to say is a bar, which says its MiB; the line beside it says
+  // its pace. Once all is gone, the line says the runner takes it in.
+  const bar = sending !== null && sentSaid(sending) !== undefined && !sending.all ? sending : null;
+  const after = [
+    bar === null ? sentSaid(sending) : paceSaid(bar),
+    step === undefined ? undefined : givesUpSaid(step.gives_up_secs),
+    seconds === undefined ? undefined : `${seconds} s`,
+  ].filter((one) => one !== undefined);
+  return (
+    <div className="inbox-starting" role="status">
+      <Pending secondary>
+        {step === undefined
+          ? "Starting the task…"
+          : `${stepSaid(step.name, pool ?? "this machine")}…`}
+      </Pending>
+      {bar !== null && (
+        <ProgressBar
+          className="inbox-starting-bar"
+          label="Code sent"
+          value={bar.mib}
+          maxValue={bar.of_mib}
+          valueLabel={`${bar.mib} of ${bar.of_mib} MiB`}
+        />
+      )}
+      {after.length > 0 && (
+        <p className="inbox-starting-time ui-text-secondary">{after.join(" · ")}</p>
+      )}
+    </div>
   );
 }

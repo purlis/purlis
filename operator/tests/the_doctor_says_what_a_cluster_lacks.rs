@@ -8,7 +8,7 @@
 
 mod common;
 
-use purlis_cluster_operator::doctor::{self, Cluster, Controller, Unanswered, Version};
+use purlis_cluster_operator::doctor::{self, Cluster, Controller, Node, Unanswered, Version};
 use purlis_cluster_operator::upstream::{CONTROLLER_DIGEST, CONTROLLER_IMAGE};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,6 +29,16 @@ struct Fake {
     /// The namespaces that carry the operator's mark.
     marked: Vec<String>,
     namespaces_listable: bool,
+    nodes: Result<Vec<Node>, Unanswered>,
+}
+
+/// A Linux node running `kernel`.
+fn node(name: &str, kernel: &str) -> Node {
+    Node {
+        name: name.into(),
+        system: "linux".into(),
+        kernel: kernel.into(),
+    }
 }
 
 /// A controller with one ready replica, running `images`.
@@ -56,6 +66,7 @@ fn bare() -> Fake {
         reviews_forbidden: false,
         marked: Vec::new(),
         namespaces_listable: true,
+        nodes: Ok(vec![node("a", "6.12.0-105.51.5.el9uek.x86_64")]),
     }
 }
 
@@ -120,6 +131,10 @@ impl Cluster for Fake {
             format!("{verb} {resource}.{group}")
         };
         Ok(!self.denied.contains(&what))
+    }
+
+    async fn nodes(&self) -> Result<Vec<Node>, Unanswered> {
+        self.nodes.clone()
     }
 
     async fn marked_namespaces(&self) -> Result<Vec<String>, Unanswered> {
@@ -563,4 +578,82 @@ fn an_admin_who_may_not_list_namespaces_is_told_so_not_that_none_is_marked() {
     assert_eq!(report.findings.len(), 1, "{report}");
     let line = finding(&report, "list namespaces").to_string();
     assert!(line.contains("cluster admin"), "{line}");
+}
+
+/// **A node's kernel is the runner's**: before Linux 6.12 purlis's sandbox refuses every chat, so a
+/// cluster whose every node is older is told before anything is installed.
+#[test]
+fn a_cluster_whose_every_node_is_older_than_linux_6_12_lacks_it() {
+    let mut cluster = ready();
+    cluster.nodes = Ok(vec![
+        node("a", "5.15.0-309.180.4.el8uek.x86_64"),
+        node("b", "6.8.0-1015-oracle"),
+    ]);
+    let report = run(&cluster);
+    assert!(report.lacks_more_than_the_install(), "{report}");
+    let line = finding(&report, "Linux 6.12").to_string();
+    assert!(
+        line.contains("a (5.15.0-309.180.4.el8uek.x86_64)"),
+        "{line}"
+    );
+    assert!(line.contains("b (6.8.0-1015-oracle)"), "{line}");
+    assert!(line.contains("node image"), "{line}");
+}
+
+/// A node names its own kernel, so its words can't write a line of doctor's.
+#[test]
+fn a_kernels_name_is_cleaned_before_it_is_printed() {
+    for kernel in [
+        "5.15.0\u{1b}[2J\nok: every node",
+        "odd\u{1b}[2J\nok: every node",
+    ] {
+        let mut cluster = ready();
+        cluster.nodes = Ok(vec![node("a", kernel)]);
+        let said = run(&cluster).to_string();
+        assert!(said.contains("?[2J?ok: every node"), "{said}");
+        assert!(!said.contains('\u{1b}'), "{said}");
+    }
+}
+
+#[test]
+fn a_cluster_with_some_older_nodes_says_which_and_lacks_nothing() {
+    let mut cluster = ready();
+    let mut windows = node("w", "10.0.20348.2700");
+    windows.system = "windows".into();
+    cluster.nodes = Ok(vec![
+        node("new", "6.12.0-105.51.5.el9uek.x86_64"),
+        node("old", "5.15.0-309.180.4.el8uek.x86_64"),
+        windows,
+    ]);
+    let report = run(&cluster);
+    assert!(!report.lacks_anything(), "{report}");
+    let note = report.notes.join("\n");
+    assert!(note.contains("old (5.15.0-309"), "{note}");
+    assert!(!note.contains("new ("), "{note}");
+    assert!(
+        note.contains("Runners need nodes with Linux 6.12 or later"),
+        "{note}"
+    );
+}
+
+#[test]
+fn nodes_that_cannot_be_read_are_said_not_checked_and_block_nothing() {
+    for nodes in [
+        Err(Unanswered::Forbidden),
+        Err(Unanswered::Failed("timed out".into())),
+        Ok(Vec::new()),
+        Ok(vec![node("virtual", "")]),
+    ] {
+        let mut cluster = ready();
+        cluster.nodes = nodes.clone();
+        let report = run(&cluster);
+        assert!(!report.lacks_anything(), "{nodes:?}: {report}");
+        assert!(
+            report
+                .to_string()
+                .contains("note: Whether the nodes run Linux 6.12 or later"),
+            "{report}"
+        );
+        assert!(report.to_string().contains("wasn't checked"), "{report}");
+    }
 }

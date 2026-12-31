@@ -796,8 +796,8 @@ fn not_linked(down: &Down) -> Refusal {
         return stopped(
             session::RefusalReason::Refused,
             format!(
-                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: use Check \
-                 pool in the pool's settings, then send this again"
+                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: open \
+                 the pool in Settings › Pools and check its connection, then send this again"
             ),
         );
     }
@@ -1981,7 +1981,15 @@ async fn push_on(
             | Pushed::AskChanged(_)
             | Pushed::CarryAnswer(_)
             | Pushed::DeliverMessage(_)
-            | Pushed::PhonesChanged {} => {}
+            | Pushed::ReadForAPhone(_)
+            | Pushed::WatchForAPhone(_)
+            | Pushed::UnwatchForAPhone { .. }
+            | Pushed::FollowForAPhone(_)
+            | Pushed::UnfollowForAPhone { .. }
+            | Pushed::MarkForAPhone(_)
+            | Pushed::StartForAPhone(_)
+            | Pushed::PhonesChanged {}
+            | Pushed::AtAPhone { .. } => {}
             pushed => client.tell(pushed).await,
         }
     }
@@ -2003,9 +2011,9 @@ fn the_windows_alone(command: &Command) -> bool {
     }
 }
 
-/// `command`, without the chat and run ids a start names unless its client is the window
-/// (#2446): the other host keeps the ids its peer sends on, as its window's (ADR 0066), so a
-/// start from any other client is sent on to be given ids of the other host's own, as this
+/// `command`, without the chat and run ids and the number a start names unless its client is the
+/// window (#2446, #10618): the other host keeps those its peer sends on, as its window's (ADR
+/// 0066), so a start from any other client is sent on to be given the other host's own, as this
 /// host gives such a start ids of its own.
 fn ids_for_the_window_alone(command: Command, scope: Scope) -> Command {
     match command {
@@ -2013,6 +2021,7 @@ fn ids_for_the_window_alone(command: Command, scope: Scope) -> Command {
             Command::StartProgram(Box::new(StartProgram {
                 program: None,
                 run: None,
+                number: None,
                 ..*start
             }))
         }
@@ -2022,8 +2031,8 @@ fn ids_for_the_window_alone(command: Command, scope: Scope) -> Command {
 
 /// Whether `power` is one only the window holds of those the relay meets in a command or a
 /// push: holding a project, replying to its hook lines, saving it, confining a chat, moving
-/// code (1.34, #2046), a browser, its acts, its driving and its login (1.38, #2050), and asking
-/// which of its programs run (#4271).
+/// code (1.34, #2046), a browser, its acts, its driving and its login (1.38, #2050), asking which of
+/// its programs run (#4271), and its board and home, which moved (1.136, #2226).
 fn the_windows_power(power: Power) -> bool {
     matches!(
         power,
@@ -2037,6 +2046,7 @@ fn the_windows_power(power: Power) -> bool {
             | Power::EventLog
             | Power::Rearm
             | Power::ProgramsOf
+            | Power::Board
     )
 }
 
@@ -2216,6 +2226,17 @@ impl session::Host for Relay {
                 why: format!(
                     "`{}` is for the host on the window's own machine, which holds a runner \
                      chat's asks too, and is relayed to no other",
+                    command.word()
+                ),
+                data: None,
+            });
+        }
+        // A runner is no project's home (1.131, #10618): its projects are its desktop's.
+        if command.power() == Power::Home {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "`{}` is for the host on the person's own machine, and is relayed to no other",
                     command.word()
                 ),
                 data: None,

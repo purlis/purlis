@@ -8,7 +8,9 @@
 //! project or the app does not let one go that is queued still.
 //!
 //! `<data>/merge-queued/<project key>.json` (the key is the digest the Inbox's updates are named
-//! by), one JSON object, written whole, 0600, and gone once nothing is queued. **No chat reads or
+//! by), one JSON object, written whole, 0600, and gone once nothing is queued. **Each request
+//! keeps the lasting ids of the chats told how it ends** (#9957), never their numbers, which a
+//! restart gives again to other chats. **No chat reads or
 //! writes it** (`crate::sandbox`): one that wrote it could take its own request off the list. A
 //! file this build cannot read is said in the log and reads as nothing queued.
 
@@ -41,6 +43,14 @@ pub struct Queued {
     pub on: OnForge,
 }
 
+/// **One request in a merge queue or train, and the chats told how it ends there** (#9957): each
+/// by its lasting id (ADR 0066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub queued: Queued,
+    pub chats: Vec<String>,
+}
+
 /// One request, as written.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Line {
@@ -50,6 +60,10 @@ struct Line {
     number: u64,
     head: String,
     base: String,
+    /// The lasting ids of the chats told how it ends (#9957): none in a file an older build
+    /// wrote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chats: Vec<String>,
 }
 
 /// The file, as written.
@@ -60,7 +74,7 @@ struct File {
 }
 
 impl Line {
-    fn of(one: &Queued) -> Line {
+    fn of(Kept { queued: one, chats }: &Kept) -> Line {
         Line {
             forge: one.on.forge.kind.word().to_owned(),
             host: one.on.forge.host.clone(),
@@ -68,15 +82,17 @@ impl Line {
             number: one.key.number,
             head: one.key.head.as_str().to_owned(),
             base: one.key.base.as_str().to_owned(),
+            chats: chats.clone(),
         }
     }
 
-    /// The request, each part checked as it is made; `None` for a line that names none.
-    fn queued(self) -> Option<Queued> {
+    /// The request, each part checked as it is made; `None` for a line that names none. A chat
+    /// id that is no ULID is left out.
+    fn kept(self) -> Option<Kept> {
         let kind = [Kind::GitHub, Kind::GitLab]
             .into_iter()
             .find(|kind| kind.word() == self.forge)?;
-        Some(Queued {
+        let queued = Queued {
             key: MergeKey {
                 repo: self.repo.as_str().try_into().ok()?,
                 number: self.number,
@@ -90,7 +106,13 @@ impl Line {
                 },
                 path: self.repo,
             },
-        })
+        };
+        let chats = self
+            .chats
+            .iter()
+            .filter_map(|id| crate::reopen::a_ulid(id))
+            .collect();
+        Some(Kept { queued, chats })
     }
 }
 
@@ -125,13 +147,21 @@ impl Store {
     /// **The project at `root`'s queued requests.** None where nothing was queued, and none, said
     /// in the log, where the file cannot be read as one this build writes.
     pub fn read(&self, root: &Path) -> Vec<Queued> {
+        self.read_kept(root)
+            .into_iter()
+            .map(|one| one.queued)
+            .collect()
+    }
+
+    /// [`Self::read`], each request with the chats told how it ends (#9957).
+    pub fn read_kept(&self, root: &Path) -> Vec<Kept> {
         self.parsed(root).unwrap_or_else(|why| {
             tracing::warn!("purlis: the requests kept as in a merge queue were not read: {why}");
             Vec::new()
         })
     }
 
-    fn parsed(&self, root: &Path) -> io::Result<Vec<Queued>> {
+    fn parsed(&self, root: &Path) -> io::Result<Vec<Kept>> {
         let file = match std::fs::File::open(self.file(root)) {
             Ok(file) => file,
             Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -146,12 +176,24 @@ impl Store {
         if file.v != V {
             return Err(io::Error::other(format!("it is of version {}", file.v)));
         }
-        Ok(file.queued.into_iter().filter_map(Line::queued).collect())
+        Ok(file.queued.into_iter().filter_map(Line::kept).collect())
     }
 
     /// Keeps `queued` as every request of the project at `root` that is queued; the file goes
     /// where there is none.
     pub fn write(&self, root: &Path, queued: &[Queued]) -> io::Result<()> {
+        let kept: Vec<Kept> = queued
+            .iter()
+            .map(|one| Kept {
+                queued: one.clone(),
+                chats: Vec::new(),
+            })
+            .collect();
+        self.write_kept(root, &kept)
+    }
+
+    /// [`Self::write`], each request with the chats told how it ends (#9957).
+    pub fn write_kept(&self, root: &Path, queued: &[Kept]) -> io::Result<()> {
         let file = self.file(root);
         if queued.is_empty() {
             return match std::fs::remove_file(&file) {
@@ -217,6 +259,42 @@ mod tests {
         );
         assert_eq!(later.read(&one), []);
         later.write(&one, &[]).expect("nothing to take away");
+    }
+
+    /// #9957: each request keeps the lasting ids of the chats told how it ends, and a file an
+    /// older build wrote, which names none, still reads.
+    #[test]
+    fn the_chats_a_request_tells_are_read_back_and_an_older_file_still_reads() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = Store::at(dir.path().join(DIR));
+        let kept = Kept {
+            queued: queued(12),
+            chats: vec!["01JFB7AAAAAAAAAAAAAAAAAAAA".to_owned()],
+        };
+        store
+            .write_kept(dir.path(), std::slice::from_ref(&kept))
+            .expect("kept");
+        assert_eq!(store.read_kept(dir.path()), [kept]);
+
+        let older = r#"{"v":1,"queued":[{"forge":"gitlab","host":"gitlab.example.com:8443",
+            "repo":"g/sub/p","number":12,"head":"0123456789abcdef0123456789abcdef01234567",
+            "base":"main"}]}"#;
+        std::fs::write(store.file(dir.path()), older).expect("written");
+        assert_eq!(
+            store.read_kept(dir.path()),
+            [Kept {
+                queued: queued(12),
+                chats: Vec::new(),
+            }]
+        );
+
+        let unlike = older.replace(r#""base":"main""#, r#""base":"main","chats":["7","x/y"]"#);
+        std::fs::write(store.file(dir.path()), unlike).expect("written");
+        assert_eq!(
+            store.read_kept(dir.path())[0].chats,
+            Vec::<String>::new(),
+            "a chat id that is no ULID is left out"
+        );
     }
 
     #[test]

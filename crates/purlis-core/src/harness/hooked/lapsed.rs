@@ -22,6 +22,7 @@
 //!
 //! Pure bookkeeping on times handed in: nothing here reads a clock.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use super::super::asks::{AskId, Raised, Refused};
@@ -204,6 +205,15 @@ impl Lapsing {
             .iter()
             .find(|option| option.id == pre.choice.id && option.kind == pre.choice.kind)
             .cloned()
+    }
+
+    /// Every chat something is kept of.
+    pub fn chats(&self) -> BTreeSet<String> {
+        let lapsed = self.lapsed.iter().map(|one| &one.raised.chat);
+        lapsed
+            .chain(self.pre.iter().map(|one| &one.chat))
+            .cloned()
+            .collect()
     }
 
     /// Chat `chat` ended: nothing of it is kept.

@@ -60,11 +60,18 @@ fn the_deleter_runs_one_at_a_time_and_faster_at_the_floor() {
         tail
     );
 
-    // One at a time, two at the floor.
-    for (free, most) in [(None, 1), (Some(limits.floor - 1), 2)] {
+    // One at a time, two at the floor, which on a disk of 100 GB is 10 GB and not 15.
+    const GB: u64 = 1_000_000_000;
+    for (free, size, most) in [
+        (None, 400 * GB, 1),
+        (Some(14 * GB), 400 * GB, 2),
+        (Some(14 * GB), 100 * GB, 1),
+        (Some(9 * GB), 100 * GB, 2),
+    ] {
         let spy = Spy::scripted(&[(2, Some(0)), (2, Some(0)), (2, Some(0))]);
         let room = FullVolume::new();
         room.set_free(free);
+        room.set_size(size);
         let clock = VirtualClock::new(1_764_000_000_000, 0);
         let q = Queue::new(
             &exe,
@@ -84,7 +91,11 @@ fn the_deleter_runs_one_at_a_time_and_faster_at_the_floor() {
             "the pass ended within twenty polls: {passed:?}"
         );
         assert_eq!(passed.done.len(), 3, "{passed:?}");
-        assert_eq!(spy.most.load(Ordering::SeqCst), most, "free {free:?}");
+        assert_eq!(
+            spy.most.load(Ordering::SeqCst),
+            most,
+            "free {free:?} of {size}"
+        );
     }
 
     // A lock another holds: not tried again in the pass, and the wait doubles.

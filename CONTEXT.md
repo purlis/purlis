@@ -151,7 +151,8 @@ A branch folder whose removal loses nothing and takes nothing from under anyone:
 changes; every commit on its base, or carried there by a squash merge, or inside the head of a
 pull request the forge says merged; no ignored files beyond the folders only a build or the
 harness writes, and links; its task, if any, ended (done, failed, blocked, cancelled, stopped or
-ended without a report; working, needs you, asking and idle are not ended); no open chat that
+ended without a report; working, needs you, asking, idle and **waiting on its request** are not
+ended); no open chat that
 has declared neither `done` nor `abandoned` holds it; and no other remaining folder links into
 it. `purlis worktree remove` and the explorer's Remove take one without `--force`, a task's
 folder too; an ended task's folder is taken away by itself once its chat closes, its task merges
@@ -160,6 +161,12 @@ purlis cut whose folder is gone where that loses nothing. Each reads the same te
 amended 2026-11-06 and 2026-11-28).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
+
+**Build outputs**:
+The folders a build writes and can write again, such as `target/` and `node_modules/`. Clearing
+them keeps the folder ([`docs/disk.md`](docs/disk.md)).
+_Avoid_: cache (that is what builds share, outside any branch's folder), artifacts (those are a
+workspace's pages)
 
 **Dormant branch**:
 A branch whose folder holds commits its base does not have, with no open pull request, no chat
@@ -327,6 +334,13 @@ never moves by itself; teammates in the same project each have their own. It bel
 _Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
 sentence as this one)
 
+**Decider** (of a home):
+What answers a chat's quick questions in its **home**, before any window is asked: whether it is
+attended, which policy it runs under, what its project needs, where everyone works and which chats
+there are. The binary that serves the **session host** gives it, and it is written once for all of
+them. It belongs to **Home** (ADR 0134, amended for #10617).
+_Avoid_: judge (that grades a skill), arbiter, policy engine
+
 **Client** (of a home):
 Anything that shows a home and asks it to act: the window, a paired phone, the person's own
 commands in a shell. It holds no truth of
@@ -334,6 +348,48 @@ its own, and it has the rights of its kind, which the home holds. A **runner** i
 and neither is a chat: a chat's hooks and commands report to the host and never answer its asks
 (ADR 0068 §5). It belongs to **Project** (ADR 0134).
 _Avoid_: viewer, frontend, remote, second screen
+
+**Server home**:
+A **home** on a server, with no window of its own: the person's chats go on there while their
+computer is off. It is still one person's, and a **pool** is never one. It belongs to **Project**
+(ADR 0143).
+_Avoid_: remote home, cloud home, headless home, server (alone), runner
+
+**Locked home**:
+A **server home** whose secrets are sealed until the person unlocks it. It runs no chat. It belongs
+to **Project** (ADR 0143).
+_Avoid_: signed out, paused, offline, locked (for a setting an admin fixed, in the same sentence)
+
+**Unlock** (of a server home):
+The person's act that opens a **locked home**, from a paired device or with the **recovery code**.
+It belongs to **Project** (ADR 0143).
+_Avoid_: sign in, start, resume; unlock (for a phone's own Face ID, without naming the phone)
+
+**Recovery code**:
+The printed code that unlocks a **server home** when no paired device can. It belongs to **Project**
+(ADR 0143).
+_Avoid_: backup code, master password, pairing code (that pairs a phone)
+
+**Full device**:
+A **client** that may do everything a person may do at a **home**: a window attached to it. A phone
+is never one, even at the Full **phone preset**. It belongs to **Project** (ADR 0134, amended
+2026-12-26).
+_Avoid_: main device, trusted device, admin
+
+**Phone preset**:
+How much one paired phone may decide at a **home**: *Read and answer*, *Standard* or *Full*, each
+with all of the one before it. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: preset (alone, where a sandbox's host presets may be meant), role, permission level, mode
+
+**Root action**:
+An act that changes who holds power at a **home**, or can't be taken back, such as adding a device
+or a stable release. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: admin action, sudo, dangerous action, **big action**
+
+**Big action**:
+An act that only the Full **phone preset** lets a phone take, such as a merge. It belongs to
+**Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: **root action**, risky action, important action
 
 **Relay**:
 A service that joins the outward connections of a **client** and a **home**, so that neither has
@@ -505,8 +561,8 @@ _Avoid_: model config, model settings
 How a chat reaches its model: its **profile**'s sign-in kind. A `subscription` signed in through
 the harness's own flow, an `api-key` or `cloud` credentials the person keeps in a vault and the
 profile names by reference, or a `local` model. None of them passes through purlis's servers. A
-subscription's sign-in is the harness's, kept in the profile's folder, and purlis never reads,
-copies, stores or relays it (ADR 0087, ADR 0095).
+subscription's sign-in is the harness's, kept in the profile's folder, and purlis never copies,
+stores or relays it, and reads only whether one is there (ADR 0087, ADR 0095).
 _Avoid_: provider (that is who serves the model), backend, BYO (for the whole of it)
 
 **Profile**:
@@ -694,6 +750,14 @@ that home deletes them. Never said to be **Runner gone**, and no runner made lat
 A part of **Runner** (#2587, #8473).
 _Avoid_: gone, lost, orphaned
 
+**Older runner** (of a pool):
+A runner its pool has replaced with a newer one, after an update or a Replace. No chat starts on
+it. It stays while a chat runs on it, or while it holds work not fetched or a conversation not yet
+carried to the pool's runner; then purlis removes it with its home. In code and in the ADRs it is
+_draining_. A part of **Runner** (ADR 0078, ADR 0089, [`docs/disk.md`](docs/disk.md)).
+_Avoid_: old runner, stale runner, draining (in UI text), **Runner left behind** (purlis no longer
+keeps that one)
+
 **Pool forgotten** (a pool):
 The person forgot the pool on this machine, whatever state it was in. Its chats and browsers end,
 and the window says so; what may be left on the machine, runners, browsers and logins, is listed
@@ -736,6 +800,33 @@ with where its value comes from (#9342, #9343). Window text says limit, never ti
 quota or config.
 _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm pool (that is one
 setting of it), runner provider (that is the code)
+
+**Machine driver**:
+The code that gives chats their **places** on one kind of machine: Docker, a cluster, or a **native
+SSH host**. Each kind makes the machine ready, says how a place is reached and moves it to a new
+version through the same few verbs, and is done when it passes the conformance suite, which runs on
+Docker and on a native SSH host today. Sessions, the sandbox policy and the push gate never ask which kind it is. A
+part of **Pool** (ADR 0078, amended 2026-12-23, #10264).
+_Avoid_: driver (unqualified, where a browser's **driver** could be meant), runner provider (that
+creates a machine in someone's account), backend
+
+**Native SSH host**:
+A machine a **Pool** reaches over SSH, where purlis is installed and each chat is a process of its
+own with no container. It may hold a **host token** for a project. A part of **Pool** (ADR 0078,
+amended 2026-12-23 and 2026-12-24, #10266, #10267).
+_Avoid_: bare-metal host, remote host (Docker on another machine is one too), SSH runner
+
+**Host token**:
+A forge token a person made for one project's repos and gave to a **native SSH host**, so its chats
+reach the forge from there with the desktop's link down. The window's word is _forge token_. It is
+never the person's sign-in, which stays on their desktop (ADR 0128, amended 2026-12-24, #10267).
+_Avoid_: runner token, runner sign-in, deploy key
+
+**Place** (of a chat, on a pool):
+Where a chat runs on a pool: a **runner**, known by the key it was pinned with, shared by the
+pool's chats or made for one chat alone. A runner made again is another place, so a link to the
+old one never reaches it. A part of **Pool** (#10264).
+_Avoid_: slot, host, location
 
 **Code send**:
 How a clone's code reaches a **Pool**'s runner as a chat starts there: what the runner does not
@@ -864,9 +955,9 @@ _Avoid_: level (that is the run's), completeness
 What purlis measures about how chats and purlis itself perform: time, resources, tokens and
 cost. It is one OpenTelemetry pipeline per device: the session host receives what the harnesses
 and purlis report, keeps it on the device for a month, and sends it only to the user's own
-**export destinations**. The opt-in product telemetry is telemetry too, with its own consent. It
-may be sampled, never names a person, and never reads the audit (ADR 0075, ADR 0083). A **Crash
-report** is not telemetry.
+**export destinations**. It may be sampled, never names a person, and never reads the audit (ADR
+0075, ADR 0083). **Usage data**, the opt-in product telemetry, is telemetry too, but apart from
+this pipeline and with its own consent. A **Crash report** is not telemetry.
 _Avoid_: audit, analytics, metrics (for the whole of it), log (that is the diagnostic log), crash
 reporting, error reporting
 
@@ -880,6 +971,19 @@ _Avoid_: redaction (that is removing secrets from text), privacy mode
 A backend the user added, such as Langfuse, Grafana or Datadog, that the device's telemetry is
 sent to over OTLP. A machine setting, never a project's, and later also an org's (ADR 0083).
 _Avoid_: exporter (that is the harness's own sender), sink (that is the audit's)
+
+**Usage data**:
+The short, closed list of facts about how purlis itself is used that a computer or a phone sends
+if the person said yes: first-time milestones, where setup got stuck, and one summary per active
+day of which main features were used, in ranges. An **active day** is a UTC day in which the
+person did something in purlis; agents working alone, or purlis left open, make none. A setup step
+is told as blocked once, with a reason from a fixed list, and only until that device's first chat
+is answered. It goes to PostHog in the EU, with the day and never the time, under a random ID that
+is that device's alone, so it is pseudonymous. Nothing the person wrote, named or worked on is
+ever in it. A computer and a phone each ask and send for themselves, and every send can be read on
+the device it left (ADR 0083).
+_Avoid_: anonymous data, analytics, telemetry (alone: that is the pipeline on the device), usage
+statistics, weekly count (that is the updater's, and carries no ID), **Crash report**
 
 **Search index**:
 A derived SQLite full-text index that search, `recall` and the briefing read, kept so they need
@@ -900,7 +1004,8 @@ What purlis sends by itself when it crashes, panics or fails in the window, if t
 it: a fixed set of fields saying where it failed and on which versions, and nothing the person
 wrote or worked on. It goes only to the **Report intake**, and every one sent can be read on the
 machine (ADR 0083, ADR 0118).
-_Avoid_: telemetry (that is a separate opt-in), error report, bug report, panic log
+_Avoid_: telemetry, **Usage data** (that is a separate yes, to another service), error report, bug
+report, panic log
 
 **Report** (of a bug):
 A bug or a feature request about purlis itself, in words, written by a person or an agent. It is
@@ -1118,7 +1223,8 @@ until the person picks it. Picking a task is picking a chat: it opens by the rul
 pane. Closing its pane ends nothing: the task keeps working in the sidebar. "Task" is the
 word in every sentence the app shows for that chat. Its row says its state in a word
 beside a mark with a shape of its own, the same in every list: working, needs you,
-`asking <chat>`, done, failed, cancelled, or ended without a report. A chat at rest that is
+`asking <chat>`, `waiting on request N` (see **Waiting on its request**), done, failed, cancelled,
+or ended without a report. A chat at rest that is
 not asking for the person reads idle, and one whose harness sends nothing reads
 `running (no detail from <harness>)`.
 The Chats list is where tasks are listed, and where every chat is: the explorer lists none
@@ -1217,6 +1323,13 @@ and to its pane when one shows it, and ends nothing. The times are settings (`qu
 `one-command-note-minutes`).
 _Avoid_: heartbeat, timeout, stall (it ends nothing)
 
+**Full disk note** (on a task):
+purlis's note that the disk a running task's folder is on has fallen under the floor (15 GB free).
+purlis sends it to the asking chat itself, once a fall, because a task on a full disk may be unable
+to start any command, and shows it on the task's row and in its pane until the disk has room again
+([`docs/disk.md`](docs/disk.md), D-DISK-14).
+_Avoid_: progress note (the task sends those), low-disk notice (that is the person's, for a disk)
+
 **Activity** (of a chat):
 One timeline of what a chat and its tasks said to each other through purlis, and the tasks of
 its tasks: each brief, follow-up, progress note, question, answer and report, oldest first. It
@@ -1235,8 +1348,49 @@ _Avoid_: override, reply as the chat, operator answer (in UI text: "you")
 **Lineage** (of a chat):
 Everything descended from one chat the person started: that chat, the chats it dispatched, and
 the chats those dispatched. Messages between chats travel only along it, and every ask a chat
-raises shows it.
-_Avoid_: tree, family, parent (for an asking chat: a parent run is a harness's child run's)
+raises shows it. Chat A is **above** chat B when A is B's asking chat, or the asking chat of a chat
+above B, along tasks and never handoffs, in one project, workspace and persona, within a fixed
+number of **steps**; B is then **below** A. One step is one dispatch. A chat started by Resume or
+Reopen keeps the lineage of the chat it came from; where purlis can't read that, its lineage is
+unknown (#10640).
+_Avoid_: tree, family, parent (for an asking chat: a parent run is a harness's child run's),
+ancestor, descendant, child, caller, hop (say step)
+
+**Head owner** (of a branch):
+The chat whose line stands for the branch in purlis's record of the branches chats made: a line
+written by its push through the forge route, or by a give to it. There is at most one. A branch whose
+standing line is the person's Allow, or which has no line, has none. The head owner, and a chat
+**above** it, may merge the branch's request without the person's press once another chat has
+**vouched** for it (ADR 0128, amended 2026-12-26).
+_Avoid_: pusher, author (whoever wrote a commit), branch owner, running owner
+
+**Vouch**:
+The app's record that a chat looked at a request's head at one commit, with the verdict *ready* or
+*not ready*. Only the app writes it, through the `vouch` tool. The **vouching chat** is above the
+**head owner**, or a chat in another lineage, and has never pushed to the branch or been given it. A
+merge purlis carries without the person needs a *ready* vouch at the exact head. It is a condition
+purlis checks, never the person's answer to an ask. A sentence says a chat "said not ready", never
+"vouched not ready" (ADR 0128, amended 2026-12-26).
+_Avoid_: review (as a noun), approval (the forge's own), voucher (in text a person reads: say "the
+vouching chat"), land
+
+**Giving a branch**:
+A chat **above** both moves a branch from its **head owner**, which has ended, to a running task
+started on that branch, with `purlis worktree give`. It is recorded and one-way: the receiver alone
+pushes there afterwards. The chat that gives is the **giver**; it may vouch for heads pushed after
+its give (ADR 0128, amended 2026-12-26; not built yet, #10674).
+_Avoid_: hand over, handoff, transfer, inherit
+
+**Waiting on its request** (of a task):
+A task that reported `done` while a request from its branch is open. It has not ended, so its folder
+is not a **finished folder**. It hibernates, and its **asking chat** or a chat **above** it can wake
+it with a message, so a fix round reaches the chat that owns the branch. Its row reads
+`waiting on request N`. It ends when the forge says the request merged or closed, when no chat that
+may wake it is open, or when the person presses **Close now** or its asking chat cancels or closes it
+(ADR 0090, amended 2026-12-26). Built: the state (#10636), its hibernation (#10641), who may wake it
+(#10646), its limit and Close now (#10649), how it ends (#10650), its row (#10654), its relaunch
+(#10653) and its start, at its first `done` report (#10659).
+_Avoid_: waiting for merge, parked
 
 **Dispatch grant**:
 The person's rule that one persona may dispatch to another: for this chat, for me on this
@@ -1280,15 +1434,24 @@ _Avoid_: link (unqualified: that is a runner's), channel, subscription
 
 ### The window
 
+**Project rail**:
+The column at a project window's left edge, below the title bar, that holds the window's open
+projects, one button each, then the way to open another. A button shows its project in the
+window, says how many things wait on you there, and marks the one in front. The person can let
+it hide itself to give a narrow window its room back. While Settings shows, the rail stays live: a
+press changes the project Settings is for, never its level (at You a press changes only names and
+where you land). A tab window has no rail.
+_Avoid_: project strip, project tabs, project bar, sidebar (that is a region), dock
+
 **Split window**:
-An OS window a project tab was moved into, beside the main window. It holds its own projects,
+An OS window a project was moved into, beside the main window. It holds its own projects,
 and closing it moves them back to the main window with every chat still running.
 _Avoid_: detached tab, pop-out, secondary window, tab window (that holds one project's torn-off
 tabs)
 
 **Tab window**:
 An OS window that holds tabs torn off one project's strip: the strip and its panes, with no
-sidebar and no project strip. It belongs to the window that holds the project, its **project
+sidebar and no project rail. It belongs to the window that holds the project, its **project
 window**, and never holds a project of its own. Closing it sends its tabs back to the project
 window, behind its front tab, and every chat keeps running. Its last tab leaving closes it, and
 it comes back at the next launch, in its place on screen (#4701, #4768, ADR 0033 as amended).
@@ -1308,7 +1471,8 @@ the project. Where the person is, is kept per machine, so a quit resumes at the 
 _Avoid_: wizard, onboarding (in the window's words), setup assistant
 
 **Strip**:
-One row of tabs: projects (in the title bar), a project's workspaces, or a workspace's tabs.
+One row of tabs: a project's workspaces, or a workspace's tabs. Open projects are no strip: they
+are on the **project rail**.
 A tab on a workspace's strip is a layout of panes; a chat is never a tab of its own. A strip's
 order never changes on its own, and it never scrolls. The operator can drag a tab along it;
 dropped among the pinned tabs it is pinned, and among the others it is unpinned. Each
@@ -1967,10 +2131,12 @@ between the two.
 _Avoid_: global/user, project/personal
 
 **Settings**:
-The one tab where every setting of purlis is read and changed, at one level at a time. Each
-group of settings has its own place in it, and anything that tells you to change a setting can
-open it at that place. Opening it from a project or a workspace opens it at that level.
-_Avoid_: Preferences, options, config page, project settings page (as a separate thing)
+The one place where every setting of purlis is read and changed, one level at a time. It is
+never a tab: the project window shows it over everything but the title bar and the project rail
+until you leave it. Opening it from a project or a workspace opens it at that level, and
+anything that tells you to change a setting opens it at that place.
+_Avoid_: settings tab, settings mode, Preferences, options, config page, project settings page
+(as a separate thing)
 
 **Level** (of settings):
 Whose setting it is: **You** (this machine, for every project), **Project**, **Workspace** or

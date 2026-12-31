@@ -61,10 +61,12 @@ pub mod credguard;
 pub mod curate;
 pub mod curation;
 pub mod datahome;
+pub mod decider;
 pub mod detailedlog;
 pub mod diagnostics;
 pub mod didnotstart;
 pub mod diffscan;
+pub mod diskwait;
 pub mod dispatch;
 pub mod dispatcharrival;
 pub mod dispatchaway;
@@ -96,9 +98,12 @@ pub mod dockerpool;
 pub mod docsrc;
 pub mod doctor;
 pub mod doing;
+#[cfg(unix)]
+pub mod driver;
 /// The terminal engine, from the crate that holds it without the rest of the core (#1995).
 pub use purlis_terminal::engine;
 pub mod askrules;
+pub mod askshown;
 pub mod browserfiles;
 pub mod browserlimits;
 #[cfg(unix)]
@@ -155,7 +160,10 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
-pub mod homeclients;
+pub mod homechats;
+pub mod homenumbers;
+#[cfg(unix)]
+pub mod homeprojects;
 #[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;
@@ -175,6 +183,7 @@ pub mod leakguard;
 pub mod leftovers;
 pub mod leftwork;
 pub(crate) mod lfsupload;
+pub mod lineageroot;
 #[cfg(test)]
 mod lineartime;
 #[cfg(unix)]
@@ -206,6 +215,7 @@ pub mod onboarding;
 pub mod opencode;
 pub mod openfiles;
 pub mod opening;
+pub mod outputscleared;
 pub mod ownwork;
 pub mod panel;
 pub mod panelinks;
@@ -239,24 +249,31 @@ pub mod poolcode;
 pub mod poollimits;
 pub mod poollogins;
 #[cfg(unix)]
+pub mod poolroom;
+#[cfg(unix)]
 pub mod pools;
 #[cfg(unix)]
 pub mod poolsetup;
 pub mod poolstatus;
 pub mod prerequisites;
+pub mod pressing;
 pub mod process;
 pub mod profiles;
 pub mod profilesignin;
 pub mod profilestore;
 pub mod profiletrust;
 pub mod programs;
+pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;
+pub mod promptline;
 pub mod proposed;
 pub mod proseguard;
 pub mod provenance;
 pub mod prune;
 pub mod publishproject;
+pub mod pulledimages;
+pub mod pushasks;
 pub mod pyjson;
 pub mod pypath;
 pub mod pyrepr;
@@ -276,6 +293,7 @@ pub mod report;
 pub mod repos;
 pub mod reposave;
 pub mod reposmodel;
+pub mod requestended;
 pub mod restartends;
 pub mod rested;
 pub mod retention;
@@ -292,8 +310,10 @@ pub mod runnerhours;
 #[cfg(unix)]
 pub mod runnerimage;
 pub mod runnerinstall;
+pub mod runnerlines;
 #[cfg(unix)]
 pub mod runnerlink;
+pub mod runnermemory;
 #[cfg(unix)]
 pub mod runners;
 pub mod runnertaint;
@@ -313,6 +333,7 @@ pub use purlis_terminal::session;
 pub mod sessionrecord;
 pub mod sessionresume;
 pub mod settings;
+pub mod shellexpand;
 pub mod shellguard;
 pub mod shellseg;
 pub mod shellsubst;
@@ -333,10 +354,14 @@ pub mod standings;
 pub mod start;
 pub mod state;
 pub(crate) mod steer;
+pub mod stops;
 pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
+pub mod taskdisk;
+pub mod taskreport;
 pub mod template;
+pub mod terminalsignins;
 pub mod tlsroute;
 // Public, and not `cfg(test)`: the integration tests of every crate copy the fixture planes
 // through it (#2089). Nothing in the product calls it.
@@ -362,9 +387,12 @@ pub mod toolhooks;
 pub mod touching;
 pub mod trace;
 pub mod tui;
+pub mod unknownkeys;
 pub mod updates;
 pub mod usage;
+pub mod usagedata;
 pub mod version;
+pub mod waitingwords;
 pub mod wakeline;
 pub mod wallclock;
 #[cfg(unix)]

@@ -811,6 +811,30 @@ fn a_chat_reaches_each_host_by_why_open_persona_or_allowed() {
 }
 
 #[test]
+fn a_persona_s_allowed_hosts_are_shown_as_its_own_while_one_of_its_lines_waits() {
+    let dir = tempfile::tempdir().expect("a project");
+    let plane = plane(
+        "[sandbox]\nmode = \"on\"\negress = []\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n\
+         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", \
+         as = \"SENTRY_TOKEN env\", key = \"read\" } }\n",
+    );
+    let locks = sandbox::policy::Locks::none();
+    let devops = sandbox::persona::shown_in(dir.path(), &plane, &locks)
+        .into_iter()
+        .find(|one| one.persona == "devops")
+        .expect("declared");
+    let hosts = sandbox::persona::digest(&devops.hosts, false);
+    sandbox::persona::keep_hosts(dir.path(), &devops, &hosts, true).expect("kept");
+    // The hosts are allowed, the tool line still waits: a chat as devops is armed with the hosts.
+    assert_eq!(
+        persona_reach(dir.path(), &plane, &locks, Some("devops")),
+        vec!["10.0.0.5:6443".to_owned()]
+    );
+    assert!(persona_reach(dir.path(), &plane, &locks, None).is_empty());
+}
+
+#[test]
 fn a_chat_is_shown_only_its_own_refusals_by_its_id_across_its_numbers() {
     let mine = record::Chat {
         id: Some("01MINE".to_owned()),

@@ -93,6 +93,7 @@ fn dormant(asking: &str, target: &str, any: bool, was: &str) -> Dormant {
         target: target.to_owned(),
         any,
         was: was.to_owned(),
+        rest: Default::default(),
     }
 }
 
@@ -115,6 +116,7 @@ fn everything_for_devops(root: &Path) {
             level: "you".to_owned(),
             at: 7,
             chat: Some("steward 1".to_owned()),
+            rest: Default::default(),
         },
     )
     .expect("recorded");

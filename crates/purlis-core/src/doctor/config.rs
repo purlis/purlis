@@ -271,11 +271,11 @@ pub(super) fn charter_toml(d: &Doctor) -> Row {
 /// words — summary, then what to do — in the order the row would name them. `profiles` is
 /// this machine's profiles, which a `[harness] default` may name.
 ///
-/// The row reports the first; a writer refuses on any of them (charter-app#252), so the
-/// Settings tab refuses exactly what the doctor would warn is being ignored, in the
+/// The row reports the first; a writer refuses on any of them (charter-app#252), so
+/// Settings refuses exactly what the doctor would warn is being ignored, in the
 /// same sentences.
 ///
-/// Each comes with the key it is about (#1292), one step per table or key, so the Settings tab
+/// Each comes with the key it is about (#1292), one step per table or key, so Settings
 /// links it to the setting that mends it: `[[forge]]`'s is the array as a whole.
 pub(crate) fn findings(
     root: &Path,
@@ -329,7 +329,7 @@ fn save_finding(root: &Path) -> Option<(String, String)> {
         .text()
         .unwrap_or_default()
         .to_owned();
-    // A key or value the settings tab would refuse is one nothing reads: say so first, in
+    // A key or value Settings would refuse is one nothing reads: say so first, in
     // either file, since profiles no longer refuses `[plane]` and `[repos]` in the local one.
     if let Some(why) = refusals(&shared, false, Which::Shared.file())
         .into_iter()

@@ -34,6 +34,7 @@ use super::oauth::{Answer, Endpoint, Endpoints, Granted, said_safely};
 use super::registration::{Flow, Registration};
 use super::route::HostScope;
 use crate::secrets::keyring::Store;
+use crate::usagedata::{Blocked, SignInReason, step_was_blocked};
 
 /// The grant type a device flow polls with (RFC 8628 §3.4).
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -168,6 +169,7 @@ pub fn start(
     registration: &Registration,
 ) -> Result<Started, String> {
     start_asking(endpoint, at, registration, registration.scopes())
+        .inspect_err(|_| step_was_blocked(Blocked::SignIn(SignInReason::Other)))
 }
 
 /// [`start`], asking for `scopes` in place of the registration's own: a step-up of an account
@@ -328,7 +330,16 @@ pub fn finish(
     started: &Started,
     pace: &dyn Pace,
 ) -> Result<ForgeAccount, Ended> {
-    let granted = wait(endpoint, at, registration, started, pace)?;
+    let granted = wait(endpoint, at, registration, started, pace).inspect_err(|ended| {
+        let reason = match ended {
+            Ended::Expired => SignInReason::Expired,
+            Ended::Denied => SignInReason::Declined,
+            // The person's own change of mind blocks nothing.
+            Ended::Cancelled => return,
+            Ended::Failed(_) => SignInReason::Other,
+        };
+        step_was_blocked(Blocked::SignIn(reason));
+    })?;
     super::accounts::sign_in_with_grant(
         host,
         config_root,

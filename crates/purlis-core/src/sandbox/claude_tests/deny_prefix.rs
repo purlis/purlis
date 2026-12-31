@@ -34,6 +34,7 @@ fn the_line_with_a_hook_socket_is_refused_where_the_compiled_deny_rules_do_not_l
     let socket = sockets.path().join("hooks.sock");
     let at = At {
         hook_socket: Some(&socket),
+        read_here: None,
         ..At::default()
     };
     let form = Form::ClaudeCode(settings.clone());

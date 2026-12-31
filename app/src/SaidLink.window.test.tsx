@@ -16,7 +16,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { vi } from "vitest";
 import App from "./App";
 import { forgetRepoClones } from "./repoClones";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { chipName, workspaceChips } from "./test-strips";
 import { findOnCard } from "./actionResult.testkit";
 
@@ -86,9 +86,8 @@ function core() {
 describe("a refusal's way to its setting (#1201)", () => {
   it("links a clone that failed after a new workspace to that workspace's Repos", async () => {
     core();
-    const links: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => links.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const links: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => links.push(at));
     try {
       render(<App />);
       const tab = await waitFor(() => {
@@ -114,10 +113,14 @@ describe("a refusal's way to its setting (#1201)", () => {
       );
 
       expect(links).toEqual([
-        { plane: PLANE, link: { group: "workspace.repos", workspace: "gamma" } },
+        {
+          level: "workspace",
+          workspace: "gamma",
+          link: { group: "workspace.repos", workspace: "gamma" },
+        },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 });

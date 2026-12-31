@@ -309,10 +309,7 @@ fn undo_takes_out_the_line_it_wrote_and_leaves_the_rest_of_the_file() {
     write(tmp.path(), "devops", &one).unwrap();
     let line = line_of(&one).unwrap().text;
     assert!(holds(tmp.path(), "devops", &line));
-    assert_eq!(
-        remove(tmp.path(), "devops", &line).unwrap(),
-        Removed::Taken { allow: None }
-    );
+    assert_eq!(remove(tmp.path(), "devops", &line).unwrap(), Removed::Taken);
     let text = manifest(tmp.path());
     assert!(!text.contains("curl"), "{text}");
     assert!(
@@ -336,7 +333,7 @@ fn undo_finds_the_line_whether_the_persona_holds_its_tools_inline_or_as_a_table(
         let line = line_of(&one).unwrap().text;
         assert!(matches!(
             remove(tmp.path(), "devops", &line).unwrap(),
-            Removed::Taken { .. }
+            Removed::Taken
         ));
         let (declared, _) = tools::declared_and_allowed_here(tmp.path(), "devops");
         assert_eq!(
@@ -366,26 +363,79 @@ fn a_line_gone_already_or_changed_since_is_gone_and_nothing_is_written() {
     assert_eq!(manifest(tmp.path()), edited);
 }
 
+/// Two lines and a host, all devops's own.
+const TWO_LINES: &str = "[sandbox]\nmode = \"on\"\n[sandbox.personas.devops]\n\
+                         hosts = [\"a.example\"]\n[sandbox.personas.devops.tools]\n\
+                         one = { vault = \"team\", as = \"O env\", key = \"K\" }\n\
+                         two = { vault = \"team\", as = \"T env\", key = \"K\" }\n";
+
+fn devops(root: &Path) -> persona::Shown {
+    persona::shown(root)
+        .into_iter()
+        .find(|one| one.persona == "devops")
+        .expect("listed")
+}
+
+/// What a chat as devops is armed with here, its hosts and its tools' names, in order of name.
+fn armed(root: &Path) -> Vec<String> {
+    let shown = devops(root);
+    let hosts = shown.armed_hosts().into_iter().map(|one| one.to_string());
+    let tools = shown.armed_tools().into_iter().map(|one| one.name);
+    let mut armed: Vec<String> = hosts.chain(tools).collect();
+    armed.sort();
+    armed
+}
+
 #[test]
-fn where_the_persona_was_fully_allowed_the_allow_moves_with_the_undo() {
-    let tmp =
-        project("[sandbox]\nmode = \"on\"\n[sandbox.personas.devops]\nhosts = [\"a.example\"]\n");
+fn an_undo_leaves_every_other_line_and_the_hosts_as_they_were_answered() {
+    let tmp = project(TWO_LINES);
+    // Allowed all at once, as before lines had answers of their own.
     allow_all(tmp.path(), "devops");
     let one = bound(&[], &["V=TOKEN"]);
     let written = write(tmp.path(), "devops", &one).unwrap();
-    crate::sandbox::local::allow_persona_hosts(
+    persona::allow_all(tmp.path(), &written.allow.unwrap(), &written.asked).unwrap();
+    assert_eq!(armed(tmp.path()), ["a.example", "curl", "one", "two"]);
+
+    let line = line_of(&one).unwrap().text;
+    assert_eq!(remove(tmp.path(), "devops", &line).unwrap(), Removed::Taken);
+    assert_eq!(armed(tmp.path()), ["a.example", "one", "two"]);
+    assert!(allowed_digest(tmp.path(), "devops").is_some());
+}
+
+#[test]
+fn a_line_undone_and_written_again_waits() {
+    let tmp = project(ON);
+    let one = bound(&[], &["V=TOKEN"]);
+    let written = write(tmp.path(), "devops", &one).unwrap();
+    persona::allow_all(tmp.path(), &written.allow.unwrap(), &written.asked).unwrap();
+    assert_eq!(armed(tmp.path()), ["curl"]);
+    let with_the_line = manifest(tmp.path());
+
+    let line = line_of(&one).unwrap().text;
+    assert_eq!(remove(tmp.path(), "devops", &line).unwrap(), Removed::Taken);
+    std::fs::write(tmp.path().join("charter.toml"), with_the_line).unwrap();
+    assert_eq!(devops(tmp.path()).waits().len(), 1);
+    assert_eq!(armed(tmp.path()), Vec::<String>::new());
+}
+
+#[test]
+fn an_always_allow_is_of_the_line_it_wrote_alone() {
+    let tmp = project(TWO_LINES);
+    allow_all(tmp.path(), "devops");
+    let written = write(tmp.path(), "devops", &bound(&[], &["V=TOKEN"])).unwrap();
+    assert_eq!(written.asked.len(), 1);
+    // The person takes an answer back between the write and its Allow.
+    persona::keep_line(
         tmp.path(),
-        "devops",
-        &written.allow.unwrap().digest,
+        &devops(tmp.path()),
+        "two",
+        "",
+        persona::Press::Revoke,
     )
     .unwrap();
-    let Removed::Taken { allow: Some(allow) } =
-        remove(tmp.path(), "devops", &line_of(&one).unwrap().text).unwrap()
-    else {
-        panic!("all of it was allowed, so what is left is to allow too");
-    };
-    assert_eq!(allow.hosts.len(), 1);
-    assert!(allow.tools.is_empty());
+    persona::allow_all(tmp.path(), &devops(tmp.path()), &written.asked).unwrap();
+    assert_eq!(armed(tmp.path()), ["a.example", "curl", "one"]);
+    assert_eq!(devops(tmp.path()).waits().len(), 1, "the line taken back");
 }
 
 #[test]

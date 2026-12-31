@@ -46,10 +46,16 @@ const PORTALS = [
   "PlaneView.tsx",
   // A view's element, into the region it is in.
   "RegionFrame.tsx",
+  // A running pool sign-in's strip, into its own place on the page that shows it (`SignInSlot`),
+  // inside Settings' cover or the pool's profiles; it leaves the document with that page (#10005).
+  "settings/SignInsHeld.tsx",
   // A dialog's answers drawn from inside its body, into its own footer (`DialogAnswers`).
   "ui/dialog/Dialog.tsx",
   // A list's field, into the top of the view it is in (`InPanelTop`, #3340).
   "ui/panel/Panel.tsx",
+  // A line about what is open over the window, over it: it asks nothing and is no project's, so it
+  // neither costs a project its view nor holds Settings up (#10250).
+  "ui/popover/WindowNote.tsx",
 ];
 
 const sources = sourceFiles(isView).map((file) => ({

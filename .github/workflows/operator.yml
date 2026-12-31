@@ -39,6 +39,7 @@ on:
       - crates/purlis-core/src/pools*
       - crates/purlis-core/src/poollogins*
       - crates/purlis-core/src/dockerpool*
+      - crates/purlis-core/src/driver*
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
@@ -100,6 +101,7 @@ on:
       - crates/purlis-core/src/pools*
       - crates/purlis-core/src/poollogins*
       - crates/purlis-core/src/dockerpool*
+      - crates/purlis-core/src/driver*
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
@@ -170,15 +172,24 @@ jobs:
     name: does the change need this
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The token stays: `change-base` fetches the group's base by its SHA.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - id: scope
         uses: ./.github/actions/workflow-scope
@@ -196,6 +207,15 @@ jobs:
         working-directory: operator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
@@ -228,8 +248,19 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `kind.sh` compiles the app's tests, and the runner shut down in that compile without it.
+      - uses: ./.github/actions/build-swap
       # The desktop's side of a short task's runner is the app's own (#4569).
       - name: Tauri's Linux build dependencies
         timeout-minutes: 9

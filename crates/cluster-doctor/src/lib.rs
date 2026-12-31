@@ -40,6 +40,10 @@ pub const MANAGED_BY: (&str, &str) = ("app.kubernetes.io/managed-by", "purlis-cl
 /// The oldest Kubernetes purlis supports (spec #2041): pod user namespaces.
 pub const MINIMUM: (u32, u32) = (1, 36);
 
+/// The oldest Linux a runner's chats start on: the first with Landlock version 6, which purlis's
+/// sandbox needs (`purlis_linux_sandbox::MIN_ABI`). A runner's container runs on its node's kernel.
+pub const MINIMUM_KERNEL: (u32, u32) = (6, 12);
+
 /// The definitions the pinned upstream release installs, each with the version purlis uses.
 pub const AGENT_SANDBOX_DEFINITIONS: &[(&str, &str)] = &[
     ("sandboxes.agents.x-k8s.io", "v1beta1"),
@@ -97,6 +101,16 @@ pub struct Controller {
     pub ready: i32,
 }
 
+/// A node, as its status shows it (`status.nodeInfo`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub name: String,
+    /// Its operating system, `linux` or `windows`.
+    pub system: String,
+    /// Its kernel, as the node says it: `6.12.0-105.51.5.el9uek.x86_64`.
+    pub kernel: String,
+}
+
 /// A question the cluster did not answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unanswered {
@@ -127,6 +141,8 @@ pub trait Cluster {
         group: &str,
         resource: &str,
     ) -> impl Future<Output = Result<bool, Unanswered>> + Send;
+    /// The cluster's nodes.
+    fn nodes(&self) -> impl Future<Output = Result<Vec<Node>, Unanswered>> + Send;
     /// The names of the namespaces that carry the operator's own mark, [`MANAGED_BY`].
     fn marked_namespaces(&self) -> impl Future<Output = Result<Vec<String>, Unanswered>> + Send;
 }
@@ -169,6 +185,9 @@ impl fmt::Display for Finding {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub holds: Vec<String>,
+    /// What the person should know that stops nothing: a question that couldn't be asked, or a
+    /// thing only part of the cluster lacks.
+    pub notes: Vec<String>,
     pub findings: Vec<Finding>,
 }
 
@@ -201,6 +220,9 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for line in &self.holds {
             writeln!(f, "ok: {line}")?;
+        }
+        for line in &self.notes {
+            writeln!(f, "note: {line}")?;
         }
         for finding in &self.findings {
             writeln!(f, "{finding}")?;
@@ -241,7 +263,7 @@ fn ask_again(error: &str) -> String {
     )
 }
 
-/// Every check, in order: Kubernetes, upstream agent-sandbox, the rights to apply the install,
+/// Every check, in order: Kubernetes, the nodes' kernels, upstream agent-sandbox, the rights to apply the install,
 /// and the namespaces that carry the operator's mark.
 pub async fn check(cluster: &impl Cluster) -> Report {
     let mut report = Report::default();
@@ -258,6 +280,7 @@ pub async fn check(cluster: &impl Cluster) -> Report {
             return report;
         }
     }
+    kernels(&mut report, cluster).await;
     upstream(&mut report, cluster).await;
     rights(&mut report, cluster).await;
     marks(&mut report, cluster).await;
@@ -294,6 +317,152 @@ fn kubernetes(report: &mut Report, version: &Version) {
             format!("{wanted}: the API server reports a version doctor cannot read, \"{shown}\""),
             "check the version with kubectl version, and upgrade to 1.36 or later if it is older",
         ),
+    }
+}
+
+/// **Whether the cluster's nodes run a kernel a runner's chats start on** ([`MINIMUM_KERNEL`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kernels {
+    /// Every Linux node does.
+    Hold { nodes: usize },
+    /// Some do: a runner on one of the others starts no chat. Which those are, with their kernels.
+    SomeOlder(String),
+    /// None does.
+    AllOlder(String),
+    /// It couldn't be told, and why.
+    NotChecked(String),
+}
+
+impl Kernels {
+    /// What the nodes the cluster answered, or didn't, say of their kernels. Never a refusal where
+    /// they couldn't be read: a teammate's sign-in may not list nodes.
+    pub fn of(answered: Result<Vec<Node>, Unanswered>) -> Kernels {
+        let nodes = match answered {
+            Ok(nodes) => nodes,
+            Err(Unanswered::Forbidden) => {
+                return Kernels::NotChecked("your sign-in may not list nodes".into());
+            }
+            Err(Unanswered::Failed(error)) => {
+                return Kernels::NotChecked(format!("the cluster answered \"{error}\""));
+            }
+        };
+        // A runner's pod is a Linux one: no node of another system ever takes it.
+        let nodes: Vec<Node> = nodes
+            .into_iter()
+            .filter(|node| node.system.is_empty() || node.system == "linux")
+            .collect();
+        if nodes.is_empty() {
+            return Kernels::NotChecked("the cluster has no Linux node now".into());
+        }
+        let read: Vec<(&Node, Option<(u32, u32)>)> = nodes
+            .iter()
+            .map(|node| (node, kernel_of(&node.kernel)))
+            .collect();
+        let older: Vec<&Node> = read
+            .iter()
+            .filter(|(_, kernel)| kernel.is_some_and(|kernel| kernel < MINIMUM_KERNEL))
+            .map(|(node, _)| *node)
+            .collect();
+        if older.len() == nodes.len() {
+            return Kernels::AllOlder(named(&older));
+        }
+        if !older.is_empty() {
+            return Kernels::SomeOlder(named(&older));
+        }
+        match read.iter().find(|(_, kernel)| kernel.is_none()) {
+            Some((node, _)) => Kernels::NotChecked(format!(
+                "node {} names a kernel that can't be read, \"{}\"",
+                shown(&node.name),
+                shown(&node.kernel)
+            )),
+            None => Kernels::Hold { nodes: nodes.len() },
+        }
+    }
+
+    /// What the person should know, where the kernels don't all hold, as sentences.
+    pub fn said(&self) -> Option<String> {
+        let (major, minor) = MINIMUM_KERNEL;
+        match self {
+            Kernels::Hold { .. } => None,
+            Kernels::SomeOlder(which) => Some(format!(
+                "Runners need nodes with Linux {major}.{minor} or later, and some of this \
+                 cluster's are older: {which}. A runner placed on one of those starts no chat. \
+                 Move them to a newer node image, or keep runners off them with kubectl cordon"
+            )),
+            Kernels::AllOlder(which) => Some(format!(
+                "Runners need nodes with Linux {major}.{minor} or later, and every node of this \
+                 cluster is older: {which}. Every chat on a runner there would be refused, since \
+                 purlis's sandbox needs Landlock version 6. Move the nodes to a newer node image"
+            )),
+            Kernels::NotChecked(why) => Some(format!(
+                "Whether the nodes run Linux {major}.{minor} or later, which runners need, wasn't \
+                 checked: {why}"
+            )),
+        }
+    }
+}
+
+/// The most nodes a line names.
+const NODES_NAMED: usize = 3;
+
+/// `nodes` with their kernels, the first few by name.
+fn named(nodes: &[&Node]) -> String {
+    let first: Vec<String> = nodes
+        .iter()
+        .take(NODES_NAMED)
+        .map(|node| format!("{} ({})", shown(&node.name), shown(&node.kernel)))
+        .collect();
+    let more = nodes.len().saturating_sub(NODES_NAMED);
+    let first = first.join(", ");
+    if more == 0 {
+        first
+    } else {
+        format!("{first} and {more} more")
+    }
+}
+
+/// The most characters shown of what a node says of itself.
+const NODE_SAID: usize = 100;
+
+/// `said`, a node's own word, as it is shown: printable ASCII, so it can't write a line of its own
+/// or move a terminal's cursor.
+fn shown(said: &str) -> String {
+    said.chars()
+        .take(NODE_SAID)
+        .map(|c| {
+            if c == ' ' || c.is_ascii_graphic() {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+/// The major and minor of a kernel's release, `5.15.0-1064-oracle`.
+fn kernel_of(release: &str) -> Option<(u32, u32)> {
+    let mut parts = release.split('.');
+    Some((
+        leading_number(parts.next()?)?,
+        leading_number(parts.next()?)?,
+    ))
+}
+
+async fn kernels(report: &mut Report, cluster: &impl Cluster) {
+    let (major, minor) = MINIMUM_KERNEL;
+    let kernels = Kernels::of(cluster.nodes().await);
+    match &kernels {
+        Kernels::Hold { nodes } => {
+            report.holds(format!(
+                "Linux {major}.{minor} or later on every node ({nodes})"
+            ));
+        }
+        Kernels::AllOlder(which) => report.lacks(
+            format!("Linux {major}.{minor} or later on the nodes: every node is older, {which}"),
+            "move the nodes to a node image with it; purlis's sandbox needs Landlock version 6, \
+             so every chat on a runner there would be refused",
+        ),
+        Kernels::SomeOlder(_) | Kernels::NotChecked(_) => report.notes.extend(kernels.said()),
     }
 }
 

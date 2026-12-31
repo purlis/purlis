@@ -40,13 +40,16 @@ pub enum Finding {
     /// a machine whose SSH is down, or from a key it couldn't save here: what ssh said, to be
     /// shown.
     NotMetThrough { host: String, said: String },
+    /// The sign-in failed and the machine then showed no key, so whether it is still the machine
+    /// trusted couldn't be checked: what ssh said of the sign-in, to be shown.
+    KeyNotChecked { host: String, said: String },
     /// The machine presents a key other than the one pinned or confirmed.
     KeyChanged {
         host: String,
         pinned: HostKey,
         now: HostKey,
     },
-    /// The machine didn't let the person in.
+    /// The machine didn't let the person in: it showed its trusted key right after.
     SignInRefused { host: String },
     /// No engine's socket is there.
     NoEngine { host: String, user: String },
@@ -118,8 +121,12 @@ pub enum Finding {
         host: String,
         short: crate::dockerpool::kernel::Short,
     },
-    /// It couldn't download the runner image from its registry.
-    ImageUnreachable { host: String, registry: String },
+    /// It couldn't download the runner image from its registry: what its Docker said, to be shown.
+    ImageUnreachable {
+        host: String,
+        registry: String,
+        said: String,
+    },
     /// Its download of the runner image did not finish `within` its time (#8489), so purlis
     /// ended it: slow or stuck, not known to be out of reach.
     ImageLate {
@@ -178,6 +185,7 @@ impl Finding {
             | Finding::NotSsh { .. }
             | Finding::NotMet { .. }
             | Finding::NotMetThrough { .. }
+            | Finding::KeyNotChecked { .. }
             | Finding::ImageUnreachable { .. }
             | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
@@ -542,42 +550,83 @@ pub(crate) fn greets_as_ssh_within(resolved: &Resolved, within: Duration) -> boo
     })
 }
 
-/// **The key the person's own `known_hosts` holds for the machine**, where it holds one: what
-/// Connect shows as the one to confirm (ADR 0123 §3). Read by `ssh-keygen -F`, which reads
-/// hashed names too.
+/// **What the person's own `known_hosts` says of a machine's key**: the key to hold the one met
+/// against ([`known_in`]), and whether the one met is marked revoked there ([`revoked_in`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    pub key: Option<HostKey>,
+    pub revoked: bool,
+}
+
+/// **What the person's own `known_hosts` holds for the machine**: what Connect holds `met` against
+/// ([`Known`], ADR 0123 §3). Read by `ssh-keygen -F`, which reads hashed names too.
 #[must_use]
-pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>) -> Option<HostKey> {
+pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostKey) -> Known {
     // Only read: the person's own known hosts, by their own ssh-keygen.
-    let keygen = keygen_on(None)?;
+    let Some(keygen) = keygen_on(None) else {
+        return Known::default();
+    };
     let name = if resolved.port == 22 {
         resolved.hostname.clone()
     } else {
         format!("[{}]:{}", resolved.hostname, resolved.port)
     };
-    resolved.known_hosts.iter().find_map(|file| {
-        let file = match (file.strip_prefix("~/"), home) {
-            (Some(rest), Some(home)) => home.join(rest),
-            (Some(_), None) => return None,
-            (None, _) => PathBuf::from(file),
-        };
-        let ran = super::run(
-            &keygen,
-            &[
-                "-F".to_owned(),
-                name.clone(),
-                "-f".to_owned(),
-                file.display().to_string(),
-            ],
-        )
-        .ok()?;
-        ran.printed.lines().find_map(|line| {
-            if line.starts_with('#') {
-                return None;
-            }
-            let (_, key) = line.split_once(' ')?;
-            HostKey::parse(key).ok()
+    let found: String = resolved
+        .known_hosts
+        .iter()
+        .filter_map(|file| {
+            let file = match (file.strip_prefix("~/"), home) {
+                (Some(rest), Some(home)) => home.join(rest),
+                (Some(_), None) => return None,
+                (None, _) => PathBuf::from(file),
+            };
+            let ran = super::run(
+                &keygen,
+                &[
+                    "-F".to_owned(),
+                    name.clone(),
+                    "-f".to_owned(),
+                    file.display().to_string(),
+                ],
+            )
+            .ok()?;
+            Some(ran.printed + "\n")
         })
-    })
+        .collect();
+    Known {
+        key: known_in(&found, met),
+        revoked: revoked_in(&found, met),
+    }
+}
+
+/// **Whether `met` is marked `@revoked`** among the lines `ssh-keygen -F` printed (sshd(8)): ssh
+/// refuses such a key whatever else lists it.
+#[must_use]
+pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
+    printed
+        .lines()
+        .filter_map(|line| line.strip_prefix("@revoked")?.trim_start().split_once(' '))
+        .filter_map(|(_, key)| HostKey::parse(key).ok())
+        .any(|key| key == *met)
+}
+
+/// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it
+/// is there, else the first of its own type, else the first of another type. A machine has a key
+/// of each type, so one of another type isn't a mismatch, and it is still told: the person's ssh
+/// knows this machine, and not by this key.
+#[must_use]
+pub fn known_in(printed: &str, met: &HostKey) -> Option<HostKey> {
+    let known: Vec<HostKey> = printed
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| HostKey::parse(line.split_once(' ')?.1).ok())
+        .collect();
+    known
+        .iter()
+        .find(|key| *key == met)
+        .or_else(|| known.iter().find(|key| key.algorithm() == met.algorithm()))
+        .or(known.first())
+        .cloned()
 }
 
 /// **The sign-in and the engine's socket**, against `key`: the route with the socket found
@@ -588,7 +637,31 @@ pub fn probe(
     pool: &str,
     key: &HostKey,
     settings_in: &Path,
+    resolved: &Resolved,
+) -> Result<Route, Finding> {
+    // Nothing met where it was met before: the machine went away, or what reaches it did, or it
+    // answers and shows no key. The sign-in's own words say the most of why.
+    let gone = |said| {
+        reachable(route, resolved)
+            .err()
+            .unwrap_or_else(|| Finding::KeyNotChecked {
+                host: route.host().to_owned(),
+                said,
+            })
+    };
+    socket_found(ssh, route, pool, key, settings_in, &resolved.user, gone)
+}
+
+/// [`probe`], with `gone` saying what a machine is that let nobody in and then showed no key,
+/// from what ssh said of the sign-in.
+fn socket_found(
+    ssh: &Path,
+    route: &Route,
+    pool: &str,
+    key: &HostKey,
+    settings_in: &Path,
     user: &str,
+    gone: impl FnOnce(String) -> Finding,
 ) -> Result<Route, Finding> {
     let host = || route.host().to_owned();
     let folder =
@@ -602,14 +675,17 @@ pub fn probe(
     )
     .map_err(Finding::Here)?;
     if signed_in.code != Some(0) {
-        // Met again with nothing pinned: a key other than this one is said as such.
-        return Err(match first_contact(ssh, route, settings_in) {
-            Ok(Ok(now)) if now != *key => Finding::KeyChanged {
+        // Met again with nothing pinned: a key other than this one is said as such, and only a
+        // machine that shows this one has refused the sign-in. ssh ends the same way where a
+        // jump host or a VPN is down, which waiting mends, so that is never called a refusal.
+        return Err(match first_contact(ssh, route, settings_in)? {
+            Ok(now) if now != *key => Finding::KeyChanged {
                 host: host(),
                 pinned: key.clone(),
                 now,
             },
-            _ => Finding::SignInRefused { host: host() },
+            Ok(_) => Finding::SignInRefused { host: host() },
+            Err(_) => gone(signed_in.said),
         });
     }
     let probed = super::run(
@@ -617,7 +693,7 @@ pub fn probe(
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
     )
     .map_err(Finding::Here)?;
-    let found = probed.printed.lines().next().unwrap_or_default().trim();
+    let found = super::answered(&probed.printed).unwrap_or_default();
     match probed.code {
         Some(0) => route.clone().with_socket(found).map_err(Finding::Here),
         Some(super::PROBE_NOT_ALLOWED) => Err(Finding::NotAllowed {
@@ -716,13 +792,17 @@ pub fn silent_or_refused(opening: &super::forward::Opening<'_>, said: String) ->
         return Finding::ForwardingRefused { host };
     }
     // The socket itself, as the probe finds it (#6272): not there, or not this account's to use.
-    match probe(
+    match socket_found(
         opening.ssh,
         opening.route,
         opening.pool,
         opening.key,
         opening.settings_in,
         opening.route.user().unwrap_or_default(),
+        |said| Finding::EngineSilent {
+            host: host.clone(),
+            said,
+        },
     ) {
         Err(finding @ (Finding::NoEngine { .. } | Finding::NotAllowed { .. })) => finding,
         _ => Finding::EngineSilent { host, said },

@@ -384,7 +384,8 @@ fn a_workspace_made_under_the_name_of_one_that_was_removed_inherits_no_grant() {
         [KnownWorkspace {
             name: "runners".to_owned(),
             gone: 1,
-            away: true
+            away: true,
+            rest: Default::default(),
         }]
     );
 

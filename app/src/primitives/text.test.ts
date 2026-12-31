@@ -59,6 +59,7 @@ afterEach(() => {
 
 /** The table (#1920, the audit's section 6): px at the default text size, weight, colour. */
 const ROLES: [role: string, size: number, weight: string, colour: string][] = [
+  ["ui-text-large-title", 26, "600", "--text-primary"],
   ["ui-text-title", 16, "600", "--text-primary"],
   ["ui-text-heading", 14, "600", "--text-primary"],
   ["ui-text-body", 13, "400", "--text-primary"],
@@ -163,6 +164,19 @@ describe("the text roles", () => {
     const word = wearing("label ui-text-body");
     expect(named(drawnWith(word, "font-size"))).toBe("--font-size-md");
     expect(named(drawnWith(word, "color"))).toBe("--text-primary");
+  });
+
+  it("keeps --font-size-2xl for the large title alone (#10100)", () => {
+    // The large title is a phone tab's first screen (docs/phone-app-design.md); every other
+    // word that needs to be larger wears the title role.
+    const reading = sourceFiles((name) => name.endsWith(".css"))
+      .filter((file) => !file.startsWith("theme/"))
+      .flatMap((file) =>
+        declarations(read(file))
+          .filter(({ value }) => value.includes("--font-size-2xl"))
+          .map(({ context, property: name }) => `${file} ${context.join(" ")} | ${name}`),
+      );
+    expect(reading).toEqual(["primitives/text.css .ui-text-large-title | font-size"]);
   });
 
   it("keeps --font-size-xl for marks only: a word never reads it (#1920, #6390)", () => {

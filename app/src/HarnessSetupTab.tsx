@@ -180,7 +180,7 @@ export function HarnessSetupTab({
 
       <div className="doing">
         <Button
-          isDisabled={looking}
+          pending={looking}
           onPress={() => {
             setLooking(true);
             setAsked((was) => was + 1);

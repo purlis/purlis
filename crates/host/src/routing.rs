@@ -226,8 +226,8 @@ impl Routed {
         session::Host::call(relay, command, peer).await
     }
 
-    /// What comes before a command goes to the runner: the drain check, and the wait of a start
-    /// or hold for a runner that is not linked yet. Answers how it waited, if it did.
+    /// What comes before a command goes to the runner: the drain check, and the wait of a start,
+    /// its hold or its ask of which host it goes to for a runner that is not linked yet. Answers how it waited, if it did.
     async fn before_sending(
         &self,
         relay: &Relay,
@@ -246,7 +246,7 @@ impl Routed {
         // back (#4403), or, for any pool, a link that is down only a moment (#7187).
         if !matches!(
             command,
-            Command::HoldProject { .. } | Command::StartProgram(_)
+            Command::HoldProject { .. } | Command::WhichHost | Command::StartProgram(_)
         ) {
             return Ok(None);
         }
@@ -497,12 +497,13 @@ impl session::Host for Routed {
                 session::Host::call(&self.hosting, command, peer).await
             }
             Goes::There(relay) => {
-                // A start, its hold and its program alike, is held to three minutes in all, and
+                // A start, its hold, the ask of which host it goes to (#10845) and its program
+                // alike, is held to three minutes in all, and
                 // fails naming the step it was on (#7187): nothing on the remote path hangs for
                 // ever.
                 if matches!(
                     command,
-                    Command::StartProgram(_) | Command::HoldProject { .. }
+                    Command::StartProgram(_) | Command::WhichHost | Command::HoldProject { .. }
                 ) {
                     return self.within_a_start(&relay, command, peer).await;
                 }

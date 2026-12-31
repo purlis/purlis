@@ -131,6 +131,7 @@ const UNANSWERED: RunnerAsked = {
   holds: { open: [], browsers_open: [], chats: 0, browsers: 0 },
   ran_this_week: null,
   held: false,
+  not_carried: [],
 };
 
 /** Asks runner `one` how it is, or waits on the ask of it in flight; at most {@link answerWithinMs}. */
@@ -515,17 +516,22 @@ export function sizeSaid(kilobytes: number): string {
 }
 
 /**
- * What a use row's Disk held cell says (#3493): the disk `pool`'s runners hold, and those whose
- * home Docker did not list apart, never as nothing. Where it is not read, it says so: a size is
- * never guessed.
+ * What a use row's Disk held cell says (#3493): the disk `pool`'s runners hold, and apart from it,
+ * never as nothing, those whose home Docker did not list and those it listed with no size (#3856).
+ * With no size of any, only those are said. Where it is not read, it says so: a size is never
+ * guessed.
  */
 export function diskSaid(disk: DiskAsked, pool: string): string {
   if (disk === "reading") return "reading…";
   if ("failed" in disk || disk.state !== "read") return "not read";
   const one = disk.pools.find((each) => each.pool === pool);
   if (one === undefined) return "not read";
-  const size = sizeSaid(one.kilobytes);
-  return one.not_listed === 0 ? size : `${size}, ${one.not_listed} not listed`;
+  const apart = [
+    one.not_listed > 0 ? `${one.not_listed} not listed` : undefined,
+    one.size_not_known > 0 ? `${one.size_not_known} with size not known` : undefined,
+  ].filter((said) => said !== undefined);
+  const size = one.kilobytes === 0 && apart.length > 0 ? [] : [sizeSaid(one.kilobytes)];
+  return [...size, ...apart].join(", ");
 }
 
 /** Why the disk held is not read, Docker's words apart from purlis's own; none where it is. */

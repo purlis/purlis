@@ -33,10 +33,10 @@ use std::sync::Arc;
 use purlis_core::forge::backend::{
     About, BranchRules, Issues, NewWorkItem, PushProtection, Visibility,
 };
-use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
+use purlis_core::forge::checks::{Annotation, Checks, Ci, EachCheck, FailedCheck};
 use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
-    AutoMerge, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
+    AutoMerge, Closed, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
@@ -77,7 +77,9 @@ pub(crate) const CASES: &[&str] = &[
     "landing_at",
     "ruleset_protects",
     "forge_protects_branch",
+    "required_checks",
     "lock_facts",
+    "base_rules",
     "reviews",
     "changes",
     "commits_between",
@@ -220,6 +222,16 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
         Kind::GitLab,
         "its recording is hand-written from GitLab's documented shape, and the GitLab fixture \
          that would check it is not provisioned yet (#8842)",
+    ),
+    (
+        "base_rules",
+        Kind::GitHub,
+        "it reads the lock, whose rulesets the fixture has not set up (#8842)",
+    ),
+    (
+        "base_rules",
+        Kind::GitLab,
+        "it reads the lock, whose GitLab fixture is not provisioned yet (#8842)",
     ),
 ];
 
@@ -671,6 +683,34 @@ mod cases {
         spent(&over);
     }
 
+    /// #10800: one read of the default branch's rules gives the lock and the checks a request must
+    /// pass. The recording has each call once, and GitHub is asked for no rule a second time.
+    pub fn base_rules(kind: &str, how: How) {
+        use purlis_core::forge::checks::{Required, RequiredCheck};
+        let Some(over) = over(kind, "base_rules", how) else {
+            return;
+        };
+        let path = over.scene.path("api");
+        let rules = over.backend.base_rules(&over.caller, &path, "main");
+        assert_eq!(
+            purlis_core::forge::lock::covers_branch(&rules.lock, "main"),
+            Ok(true)
+        );
+        let one = |name: &str, app| RequiredCheck {
+            name: name.to_owned(),
+            app,
+        };
+        assert_eq!(
+            rules.required,
+            Ok(if kind == "gitlab" {
+                Required::Unnamed
+            } else {
+                Required::Named(vec![one("gate", Some(15368)), one("web", None)])
+            })
+        );
+        spent(&over);
+    }
+
     /// #9296: the fixture's default branch is one the forge's own rules keep from a chat.
     pub fn forge_protects_branch(kind: &str, how: How) {
         let Some(over) = over(kind, "forge_protects_branch", how) else {
@@ -682,6 +722,38 @@ mod cases {
                 .forge_protects_branch(&over.caller, &scene.path("api"), "main"),
             Ok(BranchRules::Protected)
         );
+        spent(&over);
+    }
+
+    /// The checks a request into the default branch must pass (#10785): GitHub's, of the branch's
+    /// rulesets and of its classic protection, each with the app its rule names; GitLab names
+    /// none, so it says so and asks nothing.
+    pub fn required_checks(kind: &str, how: How) {
+        use purlis_core::forge::checks::{Required, RequiredCheck};
+        let Some(over) = over(kind, "required_checks", how) else {
+            return;
+        };
+        let read = over
+            .backend
+            .required_checks(&over.caller, &over.scene.path("api"), "main");
+        if kind == "gitlab" {
+            assert_eq!(read, Ok(Required::Unnamed));
+        } else if let How::Live = how {
+            // The fixture's rules are whoever set them: a list, which may be empty, is the answer.
+            assert!(matches!(read, Ok(Required::Named(_))), "{read:?}");
+        } else {
+            let one = |name: &str, app| RequiredCheck {
+                name: name.to_owned(),
+                app,
+            };
+            assert_eq!(
+                read,
+                Ok(Required::Named(vec![
+                    one("gate", Some(15368)),
+                    one("web", None)
+                ]))
+            );
+        }
         spent(&over);
     }
 
@@ -1197,7 +1269,12 @@ mod cases {
             },
             Result::is_ok,
         );
-        assert_eq!(queued, Ok(()), "every answer, in order: {said:#?}");
+        // A live queue's place is whatever it is that night: only that it took it is pinned.
+        assert_eq!(
+            queued.map(|_| ()),
+            Ok(()),
+            "every answer, in order: {said:#?}"
+        );
         spent(&over);
     }
 
@@ -1206,14 +1283,30 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
+        let mut read =
             over.backend
-                .checks_at(&over.caller, &scene.path("api"), &scene.head, scene.open),
+                .checks_at(&over.caller, &scene.path("api"), &scene.head, scene.open);
+        // The app's id is the forge's to number, so it is not pinned.
+        for check in &mut read.each {
+            check.app = None;
+        }
+        // GitHub's check is listed by name; GitLab's pipelines list none.
+        let each = match kind {
+            "github" => vec![EachCheck {
+                name: "check".into(),
+                app: None,
+                ci: Ci::Passed,
+            }],
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            read,
             Checks {
                 total: Some(1),
                 ci: Ci::Passed,
                 why: None,
                 failed: Vec::new(),
+                each,
             }
         );
         spent(&over);
@@ -1598,30 +1691,72 @@ mod cases {
 
     /// The closed list of a real page (R-601, R-212): each forge's recording is a page recorded
     /// from a real repo, not the scene's, so the recorded run asks that repo, and a merged
-    /// request of the page is in the list, as the repo's own. Live, the fixture's merged
-    /// request is.
+    /// request of the page is in the list, as the repo's own.
+    ///
+    /// Live, the case first merges its own per-run request, as `merge_at` does, and that request
+    /// is the one listed. The list is one page of the requests updated last, so a request the
+    /// run merged a moment ago is on it, however many requests earlier nights left; the
+    /// fixture's long-merged `charter/landed` request fell off GitHub's page once a hundred
+    /// later ones were closed (run 51323144086).
     pub fn recently_closed(kind: &str, how: How) {
         let Some(over) = over(kind, "recently_closed", how) else {
             return;
         };
         let (repo, merged) = match how {
-            How::Live => (over.scene.path("api"), over.scene.merged),
+            How::Live => (over.scene.target(), merged_here(&over, how)),
             _ => match kind {
                 "github" => ("purlis/purlis".to_string(), 8456),
                 _ => (GITLAB_PAGE.0.to_string(), GITLAB_PAGE.1),
             },
         };
-        let Ok(Polled::Changed(list)) =
-            over.backend
-                .recently_closed(&over.caller, &repo, Asking::IfChanged)
-        else {
-            panic!("{kind}: the closed list of {repo} is the page");
+        // A forge's list follows a merge only eventually: asked again, a bounded number of
+        // times, while the request is not on it.
+        let listed = |got: &Result<Polled<Vec<Closed>>, ForgeError>| match got {
+            Ok(Polled::Changed(list)) => list.iter().any(|c| c.number == merged),
+            _ => false,
+        };
+        let got = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend
+                    .recently_closed(&over.caller, &repo, Asking::IfChanged)
+            },
+            listed,
+        );
+        let Ok(Polled::Changed(list)) = got else {
+            panic!("{kind}: the closed list of {repo} is the page: {got:?}");
         };
         assert!(
             list.iter().any(|c| c.number == merged && c.own),
             "{kind}: #{merged} is listed as {repo}'s own: {list:?}"
         );
         spent(&over);
+    }
+
+    /// On a live forge, the case's own per-run request, merged now into its per-run base, as
+    /// `merge_at` merges it, and read back as merged: the request a closed list must name.
+    fn merged_here(over: &Over, how: How) -> u64 {
+        let scene = &over.scene;
+        base_is_live(scene, how);
+        // GitHub answers 405 while it has not yet worked out whether the request merges.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
+        );
+        assert_eq!(merged, Ok(MergedAt::Now), "the per-run request merges");
+        landed_in_the_base(over, how);
+        scene.open
     }
 
     /// **The branch's CI word and the commit it is about, in one read** (#8855): what
@@ -2065,9 +2200,21 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn base_rules_gives_the_lock_and_the_required_checks_of_one_read() {
+                purlis_core::unsteered!();
+                super::cases::base_rules(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn forge_protects_branch_says_the_forges_own_rules_keep_the_branch() {
                 purlis_core::unsteered!();
                 super::cases::forge_protects_branch(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn required_checks_names_what_a_request_into_the_branch_must_pass() {
+                purlis_core::unsteered!();
+                super::cases::required_checks(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?
@@ -2646,6 +2793,12 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "forge_protects_branch", "failed"),
     ("gitlab", "forge_protects_branch", "forbidden"),
     ("gitlab", "forge_protects_branch", "forbidden_new"),
+    ("gitlab", "forge_protects_branch", "paged"),
+    ("gitlab", "forge_protects_branch", "group_new"),
+    ("gitlab", "forge_protects_branch", "group_made"),
+    ("gitlab", "forge_protects_branch", "group_unread_made"),
+    ("gitlab", "forge_protects_branch", "group_open"),
+    ("gitlab", "forge_protects_branch", "group_flagged"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -2804,12 +2957,12 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     }
 }
 
-/// On GitHub the live run leaves out eight cases (spec §7): the eight that need only the
+/// On GitHub the live run leaves out nine cases (spec §7): the eight that need only the
 /// fixture went live with the per-run scene (A7b, #8839), and each has a plan or, for
 /// `annotations`, the fixture's `charter/red`. `update` (W11) waits for an issue and a
 /// milestone made per run (#8841).
 #[test]
-fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
+fn github_leaves_out_nine_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2820,6 +2973,7 @@ fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks()
     assert_eq!(
         left,
         [
+            "base_rules",
             "create_repo",
             "delete_created_repo",
             "lock_facts",
@@ -2839,6 +2993,7 @@ fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks()
         "keep_images",
         "annotations",
         "enqueue_at",
+        "recently_closed",
     ] {
         assert!(CASES.contains(&case));
         assert_eq!(not_live(Kind::GitHub, case), None, "{case} is live");
@@ -2856,13 +3011,15 @@ fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks()
     }
 }
 
-/// On GitLab the live run leaves out nine cases: the six that would mutate the fixture's open
+/// On GitLab the live run leaves out ten cases: the six that would mutate the fixture's open
 /// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
 /// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
 /// tier. The three cases born since G2 run too (G3b): `list` and `milestone_progress` read
 /// whatever `api` holds, and `update` changes an issue and a milestone made per run.
+/// `recently_closed` runs on a per-run scene too, as on GitHub: it merges its own request, so
+/// the closed list it reads names one the run merged (run 51323144086).
 #[test]
-fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+fn gitlab_leaves_out_ten_cases_and_runs_the_six_its_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2874,6 +3031,7 @@ fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
         left,
         [
             "annotations",
+            "base_rules",
             "create_repo",
             "delete_created_repo",
             "enqueue_at",
@@ -2900,6 +3058,7 @@ fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
         "merge_at",
         "keep_images",
         "comment",
+        "recently_closed",
     ] {
         assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
         let plan = live::plan(Kind::GitLab, case);
@@ -5091,6 +5250,10 @@ mod the_live_scene {
                 author: "ana".into(),
                 squash: false,
                 conflicts: false,
+                from: Some(purlis_core::forge::pr::HeadBranch {
+                    repo_id: 101,
+                    branch: "charter/save".into(),
+                }),
             }
         );
         assert_eq!(
@@ -6650,6 +6813,106 @@ mod forge_protects_branch_scenes {
         }
     }
 
+    /// **Where GitLab's rules end is its `x-next-page` to say** (#10046): a host may serve
+    /// fewer rules a page than the 100 asked, and a wildcard on a later page still covers the
+    /// branch. A reader that took the short first page as the whole list read it as open.
+    #[test]
+    fn a_gitlab_wildcard_on_a_later_page_of_rules_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "paged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A project in a group may answer to the group's rules** (#10046), which its own list may
+    /// leave out. Where GitLab does not show the group's list (a `404`: an edition or a tier
+    /// without group rules, #10084), a name not made yet, which no rule of the project's covers,
+    /// has unreadable rules, and the route refuses the push. Never open.
+    #[test]
+    fn in_a_group_a_gitlab_name_not_made_yet_no_project_rule_covers_has_unreadable_rules() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Unreadable)
+            );
+            check();
+        }
+    }
+
+    /// In a group, a branch that no rule of the project's covers but a rule of the group's does
+    /// (`task/*`) is protected, read from the group's own list (#10084): the branch's own read
+    /// is never asked.
+    #[test]
+    fn in_a_group_a_gitlab_branch_a_group_rule_protects_reads_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// In a group whose rules GitLab refuses the sign-in (`403`, below Maintainer), a branch
+    /// already made that no rule of the project's covers is read by its own `protected`, which
+    /// GitLab works out from every rule, the group's included (#10046, #10084).
+    #[test]
+    fn in_a_group_whose_rules_are_refused_a_gitlab_branch_reads_its_own_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_unread_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A chat in a GitLab group project makes a new branch** (#10084): the rules of the
+    /// project and of its group are each read whole, and where none covers the name (the
+    /// group's `release/*` does not cover `task/x`) it is open, as in a project of the sign-in's
+    /// own. The branch's own read answers `404` before it reads open (#10188): no branch has
+    /// the name yet.
+    #[test]
+    fn in_a_group_a_gitlab_name_no_project_or_group_rule_covers_is_open() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_open", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    /// **The branch's own flag is the last word before open** (#10188): the lists of the
+    /// project and of its group are read whole and none covers `task/x`, but the branch is
+    /// already made and GitLab says it is protected, by a rule the sign-in was not shown. It is
+    /// protected, never open.
+    #[test]
+    fn in_a_group_whose_lists_cover_nothing_a_gitlab_branch_that_says_protected_is_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_flagged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
     /// For a name not made yet, a sign-in below Maintainer cannot learn the rules: the answer
     /// says so, and the route refuses the push (#9851).
     #[test]
@@ -6855,7 +7118,7 @@ mod merge_answer_scenes {
             };
             assert_eq!(
                 backend.enqueue_at(&me, "acme/api", &pr(), HEAD, &how_to),
-                Ok(())
+                Ok(purlis_core::forge::pr::Enqueued { position: Some(1) })
             );
             check();
         }

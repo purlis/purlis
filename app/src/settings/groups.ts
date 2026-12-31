@@ -8,7 +8,7 @@ import type { Badge, Option, Reset, RowIds } from "./components";
 
 /**
  * **Settings groups are data** (V89b, the spec on #558): each group is declared once, with a
- * stable id, a label, a line of help and its settings, and the Settings tab draws whatever it is
+ * stable id, a label, a line of help and its settings, and Settings draws whatever it is
  * handed. The group's half of that shape is what every level shares.
  *
  * **A setting is one of two shapes** ({@link Setting}). A value kept in a settings file is
@@ -274,11 +274,19 @@ export type LiveSetting = Named & {
    * filter still finds the row by its words; it is drawn when the hook says so.
    */
   useShown?: () => boolean;
+  /**
+   * **Whether this build has no such row** (#10707), asked outside a render by what lists settings
+   * without drawing them ({@link notYet}), where only a running build can say. Its `useShown`
+   * says the same of the page.
+   */
+  absent?: () => boolean;
   useControl: () => {
     control: (ids: RowIds) => ReactNode;
     reset?: Reset;
     /** The control is a group of controls (a radio group): see `SettingRow`'s `grouped`. */
     grouped?: boolean;
+    /** Its control takes the page's whole width: see `SettingRow`'s `wide`. */
+    wide?: boolean;
     /** Why the last thing done here was refused, in the core's words: said beside it. */
     error?: readonly string[];
     /** Puts back what the last thing done here changed, while that is the one Undo on offer. */
@@ -294,6 +302,18 @@ export type LiveSetting = Named & {
 };
 
 export type Setting = FileSetting | LiveSetting;
+
+/**
+ * **The `useShown` of a row for what this build does not do yet** (#10505): never drawn. The
+ * palette and the search of other levels list settings without drawing them, so they ask
+ * {@link notYet} instead. The change that turns the feature on takes this off its row.
+ */
+export const useNotYet = (): boolean => false;
+
+/** Whether `setting` is hidden by {@link useNotYet} (#10505), or this build has none of it
+ *  (`absent`, #10707): listed and found nowhere. */
+export const notYet = (setting: Setting): boolean =>
+  !inAFile(setting) && (setting.useShown === useNotYet || setting.absent?.() === true);
 
 /** Whether `setting` is declared over a file, rather than drawn by a hook of its own. */
 export function inAFile(setting: Setting): setting is FileSetting {

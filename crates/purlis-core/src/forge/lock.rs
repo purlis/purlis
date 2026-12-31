@@ -72,6 +72,27 @@ impl Facts {
     pub fn repo_id(&self) -> Option<u64> {
         self.read.as_ref().ok().map(|protection| protection.repo_id)
     }
+
+    /// **Whether the sign-in can bypass a rule that requires checks on `branch`** (#10785), where
+    /// the lock was read for it: a ruleset of required checks, or classic protection that is not
+    /// enforced for admins where it is one. The forge then takes a merge of the sign-in's whatever
+    /// app posted a check. `None` where the lock was not read, and where the forge did not say of
+    /// one such ruleset and no other can be bypassed.
+    pub fn skips_checks(&self, branch: &str) -> Option<bool> {
+        let protection = self.read.as_ref().ok()?;
+        let not_enforced = protection.classic.iter().any(|classic| {
+            classic.branch == branch
+                && classic.bypass.iter().any(|one| {
+                    one.list == ClassicList::AdminsNotEnforced
+                        && is_person(&one.actor, &self.who_acts)
+                })
+        });
+        let names = |branches: &[String]| branches.iter().any(|one| one == branch);
+        if not_enforced || names(&protection.checks_bypassed) {
+            return Some(true);
+        }
+        (!names(&protection.checks_bypass_unsaid)).then_some(false)
+    }
 }
 
 /// The rulesets and protection of a repo, and the refs the lock must cover.
@@ -90,6 +111,17 @@ pub struct Protection {
     /// The forge's own answer to "can this sign-in bypass" (GitHub's `current_user_can_bypass`
     /// other than `never`), where it gave one.
     pub sign_in_can_bypass: Option<bool>,
+    /// **The branches, of those the lock is read for, whose rulesets of required checks the sign-in
+    /// can bypass** (#10785), by GitHub's `current_user_can_bypass`. Apart from
+    /// `sign_in_can_bypass`, which is of the rulesets that lock a ref alone: required checks are
+    /// often a ruleset of their own. It raises no gap; [`Facts::skips_checks`] reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_bypassed: Vec<String>,
+    /// **The branches, of those the lock is read for, with a ruleset of required checks of which
+    /// the forge did not say whether the sign-in can bypass it** (#10785): GitHub's
+    /// `current_user_can_bypass` was null or missing. Unknown, and never "cannot".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_bypass_unsaid: Vec<String>,
     /// **The CI route** (#7214): what a pipeline on a branch a chat pushes reaches, where this
     /// forge's reader reads it (GitLab's). `None` where it is not read (GitHub's reader today).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +132,21 @@ pub struct Protection {
     /// gap already does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roles_only: bool,
+    /// **The group whose protected branch rules are not read** (#9436): a GitLab project in a
+    /// group may answer to rules its group sets (Premium), which its own list of protected
+    /// branches may leave out, and which may let others push where the project's rules do not.
+    /// The lock does not read them, so it names the gap ([`Gap::GroupBranchRulesUnread`]).
+    /// `None` for a project of a user's own, and wherever a forge has no such rules (GitHub's
+    /// organization rulesets are read as rulesets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread_group_rules: Option<Named>,
+    /// **Tags are covered by a rule whose `*` may stop at a `/`** (#10046): GitLab's `*` tag
+    /// rule names every tag only if its `*` runs past a `/`, which GitLab documents and no
+    /// answer recorded from a GitLab shows, so a tag holding a `/` (`release/v1`) may be open
+    /// where the rule reads as covering every tag. The lock names the gap
+    /// ([`Gap::NestedTagsUnconfirmed`]). `false` wherever a forge's rule says what it covers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested_tags_unconfirmed: bool,
 }
 
 /// **What a pipeline on a chat's branch reaches** (#7214, `docs/research/gitlab-ci-route.md`):
@@ -517,6 +564,13 @@ pub enum Gap {
     /// A protected branch rule a branch a chat makes can match: such a branch is protected, so
     /// its pipelines get the protected variables and runners.
     CiProtectedBranchPattern { rule: ProtectedPattern },
+    /// The project is in a group, whose protected branch rules (or those of a group above it)
+    /// may apply to its branches: the lock does not read them, so it cannot say none lets
+    /// someone else push (#9436).
+    GroupBranchRulesUnread { group: Named },
+    /// The rule that covers every tag may not cover a tag holding a `/`: whether GitLab's `*`
+    /// runs past one is unconfirmed (#10046).
+    NestedTagsUnconfirmed,
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
@@ -858,6 +912,14 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
     if protection.sign_in_can_bypass == Some(true) {
         gaps.insert(Gap::PersonCanBypass);
     }
+    if let Some(group) = &protection.unread_group_rules {
+        gaps.insert(Gap::GroupBranchRulesUnread {
+            group: group.clone(),
+        });
+    }
+    if protection.nested_tags_unconfirmed {
+        gaps.insert(Gap::NestedTagsUnconfirmed);
+    }
     if let Some(ci) = protection.ci.as_ref().filter(|ci| ci.on) {
         gaps.extend(
             ci.unprotected_variables
@@ -967,6 +1029,42 @@ fn excluded_by<'a>(ruleset: &'a Ruleset, r: &Ref, default_branch: &str) -> Optio
             }
         })
         .map(String::as_str)
+}
+
+/// Whether `ruleset` applies to `branch`. A pattern purlis does not read applies, and excludes
+/// nothing: what this answers is whether a bypass of it matters there.
+pub(in crate::forge) fn applies_to(ruleset: &Ruleset, branch: &str, default_branch: &str) -> bool {
+    let matches = |pattern: &String| branch_matches(pattern, branch, default_branch);
+    ruleset.target == Target::Branch
+        && ruleset.enforcement == Enforcement::Active
+        && ruleset.include.iter().any(|p| matches(p).unwrap_or(true))
+        && !ruleset.exclude.iter().any(|p| matches(p).unwrap_or(false))
+}
+
+/// [`applies_to`], or `None` where a pattern purlis does not read could change the answer.
+pub(in crate::forge) fn known_to_apply(
+    ruleset: &Ruleset,
+    branch: &str,
+    default_branch: &str,
+) -> Option<bool> {
+    if ruleset.target != Target::Branch || ruleset.enforcement != Enforcement::Active {
+        return Some(false);
+    }
+    let one_matches = |patterns: &[String]| {
+        let read: Vec<Option<bool>> = patterns
+            .iter()
+            .map(|pattern| branch_matches(pattern, branch, default_branch))
+            .collect();
+        if read.contains(&Some(true)) {
+            return Some(true);
+        }
+        (!read.contains(&None)).then_some(false)
+    };
+    match (one_matches(&ruleset.include), one_matches(&ruleset.exclude)) {
+        (Some(false), _) | (_, Some(true)) => Some(false),
+        (Some(true), Some(false)) => Some(true),
+        _ => None,
+    }
 }
 
 /// Whether an include pattern of a tag ruleset targets every tag, at any depth: `refs/tags/*` and

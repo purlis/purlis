@@ -420,7 +420,7 @@ pub fn refusals(text: &str, workspace: &str) -> Vec<String> {
 }
 
 /// [`refusals`], each with the key it is about under `settings` (#1292), as a setting at the
-/// Workspace level holds it: what [`read_file`] gives the Settings tab.
+/// Workspace level holds it: what [`read_file`] gives Settings.
 pub fn standing(text: &str, workspace: &str) -> Vec<Refusal> {
     let file = named(workspace);
     let whole = |why: String| vec![Refusal { why, key: None }];
@@ -614,7 +614,7 @@ fn a_branch_name(branch: &str) -> bool {
             .is_ok()
 }
 
-/// One workspace's manifest as the Workspace settings tab reads it.
+/// One workspace's manifest as Settings' Workspace level reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Read {
     /// `workspaces/<ws>/workspace.json`.

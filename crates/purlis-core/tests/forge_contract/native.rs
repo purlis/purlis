@@ -310,8 +310,15 @@ pub fn served(
                 .status
                 .expect("a native recording replays answers, or refusals with their status")
         };
+        // GitLab's paging header is replayed as recorded (#9436); no other header is, so the
+        // recordings that keep an `etag` or a scope list answer here as they did before.
+        let next = exchange.reply.header("x-next-page").map(str::to_owned);
+        let mut response = ResponseTemplate::new(status).set_body_string(exchange.reply.out);
+        if let Some(next) = next {
+            response = response.insert_header("x-next-page", next.as_str());
+        }
         let mock = Mock::given(expected(kind, &exchange.call))
-            .respond_with(ResponseTemplate::new(status).set_body_string(exchange.reply.out))
+            .respond_with(response)
             .up_to_n_times(1)
             .expect(1);
         rt.block_on(mock.mount(&server));

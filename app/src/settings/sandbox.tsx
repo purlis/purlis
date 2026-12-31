@@ -16,9 +16,11 @@ import {
 import {
   allowLabel,
   allowPersonaHosts,
+  hasAnyToAllow,
   cautionsSaid,
   FROM_NEXT_START,
   mayAllowPersonaHosts,
+  personaRowId,
   whatItLets,
   whatWaits,
 } from "../personaHostsAllow";
@@ -32,12 +34,15 @@ import {
 } from "../ProjectExpectsNotice";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import { key, onOffAt, textAt, valueAt, type Control, type Shown } from "./fileControls";
-import type { RowIds } from "./components";
+import { focusSetting, type RowIds } from "./components";
 import type { Collection, LiveSetting } from "./groups";
 import { showPersona } from "./links";
 import { OutLink } from "./OutLink";
 import { Button } from "../ui/button/Button";
 import { capitalised } from "../textCase";
+import { PersonaAnswersUnreadNotice, usePersonaAnswersUnread } from "../PersonaAnswersUnreadNotice";
+import { PersonaLines } from "../PersonaLines";
+import { READS, wroteThrough } from "../reads";
 
 /**
  * **Settings › Project › Sandbox explains what a chat here can do** (#1340, spec #1330): one
@@ -467,40 +472,67 @@ export function personaSaid(one: PersonaHosts): string {
 }
 
 /** **Allow** for one persona's hosts, in Settings: the same window-only call and digest as the
- *  project view's Notice. */
+ *  project view's Notice, and below it each line with its own Allow, Refuse and Revoke
+ *  (#10139). */
 function PersonaHostsAllow({
   plane,
-  one,
+  one: read,
   ids,
+  hostsLocked,
 }: {
   plane: PlaneId;
   one: PersonaHosts;
   ids: RowIds;
+  hostsLocked: boolean;
 }) {
   const [said, setSaid] = useState<string>();
+  // What the core said of the persona after a press here, until the page reads it again: the page
+  // reads the sandbox once, so without this a line pressed would stand as it did (#10177).
+  const [pressed, setPressed] = useState<{ read: PersonaHosts; now: PersonaHosts }>();
+  const one = pressed?.read === read ? pressed.now : read;
+  // Nothing an Allow would allow (a policy locks it all, #10177): none is offered.
+  const asks = hasAnyToAllow(one, hostsLocked);
   return (
     <div
       id={ids.id}
+      role="group"
+      // Focusable by script alone: the Allow goes once it is answered, and the keyboard stays.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
-      {said === undefined ? (
+      {one.allowed || !asks ? null : said === undefined ? (
         <Button
           variant="grants"
-          onPress={() =>
-            void allowPersonaHosts(plane, one).then((answer) =>
+          onPress={() => {
+            const held = document.activeElement;
+            void allowPersonaHosts(plane, one).then((answer) => {
+              // Only a keyboard still on the button that goes: one moved on since is left alone.
+              if (document.activeElement === held) focusSetting(ids.id);
               setSaid(
                 "state" in answer ? `Allowed on this machine. ${FROM_NEXT_START}` : answer.refused,
-              ),
-            )
-          }
+              );
+            });
+          }}
         >
           {allowLabel(one)}
         </Button>
       ) : (
         <p>{said}</p>
       )}
+      <PersonaLines
+        plane={plane}
+        one={one}
+        hostsLocked={hostsLocked}
+        revoke
+        onPressed={(now) => {
+          const mine = now.persona_hosts.find((other) => other.persona === read.persona);
+          if (mine !== undefined) setPressed({ read, now: mine });
+          wroteThrough(READS.sandboxState(plane), now);
+          sandboxCommandReturned();
+        }}
+      />
       {/* The persona stays in its own tab, and Settings links to it (#1388). */}
       <OutLink plane={plane} action={showPersona(one.persona)}>
         {`Show ${one.persona}`}
@@ -510,26 +542,63 @@ function PersonaHostsAllow({
 }
 
 /**
+ * **The row that says your answers about the personas could not be read** (#10239), above theirs:
+ * the project view's Notice, drawn while one of them still waits to be answered again.
+ */
+export function personaAnswersUnreadRow(plane: PlaneId): LiveSetting[] {
+  return [
+    {
+      id: "project.sandbox.persona-answers-unread",
+      label: "Your answers about personas",
+      writes: "nothing",
+      help: "What you allowed or refused of the personas' hosts and tools, kept on this machine.",
+      useShown: () => usePersonaAnswersUnread(plane) !== undefined,
+      useControl: () => ({
+        grouped: true,
+        control: (ids) => (
+          <div
+            id={ids.id}
+            role="group"
+            aria-labelledby={ids.labelledBy}
+            aria-describedby={ids.describedBy}
+          >
+            <PersonaAnswersUnreadNotice plane={plane} at="pane" />
+          </div>
+        ),
+      }),
+    },
+  ];
+}
+
+/**
  * **A row per persona whose hosts or tools wait for this machine's Allow** (#1362,
  * D-PE-ruling-1): the Allow itself, the window's alone, so a link draws none. None for a persona
- * with no tool and none of whose hosts a chat would reach (none where policy forbids them).
+ * with no tool and none of whose hosts a chat would reach (none where policy forbids them). A
+ * persona with tool lines keeps its row once allowed, so each line can be refused or revoked on
+ * its own (#10139), and hosts a policy locks out whole keep theirs while your Allow of them is
+ * kept, so it can be revoked (#10177).
  */
 export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefined): LiveSetting[] {
   if (!mayAllowPersonaHosts() || sandbox === undefined) return [];
   const hostsLocked = sandbox.policy?.persona_hosts === true;
   return sandbox.persona_hosts
     .filter(
-      (one) => !one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0),
+      (one) =>
+        (!one.allowed && hasAnyToAllow(one, hostsLocked)) ||
+        (one.lines ?? []).length > 0 ||
+        one.hosts_held != null,
     )
     .map((one) => ({
-      id: `project.sandbox.persona.${one.persona}`,
+      id: personaRowId(one.persona),
       label: `${one.persona}'s ${whatWaits(one, hostsLocked)}`,
       // The Allow is this machine's, never the committed file's (#1759).
       writes: "this machine" as const,
       help: personaSaid(one),
       useControl: () => ({
         grouped: true,
-        control: (ids) => <PersonaHostsAllow plane={plane} one={one} ids={ids} />,
+        control: (ids) => (
+          <PersonaHostsAllow plane={plane} one={one} ids={ids} hostsLocked={hostsLocked} />
+        ),
       }),
     }));
 }
@@ -560,6 +629,7 @@ function ExpectsHere({
   const offered = left.locked === null && left.items.some(allowable) && mayAnswerExpects() && !busy;
   const allow = () => {
     setBusy(true);
+    focusSetting(ids.id);
     setSaid(undefined);
     void commands
       .allowProjectExpects(plane, asDrawn(left.items))
@@ -584,6 +654,8 @@ function ExpectsHere({
     <div
       id={ids.id}
       role="group"
+      // Focusable by script alone: the Allow goes as it is pressed, and the keyboard stays here.
+      tabIndex={-1}
       className="ui-setting-status"
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}

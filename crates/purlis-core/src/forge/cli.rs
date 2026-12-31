@@ -70,7 +70,7 @@ impl Cli {
         let started = Instant::now();
         let answer = call_with(kind, args, timeout, |name| self.passes(name));
         // A CLI that could not be found or started made no call; one that ran or timed out did.
-        if !matches!(answer, Err(NoAnswer::Missing(_))) {
+        if !matches!(answer, Err(NoAnswer::Missing(_) | NoAnswer::Unsent(_))) {
             netlog::record(netlog::Call {
                 feature: listed.feature,
                 via: match kind {
@@ -103,10 +103,37 @@ fn listed_status(answer: &Result<Reply, NoAnswer>) -> Option<u16> {
 /// The status `gh` or `glab` said on its standard error: `gh: Not Found (HTTP 404)`, `glab:
 /// 404 Group Not Found (HTTP 404)`. The CLI puts it last on the line that says why, after the
 /// forge's own message, so only a line that ends with it counts, and the last such line; a
-/// number HTTP has no status for is none.
-fn status_said(err: &str) -> Option<u16> {
+/// number HTTP has no status for is none. An answer whose body names no message (a proxy's
+/// HTML 502, say) is said bare, as a line that is exactly `gh: HTTP 502` or `glab: HTTP 502`
+/// (#10062).
+pub(super) fn status_said(err: &str) -> Option<u16> {
+    said_last(err).map(|(status, _)| status)
+}
+
+/// As [`status_said`], but only a status said after the forge's own message, `(HTTP 404)`
+/// (#10261): where the last line that says a status is the bare `glab: HTTP 404`, none, whatever
+/// an earlier line quotes.
+pub(super) fn status_said_after_words(err: &str) -> Option<u16> {
+    said_last(err)
+        .filter(|&(_, bare)| !bare)
+        .map(|(status, _)| status)
+}
+
+/// The status the last line that says one says, and whether that line said it bare.
+///
+/// The last, not the first: the CLI ends the forge's message with the status, and a message of
+/// several lines may quote another on an earlier one. What `gh` prints after it, the scope or
+/// the single sign-on the call was missing, ends in no status (#10421).
+fn said_last(err: &str) -> Option<(u16, bool)> {
     err.lines().rev().find_map(|line| {
-        let digits = line.trim_end().strip_suffix(')')?.rsplit_once("(HTTP ")?.1;
+        let line = line.trim();
+        let bare = ["gh: HTTP ", "glab: HTTP "]
+            .iter()
+            .find_map(|cli| line.strip_prefix(cli));
+        let digits = match bare {
+            Some(digits) => digits,
+            None => line.strip_suffix(')')?.rsplit_once("(HTTP ")?.1,
+        };
         if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
@@ -114,6 +141,7 @@ fn status_said(err: &str) -> Option<u16> {
             .parse::<u16>()
             .ok()
             .filter(|status| (100..=599).contains(status))
+            .map(|status| (status, bare.is_some()))
     })
 }
 
@@ -296,7 +324,9 @@ pub(super) fn version(kind: Kind) -> Option<String> {
         .filter(|line| !line.is_empty())
 }
 
-/// Run `kind`'s CLI with `args`, passing on only the credential variables `keep` accepts.
+/// Run `kind`'s CLI with `args`, passing on only the credential variables `keep` accepts. A CLI
+/// that is not there or cannot be started sent nothing: [`NoAnswer::Unsent`], so a write asked
+/// through it is never said to have maybe been made (#10221).
 fn call_with(
     kind: Kind,
     args: &[String],
@@ -305,7 +335,7 @@ fn call_with(
 ) -> Result<Reply, NoAnswer> {
     let cli = kind.cli();
     let Some(path) = find_cli(cli) else {
-        return Err(NoAnswer::Missing(format!(
+        return Err(NoAnswer::Unsent(format!(
             "purlis could not find {cli} on PATH — install it and log in (`{cli} auth login`)"
         )));
     };
@@ -330,7 +360,8 @@ fn run_found(
     // The forge's CLI runs git and its own helpers: at the deadline they are ended with it.
     git::lead(&mut cmd);
     let child = crate::forklock::spawn(&mut cmd)
-        .map_err(|e| NoAnswer::Missing(format!("purlis could not run {cli}: {e}")))?;
+        .map_err(|e| NoAnswer::Unsent(format!("purlis could not run {cli}: {e}")))?;
+    // Once it has started it may have sent its call, so a failed wait is not `Unsent`.
     let run = git::wait(child, timeout, "the forge command line's deadline")
         .map_err(|e| NoAnswer::Missing(format!("purlis could not run {cli}: {e}")))?;
     match run.code {
@@ -391,6 +422,23 @@ mod tests {
         }
     }
 
+    /// #10221: a CLI that is there but cannot be started sent nothing, so a write asked
+    /// through it was never made.
+    #[cfg(unix)]
+    #[test]
+    fn a_forge_cli_that_cannot_be_started_sent_nothing() {
+        for cli in ["gh", "glab"] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let program = dir.path().join(cli);
+            std::fs::write(&program, "not a program").expect("a file that cannot be run");
+            let answer = run_found(cli, &program, &[], Duration::from_secs(30), |_| false);
+            assert!(
+                matches!(&answer, Err(NoAnswer::Unsent(why)) if why.contains(cli)),
+                "{answer:?}"
+            );
+        }
+    }
+
     fn args(words: &[&str]) -> Vec<String> {
         strings(words)
     }
@@ -435,6 +483,11 @@ mod tests {
             Some(422)
         );
         assert_eq!(status_said("  gh: Server Error (HTTP 502)\n"), Some(502));
+        // A body with no message (a proxy's HTML page) is said bare (#10062).
+        assert_eq!(status_said("gh: HTTP 502\n"), Some(502));
+        assert_eq!(status_said("glab: HTTP 504"), Some(504));
+        assert_eq!(status_said("gh: HTTP 502 and more"), None);
+        assert_eq!(status_said("said gh: HTTP 502"), None);
         // The forge's own message is what comes first, and never decides it: the CLI's
         // status is the one that ends the line.
         assert_eq!(
@@ -448,6 +501,169 @@ mod tests {
         assert_eq!(status_said("gh: odd (HTTP 4040)"), None);
         assert_eq!(status_said("gh: odd (HTTP 999)"), None);
         assert_eq!(status_said(""), None);
+    }
+
+    /// **A status counts as the forge's own only after its message** (#10346): `status_said`'s
+    /// reading, less the bare line a CLI says of an answer that names no message.
+    #[test]
+    fn a_status_said_after_words_is_never_the_bare_one() {
+        for (err, status) in [
+            ("gh: Not Found (HTTP 404)\n", Some(404)),
+            ("glab: 404 Group Not Found (HTTP 404)", Some(404)),
+            (
+                "gh: Validation Failed (HTTP 422)\nPull request already exists\n",
+                Some(422),
+            ),
+            ("  gh: Server Error (HTTP 502)\n", Some(502)),
+            ("gh: said (HTTP 200) here (HTTP 401)", Some(401)),
+            // Said bare: none, whatever an earlier line quotes.
+            ("gh: HTTP 502\n", None),
+            ("glab: HTTP 404", None),
+            ("glab: said (HTTP 404)\nglab: HTTP 404\n", None),
+            // The last line that says a status decides, so an earlier bare one does not.
+            ("glab: HTTP 502\nglab: Not Found (HTTP 404)\n", Some(404)),
+            // Not last on its line, or no status HTTP has.
+            ("gh: said (HTTP 200) here", None),
+            ("gh: HTTP 502 and more", None),
+            ("gh: odd (HTTP 42)", None),
+            ("gh: odd (HTTP 4040)", None),
+            ("gh: odd (HTTP 999)", None),
+            ("error connecting to api.github.com", None),
+            ("", None),
+        ] {
+            assert_eq!(status_said_after_words(err), status, "{err:?}");
+        }
+    }
+
+    /// What `gh api` prints of each refusal, by name: the answer's status, body and headers,
+    /// and its standard error. A message of several lines ends with the status, so the first
+    /// line that ends in one may be a quote; the lines after it, the missing scope's and the
+    /// single sign-on's, end in none (#10421).
+    type Shape = (
+        &'static str,
+        u16,
+        &'static str,
+        &'static [&'static str],
+        &'static str,
+    );
+    const GH_SAYS: [Shape; 6] = [
+        (
+            "plain",
+            404,
+            r#"{"message":"Not Found","status":"404"}"#,
+            &[],
+            "gh: Not Found (HTTP 404)\n",
+        ),
+        (
+            "errors",
+            422,
+            r#"{"message":"Validation Failed","errors":[{"message":"quoted (HTTP 404)"}]}"#,
+            &[],
+            "gh: Validation Failed (HTTP 422)\n",
+        ),
+        (
+            "scope",
+            404,
+            r#"{"message":"Not Found"}"#,
+            &["X-Accepted-OAuth-Scopes: admin:org", "X-OAuth-Scopes: repo"],
+            "gh: Not Found (HTTP 404)\ngh: This API operation needs the \"admin:org\" scope. To \
+             request it, run:  gh auth refresh -h github.com -s admin:org\n",
+        ),
+        (
+            "sso",
+            403,
+            r#"{"message":"Resource protected by organization SAML enforcement."}"#,
+            &["X-GitHub-SSO: required; url=https://github.com/orgs/acme/sso"],
+            "gh: Resource protected by organization SAML enforcement. (HTTP 403)\n\
+             Authorize in your web browser: https://github.com/orgs/acme/sso\n",
+        ),
+        (
+            "lines",
+            502,
+            r#"{"message":"upstream said Not Found (HTTP 404)\nand stopped"}"#,
+            &[],
+            "gh: upstream said Not Found (HTTP 404)\nand stopped (HTTP 502)\n",
+        ),
+        ("page", 502, "<html>", &[], "gh: HTTP 502\n"),
+    ];
+
+    #[test]
+    fn the_status_gh_says_is_the_answers_own_in_every_shape_it_prints() {
+        for (name, status, _, _, err) in GH_SAYS {
+            assert_eq!(status_said(err), Some(status), "{name}");
+            let after_words = (name != "page").then_some(status);
+            assert_eq!(status_said_after_words(err), after_words, "{name}");
+        }
+    }
+
+    /// The installed `gh`, answered with each of [`GH_SAYS`] on a socket of the test's own, says
+    /// the status this module reads.
+    #[cfg(unix)]
+    #[test]
+    fn the_real_gh_says_a_refusals_status_where_it_is_read() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        if crate::forklock::output(Command::new("gh").arg("--version")).is_err() {
+            let _ = writeln!(std::io::stderr(), "skipping: gh is not installed");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a directory");
+        let socket = dir.path().join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        std::fs::write(
+            dir.path().join("config.yml"),
+            format!("http_unix_socket: {}\n", socket.display()),
+        )
+        .expect("gh's settings");
+        // Never joined: it ends with the test's process, so a `gh` that asks nothing fails the
+        // test's own assertion rather than hanging it.
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let asked = lines.next().unwrap_or_default();
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let shape = GH_SAYS
+                    .iter()
+                    .find(|(name, ..)| asked.contains(&format!("/{name} ")));
+                let Some((_, status, body, headers, _)) = shape else {
+                    continue;
+                };
+                let kind = if body.starts_with('{') {
+                    "application/json"
+                } else {
+                    "text/html"
+                };
+                let mut head = format!(
+                    "HTTP/1.1 {status} Refused\r\nContent-Type: {kind}\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for header in *headers {
+                    head.push_str(header);
+                    head.push_str("\r\n");
+                }
+                let _ = (&stream).write_all(format!("{head}\r\n{body}").as_bytes());
+            }
+        });
+        for (name, status, _, _, _) in GH_SAYS {
+            let mut gh = Command::new("gh");
+            gh.args(["api", name])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", dir.path())
+                .env("GH_CONFIG_DIR", dir.path())
+                .env("GH_HOST", "github.com")
+                .env("GH_TOKEN", "gho_not_a_token")
+                .env("GH_PROMPT_DISABLED", "1")
+                .env("GH_NO_UPDATE_NOTIFIER", "1")
+                .stdin(Stdio::null());
+            let out = crate::forklock::output(&mut gh).expect("gh ran");
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(!out.status.success(), "{name}: {err}");
+            assert_eq!(status_said(&err), Some(status), "{name}: {err}");
+            let after_words = (name != "page").then_some(status);
+            assert_eq!(status_said_after_words(&err), after_words, "{name}: {err}");
+        }
     }
 
     #[test]

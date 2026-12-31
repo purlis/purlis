@@ -26,6 +26,7 @@
 //! | `stop_all` (1.5) | yes | yes | yes | yes | | yes |
 //! | `kill_switch`, the switch's state (1.5) | yes | yes | yes | yes | | yes |
 //! | `rearm` (1.5) | yes | | | | | relayed (#2051) |
+//! | `open_at_home`, `leave_home`, `home_projects`: the projects a host is the home of, and the person's yes to one (1.131) | yes | | | | | |
 //! | a start's `launch`, the window's own composed start (1.2) | yes | | | | | relayed |
 //! | `deal`, `dealt_already` (1.3) | yes | | | | | relayed |
 //! | `reply_heard`, and the `heard` lines pushed (1.3) | yes | | | | | relayed |
@@ -35,9 +36,11 @@
 //! | `start_program` of kind `browser`, `attach_view` of kind `browser` (1.6) | yes | | | | | relayed (1.38) |
 //! | `start_saving`, `stop_saving`, `fetch_project`, `mid_turn`, and the pushed `saving` and `who_is_mid_turn` (1.7) | yes | | | | | |
 //! | `record`, a write in the event log the host holds (1.8) | yes | | | | | |
-//! | `board_moved`, `board` (1.10) | yes | | | | | |
+//! | `board_moved`, `board` (1.10), and the pushed `home_moved` (1.136) | yes | | | | | |
+//! | `prompt_of`, `type_if_empty` (1.138), whether a chat's prompt is empty, and a line typed only there | yes | | | | | |
 //! | `browse`, an act of a chat's browser, and a browser's `reach` (1.11) | yes | | | | | relayed (1.38) |
 //! | `programs_of` (1.13), a project's browsers among them | yes | | | | | relayed (1.67), its own window's alone; refused `programs_not_known` for a runner before 1.67 (1.68) |
+//! | `which_host` and `start_came_to` (1.135), what a start whose answer was lost came to | yes | | | | | relayed, its own window's starts alone |
 //! | `note_program` and a start's `note` (1.39); of a program it relays, kept by the relaying host for its own window and never sent on (1.102) | yes | | | | | |
 //! | `note_strays` (1.80) | yes | | | | | |
 //! | `hold` (1.85) | yes | | | | | |
@@ -66,6 +69,7 @@
 //! | `follow_asks`, and the pushed `asks` and `ask_changed`: the asks a host holds (1.115) | yes | | | yes | | |
 //! | `phones`, `remove_phone`, and the pushed `phones_changed`: the phones paired with this host (1.116) | yes | yes | | | | |
 //! | `set_route`, `pair_phone`, `confirm_phone`, `cancel_pairing`: the route phones come in on, and pairing one (1.116) | yes | | | | | |
+//! | `settle_phone_key`: the person's press on a paired phone's new key (1.129) | yes | | | | | |
 //! | `ask_grade`, a grade of a skill asked for from a terminal, and the pushed `grade_step` of it (1.63) | | yes | | | | |
 //! | `answer_grade`, `grade_step`, and the pushed `grade_asked` and `stop_grade`: running a grade a terminal asked for (1.63) | yes | | | | | |
 //! | `audit_skill_change`, a skill change at a terminal on an org's project, which the host writes in the event log (1.82) | | yes | | | | |
@@ -105,6 +109,9 @@
 //!   names no harness, such as a shell.
 //! - **Holding a project is the window's alone** (1.2): a hold says where the project is on the
 //!   host's machine, and only the window, whose projects they are, says so or lets go.
+//! - **Which projects a host is the home of is said by a device with full rights alone, on that
+//!   host itself** (1.131, #10618; ADR 0134): opening one is the person's yes to what it
+//!   contributes on that machine. It is never relayed: a runner is the home of none.
 //! - **A project's numbers are dealt for the window alone** (1.3), as its holds are: `deal`
 //!   and `dealt_already` go with the `hold_project` row.
 //! - **"Relayed": a runner's host takes the window's own commands from its desktop's host**
@@ -329,7 +336,8 @@ pub enum Power {
     /// `phones` and `remove_phone` (1.116, #9758), and hearing the pushed `phones_changed`.
     Phones,
     /// `set_route` (1.116, #9759), and `pair_phone`, `confirm_phone` and `cancel_pairing` (#9760):
-    /// the route phones come in on, and pairing one.
+    /// the route phones come in on, and pairing one. And `settle_phone_key` (1.129): the press on
+    /// a paired phone's new key.
     LetPhonesIn,
     /// `stop`.
     Stop,
@@ -374,9 +382,14 @@ pub enum Power {
     /// A start's `launch` that names a harness (#2217): a chat the window composed with the
     /// sandbox it compiled for its own machine, taken by the window's own host alone.
     LaunchAHarness,
-    /// `board_moved` and `board` (1.10): what a held project's kept board holds, and the
-    /// window's moves of it.
+    /// `board_moved` and `board` (1.10), `tell_home` (1.130) and `home_masks` (1.139): what a held
+    /// project's kept board holds, what its chats are answered from in the home, what that home alone
+    /// masks, and the window's moves of the board.
     Board,
+    /// `open_at_home`, `leave_home` and `home_projects` (1.131, #10618): which projects a host is
+    /// the home of, and the person's yes to one. A device with full rights on this machine's own
+    /// host: never relayed, since a runner's projects are its desktop's.
+    Home,
     /// `programs_of` (1.13): a held project's programs, with what a window takes each back by,
     /// its confinement's place among them. A link between hosts is answered its window's alone
     /// (#4271).
@@ -386,7 +399,8 @@ pub enum Power {
     /// a program held still and let go on (`hold`, 1.85, #6015), and a program ended as a
     /// hibernation (`hibernate`, 1.96, #7630).
     Reattach,
-    /// `quit` (1.13): the host ends every program and stops.
+    /// `quit` (1.13): the host ends every program and stops; and `stand_down` (1.128, #10478):
+    /// it stops where it has none.
     Quit,
     /// `take_back` (1.22): a relaying host names the window a link is for, and is named again
     /// the confinements of the chats that window started. Never the window's own.

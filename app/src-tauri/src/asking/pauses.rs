@@ -114,6 +114,7 @@ pub fn paused(session: u32, paused: &Paused, chain: Vec<String>, blocks: Option<
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         secret: None,
         run: None,
         // A pause is never offered a rule nor cooled off (ADR 0121 decision 7, #6010): rules

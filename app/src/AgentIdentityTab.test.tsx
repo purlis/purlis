@@ -5,7 +5,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import type { IdentitiesShown, IdentityRow } from "./bindings";
 import { AgentIdentityTab } from "./AgentIdentityTab";
 
@@ -133,14 +133,13 @@ describe("Agent identity", () => {
 describe("The one sign-in", () => {
   it("says the sign-in replaces it, what a pool uses today, and points to Accounts", async () => {
     fake({ agent_identities: NONE });
-    const heard: SettingsLinkAsk[] = [];
-    const hear = (event: Event) => heard.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, hear);
+    const heard: SettingsAt[] = [];
+    const hear = hearSettingsShown((at) => heard.push(at));
     render(<AgentIdentityTab plane="p" />);
     expect(await screen.findByText("Your sign-in replaces this")).toBeTruthy();
     expect(screen.queryByText(/keeps working until then/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open accounts" }));
-    window.removeEventListener(SETTINGS_LINK, hear);
-    expect(heard).toEqual([{ plane: "p", link: { group: "you.accounts" } }]);
+    hear();
+    expect(heard).toEqual([{ level: "you", plane: "p", link: { group: "you.accounts" } }]);
   });
 });

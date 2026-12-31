@@ -103,6 +103,9 @@ pub enum Kind {
     /// into another base than the ask's, or its base could not be read after. Kept after its
     /// ask's row has gone, so the warning outlives it.
     MergeToCheck,
+    /// **A merge the forge route carried without the person's press** (#10662), and what the forge
+    /// answered.
+    MergeCarried,
 }
 
 /// One update, as it is kept.
@@ -197,6 +200,10 @@ impl Store {
     /// Notes `noted` for the project at `root`: each whose key is not kept yet is added, unread;
     /// one already kept, dismissed or not, is left as it is. Answers [`Self::read`].
     ///
+    /// **A merge carried without the person may be made again at the same commit** (#10664), so its
+    /// Update is left out only where the merge's latest one says the same, and is counted in its key
+    /// where that is taken ([`counted_again`]).
+    ///
     /// **Under a fresh first-open baseline** ([`Self::first_open`]), one that happened before the
     /// project first opened here is noted read and baselined: it was already there.
     pub fn note(&self, root: &Path, noted: Vec<Update>, now: u64) -> io::Result<Vec<Update>> {
@@ -209,6 +216,12 @@ impl Store {
                     one.read = true;
                     one.baselined = true;
                 }
+                if one.kind == Kind::MergeCarried {
+                    let Some(key) = counted_again(&one, all) else {
+                        continue;
+                    };
+                    one.key = key;
+                }
                 if !within(one.at, now) || all.iter().any(|kept| kept.key == one.key) {
                     continue;
                 }
@@ -217,6 +230,19 @@ impl Store {
             }
             changed
         })
+    }
+
+    /// **Whether an update of the project at `root` can be kept now**: a file beside its own is
+    /// written as that one is, and taken away. Its own is not touched, whatever it holds (#10664).
+    pub fn can_note(&self, root: &Path) -> io::Result<()> {
+        crate::rewrite::create_dir_all(&self.dir)?;
+        let _held = crate::rewrite::Lock::bounded(&self.dir)?;
+        if self.file(root).is_dir() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        let probe = self.beside(root, PROBE);
+        crate::rewrite::replace(&self.dir, &probe, b"[]", crate::rewrite::Mode::Private)?;
+        std::fs::remove_file(probe)
     }
 
     /// Settles the project at `root`'s updates named by `keys`, or every one where `keys` is
@@ -287,6 +313,27 @@ impl Store {
         }
         Ok(shown(&all))
     }
+}
+
+/// What [`Store::can_note`]'s file is called beside the updates' (`<project key>.probe.json`).
+const PROBE: &str = "probe";
+
+/// **The key a carried merge's Update `one` is kept under** beside `all`, oldest first: its own, or
+/// its own and a count from 2 where an earlier merge of the same commit has that. `None` where that
+/// merge's latest Update says the same: `one` is said again, not made again.
+fn counted_again(one: &Update, all: &[Update]) -> Option<String> {
+    use crate::forge::mergeending::family_of;
+    let latest = all
+        .iter()
+        .rev()
+        .find(|kept| family_of(&kept.key) == family_of(&one.key));
+    if latest.is_some_and(|latest| latest.says == one.says) {
+        return None;
+    }
+    let taken = |key: &str| all.iter().any(|kept| kept.key == key);
+    std::iter::once(one.key.clone())
+        .chain((2..).map(|count: usize| format!("{}:{count}", one.key)))
+        .find(|key| !taken(key))
 }
 
 /// Whether something that happened at `then` is still kept at `now`.

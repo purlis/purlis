@@ -34,6 +34,12 @@
 //! them, and neither does a chat of another project with the same id; the route refuses every
 //! update it makes to such a branch: the person pushes it.
 //!
+//! **A give is the one other line that makes an owner** (#10658, [`record_give`]): it names its
+//! receiver as the `chat`, says who gave the branch and whose it was ([`Given`]), and has no `via`.
+//! The receiver is the head owner from then on, and neither the giver nor the old owner is. A
+//! build from before gives reads the line as the receiver's with no `via`: one that may only add,
+//! and that no lineage counts. No name is inherited by it: it is an act of a chat, written down.
+//!
 //! **One exception: the parent of an ended task, on the branch purlis cut for it** (ADR 0128,
 //! amended 2026-11-24). The parent may take up the branch of its *direct* child, in the same
 //! workspace, run by the same persona, whose task has ended, and only the branch purlis cut for
@@ -45,6 +51,8 @@
 //! reaches a protected branch or a delete: the route refuses those before it reads an owner.
 //! **The confirmed push is then recorded under the pusher**, so the task can no longer move the
 //! branch. The link runs one way: a task never moves a branch of the chat that dispatched it.
+//! **While the task still runs, its parent may merge that branch and nothing else** (#9745;
+//! amended 2026-12-25): [`Standing::RunningTask`], which no push and no other write reads.
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
@@ -59,14 +67,21 @@
 //! owned by nobody. A line whose `tip` is not a full commit id (missing, empty or garbled) leaves
 //! the branch with no tip to match, so every update to it is refused. A line that does not parse
 //! as JSON is skipped; what an update needs is a tip that line would have had to supply, so the
-//! worst a skipped line does is leave an older tip that the forge itself no longer holds.
+//! worst a skipped line does is leave an older tip that the forge itself no longer holds. **Not so
+//! for a give**, which leaves the tip where it was: skipped, it would leave the old owner standing
+//! at the forge's own tip. So a give that does not read whole is never skipped: the branch is
+//! nobody's and its name is held, until its next push or `gone` line ([`standing`]). **A merge
+//! skips none** ([`merge_standing`]): a line after the branch's last push that does not read may
+//! be a newer push of it, so the branch is nobody's until its next push is recorded (#10651).
 
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::dispatchrecord::{Link, TaskOn};
 
 /// The file, in purlis's directory of the machine config root (`config_root` is the parent,
 /// `~/.config`): the folder every sandbox denies a chat to write ([`crate::machine::dirs_spelled`]).
@@ -97,6 +112,14 @@ pub struct CreatedBranch {
 
 #[derive(Serialize, Deserialize)]
 struct Line {
+    /// Present on a give alone, which has no `via`. **Written first**, so a line torn anywhere
+    /// past this key still says it was a give ([`GIVEN_KEY`]).
+    #[serde(
+        default,
+        deserialize_with = "given_or_damaged",
+        skip_serializing_if = "Option::is_none"
+    )]
+    given: Option<GivenRead>,
     /// Absent in a line written before the plane's project id was a key: no project owns it.
     #[serde(default)]
     project_id: Option<String>,
@@ -133,23 +156,79 @@ pub enum Via {
     Allow,
 }
 
+/// **Who gave a branch, and whose it was** (#10658): what a give line says beside its receiver,
+/// the line's `chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Given {
+    /// The chat that gave it.
+    pub by: String,
+    /// The head owner it was given from.
+    pub from: String,
+}
+
+impl Given {
+    fn names_both(&self) -> bool {
+        !self.by.is_empty() && !self.from.is_empty()
+    }
+}
+
+/// A line's `given`, as it read. A key that is there and does not read as a [`Given`] is damage,
+/// never a line without the key.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum GivenRead {
+    Whole(Given),
+    Damaged,
+}
+
+/// How the key of a give is spelled in the file. A quote inside a JSON string is escaped, so no
+/// name a line holds can spell it.
+const GIVEN_KEY: &str = r#""given":"#;
+
+fn given_or_damaged<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<GivenRead>, D::Error> {
+    let value = serde_json::Value::deserialize(de)?;
+    Ok(Some(match serde_json::from_value::<Given>(value) {
+        Ok(given) if given.names_both() => GivenRead::Whole(given),
+        _ => GivenRead::Damaged,
+    }))
+}
+
 fn append(config_root: &Path, lines: &[Line]) -> io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
     std::fs::create_dir_all(crate::machine::dir(config_root))?;
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true).read(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(file_in(config_root))?;
+    // A last line with no end was torn: this one starts on a line of its own, not glued to it.
+    let mut torn = !ends_a_line(&mut file)?;
     // One `write` per line to a file opened for append, so concurrent routes do not tear it.
     for line in lines {
         let mut text = serde_json::to_string(line).map_err(io::Error::other)?;
+        if std::mem::take(&mut torn) {
+            text.insert(0, '\n');
+        }
         text.push('\n');
         file.write_all(text.as_bytes())?;
     }
     file.flush()
+}
+
+/// Whether `file` is empty or its last byte ends a line.
+fn ends_a_line(file: &mut std::fs::File) -> io::Result<bool> {
+    if file.seek(SeekFrom::End(0))? == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last == *b"\n")
 }
 
 /// Records that `chat` of the project with the stable id `project_id` made, or moved to a new tip,
@@ -204,6 +283,7 @@ pub fn record_via(
                 _ => via,
             };
             Line {
+                given: None,
                 project_id: Some(project_id.to_owned()),
                 chat: chat.to_owned(),
                 host: c.host.clone(),
@@ -217,6 +297,38 @@ pub fn record_via(
         })
         .collect();
     append(config_root, &lines)
+}
+
+/// Records that `given.by` gave `branch`, at its `tip`, to the chat `to` of the project
+/// `project_id`: `to` is the head owner from this line on. **Whether the give may be made is the
+/// caller's to have settled**; this only writes it down. A give that would make no owner (a name
+/// missing, no repo id, a tip that is no commit id) is refused, and writes nothing.
+pub fn record_give(
+    config_root: &Path,
+    project_id: &str,
+    to: &str,
+    given: &Given,
+    branch: &CreatedBranch,
+) -> io::Result<()> {
+    let line = Line {
+        given: Some(GivenRead::Whole(given.clone())),
+        project_id: Some(project_id.to_owned()),
+        chat: to.to_owned(),
+        host: branch.host.clone(),
+        repo: branch.repo.clone(),
+        repo_id: branch.repo_id,
+        branch: branch.branch.clone(),
+        tip: branch.tip.clone(),
+        gone: false,
+        via: None,
+    };
+    if !given.names_both() || is_damaged_give(&line) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the give names no owner, giver, repo id or commit",
+        ));
+    }
+    append(config_root, &[line])
 }
 
 /// Ends `chat`'s record of each of `gone`, in the project `project_id`: the forge's advertisement,
@@ -237,6 +349,7 @@ pub fn forget(
         .iter()
         .filter(|c| c.repo_id.is_some())
         .map(|c| Line {
+            given: None,
             project_id: Some(project_id.to_owned()),
             chat: chat.to_owned(),
             host: c.host.clone(),
@@ -270,7 +383,7 @@ pub fn free_ended(
     from: usize,
     most: usize,
 ) -> io::Result<Swept> {
-    let text = match std::fs::read_to_string(file_in(config_root)) {
+    let text = match text_of(config_root) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Swept::default()),
         read => read?,
     };
@@ -366,6 +479,33 @@ fn standing_of(text: &str, project_id: &str) -> Vec<(Owner, CreatedBranch)> {
         .collect()
 }
 
+/// The record file's text: the one way it is opened to be read.
+fn text_of(config_root: &Path) -> io::Result<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
+    std::fs::read_to_string(file_in(config_root))
+}
+
+/// How many times this thread has opened the record file to read it, for a test that holds a merge
+/// to one, as [`crate::dispatchrecord::reads`] counts the dispatch records.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
+}
+
 /// A full commit id: 40 (SHA-1) or 64 (SHA-256) hex digits.
 pub fn is_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -381,19 +521,16 @@ fn decided(
     host: &str,
     repo_id: u64,
 ) -> Vec<(String, Option<String>)> {
-    let Ok(text) = std::fs::read_to_string(file_in(config_root)) else {
+    let Ok(text) = text_of(config_root) else {
         return Vec::new();
     };
     standing(&text, host, repo_id, None)
         .into_iter()
         .map(|(branch, line)| {
             let tip = line
-                .filter(|l| {
-                    l.project_id.as_deref() == Some(project_id)
-                        && l.chat == chat
-                        && is_commit_id(&l.tip)
-                })
-                .map(|l| l.tip.to_ascii_lowercase());
+                .and_then(|l| owner_in(&l))
+                .filter(|o| o.project == project_id && o.chat == chat)
+                .map(|o| o.tip);
             (branch, tip)
         })
         .collect()
@@ -405,6 +542,9 @@ fn decided(
 /// line's project and chat must be the `gone` line's, so a chat whose route read the forge while
 /// a merge had deleted the name never ends the record of a chat the name has passed to since. A
 /// `gone` line with no chat (written before the key) ends whichever line stands.
+///
+/// **A give that does not read whole stands as damage** ([`is_damaged_give`]), so no line under it
+/// makes an owner. One that does not say its branch damages every branch's line before it.
 fn standing(
     text: &str,
     host: &str,
@@ -413,7 +553,20 @@ fn standing(
 ) -> Vec<(String, Option<Line>)> {
     let mut standing: Vec<(String, Option<Line>)> = Vec::new();
     for line in text.lines() {
-        let Ok(line) = serde_json::from_str::<Line>(line) else {
+        let read = serde_json::from_str::<Line>(line).ok();
+        let names_a_give = match &read {
+            Some(line) => line.given.is_some() && line.repo_id.is_none(),
+            None => line.contains(GIVEN_KEY),
+        };
+        if names_a_give {
+            for (_, stands) in &mut standing {
+                if let Some(stands) = stands {
+                    stands.given = Some(GivenRead::Damaged);
+                }
+            }
+            continue;
+        }
+        let Some(line) = read else {
             continue;
         };
         if line.host != host
@@ -430,7 +583,7 @@ fn standing(
             }
         };
         let entry = &mut standing[at].1;
-        if !line.gone {
+        if !line.gone || line.given.is_some() {
             *entry = Some(line);
         } else if line.chat.is_empty()
             || entry
@@ -463,43 +616,239 @@ pub struct Owner {
     /// Lower-case.
     pub tip: String,
     pub via: Option<Via>,
+    /// The give that made it the owner, where the line that stands is one.
+    pub given: Option<Given>,
+}
+
+impl Owner {
+    /// The tip it left, for a chat that may move the branch from it.
+    fn own_tip(self) -> OwnedTip {
+        OwnedTip {
+            fast_forward_only: self.via != Some(Via::Route),
+            tip: self.tip,
+        }
+    }
 }
 
 /// **The chat [`owner_of`] names, told apart from a record that could not be read** (#8356):
-/// `Ok(None)` where there is no record file or it names no owner, and the read's error where
-/// the file is there and could not be read, so a caller that lets something through only for a
-/// branch no other chat owns refuses rather than read that as no owner.
+/// `Ok(None)` where there is no record file or it names no owner, and an error where the file is
+/// there and could not be read, or the branch's give does not read, so a caller that lets
+/// something through only for a branch no other chat owns refuses rather than read that as no
+/// owner.
 pub fn owner_read(
     config_root: &Path,
     host: &str,
     repo_id: u64,
     branch: &str,
 ) -> std::io::Result<Option<String>> {
-    match std::fs::read_to_string(file_in(config_root)) {
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(why) => Err(why),
-        Ok(_) => Ok(owner_of(config_root, host, repo_id, branch).map(|(_, chat, _)| chat)),
-    }
+    Ok(owner_line_read(config_root, host, repo_id, branch)?.map(|owner| owner.chat))
 }
 
 /// [`owner_of`], with the line's [`Via`].
 pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
-    let text = std::fs::read_to_string(file_in(config_root)).ok()?;
-    let line = standing(&text, host, repo_id, Some(branch))
-        .pop()
-        .and_then(|(_, line)| line)?;
-    owner_in(&line)
+    owner_line_read(config_root, host, repo_id, branch)
+        .ok()
+        .flatten()
 }
 
-/// Who a push line makes the owner: `None` unless it has a project, a chat and a tip that reads.
+/// [`owner_line`], told apart from a record that could not be read, as [`owner_read`] says, from
+/// **one read of the file**.
+pub fn owner_line_read(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> io::Result<Option<Owner>> {
+    let text = match text_of(config_root) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        read => read?,
+    };
+    owner_that_stands(&text, host, repo_id, branch)
+}
+
+/// **The record as one read of the file found it**, for a merge, which asks it both who owns the
+/// head ([`merge_standing_in`]) and who ever pushed it ([`Self::pushers`]).
+#[derive(Debug)]
+pub struct Pushes {
+    path: PathBuf,
+    /// `None` where the file is there and did not read; empty where there is none.
+    text: Option<String>,
+}
+
+impl Pushes {
+    pub fn read(config_root: &Path) -> Self {
+        Self {
+            path: file_in(config_root),
+            text: match text_of(config_root) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => Some(String::new()),
+                read => read.ok(),
+            },
+        }
+    }
+
+    /// [`owner_line_read`] for a merge: unread too where a line after the branch's last push may
+    /// be a newer one that does not read ([`hides_a_newer_push`]), or the line that stands is a give
+    /// that does not ([`is_damaged_give`]).
+    fn newest_owner(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Option<Owner>, NewestUnread> {
+        let text = self.text.as_deref().ok_or(NewestUnread)?;
+        if hides_a_newer_push(text, host, repo_id, branch) {
+            return Err(NewestUnread);
+        }
+        owner_that_stands(text, host, repo_id, branch).map_err(|_| NewestUnread)
+    }
+
+    /// **What holds the base of the merge of `head` from `chat` of `project_id`** (#10663): the
+    /// line that stands for it is any other chat's, a task of this one's included, or it can't be
+    /// told whose it is. `None` where it is this chat's own, or no chat's. `name_of` says what a
+    /// chat of this project is called.
+    pub fn base_held_from(
+        &self,
+        project_id: Option<&str>,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        name_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<BaseHeld> {
+        match self.newest_owner(head.host, head.repo_id, head.base_ref?) {
+            Err(NewestUnread) => Some(BaseHeld::RecordUnread),
+            Ok(None) => None,
+            Ok(Some(owner)) => {
+                let this_projects = project_id == Some(owner.project.as_str());
+                (!this_projects || owner.chat != chat).then(|| BaseHeld::Anothers {
+                    owner: this_projects.then(|| name_of(&owner.chat)).flatten(),
+                })
+            }
+        }
+    }
+
+    /// **Who pushed `branch` of the repo `repo_id` on `host`, ever**: for a vouch, which no chat
+    /// that pushed the branch may give (#10645). A line that ended a record, or one another chat's
+    /// push came after, takes no chat off it.
+    ///
+    /// **Fail closed, unlike the other readers here**: any line that does not parse, or a give that
+    /// does not read whole, may be of this very branch, so it makes the whole record unread. A chat
+    /// a branch was given to counts as one that pushed it. No file is a record of no pushes.
+    pub fn pushers(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Pushers, PushersUnread> {
+        let unread = |line| PushersUnread {
+            path: self.path.clone(),
+            line,
+        };
+        let text = self.text.as_deref().ok_or_else(|| unread(None))?;
+        let mut chats = Vec::new();
+        for (at, line) in text.lines().enumerate() {
+            let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
+            if is_damaged_give(&line) {
+                return Err(unread(Some(at + 1)));
+            }
+            let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
+            if of_it && !line.gone && !line.chat.is_empty() {
+                chats.push(line.chat);
+            }
+        }
+        let owner = standing(text, host, repo_id, Some(branch))
+            .pop()
+            .and_then(|(_, line)| owner_in(&line?));
+        Ok(Pushers { owner, chats })
+    }
+}
+
+/// The branch's newest push can't be told ([`Pushes::newest_owner`]).
+struct NewestUnread;
+
+/// Who the line of `text` that stands for `branch` makes its owner: an error where it is a give
+/// that does not read whole.
+fn owner_that_stands(
+    text: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> io::Result<Option<Owner>> {
+    let Some((_, Some(line))) = standing(text, host, repo_id, Some(branch)).pop() else {
+        return Ok(None);
+    };
+    if is_damaged_give(&line) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a line that may give the branch to another chat does not read",
+        ));
+    }
+    Ok(owner_in(&line))
+}
+
+/// Whether `line` is a give that makes no owner of the branch it is about.
+fn is_damaged_give(line: &Line) -> bool {
+    line.given.is_some() && (line.repo_id.is_none() || owner_in(line).is_none())
+}
+
+/// Whether a line of `text` after the last push of `branch` that reads may be a newer push of it:
+/// one that does not read, or one of that branch name on `host` that names no repo id.
+fn hides_a_newer_push(text: &str, host: &str, repo_id: u64, branch: &str) -> bool {
+    for line in text.lines().rev().filter(|line| !line.trim().is_empty()) {
+        let Ok(line) = serde_json::from_str::<Line>(line) else {
+            return true;
+        };
+        if line.host != host || line.branch != branch {
+            continue;
+        }
+        match line.repo_id {
+            None => return true,
+            Some(id) if id == repo_id && !line.gone => return false,
+            Some(_) => {}
+        }
+    }
+    false
+}
+
+/// Who a line makes the owner: `None` unless it has a project, a chat and a tip that reads, and,
+/// on a give, a `given` that does. A give is told by `given` alone, so a `via` beside it counts
+/// for nothing; one that says the branch is `gone` too contradicts itself, and makes no owner.
 fn owner_in(line: &Line) -> Option<Owner> {
     let project = line.project_id.clone().filter(|p| !p.is_empty())?;
+    let given = match &line.given {
+        None => None,
+        Some(GivenRead::Whole(given)) if !line.gone => Some(given.clone()),
+        Some(_) => return None,
+    };
     (!line.chat.is_empty() && is_commit_id(&line.tip)).then(|| Owner {
         project,
         chat: line.chat.clone(),
         tip: line.tip.to_ascii_lowercase(),
-        via: line.via,
+        via: line.via.filter(|_| given.is_none()),
+        given,
     })
+}
+
+/// **Every chat the record says pushed a branch**, and the one whose line stands
+/// ([`Pushes::pushers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pushers {
+    /// Whose push line stands, as [`owner_line`] answers.
+    pub owner: Option<Owner>,
+    chats: Vec<String>,
+}
+
+impl Pushers {
+    /// Whether chat `chat` has a push line on the branch, standing or not.
+    pub fn has(&self, chat: &str) -> bool {
+        self.chats.iter().any(|pushed| pushed == chat)
+    }
+}
+
+/// **The record is there and does not read whole** ([`Pushes::pushers`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushersUnread {
+    pub path: PathBuf,
+    /// The first line that does not read, from 1; `None` where the file itself did not read.
+    pub line: Option<usize>,
 }
 
 /// **Why a push may not make a branch name**, so the refusal says what actually failed (#9217).
@@ -507,7 +856,8 @@ fn owner_in(line: &Line) -> Option<Owner> {
 pub enum NameHold {
     /// The record names another chat as the owner.
     AnothersRecord,
-    /// The record file is there and does not read, so every name is held.
+    /// The record file is there and does not read, so every name is held, or the name's give
+    /// does not.
     RecordUnread,
     /// The project's id does not read, so whose any record is can't be told: every name is held.
     ProjectIdUnread,
@@ -570,6 +920,181 @@ pub fn tip_for(
     .map(|t| t.tip)
 }
 
+/// **Why the record gives a chat no standing on the head of a merge** ([`Standing::Not`]), for the
+/// words a held merge is told with (#9745). It lets nothing through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotOwned {
+    /// The record does not read, or a line that may be the branch's newest push does not.
+    RecordUnread,
+    /// No line that stands makes a chat its owner.
+    Nobody,
+    /// A line stands, at the forge's tip, that counts for no chat here: another project's, or one
+    /// a route push did not write (the person's Allow).
+    DoesNotCount,
+    /// `owner` pushed it, whom the chat did not start, nor did a task of its. `None` is a chat
+    /// purlis has no name for.
+    NotAbove { owner: Option<String> },
+    /// `owner`, a task of the chat's, pushed it as another persona.
+    AnotherPersona { owner: Option<String> },
+    /// A task below the chat pushed `branch`, which purlis did not cut for it.
+    NotCut { branch: String },
+    /// The chat is above `owner`, which pushed it, by more than one step, and the project's
+    /// `[merge_lineage]` is not in force. `the_key_alone` where nothing else holds the merge.
+    MoreThanOneStep {
+        owner: Option<String>,
+        the_key_alone: bool,
+    },
+    /// A task below the chat pushed it, and the project denies `[policy] lineage`.
+    LineageDenied,
+    /// A dispatch record on the way from the chat to `owner`, which pushed it, does not read.
+    DispatchUnread { owner: Option<String> },
+    /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
+    MovedSince,
+}
+
+/// The head one merge merges, as the forge says it now, and the request it is the head of: what
+/// [`merge_standing`] is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadToMerge<'a> {
+    pub host: &'a str,
+    /// The forge's numeric id of the repo.
+    pub repo_id: u64,
+    pub branch: &'a str,
+    /// The forge's tip of `branch`, which the merge is pinned to.
+    pub sha: &'a str,
+    /// The request's number, and the branch it merges into. `None` where the read of the head did
+    /// not say. A vouch is for one request into one base, and a merge goes into no base another
+    /// chat's record holds ([`Pushes::base_held_from`]).
+    pub request: Option<u64>,
+    pub base_ref: Option<&'a str>,
+}
+
+/// **What the app's records say of a chat and the head it would merge** ([`merge_standing`]). Read
+/// for a merge alone: a push reads [`owned_tip_for`] and [`name_hold`], and never sees
+/// [`Self::RunningTask`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// The chat has a tip of its own on the branch, by its own push, the person's Allow or a task
+    /// of its that has ended: what [`owned_tip_for`] answers.
+    Own(OwnedTip),
+    /// A task the chat gave, or with `[merge_lineage]` in force one further below it, running now,
+    /// last pushed the branch purlis cut for it, and left it at this tip (lower-case; #9745; ADR
+    /// 0128, amended 2026-12-25).
+    RunningTask(String),
+    /// Neither, and why, where the record says.
+    Not(Option<NotOwned>),
+}
+
+/// **What the app's records say of one merge**, each record read once: how the chat stands to the
+/// head, and what the vouches for it come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtMerge {
+    pub standing: Standing,
+    pub vouched: super::requestvouch::Vouched,
+    /// Who can vouch, where no *ready* counts.
+    pub who_can: super::requestvouch::WhoCan,
+    /// What the chat whose *not ready* stands is called, where one does and purlis knows it.
+    pub not_ready_by: Option<String>,
+    /// What holds the branch the request merges into from this chat, whatever protects it.
+    pub base: Option<BaseHeld>,
+}
+
+/// **Why the record holds a merge's base from the merging chat** (#10663).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaseHeld {
+    /// Another chat's push line, or its Allow, stands for it. `owner` is what that chat is called,
+    /// and `None` one purlis has no name for.
+    Anothers { owner: Option<String> },
+    /// The record does not read, or a line that may be the branch's newest push does not.
+    RecordUnread,
+}
+
+impl AtMerge {
+    /// `standing`, where no vouch counts and nothing is known of who can give one.
+    pub fn unvouched(standing: Standing) -> Self {
+        Self {
+            standing,
+            vouched: super::requestvouch::Vouched::Nobody,
+            who_can: super::requestvouch::WhoCan::Others,
+            not_ready_by: None,
+            base: None,
+        }
+    }
+
+    /// `standing`, where the *ready* of the chat of lasting id `chat` counts.
+    pub fn vouched_by(standing: Standing, chat: &str) -> Self {
+        Self {
+            vouched: super::requestvouch::Vouched::Ready(chat.to_owned()),
+            ..Self::unvouched(standing)
+        }
+    }
+}
+
+/// **How chat `chat` of the project `project_id` stands to the head `head` of a merge**, from one
+/// read of the record of created branches and at most one load of the dispatch records (#10639).
+/// `project_id` is `None` where it could not be read, and then no line is the chat's.
+///
+/// `link(owner)` says whether `owner`, another chat, is a task below `chat` on this branch
+/// ([`crate::dispatchrecord::link_on`]). It is asked once, and only of the owner by a
+/// route-confirmed push ([`Via::Route`]) of the same project: a line the person's Allow wrote is
+/// never lineage.
+pub fn merge_standing(
+    config_root: &Path,
+    project_id: Option<&str>,
+    chat: &str,
+    head: &HeadToMerge<'_>,
+    link: &dyn Fn(&str) -> Link,
+) -> Standing {
+    merge_standing_in(&Pushes::read(config_root), project_id, chat, head, link)
+}
+
+/// [`merge_standing`], from the record as `pushes` read it.
+pub fn merge_standing_in(
+    pushes: &Pushes,
+    project_id: Option<&str>,
+    chat: &str,
+    head: &HeadToMerge<'_>,
+    link: &dyn Fn(&str) -> Link,
+) -> Standing {
+    let owner = match pushes.newest_owner(head.host, head.repo_id, head.branch) {
+        Err(_) => return Standing::Not(Some(NotOwned::RecordUnread)),
+        Ok(None) => return Standing::Not(Some(NotOwned::Nobody)),
+        Ok(Some(owner)) => owner,
+    };
+    let mut why = Some(NotOwned::DoesNotCount);
+    if project_id == Some(owner.project.as_str()) {
+        if owner.chat == chat {
+            return Standing::Own(owner.own_tip());
+        }
+        if owner.via == Some(Via::Route) {
+            why = match link(&owner.chat) {
+                Link::Task(TaskOn::Ended) => return Standing::Own(owner.own_tip()),
+                Link::Task(TaskOn::Running) => return Standing::RunningTask(owner.tip),
+                Link::NotCut => Some(NotOwned::NotCut {
+                    branch: head.branch.to_owned(),
+                }),
+                Link::AnotherPersona { name } => Some(NotOwned::AnotherPersona { owner: name }),
+                Link::NotAbove { name } => Some(NotOwned::NotAbove { owner: name }),
+                Link::MoreThanOneStep {
+                    name,
+                    the_key_alone,
+                } => Some(NotOwned::MoreThanOneStep {
+                    owner: name,
+                    the_key_alone,
+                }),
+                Link::Denied => Some(NotOwned::LineageDenied),
+                Link::Unread { name } => Some(NotOwned::DispatchUnread { owner: name }),
+                Link::Unsaid => None,
+            };
+        }
+    }
+    Standing::Not(if owner.tip.eq_ignore_ascii_case(head.sha) {
+        why
+    } else {
+        Some(NotOwned::MovedSince)
+    })
+}
+
 /// The tip a chat may move a branch from, and whether it may move it only forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedTip {
@@ -599,16 +1124,8 @@ pub fn owned_tip_for(
     if owner.project != project_id {
         return None;
     }
-    if owner.chat == chat {
-        return Some(OwnedTip {
-            fast_forward_only: owner.via != Some(Via::Route),
-            tip: owner.tip,
-        });
-    }
-    (owner.via == Some(Via::Route) && lineage(&owner.chat)).then_some(OwnedTip {
-        tip: owner.tip,
-        fast_forward_only: false,
-    })
+    (owner.chat == chat || (owner.via == Some(Via::Route) && lineage(&owner.chat)))
+        .then(|| owner.own_tip())
 }
 
 /// The tip `chat` of the project `project_id` last put on `branch` of the repo with forge id
@@ -687,6 +1204,130 @@ mod tests {
             );
             assert_eq!(tip.is_some(), lets, "{via:?}");
         }
+    }
+
+    #[test]
+    fn a_merge_reads_the_record_once_and_nothing_is_the_chats_where_a_part_of_it_does_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (at, elsewhere) = ("a".repeat(40), "b".repeat(40));
+        let stands = |project: Option<&str>, chat: &str, sha: &str, link: Link| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "cut",
+                sha,
+                request: None,
+                base_ref: None,
+            };
+            let _ = reads::taken();
+            let said = merge_standing(dir.path(), project, chat, &head, &|_| link.clone());
+            assert_eq!(reads::taken(), 1);
+            said
+        };
+        let not = |why| Standing::Not(Some(why));
+        let mine = Some(PROJECT);
+        let unsaid = || Link::Unsaid;
+        assert_eq!(stands(mine, "child", &at, unsaid()), not(NotOwned::Nobody));
+
+        record_via(
+            dir.path(),
+            PROJECT,
+            "child",
+            &[made("cut")],
+            Some(Via::Route),
+        )
+        .unwrap();
+        let own = Standing::Own(OwnedTip {
+            tip: at.clone(),
+            fast_forward_only: false,
+        });
+        assert_eq!(stands(mine, "child", &at, unsaid()), own);
+        let ended = || Link::Task(TaskOn::Ended);
+        let running = || Link::Task(TaskOn::Running);
+        assert_eq!(stands(mine, "parent", &at, ended()), own);
+        assert_eq!(
+            stands(mine, "parent", &at, running()),
+            Standing::RunningTask(at.clone())
+        );
+        let name = || Some("the child".to_owned());
+        for (link, why) in [
+            (unsaid(), None),
+            (
+                Link::NotCut,
+                Some(NotOwned::NotCut {
+                    branch: "cut".to_owned(),
+                }),
+            ),
+            (
+                Link::NotAbove { name: name() },
+                Some(NotOwned::NotAbove { owner: name() }),
+            ),
+            (
+                Link::AnotherPersona { name: name() },
+                Some(NotOwned::AnotherPersona { owner: name() }),
+            ),
+            (
+                Link::MoreThanOneStep {
+                    name: name(),
+                    the_key_alone: true,
+                },
+                Some(NotOwned::MoreThanOneStep {
+                    owner: name(),
+                    the_key_alone: true,
+                }),
+            ),
+            (Link::Denied, Some(NotOwned::LineageDenied)),
+            (
+                Link::Unread { name: name() },
+                Some(NotOwned::DispatchUnread { owner: name() }),
+            ),
+        ] {
+            assert_eq!(
+                stands(mine, "parent", &at, link.clone()),
+                Standing::Not(why)
+            );
+            assert_eq!(
+                stands(mine, "parent", &elsewhere, link),
+                not(NotOwned::MovedSince)
+            );
+        }
+        // Another project's chat, and a project whose id does not read.
+        for project in [Some(OTHER_PROJECT), None] {
+            for (chat, link) in [
+                ("child", unsaid()),
+                ("parent", ended()),
+                ("parent", running()),
+            ] {
+                assert_eq!(
+                    stands(project, chat, &at, link),
+                    not(NotOwned::DoesNotCount),
+                    "{project:?} {chat}"
+                );
+            }
+        }
+
+        // The person's Allow is never lineage, whatever the task's records say.
+        record_via(
+            dir.path(),
+            PROJECT,
+            "child",
+            &[made("cut")],
+            Some(Via::Allow),
+        )
+        .unwrap();
+        for link in [ended(), running()] {
+            assert_eq!(
+                stands(mine, "parent", &at, link),
+                not(NotOwned::DoesNotCount)
+            );
+        }
+
+        // A record that is there and does not read makes nobody the owner, and says that.
+        std::fs::write(file_in(dir.path()), [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            stands(mine, "child", &at, unsaid()),
+            not(NotOwned::RecordUnread)
+        );
     }
 
     #[test]
@@ -917,6 +1558,57 @@ mod tests {
         forget(dir.path(), PROJECT, "", &[made("work")]).unwrap();
         forget(dir.path(), "", "chat-a", &[made("work")]).unwrap();
         assert!(!file_in(dir.path()).exists());
+    }
+
+    /// Q-M10 and R-126: a line purlis can't read may be a branch's newest push, so no older line
+    /// is taken for it. A push recorded after the damage is the newest again.
+    #[test]
+    fn a_merge_is_no_chats_while_the_newest_line_of_its_branch_may_be_one_that_does_not_read() {
+        let stands = |dir: &Path| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "cut",
+                sha: &"a".repeat(40),
+                request: Some(7),
+                base_ref: Some("main"),
+            };
+            matches!(
+                merge_standing(dir, Some(PROJECT), "a", &head, &|_| Link::Unsaid),
+                Standing::Own(_)
+            )
+        };
+        let push = |dir: &Path, branch: &str| {
+            record_via(dir, PROJECT, "a", &[made(branch)], Some(Via::Route)).unwrap();
+        };
+        let host_reported = format!(
+            r#"{{"project_id":"{PROJECT}","chat":"b","host":"github.com","repo":"o/r","repo_id":7,"branch":"cut","tip":"{}","via":"host"}}"#,
+            "a".repeat(40)
+        );
+        let no_repo_id = format!(
+            r#"{{"project_id":"{PROJECT}","chat":"b","host":"github.com","repo":"o/r","branch":"cut","tip":"{}"}}"#,
+            "a".repeat(40)
+        );
+        for (what, line) in [
+            ("a line cut short", r#"{"project_id":"01J00000"#),
+            ("not JSON", "not json"),
+            ("a push reported by a native host", &host_reported),
+            ("a line with no repo id", &no_repo_id),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            push(dir.path(), "cut");
+            assert!(stands(dir.path()), "{what}: as it was");
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(file_in(dir.path()))
+                .unwrap();
+            writeln!(file, "{line}").unwrap();
+            assert!(!stands(dir.path()), "{what}");
+            push(dir.path(), "other");
+            assert!(!stands(dir.path()), "{what}, then another branch's push");
+            push(dir.path(), "cut");
+            assert!(stands(dir.path()), "{what}, then its own next push");
+        }
     }
 
     #[test]
@@ -1324,9 +2016,497 @@ mod tests {
         assert_eq!(then, ["three"]);
     }
 
+    /// Who a vouch is refused to (#10645): every chat that ever pushed the branch, whoever owns
+    /// it now and whatever ended its record.
+    #[test]
+    fn every_chat_that_ever_pushed_a_branch_is_one_of_its_pushers() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |branch: &str| {
+            Pushes::read(dir.path())
+                .pushers("github.com", 7, branch)
+                .unwrap()
+        };
+        assert_eq!(of("one"), Pushers::default(), "no record");
+        let made = |branch: &str| CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: branch.into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        };
+        let route = Some(Via::Route);
+        record_via(dir.path(), PROJECT, "chat-a", &[made("one")], route).unwrap();
+        forget(dir.path(), PROJECT, "chat-a", &[made("one")]).unwrap();
+        assert_eq!(of("one").owner, None);
+        assert!(of("one").has("chat-a"));
+        let both = [made("one"), made("two")];
+        record_via(dir.path(), PROJECT, "chat-b", &both, route).unwrap();
+        record(dir.path(), "another-project", "chat-c", &[made("two")]).unwrap();
+
+        let one = of("one");
+        assert_eq!(one.owner.as_ref().map(|o| o.chat.as_str()), Some("chat-b"));
+        assert_eq!(one.owner, owner_line(dir.path(), "github.com", 7, "one"));
+        assert!(one.has("chat-a") && one.has("chat-b") && !one.has("chat-c"));
+        assert!(of("two").has("chat-c") && !of("two").has("chat-a"));
+        for (host, id) in [("gitlab.com", 7), ("github.com", 8)] {
+            assert_eq!(
+                Pushes::read(dir.path()).pushers(host, id, "one"),
+                Ok(Pushers::default())
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_leaves_a_branchs_pushers_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_in(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}\n").unwrap();
+        let unread = |line| {
+            Err(PushersUnread {
+                path: path.clone(),
+                line,
+            })
+        };
+        assert_eq!(
+            Pushes::read(dir.path()).pushers("github.com", 7, "one"),
+            unread(Some(1))
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            Pushes::read(dir.path()).pushers("github.com", 7, "one"),
+            unread(None)
+        );
+    }
+
     #[test]
     fn no_file_is_no_branch() {
         let dir = tempfile::tempdir().unwrap();
         assert!(own(dir.path(), PROJECT, "chat-a").is_empty());
+    }
+
+    const ROUTE: Option<Via> = Some(Via::Route);
+
+    fn by_giver() -> Given {
+        Given {
+            by: "giver".into(),
+            from: "old-owner".into(),
+        }
+    }
+
+    /// The old owner's route push of `cut`, then the giver's give of it to the receiver.
+    fn a_given_branch(dir: &Path) {
+        record_via(dir, PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        record_give(dir, PROJECT, "receiver", &by_giver(), &made("cut")).unwrap();
+    }
+
+    fn last_line(dir: &Path) -> String {
+        let text = std::fs::read_to_string(file_in(dir)).unwrap();
+        text.lines().last().unwrap().to_owned()
+    }
+
+    fn append_text(dir: &Path, text: &str) {
+        let mut file = OpenOptions::new().append(true).open(file_in(dir)).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn cut_owner(dir: &Path) -> Option<Owner> {
+        owner_line(dir, "github.com", REPO_ID, "cut")
+    }
+
+    #[test]
+    fn a_give_makes_its_receiver_the_head_owner_and_neither_the_giver_nor_the_old_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        let line: serde_json::Value = serde_json::from_str(&last_line(dir.path())).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({
+                "project_id": PROJECT,
+                "chat": "receiver",
+                "host": "github.com",
+                "repo": "o/r",
+                "repo_id": 7,
+                "branch": "cut",
+                "tip": "a".repeat(40),
+                "given": {"by": "giver", "from": "old-owner"},
+            })
+        );
+        assert_eq!(
+            cut_owner(dir.path()),
+            Some(Owner {
+                project: PROJECT.into(),
+                chat: "receiver".into(),
+                tip: "a".repeat(40),
+                via: None,
+                given: Some(by_giver()),
+            })
+        );
+        for (chat, tip) in [
+            (
+                "receiver",
+                Some(OwnedTip {
+                    tip: "a".repeat(40),
+                    fast_forward_only: true,
+                }),
+            ),
+            ("giver", None),
+            ("old-owner", None),
+        ] {
+            assert_eq!(owned(dir.path(), chat, "cut"), tip, "{chat}");
+            assert_eq!(own(dir.path(), PROJECT, chat).len(), tip.iter().len());
+        }
+        // A push of its own makes the receiver no route owner: it still only adds.
+        record_via(dir.path(), PROJECT, "receiver", &[made("cut")], ROUTE).unwrap();
+        assert!(
+            owned(dir.path(), "receiver", "cut")
+                .unwrap()
+                .fast_forward_only
+        );
+    }
+
+    #[test]
+    fn a_push_line_names_no_give() {
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "a", &[made("cut")], ROUTE).unwrap();
+        assert!(!last_line(dir.path()).contains("given"));
+        assert_eq!(cut_owner(dir.path()).unwrap().given, None);
+    }
+
+    /// **The record's line as the last build before `given` reads it**, copied from
+    /// 83e49429b6 and never to be changed: a build that old may read a newer build's file.
+    mod before_given {
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        pub struct Line {
+            #[serde(default)]
+            pub project_id: Option<String>,
+            #[serde(default)]
+            pub chat: String,
+            pub host: String,
+            pub repo: String,
+            #[serde(default)]
+            pub repo_id: Option<u64>,
+            pub branch: String,
+            #[serde(default)]
+            pub tip: String,
+            #[serde(default)]
+            pub gone: bool,
+            #[serde(default)]
+            pub via: Option<Via>,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Via {
+            Route,
+            Allow,
+        }
+    }
+
+    #[test]
+    fn a_build_from_before_gives_reads_one_as_the_receivers_with_no_via() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        let text = std::fs::read_to_string(file_in(dir.path())).unwrap();
+        // That build skips a line it can't read, which would leave the old owner standing.
+        let lines: Vec<before_given::Line> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0].via, Some(before_given::Via::Route));
+        let give = lines.last().unwrap();
+        assert_eq!(give.project_id.as_deref(), Some(PROJECT));
+        assert_eq!(give.chat, "receiver");
+        assert_eq!(
+            (give.host.as_str(), give.repo.as_str(), give.repo_id),
+            ("github.com", "o/r", Some(REPO_ID))
+        );
+        assert_eq!((give.branch.as_str(), &give.tip), ("cut", &"a".repeat(40)));
+        // With no `via` that build lets the owner only add, and asks no lineage of the line.
+        assert_eq!(give.via, None);
+        assert!(!give.gone);
+    }
+
+    /// Holds that `cut` is no chat's to push or merge, and that its name is held.
+    fn no_chats(dir: &Path, what: &str) {
+        no_chats_branch(dir, "cut", what);
+    }
+
+    /// [`no_chats`], of `branch`.
+    fn no_chats_branch(dir: &Path, branch: &str, what: &str) {
+        let yes = |_: &str| true;
+        assert_eq!(
+            owner_line(dir, "github.com", REPO_ID, branch),
+            None,
+            "{what}"
+        );
+        for chat in ["receiver", "giver", "old-owner"] {
+            let tip = owned_tip_for(dir, PROJECT, chat, "github.com", REPO_ID, branch, &yes);
+            assert_eq!(tip, None, "{what}: {chat}");
+            let own = own(dir, PROJECT, chat);
+            assert!(!own.contains(&branch.to_owned()), "{what}: {chat}");
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch,
+                sha: &"a".repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            let ended = |_: &str| Link::Task(TaskOn::Ended);
+            assert_eq!(
+                merge_standing(dir, Some(PROJECT), chat, &head, &ended),
+                Standing::Not(Some(NotOwned::RecordUnread)),
+                "{what}: {chat}"
+            );
+            assert_eq!(
+                name_hold(dir, PROJECT, chat, "github.com", REPO_ID, branch, &yes),
+                Some(NameHold::RecordUnread),
+                "{what}: {chat}"
+            );
+        }
+        assert!(owner_read(dir, "github.com", REPO_ID, branch).is_err());
+        assert!(
+            Pushes::read(dir)
+                .pushers("github.com", REPO_ID, branch)
+                .is_err()
+        );
+        // Last: the sweep ends the records of the other branches it finds gone.
+        let freed = sweep(dir, &["old-owner", "receiver"], Ok(false));
+        assert!(!freed.contains(&branch.to_owned()), "{what}");
+    }
+
+    #[test]
+    fn a_damaged_give_leaves_the_branch_no_chats_and_never_the_old_owners() {
+        let give = |key: &str, value: serde_json::Value| {
+            let mut line = serde_json::json!({
+                "project_id": PROJECT, "chat": "receiver", "host": "github.com", "repo": "o/r",
+                "repo_id": 7, "branch": "cut", "tip": "a".repeat(40),
+                "given": {"by": "giver", "from": "old-owner"},
+            });
+            line[key] = value;
+            line.to_string()
+        };
+        let null = || serde_json::Value::Null;
+        for line in [
+            give("given", null()),
+            give("given", serde_json::json!(true)),
+            give("given", serde_json::json!({"by": "giver"})),
+            give("given", serde_json::json!({"by": "", "from": "old-owner"})),
+            give("given", serde_json::json!({"by": "giver", "from": ""})),
+            give(
+                "given",
+                serde_json::json!({"by": "giver", "from": "old-owner", "until": "later"}),
+            ),
+            give("chat", "".into()),
+            give("chat", null()),
+            give("project_id", null()),
+            give("tip", "a1b2".into()),
+            give("repo_id", null()),
+            give("repo_id", "7".into()),
+            give("branch", null()),
+            give("via", "lent".into()),
+            give("gone", true.into()),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+            append_text(dir.path(), &format!("{line}\n"));
+            no_chats(dir.path(), &line);
+            // The person's Allow, a line of its own, makes an owner again.
+            let allow = Some(Via::Allow);
+            record_via(dir.path(), PROJECT, "receiver", &[made("cut")], allow).unwrap();
+            assert_eq!(cut_owner(dir.path()).unwrap().chat, "receiver", "{line}");
+        }
+    }
+
+    #[test]
+    fn a_give_torn_anywhere_past_its_first_key_leaves_the_branch_no_chats() {
+        let whole = tempfile::tempdir().unwrap();
+        a_given_branch(whole.path());
+        let give = last_line(whole.path());
+        let key = r#"{"given":"#;
+        assert!(give.starts_with(key), "{give}");
+        for at in key.len()..give.len() {
+            let dir = tempfile::tempdir().unwrap();
+            record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+            append_text(dir.path(), &format!("{}\n", &give[..at]));
+            no_chats(dir.path(), &give[..at]);
+        }
+    }
+
+    /// Holds that `branch` is `chat`'s own, to push and to merge.
+    fn is_the_chats(dir: &Path, branch: &str, chat: &str) {
+        assert!(owned(dir, chat, branch).is_some(), "{branch}");
+        let head = HeadToMerge {
+            host: "github.com",
+            repo_id: REPO_ID,
+            branch,
+            sha: &"a".repeat(40),
+            request: None,
+            base_ref: None,
+        };
+        assert!(matches!(
+            merge_standing(dir, Some(PROJECT), chat, &head, &|_| Link::Unsaid),
+            Standing::Own(_)
+        ));
+    }
+
+    #[test]
+    fn a_give_that_does_not_say_its_branch_leaves_every_branch_before_it_no_chats_and_none_after() {
+        let whole = tempfile::tempdir().unwrap();
+        a_given_branch(whole.path());
+        let give = last_line(whole.path());
+        let no_repo = give.replace(r#""repo_id":7"#, r#""repo_id":null"#);
+        assert_ne!(no_repo, give);
+        for line in [&give[..give.len() / 2], no_repo.as_str()] {
+            let dir = tempfile::tempdir().unwrap();
+            let before = [made("cut"), made("second")];
+            record_via(dir.path(), PROJECT, "old-owner", &before, ROUTE).unwrap();
+            append_text(dir.path(), &format!("{line}\n"));
+            record_via(dir.path(), PROJECT, "old-owner", &[made("after")], ROUTE).unwrap();
+            is_the_chats(dir.path(), "after", "old-owner");
+            no_chats(dir.path(), line);
+            no_chats_branch(dir.path(), "second", line);
+        }
+    }
+
+    #[test]
+    fn a_whole_give_of_one_branch_leaves_the_others_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "old-owner", &[made("second")], ROUTE).unwrap();
+        a_given_branch(dir.path());
+        is_the_chats(dir.path(), "second", "old-owner");
+        is_the_chats(dir.path(), "cut", "receiver");
+        let pushers = Pushes::read(dir.path()).pushers("github.com", REPO_ID, "second");
+        assert!(!pushers.unwrap().has("receiver"));
+    }
+
+    /// R-019: whoever pushed a base last, or was given it, holds it from every other chat.
+    #[test]
+    fn a_base_is_held_from_every_chat_but_the_one_whose_line_stands_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |chat: &str, base: Option<&str>| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "head",
+                sha: &"a".repeat(40),
+                request: Some(7),
+                base_ref: base,
+            };
+            let name_of = |id: &str| Some(format!("the {id}"));
+            Pushes::read(dir.path()).base_held_from(Some(PROJECT), chat, &head, &name_of)
+        };
+        let anothers = |name: Option<&str>| {
+            Some(BaseHeld::Anothers {
+                owner: name.map(str::to_owned),
+            })
+        };
+        assert_eq!(held("reader", Some("cut")), None, "no record at all");
+        a_given_branch(dir.path());
+        assert_eq!(held("receiver", Some("cut")), None, "its own, by a give");
+        assert_eq!(
+            held("old-owner", Some("cut")),
+            anothers(Some("the receiver"))
+        );
+        assert_eq!(held("reader", Some("main")), None, "nobody's");
+        assert_eq!(held("reader", None), None, "no base said");
+        forget(dir.path(), PROJECT, "receiver", &[made("cut")]).unwrap();
+        assert_eq!(held("reader", Some("cut")), None, "gone from the forge");
+        record_via(dir.path(), OTHER_PROJECT, "reader", &[made("cut")], ROUTE).unwrap();
+        assert_eq!(
+            held("reader", Some("cut")),
+            anothers(None),
+            "another project's"
+        );
+        append_text(dir.path(), "not json\n");
+        assert_eq!(held("reader", Some("cut")), Some(BaseHeld::RecordUnread));
+    }
+
+    #[test]
+    fn a_torn_give_glued_to_the_next_line_leaves_the_branch_no_chats() {
+        let whole = tempfile::tempdir().unwrap();
+        a_given_branch(whole.path());
+        let give = last_line(whole.path());
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        let push = last_line(dir.path());
+        append_text(dir.path(), &format!("{}{push}\n", &give[..give.len() / 2]));
+        no_chats(
+            dir.path(),
+            "a torn give and the old owner's push on one line",
+        );
+    }
+
+    #[test]
+    fn a_line_appended_after_a_torn_one_starts_a_line_of_its_own() {
+        let whole = tempfile::tempdir().unwrap();
+        a_given_branch(whole.path());
+        let give = last_line(whole.path());
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        append_text(dir.path(), &give[..give.len() / 2]);
+        let next = [made("next"), made("last")];
+        record_via(dir.path(), PROJECT, "old-owner", &next, ROUTE).unwrap();
+        for branch in ["next", "last"] {
+            is_the_chats(dir.path(), branch, "old-owner");
+        }
+        let text = std::fs::read_to_string(file_in(dir.path())).unwrap();
+        assert_eq!(text.lines().count(), 4, "{text}");
+        no_chats(dir.path(), "a torn give with no end of line");
+    }
+
+    #[test]
+    fn a_line_that_names_a_give_and_a_route_push_is_a_give_and_never_lineage() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        let line = last_line(dir.path()).replacen('{', r#"{"via":"route","#, 1);
+        append_text(dir.path(), &format!("{line}\n"));
+        let owner = cut_owner(dir.path()).unwrap();
+        assert_eq!((owner.via, owner.given), (None, Some(by_giver())));
+        let yes = |_: &str| true;
+        let above = tip_for(
+            dir.path(),
+            PROJECT,
+            "giver",
+            "github.com",
+            REPO_ID,
+            "cut",
+            &yes,
+        );
+        assert_eq!(above, None);
+    }
+
+    #[test]
+    fn a_give_that_would_make_no_owner_is_refused_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let given = |by: &str, from: &str| Given {
+            by: by.into(),
+            from: from.into(),
+        };
+        let no_repo = CreatedBranch {
+            repo_id: None,
+            ..made("cut")
+        };
+        let no_tip = CreatedBranch {
+            tip: "a1b2".into(),
+            ..made("cut")
+        };
+        for (project, to, given, branch) in [
+            ("", "receiver", by_giver(), made("cut")),
+            (PROJECT, "", by_giver(), made("cut")),
+            (PROJECT, "receiver", given("", "old-owner"), made("cut")),
+            (PROJECT, "receiver", given("giver", ""), made("cut")),
+            (PROJECT, "receiver", by_giver(), no_repo),
+            (PROJECT, "receiver", by_giver(), no_tip),
+        ] {
+            let refused = record_give(dir.path(), project, to, &given, &branch).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+            assert!(!file_in(dir.path()).exists());
+        }
     }
 }

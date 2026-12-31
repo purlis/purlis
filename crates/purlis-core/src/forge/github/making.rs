@@ -22,7 +22,7 @@ use serde_json::Value;
 use super::super::backend::{
     Caller, Fork, ForkPlace, MadeRepo, Making, NewRepo, OwnerKind, RepoOwner, Visibility,
 };
-use super::super::transport::{Call, Field, Method};
+use super::super::transport::{Call, Field, Method, Reply};
 use super::super::{ForgeError, ForgeRef, Kind, listed_id, listed_str, quote};
 use super::{GitHub, visibility_of};
 
@@ -32,9 +32,11 @@ fn repo_path(path: &str) -> String {
     format!("repos/{}/{}", quote(owner), quote(name))
 }
 
-/// Whether `reply` is GitHub saying there is nothing at the path asked.
-fn not_there(reply: &super::super::transport::Reply) -> bool {
-    reply.status == Some(404) || reply.both().contains("HTTP 404")
+/// Whether `reply` is GitHub saying there is nothing at the path asked: a `404` by its status
+/// ([`Reply::refused_in_words`], #10393), never one the message of another failure quotes, nor
+/// `gh`'s bare `HTTP 404`.
+fn not_there(reply: &Reply) -> bool {
+    reply.refused_in_words() == Some(404)
 }
 
 impl Making for GitHub {

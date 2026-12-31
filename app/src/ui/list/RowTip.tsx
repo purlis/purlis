@@ -11,6 +11,8 @@
  *   and the tooltip a moment ({@link TOOLTIP_CLOSE_DELAY}): the pointer can cross onto it and
  *   read it (WCAG 1.4.13, hoverable, #5038);
  * - **at once while the keyboard is on the row** (its focus ring is showing), until it leaves;
+ * - **A press and a scroll take it down** (#10927), and a press before it is up keeps it from
+ *   coming (#10826), until the pointer rests again;
  * - **Esc takes it down** without moving the keyboard, and is the tooltip's alone (WCAG 1.4.13);
  *   it is back on the next rest of the pointer or visit of the keyboard (#5038).
  *
@@ -32,13 +34,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import {
   AnchoredTooltip,
-  onTooltipEscape,
+  onTooltipRest,
   says,
   TOOLTIP_CLOSE_DELAY,
-  TOOLTIP_DELAY,
   type Tip,
 } from "../tooltip/Tooltip";
 import { drawnCut } from "../drawnCut";
@@ -75,12 +75,13 @@ export function useRowTip(
   const [pointed, setPointed] = useState<number | null>(null);
   // Esc took it down: until the pointer rests again or the keyboard comes again (#5038).
   const [dismissed, setDismissed] = useState(false);
-  const soon = useRef(0);
+  // What ends the pointer's wait on the row, while it waits.
+  const soon = useRef(() => {});
   const later = useRef(0);
   const pointer = useRef(0);
   useEffect(
     () => () => {
-      window.clearTimeout(soon.current);
+      soon.current();
       window.clearTimeout(later.current);
     },
     [],
@@ -92,7 +93,7 @@ export function useRowTip(
   });
   /** The pointer has gone from the row and its tooltip: the pointer's tooltip goes. */
   const gone = useCallback(() => {
-    window.clearTimeout(soon.current);
+    soon.current();
     window.clearTimeout(later.current);
     attended.current?.("pointer", false);
     setPointed(null);
@@ -101,7 +102,7 @@ export function useRowTip(
   const stay = useCallback(() => window.clearTimeout(later.current), []);
   /** The pointer has left the row or its tooltip: the tooltip goes unless it comes back. */
   const leaving = useCallback(() => {
-    window.clearTimeout(soon.current);
+    soon.current();
     window.clearTimeout(later.current);
     later.current = window.setTimeout(gone, TOOLTIP_CLOSE_DELAY);
   }, [gone]);
@@ -110,13 +111,13 @@ export function useRowTip(
       if (event.pointerType === "touch" || !onRow(event)) return;
       pointer.current = event.clientX;
       stay();
-      window.clearTimeout(soon.current);
-      soon.current = window.setTimeout(() => {
+      soon.current();
+      soon.current = onTooltipRest(() => {
         // Asked only once the pointer has rested: a pointer passing over measures nothing.
         attend?.("pointer", true);
         setDismissed(false);
         setPointed((was) => was ?? pointer.current);
-      }, TOOLTIP_DELAY);
+      });
     },
     [attend, stay],
   );
@@ -159,7 +160,7 @@ export function useRowTip(
               under={under}
               stay={stay}
               leaving={leaving}
-              onEscape={dismiss}
+              onDismiss={dismiss}
             >
               {tip}
             </Shown>
@@ -310,7 +311,7 @@ function Shown({
   under,
   stay,
   leaving,
-  onEscape,
+  onDismiss,
   children,
 }: {
   /** The pointer's x in the window, where the pointer opened it; read as it opens. */
@@ -322,7 +323,8 @@ function Shown({
   stay: () => void;
   /** The pointer has left the tooltip for anything but its row: it goes unless it comes back. */
   leaving: () => void;
-  onEscape: () => void;
+  /** It is dismissed (`AnchoredTooltip`), or another row's tip has come up. */
+  onDismiss: () => void;
   children: Tip;
 }) {
   const scope = useContext(RowScope);
@@ -333,17 +335,16 @@ function Shown({
   useLayoutEffect(() => {
     setPlace(placeOf(anchor.current, scope, opened.current));
   }, [scope]);
-  useEffect(() => onTooltipEscape(() => flushSync(onEscape)), [onEscape]);
   // **One row tip at a time** (R-339): this one, once up, takes down whichever was.
   useLayoutEffect(() => {
-    const takeDown = () => onEscape();
+    const takeDown = () => onDismiss();
     const was = rowTipShown;
     rowTipShown = takeDown;
     was?.();
     return () => {
       if (rowTipShown === takeDown) rowTipShown = null;
     };
-  }, [onEscape]);
+  }, [onDismiss]);
   // **The tooltip is the row's description while it is shown**, as every tooltip is its
   // target's: the row is drawn by its collection, so its row hears it (below).
   const fallback = useId();
@@ -378,6 +379,7 @@ function Shown({
           anchor={anchor}
           side={under ? "bottom" : "end"}
           tooltipRef={tooltip}
+          onDismiss={onDismiss}
           onPointerEnter={stay}
           onPointerLeave={(event) => {
             const to = event.relatedTarget;

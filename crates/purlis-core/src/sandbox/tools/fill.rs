@@ -31,7 +31,7 @@ pub const CARD_KEY: &str = "card";
 
 /// **A secret-fill line**: the key, the one origin it may be filled on, and whether the key is a
 /// card or payment value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fill {
     pub key: String,
     pub origin: String,

@@ -94,7 +94,7 @@ describe("a Notice's ways out", () => {
     for (const button of ways) isASharedWrappingButton(button);
   });
 
-  it("say a press on its way as busy, still reachable", () => {
+  it("are off, still reachable, while a press of the owner's is on its way", () => {
     render(
       <Notice
         cause="memory-deleted"
@@ -105,10 +105,12 @@ describe("a Notice's ways out", () => {
       </Notice>,
     );
     const undo = screen.getByRole("button", { name: "Undo" });
-    expect(undo).toHaveAttribute("aria-busy", "true");
+    expect(undo).toHaveAttribute("aria-disabled", "true");
+    // Not pressed here, so nothing says it is the one at work (#10789).
+    expect(undo).not.toHaveAttribute("aria-busy");
     expect(undo).toHaveAttribute("data-disabled", "true");
     expect(drawnWith(undo, "color")).toBe("var(--text-faint)");
-    expect(drawnWith(undo, "cursor")).toBe("progress");
+    expect(drawnWith(undo, "cursor")).toBe("default");
   });
 });
 

@@ -18,6 +18,7 @@ import {
   shortcut,
   spokenKeys,
   standsBackFor,
+  yieldsTo,
   type Chord,
   type Platform,
   type Shortcut,
@@ -29,7 +30,7 @@ import { taskKeySaid } from "../taskKeys";
 import { tabStepSaid } from "../moveKeys";
 import { shellKeySaid } from "../shellKey";
 import { CHAT_KEYBOARD, RENAMES_ON_F2 } from "../actions";
-import { EDITOR_HOLDER, VIEW_HOLDER } from "./contexts";
+import { EDITOR_HOLDER, SETTINGS_COVER, VIEW_HOLDER } from "./contexts";
 import { defaultKeymap, historyKeymap } from "@codemirror/commands";
 import type { KeyBinding } from "@codemirror/view";
 
@@ -288,6 +289,36 @@ describe("the context rules", () => {
     const key = keystroke({ key: "J", ctrl: true, shift: true }, field);
     expect(pressed(key, ["tasks.menu"], { mac: false, runnable: false })).toBeUndefined();
     expect(pressed(key, ["tasks.menu"], { mac: false, runnable: true })?.id).toBe("tasks.menu");
+  });
+
+  it("holds every window key back while Settings covers the work, but the window's own", () => {
+    // The keys that stay live over Settings (#10011, spec #9987): the palette, the Inbox, the
+    // text sizes, the theme's revert, and the app's natives (⌘, itself among them).
+    const LIVE = new Set([
+      "palette.open",
+      "view.asks",
+      "text.bigger",
+      "text.smaller",
+      "text.reset",
+      "theme.revert",
+    ]);
+    const live = (one: Shortcut) => LIVE.has(one.id) || one.kind === "native";
+    const ofTheWindow = SHORTCUTS.filter((one) => one.where === "window");
+    const cover = document.createElement("section");
+    cover.setAttribute(SETTINGS_COVER, "work");
+    document.body.append(cover);
+    const key = keystroke({ key: "x" });
+
+    expect(
+      ofTheWindow
+        .filter((one) => !live(one) && yieldsTo(one, key) !== "settings")
+        .map((one) => one.id),
+    ).toEqual([]);
+    expect(ofTheWindow.filter((one) => live(one) && yieldsTo(one, key) === "settings")).toEqual([]);
+
+    // The Welcome's Settings covers no work: nothing yields to it.
+    cover.setAttribute(SETTINGS_COVER, "welcome");
+    expect(ofTheWindow.filter((one) => yieldsTo(one, key) === "settings")).toEqual([]);
   });
 
   it("answers the first of a handler's acts that is this key, and none where it yields", () => {

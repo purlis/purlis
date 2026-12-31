@@ -37,6 +37,11 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
     where:
       "Pool setup's merged Connect (#7191): the pool's name, beside the key, on a view tab's page (.pane.view), the ground ConnectStep and PoolStep stand on",
   },
+  "poolsetup/NativeHost.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "Pool setup's first step, a Linux machine without Docker (#10266): its address, on a view tab's page (.pane.view)",
+  },
   "poolsetup/PoolStep.tsx": {
     grounds: ["surface.raised"],
     where:
@@ -45,6 +50,16 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
   "RaiseLimit.tsx": {
     grounds: ["surface.raised"],
     where: "RaiseLimit: a limit's new value, on its own ground (as refusingFields.guard says)",
+  },
+  "settings/PoolKept.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "SavedField, PoolCluster and PoolConnection: a pool's price, browsers, kubeconfig and machine, in its Settings under Settings › Pools, a view tab's page (.pane.view) (#10265)",
+  },
+  "settings/pools.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "PoolImageChoice: a team's own image by its digest, in a pool's Settings, a view tab's page (.pane.view) (#10265)",
   },
   "RestartWithoutSandbox.tsx": {
     grounds: ["surface.overlay"],

@@ -33,6 +33,7 @@ pub(crate) fn about(what: GrantWhat, target: &str) -> Option<About> {
         | GrantWhat::BrowserSite
         | GrantWhat::PoolLogin
         | GrantWhat::PoolTool
+        | GrantWhat::PersonaTool
         | GrantWhat::RunGrant => None,
     }
 }

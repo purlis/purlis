@@ -93,7 +93,10 @@ describe("the question about unsaved work", () => {
     const { asked, question } = ask([deploy]);
 
     await userEvent.click(within(question()).getByRole("button", { name: "Save and leave" }));
-    expect(within(question()).getByRole("button", { name: "Keep editing" })).toBeDisabled();
+    expect(within(question()).getByRole("button", { name: "Keep editing" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.keyboard("{Escape}");
     expect(asked.kept).not.toHaveBeenCalled();
 
@@ -116,6 +119,25 @@ describe("the question about unsaved work", () => {
     expect(review.save).toHaveBeenCalledOnce();
     expect(answered).toHaveBeenCalledOnce();
     expect(deploy.discard).not.toHaveBeenCalled();
+  });
+
+  it("goes nowhere when it was taken away while it saved, as an error in it does (#11011)", async () => {
+    let saved: () => void = () => undefined;
+    const deploy = work("deploy");
+    deploy.save = () => new Promise((done) => (saved = () => done(undefined)));
+    const asked: UnsavedAsk = { work: [deploy], then: vi.fn(), kept: vi.fn() };
+    const answered = vi.fn();
+    const drawn = render(<UnsavedWorkQuestion asked={asked} onAnswered={answered} />);
+    await userEvent.click(screen.getByRole("button", { name: "Save and leave" }));
+    drawn.unmount();
+
+    await act(async () => {
+      saved();
+      await Promise.resolve();
+    });
+
+    expect(asked.then).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
   });
 
   it("stays asked where a save is refused, says why, and names only what is left", async () => {

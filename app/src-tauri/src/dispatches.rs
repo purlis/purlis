@@ -106,14 +106,18 @@ pub(crate) fn folder(root: &Path, cwd: &Path) -> String {
 pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
     let now = jiff::Timestamp::now();
     let brief = opening.brief.clone();
-    let on = where_it_runs(held, opening.worker.chat.chat);
-    let written = match id {
-        Some(id) => dispatchrecord::open_on(held.root(), id, opening, Some(&on), now),
-        None => {
-            let id = dispatchrecord::mint();
-            dispatchrecord::open_on(held.root(), id, opening, Some(&on), now)
-        }
-    };
+    let started = opening.worker.chat.chat;
+    let on = where_it_runs(held, started);
+    let from_a_phone = held
+        .chats()
+        .recorded_chat(started)
+        .is_some_and(|chat| chat.from_a_phone);
+    let id = id.unwrap_or_else(dispatchrecord::mint);
+    // A task was given, for Usage data (#10710): a handoff moves work, and gives none.
+    if opening.mode == dispatchrecord::Mode::Task {
+        held.a_task_was_given(&id);
+    }
+    let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the
         // chat was started on is kept, as a digest in this app's memory, for a start of it
@@ -154,12 +158,16 @@ pub(crate) fn moved(held: &Held, session: u32) {
 /// the chat starts ([`opened`]), or a record of a start that did not happen where it is
 /// refused. A record that could not be written is said in the app's log, as [`opened`] says
 /// one, and the cut goes on as it did before.
-pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) {
-    if let Err(why) =
-        dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
-    {
-        tracing::warn!("purlis: a worktree task's record was not opened before its cut ({why})");
-    }
+///
+/// Whether it was written.
+pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) -> bool {
+    dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: a worktree task's record was not opened before its cut ({why})"
+            );
+        })
+        .is_ok()
 }
 
 /// **Takes back dispatch `id`'s record opened before its cut** ([`before_the_cut`]) where the
@@ -193,6 +201,38 @@ pub(crate) fn branch_of(held: &Held, session: u32) -> Option<purlis_core::handba
         repo: tree.repo,
         home: None,
     })
+}
+
+/// **The branch folder the app cut for dispatch chat `session`, and who asked for it** (#10175):
+/// from its newest dispatch's record, the workspace and the worktree (repo, piece, branch), and
+/// the asking chat's session where it is open now, matched by its lasting id. This app's own
+/// record, never anything the chat said: what a pool chat's push from here may push.
+pub(crate) fn cut_for(held: &Held, session: u32) -> Option<CutFor> {
+    let record = dispatchrecord::latest_for(held.root(), &chat_ref(held, session)?)?;
+    let worktree = record.place.worktree?;
+    let asker = record.asker.chat.id.as_deref().and_then(|id| {
+        held.chats()
+            .open_now()
+            .into_iter()
+            .map(|open| open.session)
+            .find(|open| held.chats().id_of(*open).as_deref() == Some(id))
+    });
+    Some(CutFor {
+        workspace: record.place.workspace,
+        worktree,
+        task: record.task,
+        asker,
+    })
+}
+
+/// What [`cut_for`] reads of a dispatch's record.
+pub(crate) struct CutFor {
+    pub workspace: Option<String>,
+    pub worktree: dispatchrecord::Worktree,
+    /// The task's name, as purlis's words give it.
+    pub task: Option<String>,
+    /// The asking chat's session, where it is open now.
+    pub asker: Option<u32>,
 }
 
 /// **Where the last commit of task `session` is, as it reports** (#9796), for one on a pool's
@@ -235,23 +275,32 @@ impl<'a> Outcomes<'a> {
     /// report: its own, or the one the app wrote in its place. The app's record, which a
     /// restart of the app keeps.
     pub(crate) fn of_task(&mut self, session: u32) -> Option<&'static str> {
+        // **A task the person ended says which way** (#1488), by the app's own fact and never
+        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
+        // record's outcome word, as it was.
+        dispatchrecord::outcome_word(&self.newest(session)?)
+    }
+
+    /// What the record of task `session`, which waits on its request, says of that wait (#10654).
+    pub(crate) fn waiting_of(&mut self, session: u32) -> Option<crate::WaitingNote> {
+        let record = self.newest(session)?;
+        Some(crate::WaitingNote {
+            repo: record.place.worktree.map(|tree| tree.repo),
+            // Each report it sends while it waits is kept there (`reported_while_waiting`).
+            reported: record.earlier.last().map(|one| one.at.clone()),
+            id: record.id,
+        })
+    }
+
+    /// The newest dispatch of task `session`, from the one reading of the store.
+    fn newest(&mut self, session: u32) -> Option<dispatchrecord::Record> {
         let me = chat_ref(self.held, session)?;
         let root = self.held.root();
         let listed = self
             .listed
             .get_or_insert_with(|| dispatchrecord::ledger(root));
         // A task no chat ever was is nobody's by its number (#1497).
-        let newest = &listed.latest_for(root, &me)?;
-        // **A task the person ended says which way** (#1488), by the app's own fact and never
-        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
-        // record's outcome word, as it was.
-        Some(match dispatchrecord::Finished::of(newest) {
-            Some(
-                how @ (dispatchrecord::Finished::StoppedByThePerson
-                | dispatchrecord::Finished::ClosedByThePerson),
-            ) => how.key(),
-            _ => newest.report.as_ref()?.outcome.word(),
-        })
+        listed.latest_for(root, &me)
     }
 }
 
@@ -308,6 +357,16 @@ pub(crate) fn note(held: &Held, session: u32, event: Event) {
 /// the message is left for its reader, with the app's own record of which chat is the task: no
 /// line names a record.
 pub(crate) fn message(held: &Held, task: u32, said: &purlis_core::dispatchtalk::Message) {
+    use purlis_core::dispatchtalk::Kind;
+    // A record's kinds each name one of its two chats, and an older purlis reads no other: one
+    // from a chat above them is a follow-up, said to be that chat's (#10646).
+    if said.kind == Kind::FromAbove {
+        let text = format!(
+            "From '{}', a chat above the one that asked. It said: {}",
+            said.from, said.text
+        );
+        return kept(held, task, Kind::FollowUp, None, &text, None);
+    }
     kept(held, task, said.kind, None, &said.text, None);
 }
 
@@ -473,6 +532,57 @@ pub(crate) fn reported_again(
     record.kept_open
 }
 
+/// **Task chat `session` reported while it waits on its request** (#10641): its record stays
+/// open and keeps the report among the earlier ones, and an open Activity tab hears of it as of
+/// any report.
+pub(crate) fn reported_while_waiting(
+    held: &Held,
+    session: u32,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    let ending = ending_of(held, session, &record, outcome, text, changed);
+    let now = jiff::Timestamp::now();
+    match dispatchrecord::reported_while_waiting(held.root(), &record.id, ending, now) {
+        Ok(true) => crate::activity::ended(held, &record.id),
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not given its report ({why})"),
+    }
+    held.rows_changed();
+}
+
+/// **The wait of task chat `session` on its request is over** (#10650): its record ends with the
+/// last report it kept, or with `otherwise`, purlis's words, where it kept none
+/// ([`dispatchrecord::wait_over`]), and the window and an open Activity tab hear of it as of any
+/// report.
+pub(crate) fn wait_over(held: &Held, session: u32, otherwise: &str) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    end_its_wait(held, session, &record, otherwise, true);
+    held.rows_changed();
+}
+
+/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says: `request_ended` where that
+/// is why, and otherwise with its request open.
+fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str, request_ended: bool) {
+    let (usage, now) = (spent(held, session), jiff::Timestamp::now());
+    match dispatchrecord::wait_over(held.root(), &record.id, otherwise, usage, now) {
+        Ok(true) => {
+            crate::waitback::wait_ended(held, record, request_ended);
+            crate::activity::ended(held, &record.id);
+            forget_where_its_asker_is_gone(held, record);
+        }
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not closed ({why})"),
+    }
+    ended_in(held, session, record);
+}
+
 /// **The files task chat `session` changed are written on its record** (#1457), beside its
 /// report: `report.changed.files`, each a path inside the folder it worked in. They are what
 /// its Changes tab lists at this moment ([`crate::taskchanges::changes_of`]): for a task on a
@@ -524,6 +634,7 @@ fn close_with_report(
     };
     let ending = ending_of(held, session, &record, outcome, text, changed);
     close(held, &record, ending, by, way);
+    crate::waitback::wait_ended(held, &record, false);
     ended_in(held, session, &record);
 }
 
@@ -537,25 +648,7 @@ fn ending_of(
     text: &str,
     changed: Option<&str>,
 ) -> Ending {
-    Ending {
-        report: Some(dispatchrecord::Report {
-            outcome,
-            text: text.to_owned(),
-            // What it says changed is the chat's own words, kept as said (#1452). The branch
-            // is the one the app cut for it (#1453), from this record and never from the
-            // report.
-            changed: dispatchrecord::Changed {
-                said: changed.map(str::to_owned),
-                branch: record
-                    .place
-                    .worktree
-                    .as_ref()
-                    .and_then(|tree| tree.branch.clone()),
-                ..dispatchrecord::Changed::default()
-            },
-        }),
-        usage: spent(held, session),
-    }
+    dispatchrecord::ended_reporting(record, outcome, text, changed, spent(held, session))
 }
 
 /// Dispatch `record` has ended, with its persona chat `session` in the conversation the app
@@ -612,6 +705,19 @@ pub(crate) fn ended(held: &Held, session: u32) {
         }
         return;
     };
+    // One that waited on its request had reported: it ends with the last report it sent (#10649).
+    if let Some((_, request)) = crate::dispatched::waiting_on_its_request(held, session) {
+        let kept = held
+            .tasks()
+            .ledger()
+            .report(session)
+            .map(|kept| kept.report.summary.clone());
+        let otherwise =
+            kept.unwrap_or_else(|| purlis_core::waitingwords::reported_and_waited_on(request));
+        answer_never_handed(held, &record);
+        end_its_wait(held, session, &record, &otherwise, false);
+        return;
+    }
     let ending = dispatchrecord::ended_unreported(&record, spent(held, session));
     // purlis's own word for a chat that went owing a report, said as the app's fact.
     let by = record
@@ -782,8 +888,23 @@ pub(crate) fn tidy_opened(root: &Path, at_open: &purlis_core::dispatchplace::AtO
     }
 }
 
-fn running_for(held: &Held, session: u32) -> Option<Record> {
+pub(crate) fn running_for(held: &Held, session: u32) -> Option<Record> {
     dispatchrecord::running_for(held.root(), &chat_ref(held, session)?)
+}
+
+/// **An answer of the person's the task never had** (#1496): where the app still holds one for the
+/// task of `record` as its dispatch ends, no turn of the task was handed it. The record says so on
+/// that answer, so the timeline does not read as if the task worked from it.
+fn answer_never_handed(held: &Held, record: &Record) {
+    let task = crate::activity::session_of(&record.worker.chat, &open_chats(held));
+    if !task.is_some_and(|task| held.tasks().ledger().talk.unread_answer(task)) {
+        return;
+    }
+    match dispatchrecord::answer_unread(held.root(), &record.id) {
+        Ok(true) => crate::activity::answer_unread(held, &record.id),
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not updated ({why})"),
+    }
 }
 
 fn close(
@@ -793,17 +914,7 @@ fn close(
     by: Option<dispatchrecord::EndedBy>,
     way: Option<dispatchrecord::EndedWay>,
 ) {
-    // **An answer of the person's the task never had** (#1496): where the app still holds
-    // one for this task as its dispatch ends, no turn of the task was handed it. The record
-    // says so on that answer, so the timeline does not read as if the task worked from it.
-    let task = crate::activity::session_of(&record.worker.chat, &open_chats(held));
-    if task.is_some_and(|task| held.tasks().ledger().talk.unread_answer(task)) {
-        match dispatchrecord::answer_unread(held.root(), &record.id) {
-            Ok(true) => crate::activity::answer_unread(held, &record.id),
-            Ok(false) => {}
-            Err(why) => tracing::warn!("purlis: a dispatch's record was not updated ({why})"),
-        }
-    }
+    answer_never_handed(held, record);
     match dispatchrecord::close_as(
         held.root(),
         &record.id,

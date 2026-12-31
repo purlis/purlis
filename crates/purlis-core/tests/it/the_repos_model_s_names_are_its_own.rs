@@ -247,6 +247,8 @@ const MODEL_TYPES: &[&str] = &[
     "RemovedEntry",
     "RemovedRestore",
     "SetAsideNote",
+    "ConfirmAction",
+    "ConfirmList",
     "BranchFate",
     "RemovedWhy",
     "Removal",
@@ -255,9 +257,10 @@ const MODEL_TYPES: &[&str] = &[
     "FailWhy",
 ];
 
-/// Where they are defined: core's model and its sweep.
+/// Where they are defined: core's model, its confirm list and its sweep.
 const DEFINED_IN: &[&str] = &[
     "crates/purlis-core/src/reposmodel.rs",
+    "crates/purlis-core/src/reposmodel/confirm.rs",
     "crates/purlis-core/src/sweep.rs",
 ];
 
@@ -280,10 +283,6 @@ fn the_window_s(path: &Path) -> bool {
         && !name.contains(".stories.")
         || path.ends_with("ui/dialog/confirmWords.ts")
 }
-
-/// Hand-typed by L4 until F2.2 generates `ConfirmList`'s binding (`confirmWords.ts`'s own doc):
-/// known, and to go with F2.2.
-const UNTIL_F2_2: &[(&str, &str)] = &[("ui/dialog/confirmWords.ts", "BranchFate")];
 
 fn defines(source: &str, name: &str, words: &[&str]) -> bool {
     source.lines().any(|line| {
@@ -341,6 +340,7 @@ fn every_model_type_is_defined_once() {
             files(&at, &[".rs"], &mut view);
         }
     }
+    view.retain(|path| !DEFINED_IN.iter().any(|file| path.ends_with(file)));
     assert!(view.len() > 10, "the view's Rust is found");
     let mut window = Vec::new();
     files(&root().join("app/src"), &[".ts", ".tsx"], &mut window);
@@ -359,10 +359,7 @@ fn every_model_type_is_defined_once() {
     for file in &window {
         let source = std::fs::read_to_string(file).expect("a window file");
         for name in MODEL_TYPES {
-            let known = UNTIL_F2_2
-                .iter()
-                .any(|(at, debt)| file.ends_with(at) && debt == name);
-            if !known && defines(&source, name, &["type", "interface"]) {
+            if defines(&source, name, &["type", "interface"]) {
                 again.push(format!("{}: {name}", file.display()));
             }
         }
@@ -390,4 +387,73 @@ fn every_model_type_is_defined_once() {
         "FolderRow",
         &["type", "interface"]
     ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-248.
+
+/// The names in `source`'s code that say a private size: a word of an identifier, its comments
+/// left out.
+fn private_sizes(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(|code| code.split(|c: char| !(c.is_alphanumeric() || c == '_')))
+        .filter(|word| {
+            let plain = word.to_lowercase().replace('_', "");
+            plain == "private"
+                || ["privatesize", "privatebytes", "privatekb", "exclusivebytes"]
+                    .iter()
+                    .any(|named| plain.contains(named))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// **No private size is read anywhere** (R-248, D22.3): the model, its commands, its event and
+/// the measuring hold `du`'s one figure, and none of them calls for, keeps or sends another.
+#[test]
+fn no_private_size_is_read_anywhere() {
+    purlis_core::unsteered!();
+    // Planted: a call, a field and an attribute.
+    assert_eq!(
+        private_sizes("let n = private_size(&path)?;"),
+        ["private_size"]
+    );
+    assert_eq!(private_sizes("    pub private: Option<f64>,"), ["private"]);
+    assert_eq!(
+        private_sizes("libc::ATTR_CMNEXT_PRIVATESIZE"),
+        ["ATTR_CMNEXT_PRIVATESIZE"]
+    );
+    assert!(private_sizes("read_private_file(path) // no private size").is_empty());
+
+    let mut sources = Vec::new();
+    for place in [
+        "crates/purlis-core/src/reposmodel",
+        "crates/purlis-core/src/measure",
+        "crates/purlis-core/src/sweep",
+        "app/src-tauri/src/reposmodel",
+        "app/src-tauri/src/reposevents",
+        "app/src-tauri/src/measure",
+    ] {
+        let file = root().join(format!("{place}.rs"));
+        assert!(file.is_file(), "{place}.rs is there");
+        sources.push(file);
+        files(&root().join(place), &[".rs"], &mut sources);
+    }
+    sources.push(root().join("app/src-tauri/src/foldersapply.rs"));
+    // A test may say the word to look for it.
+    sources.retain(|path| !path.to_string_lossy().contains("tests"));
+    let found: Vec<String> = sources
+        .iter()
+        .filter_map(|file| {
+            let named = private_sizes(&std::fs::read_to_string(file).expect("a source"));
+            (!named.is_empty()).then(|| format!("{}: {named:?}", file.display()))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "a private size (R-248):\n{}",
+        found.join("\n")
+    );
 }

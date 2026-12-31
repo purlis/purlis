@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { openProjectSettings, openRawFile } from "../settingsTab.js";
+import { openProjectSettings, openRawFile } from "../settings.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
 
 /**
@@ -24,7 +24,7 @@ import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
  *
  * **It leaves the window and the plane as it found them**: the edit is discarded, `charter.toml`
  * is put back byte for byte whatever happened (one app process serves the whole run), and a
- * Settings tab this spec opened is closed.
+ * Settings, which this spec opened, is left with Done.
  */
 
 const EDIT = "charter.toml, as TOML";

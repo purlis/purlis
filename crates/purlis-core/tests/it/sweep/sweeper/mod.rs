@@ -15,6 +15,8 @@ use purlis_core::sweep::{Heard, Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
 mod a_link_in_another_window_s_records_is_not_followed;
+#[cfg(unix)]
+mod a_list_the_person_said_yes_to;
 mod a_lock_failure_that_is_not_would_block_reads_state_unwritable;
 mod a_panicked_run_s_mark_is_settled_at_the_next_run;
 mod a_run_reads_every_workspace_s_open_marks_in_one_scan;
@@ -27,6 +29,7 @@ mod a_stopped_sweeper_wakes_for_no_due;
 mod a_view_open_as_it_starts_asks_only_after_the_open_sweep_has_read;
 mod a_workspace_whose_heads_could_not_be_read_keeps_its_last;
 mod only_a_due_the_timer_alone_caused_is_passed_over;
+mod the_folder_an_ended_chat_left_is_read_an_hour_later;
 mod the_sweepers_thread_runs_recover_then_the_sweep_then_the_measure_pass_on_one_limiter;
 
 /// Set in the child [`holder`] starts: the app state whose lock it holds.

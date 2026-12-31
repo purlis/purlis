@@ -9,6 +9,7 @@ import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
 import { focusWorkspace } from "../reach.js";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
+import { leaveSettings, untilLevel } from "../settings.js";
 
 /**
  * **Settings › Theme's hover preview, in the built app** (#2331, spec #2313): pointing at a
@@ -27,11 +28,10 @@ import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
  * The keyboard's way in is a focus, as a WebDriver Tab moves none.
  *
  * **Its own project, copied into the run's tree**, holding a theme folder of the project's, and
- * closed through the window when it is done, as `settings-gears.e2e.ts` does.
+ * closed through the window when it is done, as `settings-at-focus.e2e.ts` does.
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const CARD = '[data-theme-card="e2e-dusk"]';
 
 /** The theme folder's base surface in each appearance: near Purlis Classic's, and not it. */
@@ -204,18 +204,7 @@ describe("Settings › Theme's hover preview", function () {
     // The rail has no gear (#2915): its project's menu has the same row.
     await openMenuOn(`${PROJECTS} [role="tab"][aria-selected="true"]`);
     await $('[role="menu"]').$('[role="menuitem"]*=Settings').click();
-    await browser.waitUntil(
-      async () =>
-        (await browser.execute(
-          (selector: string) =>
-            document
-              .querySelector(`${selector} input[type="radio"]:checked`)
-              ?.closest("label")
-              ?.textContent?.trim() ?? "",
-          LEVEL,
-        )) === "Project",
-      { timeout: 30_000, timeoutMsg: "Settings never opened at the Project level" },
-    );
+    await untilLevel("project");
     await $('nav[aria-label="Groups"]').$("button=Theme").click();
     await $(CARD).waitForExist({ timeout: 30_000 });
   });
@@ -230,6 +219,9 @@ describe("Settings › Theme's hover preview", function () {
       delete held.__e2eOnlyOurOvers;
       delete held.__e2eTrustedEvents;
     });
+    // Settings covers the window (#10011) and would stay, moved to the next project, as this
+    // spec's project closes: left first, with Done.
+    await leaveSettings();
     const closer = `${PROJECTS} [role="tab"][aria-label="${basename(mine)}"]`;
     if (await $(closer).isExisting()) {
       await closeProject(closer);

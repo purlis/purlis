@@ -1,16 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  createContext,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type Ref,
-} from "react";
-import { Ellipsis, Search } from "lucide-react";
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { Ellipsis, ListFilter, Search } from "lucide-react";
 import { Select } from "../ui/select/Select";
 import { ViewNav, type ViewPage } from "../ui/panel/ViewNav";
 import { Button, IconButton, ToggleButton } from "../ui/button/Button";
@@ -31,6 +23,7 @@ import { Tooltip } from "../ui/tooltip/Tooltip";
 import { useReadOnlyReasonId } from "../readOnlyReason";
 import { Badge } from "../ui/badge/Badge";
 import { Disclosure } from "../ui/disclosure/Disclosure";
+import { OnPage } from "../ui/onPage";
 
 /**
  * **The house settings set** (SE-16, #1166; DS-3 #626; V89f, V89j): the six pieces every
@@ -50,20 +43,24 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
  * once the last screen had moved (DS-3e, #1177), and `oldFormClasses.test.ts` keeps them gone.
  */
 
-/**
- * **Whether a row is drawn on a settings page** (#2919, prototype A, R50–R52): drawn by
+/*
+ * **Whether a row is drawn on a settings page** (`OnPage`; #2919, prototype A, R50–R52): drawn by
  * {@link SettingsLayout}, a row is the aligned form's, its label and the help line under it in
  * one column, its control in the next and its actions in the last, so every control starts at
- * the same x. A form elsewhere — a dialog's rows — keeps its label and control on one line and
- * its help under them, where a person filling it in reads it as they go.
+ * the same x. A form elsewhere — a dialog's rows, wherever it was opened from (#10937) — keeps its
+ * label and control on one line and its help under them, where a person filling it in reads it as
+ * they go.
  */
-const OnPage = createContext(false);
 
 /** The elements a `<label for>` focuses on its own. */
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
 
 /** One level of the switcher: You, Project, Workspace or Persona (`CONTEXT.md`, **Level**). */
-export type LevelOffer = { id: string; label: string };
+/** A level the switcher offers. `edits` names what it edits, the project or the workspace: said
+ *  in the segment's name and its tooltip, never drawn, so each level's word is whole at the nav's
+ *  width (#10161). `unavailable` says why it is offered but out of reach (no project open: "Open a
+ *  project to change its settings", spec #9987 story 79). */
+export type LevelOffer = { id: string; label: string; edits?: string; unavailable?: string };
 
 /** A group the nav offers. `sub` draws it as a page of the group before it (ST-4); `count` is
  *  how many of its things wait for the person (Your hosts' waiting hosts, R46). */
@@ -195,6 +192,8 @@ export function SettingsLayout({
   /** The tab's own element, for what is looked for in this tab and not the whole window. */
   holder?: Ref<HTMLDivElement>;
 }) {
+  /** The level switcher: a level picked on it, by click or key, keeps the focus on it once the
+   *  tab is drawn at that level (R3), since picking a level is no way into Settings. */
   const switcher = useRef<HTMLDivElement>(null);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
@@ -242,23 +241,33 @@ export function SettingsLayout({
           aria-label="Level"
           value={level}
           onChange={(to) => {
-            // Picked from the keyboard (the focus is on the switcher), the level drawn next takes
-            // the focus back. Forgotten once this pick is done, so a level the caller did not
-            // show never takes the focus later.
-            if (switcher.current?.contains(document.activeElement)) {
-              arrowedTo = to;
-              setTimeout(() => {
-                if (arrowedTo === to) arrowedTo = undefined;
-              });
-            }
+            // Picked on the switcher, by click or key, the level drawn next takes the focus back:
+            // the tab is keyed by level, so the picked radio is drawn anew (R3). Whatever has the
+            // focus now: in the app's WebKit a click on a level's words may never focus its
+            // hidden radio. Forgotten once this pick is done, so a level the caller did not show
+            // never takes the focus later.
+            arrowedTo = to;
+            setTimeout(() => {
+              if (arrowedTo === to) arrowedTo = undefined;
+            });
             onLevelChange(to);
           }}
         >
-          {levels.map((one) => (
-            <Segment key={one.id} value={one.id}>
-              {one.label}
-            </Segment>
-          ))}
+          {levels.map((one) => {
+            const named = one.edits === undefined ? undefined : `${one.label} ${one.edits}`;
+            return (
+              <Segment
+                key={one.id}
+                value={one.id}
+                isDisabled={one.unavailable !== undefined}
+                aria-label={named}
+                tooltip={one.unavailable ?? named}
+                description={one.unavailable}
+              >
+                {one.label}
+              </Segment>
+            );
+          })}
         </SegmentedControl>
         {about !== undefined && <p className="ui-settings-about ui-text-secondary">{about}</p>}
         <div className="ui-settings-search">
@@ -282,7 +291,9 @@ export function SettingsLayout({
           />
           <ToggleButton
             size="sm"
-            variant="ghost"
+            // A filter's look (#10161): its mark and its edge, or it reads as a heading over the
+            // pages under it.
+            icon={<ListFilter aria-hidden="true" />}
             isSelected={setHere}
             onChange={(to) => onSetHereChange?.(to)}
           >
@@ -370,7 +381,8 @@ export function SettingGroup({
     return (
       <section className="ui-setting-group ui-setting-page" aria-labelledby={heading}>
         <div className="ui-setting-head">
-          <h2 id={heading} className="ui-text-title">
+          {/* Focusable by script alone: a link to a setting that widens reach lands here (#10000). */}
+          <h2 id={heading} className="ui-text-title" tabIndex={-1}>
             {label}
           </h2>
           {help && <p className="ui-setting-blurb ui-text-secondary">{help}</p>}
@@ -470,7 +482,10 @@ export type RowIds = {
 /** A row's way back to the value beneath it. */
 export type Reset = {
   label: string;
-  disabled: boolean;
+  /** Nothing to reset: the value is not set here, or may not be taken out. */
+  nothing: boolean;
+  /** The value is being written, by a Reset too. */
+  writing?: boolean;
   onReset: () => void;
   /** Its name where a page has many alike: it starts with `label`, which stays what is heard. */
   name?: string;
@@ -513,6 +528,7 @@ export function SettingRow({
   help,
   reset,
   grouped = false,
+  wide = false,
   error,
   undo,
   origin,
@@ -530,6 +546,9 @@ export function SettingRow({
   help?: ReactNode;
   reset?: Reset;
   grouped?: boolean;
+  /** **Its control takes the page's whole width** (#10265), for one that is a page of its own (the
+   *  pools and the one shown): its name is heard and never drawn, since the page's title is it. */
+  wide?: boolean;
   /** Why the last write of this setting was refused, in the core's words. */
   error?: readonly string[];
   /** Puts back what this setting was before the last change, when that change was here. */
@@ -607,12 +626,14 @@ export function SettingRow({
       {control({ id, labelledBy, describedBy, name: label })}
       {reset && !onPage && (
         <Button
-          isDisabled={reset.disabled}
+          isDisabled={reset.nothing}
+          // Its own press starts the write: the keyboard stays.
+          unavailable={reset.writing}
           aria-label={reset.name}
           onPress={() => {
             reset.onReset();
             // The button goes once the value is gone; the focus goes back to the control.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -624,7 +645,7 @@ export function SettingRow({
           onPress={() => {
             undo();
             // The button goes once it is pressed; the focus goes back to what it undid.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -640,14 +661,20 @@ export function SettingRow({
   );
   return (
     <div
-      className={grouped ? "ui-setting-row ui-setting-row-grouped" : "ui-setting-row"}
+      className={[
+        "ui-setting-row",
+        grouped && "ui-setting-row-grouped",
+        wide && "ui-setting-row-wide",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-setting={setting}
     >
       {onPage ? (
         // **The aligned form** (R50, R52): the label with its help under it, then the control,
         // then the row's actions, each in its column.
         <div className="ui-setting-line">
-          <div className="ui-setting-name">
+          <div className={wide ? "ui-setting-name sr-only" : "ui-setting-name"}>
             <span className="ui-setting-title">
               {mark}
               {name}
@@ -663,7 +690,7 @@ export function SettingRow({
               reset={reset}
               moves={moves}
               copyKey={copyKey}
-              onReset={() => document.getElementById(id)?.focus()}
+              onReset={() => focusSetting(id)}
             />
           </div>
         </div>
@@ -738,7 +765,7 @@ function RowMenu({
       <MenuItem
         key="reset"
         id="reset"
-        isDisabled={reset.disabled}
+        isDisabled={reset.nothing || reset.writing}
         onAction={() => {
           resetting.current = true;
           reset.onReset();
@@ -803,6 +830,23 @@ function OriginBadge({ badge }: { badge: Badge }) {
   );
 }
 
+/**
+ * **Puts the keyboard on a setting** whose button goes away as it is pressed (its Undo, an Allow,
+ * Turn the sandbox on), so it never falls to the page's body and Tab goes on from here (#10942).
+ * `id` is the control's own ({@link RowIds}). A group of controls takes no focus itself, so it
+ * goes to the one inside that Tab would reach: the picked radio, else the first control.
+ */
+export function focusSetting(id: string): void {
+  const setting = document.getElementById(id);
+  if (setting === null) return;
+  setting.focus();
+  if (setting.contains(document.activeElement)) return;
+  const inside =
+    setting.querySelector<HTMLElement>('input[type="radio"]:checked:not(:disabled)') ??
+    setting.querySelector<HTMLElement>(":is(input, textarea, button):not(:disabled)");
+  inside?.focus();
+}
+
 /** What every field and choice is handed: the row's ids. */
 type Tied = { ids: RowIds };
 
@@ -810,8 +854,12 @@ type Tied = { ids: RowIds };
  *  long value does not push a table past its page. */
 const narrow = (ids: RowIds) => (ids.label === undefined ? [] : ["min-w-0", "max-w-full"]);
 
-/** A box's place in its row (`ui-setting-box`): the field family draws it (`ui/field`, #2905). */
-const boxPlace = (ids: RowIds) => ["ui-setting-box", ...narrow(ids)].join(" ");
+/** A box's place in its row (`ui-setting-box`): the field family draws it (`ui/field`, #2905). One
+ *  that says its `size` is as wide as what it holds, never its column (#10161). */
+const boxPlace = (ids: RowIds, size?: number) =>
+  ["ui-setting-box", ...(size === undefined ? [] : ["ui-setting-box-sized"]), ...narrow(ids)].join(
+    " ",
+  );
 
 /**
  * **A value typed or slid**: `text` is one line and `list` one entry per line, each the field
@@ -838,8 +886,8 @@ export type FieldProps = Tied &
         /** The input's own `inputMode`: `numeric` for a count, so a touch keyboard offers
          *  digits. The value is still the text typed. */
         inputMode?: "numeric";
-        /** The input's own `size`, in characters: a box in a table's cell is as wide as what it
-         *  holds, not the row's width. */
+        /** The input's own `size`, in characters: a short box (a port, a count) or one in a
+         *  table's cell is as wide as what it holds, not the row's width. */
         size?: number;
         /** The input's own `disabled`: out of reach while this answer is moot or its work is
          *  running. */
@@ -903,7 +951,7 @@ export function Field(props: FieldProps) {
   return (
     <TextField
       id={ids.id}
-      className={boxPlace(ids)}
+      className={boxPlace(ids, props.size)}
       value={props.value}
       placeholder={props.placeholder}
       maxLength={props.maxLength}

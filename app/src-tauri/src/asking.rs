@@ -54,6 +54,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+pub use purlis_core::askshown::chain;
+pub(crate) use purlis_core::askshown::said_inertly;
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
 use purlis_core::harness::hooked::HookAsks;
 use purlis_core::harness::model::{Action, ChoiceKind};
@@ -211,6 +213,31 @@ pub struct Shown {
     /// ask that is never offered a rule nor cooled off.
     #[specta(optional)]
     pub rule: Option<RuleShown>,
+    /// **What a held dispatch would start** (#9922): its brief whole, which its card holds
+    /// folded, so it is approved there and never on a page of its own. Absent for any other ask.
+    #[specta(optional)]
+    pub dispatch: Option<DispatchShown>,
+}
+
+/// **A held dispatch, as its card holds it** (#9922).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct DispatchShown {
+    /// The brief whole, with its line breaks: drawn inertly, every credential shape masked.
+    /// Data, never markup.
+    pub brief: String,
+    /// The pool it starts on, as the chat asked; none where it starts on this machine. What its
+    /// start's steps are said of (#9606).
+    #[specta(optional)]
+    pub pool: Option<String>,
+    /// **The Start under way since the person's Approve** (#9606): its steps name it, and the
+    /// card says the step under way in place of its answers until the start answers. None
+    /// while it waits on the person.
+    #[specta(optional)]
+    pub starting: Option<String>,
+    /// **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+    /// runs, its profile, whatever its line cuts. None where it could not be read when held.
+    #[specta(optional)]
+    pub facts: Option<crate::runnerdispatches::DispatchFacts>,
 }
 
 /// **An ask's request, and the rule it offers** (#6010).
@@ -260,8 +287,42 @@ pub struct MergeShown {
     /// The branch it merges into: the ask's key's.
     pub base: String,
     /// The checks at its head, as one of the five words: `PASSED`, `FAILED`, `RUNNING`, `NOT
-    /// RUN` or `UNKNOWN`.
+    /// RUN` or `UNKNOWN`. Of the checks its base requires alone where `by_required` (#10785).
     pub checks: String,
+    /// **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
+    /// names none, it is every check's.
+    pub by_required: bool,
+    /// **Whether which checks its base requires is not known now** (#10785): the row offers no
+    /// press until purlis, which asks the forge again by itself, has read them.
+    pub required_unread: bool,
+    /// **Why which checks its base requires can't be read as things stand, and what to do**
+    /// (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+    /// again.
+    pub required_refused: Option<String>,
+    /// The required checks still running or not reported, by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub waiting: Vec<String>,
+    /// The required checks that failed, by name, written out inertly: while there is one, the row
+    /// offers no press.
+    pub failed: Vec<String>,
+    /// The required checks whose state is not known (#10798), by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub unknown: Vec<String>,
+    /// The required checks passed by a status that does not say which app posted it, where the
+    /// rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+    /// `app_unchecked`.
+    pub unconfirmed: Vec<String>,
+    /// **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+    /// bypass the rule, so the row offers no press.
+    pub app_unchecked: bool,
+    /// The checks that failed and are not required, by name, written out inertly: never the
+    /// verdict.
+    pub other_red: Vec<String>,
+    /// **What changed since the person was asked** (#10785), in one line of purlis's.
+    pub changed: Option<String>,
+    /// **Which question the ask puts** (#10785): another number where a fact changed that the
+    /// person is asked of again. An open confirmation holds while it is the same.
+    pub question: u32,
     /// When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02".
     pub read_at: u32,
     /// Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
@@ -292,6 +353,49 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// nothing else holds it, and the row says the Accept is what is missing.
+    pub key_only: bool,
+    /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
+    /// first. None where `guards.merge` alone holds it.
+    pub reason: Option<String>,
+    /// **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
+    /// sentence names it.
+    pub owner: Option<String>,
+    /// The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+    /// pushed the head is not known then.
+    pub pushes_unread: Option<String>,
+    /// **What the chats said of the head** (#10656). None until purlis's record of it was read.
+    pub vouch: Option<VouchShown>,
+}
+
+/// **What the chats said of a held merge's head** (#10656), as its row says it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "kebab-case", tag = "said")]
+pub enum VouchShown {
+    /// `chat` vouched, as a sentence names it, and none said not ready.
+    Ready { chat: String },
+    /// `chat` said not ready, as a sentence names it.
+    NotReady { chat: String },
+    /// No chat vouched for this head.
+    Nobody,
+    /// The record can't be read, from `line` on, or at all.
+    Unread { path: String, line: Option<u32> },
+}
+
+impl VouchShown {
+    fn of(vouch: &purlis_core::mergehold::Vouch, named: impl Fn(&str) -> String) -> Self {
+        use purlis_core::mergehold::Vouch;
+        match vouch {
+            Vouch::Ready(chat) => Self::Ready { chat: named(chat) },
+            Vouch::NotReady(chat) => Self::NotReady { chat: named(chat) },
+            Vouch::Nobody => Self::Nobody,
+            Vouch::Unread { path, line } => Self::Unread {
+                path: path.display().to_string(),
+                line: line.map(|line| u32::try_from(line).unwrap_or(u32::MAX)),
+            },
+        }
+    }
 }
 
 /// **What the person has seen of a merge's head** (T1-41, R-122), as its row says it.
@@ -359,6 +463,8 @@ impl MergeShown {
         lock_changed: bool,
     ) -> Self {
         use purlis_core::mergehold::{Look, Ruleset};
+        let judged = facts.judged();
+        let named = |names: &[String]| names.iter().map(|name| said_inertly(name)).collect();
         let (look, approved_by, since_viewed) = match look {
             Look::Viewed => (LookShown::Viewed, None, None),
             Look::Approved { by } => (LookShown::Approved, Some(said_inertly(&by)), None),
@@ -368,7 +474,18 @@ impl MergeShown {
             title: said_inertly(&facts.title),
             author: said_inertly(&facts.author),
             base: base.to_owned(),
-            checks: facts.checks.ci.word().to_owned(),
+            checks: judged.ci.word().to_owned(),
+            by_required: judged.by_required,
+            required_unread: facts.required == purlis_core::forge::checks::Required::Unread,
+            required_refused: facts.required.stands().as_deref().map(said_in_full),
+            waiting: named(&judged.waiting),
+            failed: named(&judged.failed),
+            unknown: named(&judged.unknown),
+            unconfirmed: named(&judged.unconfirmed),
+            app_unchecked: !facts.status_alone().is_empty(),
+            other_red: named(&judged.other_red),
+            changed: None,
+            question: 0,
             read_at: u32::try_from(facts.read_at).unwrap_or(u32::MAX),
             ruleset: facts.ruleset.seen().into(),
             ruleset_why: match &facts.ruleset {
@@ -382,6 +499,43 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            key_only: false,
+            reason: None,
+            owner: None,
+            pushes_unread: None,
+            vouch: None,
+        }
+    }
+
+    /// What the row of the ask `waits` shows.
+    pub fn of_ask(waits: &purlis_core::mergehold::Waits) -> Self {
+        Self {
+            required_unread: waits.required_unread(),
+            changed: waits.asking.changed.as_deref().map(said_inertly),
+            question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
+            unaccepted: waits.unaccepted,
+            key_only: waits.key_only,
+            reason: waits.reason().as_deref().map(said_in_full),
+            owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
+            pushes_unread: waits
+                .recorded
+                .pushes_unread
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            vouch: waits
+                .recorded
+                .vouch
+                .as_ref()
+                .map(|vouch| VouchShown::of(vouch, |id| waits.named(id))),
+            digest: waits.digest(),
+            ..Self::of(
+                &waits.facts,
+                waits.key.base.as_str(),
+                waits.look.clone(),
+                waits.pushed_here,
+                waits.act,
+                waits.lock_changed(),
+            )
         }
     }
 }
@@ -834,8 +988,8 @@ pub enum AnswerPath {
     /// `apply_runner_write` for Apply and `dismiss_runner_write` for Dismiss, on held runner
     /// write `id` (#2046); Open opens its own tab, which shows it whole, and sends nothing.
     RunnerWrite { id: u32 },
-    /// `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`; Open opens its own
-    /// tab, which shows it whole with Approve (`approve_runner_dispatch`), and sends nothing.
+    /// `approve_runner_dispatch_keeping` for Approve, kept as its option says, and
+    /// `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`, both in its card (#9922).
     RunnerDispatch { id: u32 },
     /// Sign in sends nothing: it opens a shell tab where the core types the harness's own
     /// sign-in for `profile` (`type_profile_sign_in`), naming the provider an option names, and
@@ -857,8 +1011,8 @@ pub enum AnswerPath {
     /// all; Sign and retry all sends `signing_sign_and_retry` for every waiting lane; Dismiss
     /// sends `signing_forget` for them all (#5633).
     Signing,
-    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
-    /// Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+    /// Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
     PoolSetup,
     /// `allow_chat_browser`, with the open web for `open-web`, and `keep_chat_browser_off` for
     /// Keep off, with the person's reason (#2013).
@@ -904,10 +1058,14 @@ pub enum AnswerPath {
     SandboxExpects {
         items: Vec<crate::sandboxing::ExpectedItem>,
     },
-    /// `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, as its Notice
-    /// sends it; and `persona_allow_not_now` for Not now, which puts it away while the project
-    /// is open and the list stands (ADR 0121, amended 2026-11-12).
-    PersonaAllow { persona: String, digest: String },
+    /// `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, and `waits`, what
+    /// of it waited then, as its Notice sends them; and `persona_allow_not_now` for Not now, which
+    /// puts it away while the project is open and the list stands (ADR 0121, amended 2026-11-12).
+    PersonaAllow {
+        persona: String,
+        digest: String,
+        waits: Vec<String>,
+    },
     /// `answer_pool_sign_in` for confirmation `id`, yes or no, as its dialog answers (#6000).
     Confirmation { id: u32 },
     /// `answer_pause` for the chat it names, with the option chosen (#6015); Raise the budget is
@@ -923,7 +1081,10 @@ pub enum AnswerPath {
         repo: String,
         number: u32,
         head: String,
-        facts: MergeShown,
+        facts: Box<MergeShown>,
+        /// Whether a press puts the request in the merge queue, rather than merging it: what the
+        /// window says while it is at the forge (#10789).
+        queues: bool,
         /// **What is running, while a press of the ask is at the forge** (#9156), in purlis's
         /// words: the window says them, and its Merge or Enqueue and Don't merge are off.
         performing: Option<String>,
@@ -1085,20 +1246,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
     let session = raised.chat.parse().ok()?;
     let ask = raised.ask;
     let writes = crate::askwrites::of(&ask);
-    let said = ask.summary.as_str();
-    let says = if said.is_empty() {
-        match &ask.action {
-            Action::Command { line } => format!("Run {line}"),
-            Action::Edit { path } => format!("Change {path}"),
-            Action::Tool { name, .. } => format!("Use {name}"),
-            Action::Elicit { .. } => "Asks you for values".to_owned(),
-            Action::Question { .. } => "Asks you a question".to_owned(),
-            Action::Unsaid => "Asks for your permission".to_owned(),
-        }
-    } else {
-        said.to_owned()
-    };
-    let says = said_inertly(&says);
+    let says = purlis_core::askshown::says(&ask);
     let lines = lines_of(&ask, &says);
     Some(Shown {
         session,
@@ -1131,6 +1279,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1593,6 +1742,7 @@ pub fn dispatch(told: &crate::dispatchgrants::DispatchPending) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1645,6 +1795,7 @@ pub fn sandbox_host(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             rule: None,
             secret: None,
             run: None,
@@ -1689,20 +1840,11 @@ pub fn sandbox_host(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
     })
-}
-
-/// **What an ask says, drawn safely** (#1688, I-1): one line, every credential shape masked, and
-/// every character that draws as nothing (one that turns the text around, or hides what
-/// follows) written out as its escape, so a folder's or a chat's name cannot make the line read
-/// as something else, in the Inbox or on a pane.
-pub(crate) fn said_inertly(says: &str) -> String {
-    purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
-        .as_str()
-        .to_owned()
 }
 
 /// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
@@ -1767,6 +1909,7 @@ pub fn sandbox_write(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             rule: None,
             secret: None,
             run: None,
@@ -1801,6 +1944,7 @@ pub fn sandbox_write(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1875,6 +2019,7 @@ pub fn sandbox_runner(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1960,6 +2105,7 @@ pub fn sandbox_port(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2042,6 +2188,7 @@ pub fn sandbox_local(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2091,6 +2238,7 @@ pub fn terminal(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2121,6 +2269,7 @@ pub fn question(session: u32, last_message: Option<String>, earlier: Vec<String>
         login: None,
         fill: None,
         earlier_messages: (!earlier.is_empty()).then_some(earlier),
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2160,6 +2309,7 @@ pub fn task_question(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2228,6 +2378,7 @@ pub fn workspace_removal(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2260,39 +2411,35 @@ fn merge_key(session: u32, key: &purlis_core::mergehold::MergeKey) -> String {
 pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
     use purlis_core::mergehold::LandAs;
     let key = &waits.key;
+    let press = Offered {
+        id: MERGE.to_owned(),
+        label: waits.act.button().to_owned(),
+        allows: true,
+        preselected: None,
+        scope: None,
+        confirm: None,
+    };
+    // No press while a check its base requires has not passed yet, or which it requires is not
+    // known (#10785): the forge refuses the first, and purlis can't tell of the second. Nor where
+    // a status alone passed one and the forge would not check whose it is.
+    let offered = waits.held_back().is_none().then_some(press);
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
         // The chat's 403 names the ask by these same words (#9728).
         says: said_inertly(&purlis_core::heldact::said::merge_row(waits.act, key)),
-        options: vec![
-            Offered {
-                id: MERGE.to_owned(),
-                label: waits.act.button().to_owned(),
-                allows: true,
-                preselected: None,
-                scope: None,
-                confirm: None,
-            },
-            refuses(DONT_MERGE, "Don't merge"),
-        ],
+        options: offered
+            .into_iter()
+            .chain([refuses(DONT_MERGE, "Don't merge")])
+            .collect(),
         source: AskSource::MergeHold,
         chain: Vec::new(),
         answer: AnswerPath::MergeHold {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown {
-                unaccepted: waits.unaccepted,
-                ..MergeShown::of(
-                    &waits.facts,
-                    key.base.as_str(),
-                    waits.look.clone(),
-                    waits.pushed_here,
-                    waits.act,
-                    waits.lock_changed(),
-                )
-            },
+            facts: Box::new(MergeShown::of_ask(waits)),
+            queues: waits.act == LandAs::Enqueue,
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",
@@ -2325,6 +2472,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2364,6 +2512,7 @@ pub fn held_act(act: &crate::heldacts::HeldActShown) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2465,6 +2614,7 @@ pub fn pass_on(one: &crate::passon::PassOnShown, since: Option<i64>) -> Option<S
         rule: None,
         secret: None,
         run: None,
+        dispatch: None,
     })
 }
 
@@ -2570,6 +2720,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2656,6 +2807,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2822,6 +2974,7 @@ pub fn browser_posture(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2901,6 +3054,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2981,6 +3135,7 @@ pub fn secret_fill(
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3132,6 +3287,7 @@ pub fn browser_login(
             }),
         }),
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3228,6 +3384,7 @@ pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3290,10 +3447,16 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
              alone; the runner keeps none"
         )
     };
+    // The sentences beside its line (T-4, #9986) come after what Allow does, said in full, so
+    // the cut of a long context takes none of them.
+    let caution = waits
+        .caution
+        .as_deref()
+        .map_or_else(String::new, |said| format!(" {}", said_in_full(said)));
     Shown {
         session: waits.session,
         ask: pool_tool_key(waits.session, waits.run),
-        says: format!("{since}{}", said_inertly(&says)),
+        says: format!("{since}{}{caution}", said_inertly(&says)),
         options: vec![
             Offered {
                 id: POOL_TOOL_ALLOW.to_owned(),
@@ -3310,7 +3473,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
                 preselected: None,
                 scope: None,
                 confirm: Some(format!(
-                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}. It \
+                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}.{caution} It \
                      covers every run of it in this project on this machine, on this runner, with no Ask. purlis asks \
                      again when the pool, its runner or engine, your This is my own mark, or the \
                      tool's declaration or vault changes. Remove it in Settings › Project › \
@@ -3343,6 +3506,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3435,6 +3599,7 @@ pub fn vault_refused(one: &crate::vaultroute::VaultRefused) -> Shown {
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         fill: None,
@@ -3588,6 +3753,7 @@ pub fn secret_ask(open: &purlis_core::secrets::ask::Open, may_remember: bool) ->
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         fill: None,
         secret: Some(SecretShown {
@@ -3795,6 +3961,7 @@ pub fn run_grant(
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         fill: None,
         secret: None,
@@ -3916,6 +4083,7 @@ pub fn browser_sites(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4072,6 +4240,7 @@ pub fn proposed_change(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             secret: None,
             run: None,
             expires: None,
@@ -4163,6 +4332,7 @@ pub fn proposed_change(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4174,64 +4344,57 @@ fn runner_dispatch_key(id: u32) -> String {
     format!("runner-dispatch:{id}")
 }
 
-/// **The runner dispatch adapter**: an open or a dispatch a chat on a pool's runner asked for,
-/// said in words, held until the person answers. Its row cuts the brief, so **Open** shows it
-/// whole in its own tab, where Approve is pressed; **Refuse** starts nothing. Never "always
-/// approve".
+/// **The runner dispatch adapter**: an open or a dispatch held for the person, said in words,
+/// answered in its card (#9922). Its line is cut; its brief is whole in the card's fold
+/// ([`DispatchShown`]), so **Approve** is pressed there, never on a page of its own. A dispatch of
+/// a chat here that names a pool offers #9680's keeps beside it (#9677): for this chat, or its
+/// persona in its workspace. **Refuse** starts nothing. Never "always approve" for a dispatch
+/// heard from a pool's runner.
 pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
     use crate::runnerdispatches::Keep;
-    let line = one.said();
-    let says = said_inertly(&line);
-    // **A dispatch of a chat here that names a pool is answered in its ask** (#9677): Approve,
-    // and how long to keep it, where the row shows it whole, so what is read is what starts.
-    let pool_word = match &one.wanted.runs_on {
-        Some(purlis_core::machine::StartChoice::Pool(pool)) if one.pool.is_none() => {
-            Some(pool.as_str())
-        }
-        _ => None,
+    let yes = |id: &str, label: String| Offered {
+        id: id.to_owned(),
+        label: said_inertly(&label),
+        allows: true,
+        preselected: None,
+        scope: None,
+        confirm: None,
     };
-    let reading = || vec![refuses(OPEN, "Open"), refuses(REFUSE, "Refuse")];
-    let (options, source) = match pool_word {
-        Some(pool) if says == line && !one.offers.is_empty() => {
-            let yes = |id: &str, label: String| Offered {
-                id: id.to_owned(),
-                label: said_inertly(&label),
-                allows: true,
-                preselected: None,
-                scope: None,
-                confirm: None,
-            };
-            let mut options: Vec<Offered> = one
-                .offers
-                .iter()
-                .map(|keep| match keep {
-                    Keep::Once => yes(APPROVE, "Approve".to_owned()),
-                    Keep::Chat => yes(
-                        APPROVE_CHAT,
-                        format!("Approve, and let this chat use pool {pool}"),
-                    ),
-                    Keep::Persona => yes(
-                        APPROVE_PERSONA,
-                        format!(
-                            "Approve, and let {} in {} use pool {pool}",
-                            one.from.as_deref().unwrap_or("this persona"),
-                            one.works_in.as_deref().unwrap_or("this workspace"),
-                        ),
-                    ),
-                })
-                .collect();
-            options.push(refuses(REFUSE, "Refuse"));
-            (options, AskSource::PoolMove)
-        }
-        Some(_) => (reading(), AskSource::PoolMove),
-        None => (reading(), AskSource::RunnerDispatch),
+    let pool_move = matches!(
+        &one.wanted.runs_on,
+        Some(purlis_core::machine::StartChoice::Pool(_)) if one.pool.is_none()
+    );
+    let mut options: Vec<Offered> = if one.starting.is_some() {
+        // **Approved, and starting** (#9606): nothing to press until its start answers.
+        Vec::new()
+    } else if one.offers.is_empty() {
+        vec![yes(APPROVE, "Approve".to_owned())]
+    } else {
+        one.offers
+            .iter()
+            .filter_map(|keep| {
+                let id = match keep {
+                    Keep::Once => APPROVE,
+                    Keep::Chat => APPROVE_CHAT,
+                    Keep::Persona => APPROVE_PERSONA,
+                };
+                crate::runnerdispatches::keep_label(one, *keep).map(|label| yes(id, label))
+            })
+            .collect()
     };
+    if one.starting.is_none() {
+        options.push(refuses(REFUSE, "Refuse"));
+    }
     Shown {
         session: one.session,
         ask: runner_dispatch_key(one.id),
-        says,
+        says: said_inertly(&one.said()),
         options,
-        source,
+        source: if pool_move {
+            AskSource::PoolMove
+        } else {
+            AskSource::RunnerDispatch
+        },
         chain: Vec::new(),
         answer: AnswerPath::RunnerDispatch { id: one.id },
         since: None,
@@ -4249,7 +4412,22 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
         rule: None,
         secret: None,
         run: None,
+        dispatch: Some(DispatchShown {
+            brief: brief_shown(&one.wanted.brief),
+            pool: match &one.wanted.runs_on {
+                Some(purlis_core::machine::StartChoice::Pool(pool)) => Some(said_inertly(pool)),
+                _ => None,
+            },
+            starting: one.starting.clone(),
+            facts: one.facts.clone(),
+        }),
     }
+}
+
+/// **A dispatch's brief as its card holds it** (#9922): whole, its line breaks kept, drawn
+/// inertly, and every credential shape masked as a line's is.
+pub(crate) fn brief_shown(brief: &str) -> String {
+    purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(brief))
 }
 
 /// The key of held runner write `id`.
@@ -4312,6 +4490,7 @@ pub fn runner_write(one: &crate::runnerwrites::HeldWrite) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4381,6 +4560,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4450,6 +4630,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4533,6 +4714,7 @@ pub fn sandbox_only(wait: &purlis_core::profilestore::sandbox_only::Wait) -> Sho
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4572,6 +4754,7 @@ pub fn old_harness_plugins(old: &crate::oldplugins::OldHarnessPlugins) -> Shown 
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4696,6 +4879,7 @@ pub fn signing_waiting(root: &std::path::Path, on: impl FnOnce() -> bool) -> Opt
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4750,43 +4934,11 @@ pub fn pool_setup_ready(root: &std::path::Path, config: &std::path::Path) -> Opt
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
     })
-}
-
-/// How far up who-asked-whom a chain is followed: far past any depth a dispatch is allowed.
-const MOST_CHAIN: usize = 64;
-
-/// **Who is asking, as a chain of names** (I-9): the session first, chat `session` last, by
-/// `asker_of`, the app's own record of who asked whom, and `name_of`. A link that loops ends it.
-pub fn chain(
-    session: u32,
-    name_of: &dyn Fn(u32) -> Option<String>,
-    asker_of: &dyn Fn(u32) -> Option<u32>,
-) -> Vec<String> {
-    let named = |chat: u32| {
-        name_of(chat).map_or_else(
-            || format!("chat {chat}"),
-            |name| purlis_core::dispatchgrant::inert(&name),
-        )
-    };
-    let mut names = vec![named(session)];
-    let mut seen = vec![session];
-    let mut at = session;
-    for _ in 0..MOST_CHAIN {
-        match asker_of(at) {
-            Some(asker) if !seen.contains(&asker) => {
-                seen.push(asker);
-                names.push(named(asker));
-                at = asker;
-            }
-            _ => break,
-        }
-    }
-    names.reverse();
-    names
 }
 
 /// Until when chat `session`'s proxy holds a connection to `host`, given when its ask began
@@ -5256,6 +5408,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
+    // Whatever took an ask away since: a relaunch tells its chat of one that still waits (#10656).
+    held.merge_holds().keep_record();
     // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
     let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {
@@ -5271,6 +5425,9 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             ..held_act(&act)
         })
         .collect();
+    // A push ask that waited too long goes, and its chat is told, before the rest are listed
+    // (#10508).
+    purlis_core::windowonly::expire(root, now_secs);
     let window_only = purlis_core::windowonly::every(root);
     for one in &window_only {
         since.insert(window_only_key(one.session, &one.control), one.since);

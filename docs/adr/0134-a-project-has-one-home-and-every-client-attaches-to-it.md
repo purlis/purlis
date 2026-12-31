@@ -85,3 +85,7 @@ is read, and out of reach of a sandboxed chat.
 - **A phone that talks to runners while the home is asleep.** A phone is paired with a home, never
   with a runner.
 - **A separate native phone app.** A second interface to build and keep in step.
+
+## Amendments
+
+Each is a file of its own, by its date, in [`0134/`](0134/).

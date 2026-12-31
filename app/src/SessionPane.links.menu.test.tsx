@@ -101,14 +101,21 @@ beforeEach(() => {
                 shown: one.text,
                 does: { does: "refused", reason: FTP },
               }
-            : one.text === FILE_TEXT
+            : one.text === "!7969"
               ? {
-                  kind: "file",
-                  target: FILE,
-                  shown: "src/main.rs",
-                  does: { does: "opens", into: "editor-tab" },
+                  kind: "issue",
+                  target: "https://forge.example/o/r/pull/7969",
+                  shown: "o/r!7969",
+                  does: { does: "opens", into: "browser" },
                 }
-              : null,
+              : one.text === FILE_TEXT
+                ? {
+                    kind: "file",
+                    target: FILE,
+                    shown: "src/main.rs",
+                    does: { does: "opens", into: "editor-tab" },
+                  }
+                : null,
       );
     }
     if (cmd === "pane_link_open") return opens;
@@ -193,6 +200,20 @@ describe("a right-click over a link", () => {
       candidate: { kind: "url", text: TEXT },
       token: null,
     });
+  });
+
+  it("says a list's number as written when Open link is refused: PR 7969, never the core's !7969 (#10155)", async () => {
+    opens = { answer: "refused", reason: "the forge is not reachable" };
+    const { drawn } = await restingOn("PR 7969");
+    rightClick(drawn, 8, 0);
+    const menu = await screen.findByRole("menu", { name: "Terminal" });
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open link" }));
+
+    const refusal = await screen.findByRole("dialog", { name: "Link not opened" });
+    expect(refusal).toHaveTextContent("PR 7969");
+    expect(refusal).not.toHaveTextContent("!7969");
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
   });
 
   it("asks first on Open link when the core says so, as ⌘-click does", async () => {

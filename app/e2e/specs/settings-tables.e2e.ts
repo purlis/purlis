@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
+import { leaveSettings, pressCommandComma, LEVEL, untilLevel } from "../settings.js";
 import { ask, inFront, openFromTheStrip, PROJECTS } from "../switching.js";
 
 /**
@@ -20,12 +21,10 @@ import { ask, inFront, openFromTheStrip, PROJECTS } from "../switching.js";
  *
  * **Its own project**, copied into the run's tree: the fixture has one persona, and the grants
  * table is drawn only once the project grants something, so this copy adds a second persona and
- * a project grant from it. Nothing is written: the spec only measures, then closes the project's
- * Settings tab and the project, and brings the launch's project back to the front.
+ * a project grant from it. Nothing is written: the spec only measures, then leaves Settings with
+ * Done, closes the project, and brings the launch's project back to the front.
  */
 
-const TABS = '[data-strip="Tabs"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 const LIMITS = 'table[aria-label="Dispatch limits"]';
 const GRANTS = ".dispatch-table > table";
@@ -89,12 +88,6 @@ async function headingsOf(table: string): Promise<Heading[] | null> {
   }, table);
 }
 
-/** The two sidebars: each one's activity bar, and the slot it opens. */
-const SIDES = [
-  ["Navigation", "region-left"],
-  ["Attention", "region-right"],
-] as const;
-
 /** Sets the window's size and waits until the page has settled at its width. */
 async function windowIs(width: number, height: number): Promise<void> {
   await browser.setWindowSize(width, height);
@@ -108,40 +101,6 @@ async function windowIs(width: number, height: number): Promise<void> {
     },
     { timeout: 20_000, interval: 250, timeoutMsg: "the window never settled on a width" },
   );
-}
-
-/**
- * Opens each sidebar that is put away, by a press of a view's icon on its activity bar, so the
- * narrowest case does not depend on what a spec run before it left (as `settings-limits.e2e.ts`
- * does). Returns each icon it pressed, for {@link putAwayAgain}.
- */
-async function bothSidesOpen(): Promise<string[]> {
-  const pressed: string[] = [];
-  for (const [bar, slot] of SIDES) {
-    const side = await $(`[data-panel][id="${slot}"]`);
-    if (((await side.getSize("width")) as number) > 0) continue;
-    const icons = `[role="tablist"][aria-label="${bar}"] [role="tab"]`;
-    const open = await $(`${icons}[aria-selected="true"]`);
-    const icon = (await open.isExisting()) ? open : await $(icons);
-    const name = (await icon.getAttribute("aria-label")) ?? "";
-    await icon.click();
-    await browser.waitUntil(async () => ((await side.getSize("width")) as number) > 0, {
-      timeout: 20_000,
-      timeoutMsg: `the ${bar} side did not open when its view was pressed`,
-    });
-    pressed.push(`${bar}\u0000${name}`);
-  }
-  return pressed;
-}
-
-/** Puts away again each sidebar {@link bothSidesOpen} opened: a press of its open view. */
-async function putAwayAgain(pressed: string[]): Promise<void> {
-  for (const one of pressed) {
-    const [bar, name] = one.split("\u0000");
-    await (
-      await $(`[role="tablist"][aria-label="${bar}"] [role="tab"][aria-label="${name}"]`)
-    ).click();
-  }
 }
 
 /**
@@ -238,25 +197,9 @@ describe("Settings' tables, in the real WebView", function () {
     // rail as the window draws it.
     await browser.setWindowSize(1280, 800);
 
-    await browser.executeAsync((done: () => void) => {
-      void window.__TAURI__.event.emit("settings-asked").then(done, done);
-    });
+    await pressCommandComma();
     await $(LEVEL).waitForExist({ timeout: 30_000 });
-    await browser.waitUntil(
-      async () =>
-        browser.execute((selector: string) => {
-          const radios = [
-            ...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`),
-          ];
-          const project = radios.find(
-            (one) => one.closest("label")?.textContent?.trim() === "Project",
-          );
-          if ((project as HTMLInputElement | undefined)?.checked === true) return true;
-          project?.click();
-          return false;
-        }, LEVEL),
-      { timeout: 30_000, interval: 250, timeoutMsg: "Settings never came to the Project level" },
-    );
+    await untilLevel("project", { pick: true });
     await openGroup("Dispatch");
   });
 
@@ -268,14 +211,7 @@ describe("Settings' tables, in the real WebView", function () {
         // The next step still runs.
       }
     };
-    await tried(() =>
-      browser.execute((strip: string) => {
-        for (const closer of document.querySelectorAll<HTMLElement>(
-          `${strip} button[aria-label^="Close Settings"]`,
-        ))
-          closer.click();
-      }, TABS),
-    );
+    await tried(leaveSettings);
     await tried(async () => {
       for (const plane of (await ask<string[]>("open_planes")).filter((one) => one !== first))
         await ask("close_plane", { plane });
@@ -335,12 +271,10 @@ describe("Settings' tables, in the real WebView", function () {
   });
 
   it("lays the grants table out whole at the narrowest Settings: a form, or every heading on one line", async () => {
-    // The narrowest Settings by default: the narrowest window (1024 px, ADR 0054) with both
-    // sidebars open, whatever the specs before this one left, and put back after. Since #2919 the
-    // side column is a band over the page there (R75), so the page has the pane's width: the
-    // table stacks where its frame is under 32rem, and keeps its columns, each heading whole,
-    // where it is not (#1859, DS-9).
-    const opened = await bothSidesOpen();
+    // The narrowest Settings: the narrowest window (1024 px, ADR 0054), put back after. Settings
+    // covers the sidebars (#10011), so what they hold no longer narrows it. The table stacks where
+    // its frame is under 32rem, and keeps its columns, each heading whole, where it is not
+    // (#1859, DS-9).
     try {
       await windowIs(1024, 768);
       await measured(GRANTS);
@@ -361,7 +295,6 @@ describe("Settings' tables, in the real WebView", function () {
         expect(cell.cut).toBe(false);
       }
     } finally {
-      await putAwayAgain(opened);
       await windowIs(1280, 800);
     }
   });

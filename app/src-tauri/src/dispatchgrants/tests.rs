@@ -117,7 +117,13 @@ impl World {
     }
 
     fn listed(&self, store: &Store) -> Vec<DispatchGrant> {
-        grants_of(self.root(), store, &self.locks, &|_| true)
+        grants_of(
+            self.root(),
+            store,
+            &self.locks,
+            &|_| true,
+            &PoolsHere::default(),
+        )
     }
 
     fn audited(&self) -> Vec<Audit1> {
@@ -491,6 +497,7 @@ fn allow_for_this_chat_starts_it_and_covers_that_chat_alone_until_the_app_lets_g
             declined: false,
             workspace: None,
             nowhere: None,
+            pool: None,
         }]
     );
     assert_eq!(
@@ -504,7 +511,16 @@ fn allow_for_this_chat_starts_it_and_covers_that_chat_alone_until_the_app_lets_g
         )]
     );
     // A closed chat's grant ended with it: it is not listed.
-    assert!(grants_of(world.root(), &store, &world.locks, &|_| false).is_empty());
+    assert!(
+        grants_of(
+            world.root(),
+            &store,
+            &world.locks,
+            &|_| false,
+            &PoolsHere::default()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -551,6 +567,7 @@ fn allow_for_me_on_this_machine_is_kept_in_this_machine_s_record_and_covers_ever
             declined: false,
             workspace: None,
             nowhere: None,
+            pool: None,
         }]
     );
     assert_eq!(world.audited().len(), 1, "one Allow, one audit");
@@ -891,7 +908,7 @@ fn settings_is_told_what_policy_locks_of_dispatch() {
     let project = tempfile::tempdir().expect("a project");
     let store = Store::default();
     assert_eq!(
-        state_of(project.path(), &store, &|_| true),
+        state_of(project.path(), &store, &|_| true, &PoolsHere::default()),
         DispatchGrants {
             grants: vec![],
             all_locked: None,
@@ -903,7 +920,7 @@ fn settings_is_told_what_policy_locks_of_dispatch() {
         r#"{"owner": "IT", "dispatch": {"allow": false, "locked": [{"from": "steward", "to": "devops"}]}}"#,
         std::path::Path::new("/etc/purlis/policy.json"),
     ));
-    let state = state_of(project.path(), &store, &|_| true);
+    let state = state_of(project.path(), &store, &|_| true, &PoolsHere::default());
     set_for_this_test(Locks::none());
     assert_eq!(
         state,
@@ -2386,6 +2403,9 @@ fn a_chat_still_running_as_a_persona_that_is_gone_is_covered_by_no_grant_and_ask
 
 #[path = "tests/table.rs"]
 mod table;
+
+#[path = "tests/pools.rs"]
+mod pools;
 
 #[path = "tests/within.rs"]
 mod within;

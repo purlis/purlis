@@ -57,6 +57,8 @@ export const PR_ONLY = {
     "a dry run of the parity fixture images' publish, whose real run is main's; its paths are the fixtures' own files, and the queue's remote parity run builds any fixture a change moved past its pin",
   "runner-image-base.yml":
     "a dry run of the runner image base's publish, whose real run is main's; its paths are the base's own files, and the queue's ci run builds the base in its jobs wherever a change moved it past its pin",
+  "runner-image-dev-lane.yml":
+    "a dry run of the dev-lane image's publish, whose real run is the release's call; nothing is published from a pull request, and runner-image.yml's pull request run builds and checks the same Dockerfile on its candidate",
   "runner-image.yml":
     "a dry run of the runner image's publish, whose real run is the release's call; nothing is published from a pull request, and the queue's ci run builds what the image holds",
   "same-user-windows.yml":

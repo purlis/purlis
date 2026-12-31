@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useShowAskedVault } from "./vaultBoxAsk";
+import { retryFollowsRestart, retryRestartRefused } from "./settings/retry";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -40,20 +41,17 @@ import { MAIN, thisWindow } from "./windows";
 import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
 import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
-import {
-  AsLastShown,
-  InTheWindow,
-  OnlyInFront,
-  ProjectShownProvider,
-  useProjectHost,
-} from "./projectShown";
+import { AsLastShown, InTheWindow, ProjectShownProvider, useProjectHost } from "./projectShown";
+import { DialogEdge, DialogsInFront } from "./DialogEdges";
 import {
   commands,
   PROJECT_READY,
+  RESTARTS_OWED,
   type AtRisk,
   type AwayRefusal,
   type ByHand,
   type ChatSkills,
+  type ChatStop,
   type HarnessKind,
   type ChatWorktree,
   type HarnessGlance,
@@ -164,13 +162,8 @@ import {
   stopRepoClones,
   useRepoClones,
 } from "./repoClones";
-import {
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { withDetails } from "./startDetails";
 import {
   handedSaid,
@@ -234,7 +227,6 @@ import {
 import { useRemoveWorkspaceAsked } from "./removeWorkspaceAsk";
 import { useOpenProposalAsked } from "./proposedChangeOpen";
 import { useOpenRunnerWriteAsked } from "./runnerWriteOpen";
-import { useOpenRunnerDispatchAsked } from "./runnerDispatchOpen";
 import { BROWSER_ASK_ENDED, useOpenBrowserAsked } from "./browserNeedsYou";
 import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
@@ -256,7 +248,12 @@ import { useScreenReaderMode } from "./screenReader";
 import { PersonaMarks, ReloadPersonaMarks } from "./PersonaMark";
 import { usePersonaMarks } from "./usePersonaMarks";
 import { taskChangesTitle, taskChangesView } from "./taskChanges";
-import { heldFor as blockHeldFor, type HeldBlock, useSandboxBlocks } from "./sandboxBlocks";
+import {
+  heldFor as blockHeldFor,
+  type Blocks,
+  type HeldBlock,
+  useSandboxBlocks,
+} from "./sandboxBlocks";
 import {
   CHAT_LOG_ANSWER,
   finishAsksOf,
@@ -336,6 +333,7 @@ import { ActivityCount, ActivityDot, type PanelTab } from "./ActivityBar";
 import { DOCTOR_LINE, useDoctor } from "./Doctor";
 import { useFirstOpen } from "./firstOpen";
 import { useStaleClones } from "./StaleCloneNotices";
+import { useLowDisks } from "./LowDiskNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
 import { clockNow } from "./rowClock";
@@ -382,15 +380,9 @@ import {
   refileViews,
   followRename,
   SAVING_TITLE,
-  POOL_SETUP_TITLE,
-  POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
-  SETTINGS_TAB_TITLE,
-  settingsView,
-  viewNamedNow,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
+  goneWithItsLaunch,
   viewKey,
   pinsOf,
   selectTab,
@@ -630,7 +622,13 @@ import {
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
 import { readStudioAhead } from "./studioReadAhead";
 import { forgetSkillEdit } from "./skillEdit";
-import { discardGone, discardRemoved, unsavedClosedBy, unsavedIn } from "./unsavedWork";
+import {
+  discardGone,
+  discardRemoved,
+  keepEditing,
+  unsavedClosedBy,
+  unsavedIn,
+} from "./unsavedWork";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { SkillRunsHere, aPersonasOwn, useSkillRuns, type RunsOf } from "./skillRuns";
 import { CHAT_SKILLS_ASKED, askChatSkills, type ChatSkillsAsk } from "./chatSkillsAsk";
@@ -643,7 +641,14 @@ import { owedAfterEnded, restartsDue, withRestartOwed } from "./restartAtPause";
 import { useFailuresSeen } from "./failuresSeen";
 import { tasksBelowOf, type TasksBelow } from "./sessionTasks";
 import { TasksBelowLent } from "./TasksBelow";
-import { finishedOf, qualifierOf, shownOf, useFinishedTasks, useRowsUntilRead } from "./finished";
+import {
+  finishedOf,
+  qualifierOf,
+  shownOf,
+  useFinishedTasks,
+  useRowsUntilRead,
+  whyNoReopen,
+} from "./finished";
 import { WaitingTaskWaysContext, type WaitingTaskWays } from "./waitingTasks";
 import {
   below as chatsBelow,
@@ -653,19 +658,21 @@ import {
   type ListedChat,
 } from "./chatsTree";
 import {
+  notAnswered,
   stopAllAnswer,
   stopAllSays,
   stopAllTitle,
   stopAnswer,
   stopSays,
   stopTitle,
+  stopUnanswered,
   useStopping,
   type StopAllAsked,
   type StopAsked,
 } from "./stopping";
 import { DoingsHere, useDoings, type DoingsOf } from "./chatDoing";
 import { AllChatsOf, type EveryChat } from "./AllChats";
-import { fleetOf } from "./everyChat";
+import { fleetOf, forAPhone } from "./everyChat";
 import type { ChatState } from "./shownState";
 import {
   ChatsHere,
@@ -699,7 +706,7 @@ import {
   useChatMoves,
   useChatMovesHeard,
 } from "./chatMoves";
-import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, usePools } from "./pools";
+import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, showPool, usePools } from "./pools";
 import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
@@ -722,22 +729,20 @@ import {
 } from "./narrowing";
 import { focusStands } from "./Cockpit";
 import {
-  landing,
-  linkToGroup,
   PROFILE_SIGN_IN,
   PROFILE_SIGN_OUT,
   SETTINGS_ACTION,
-  SETTINGS_LINK,
+  NEW_CHAT_ON_POOL,
   THEME_CHAT,
   askThemeChat,
   type ProfileSignInAsk,
   type ProfileSignOutAsk,
   type SettingsActionAsk,
   type SettingsLink,
-  type SettingsLinkAsk,
+  type NewChatOnPoolAsk,
   type ThemeChatAsk,
 } from "./settings/links";
-import { enterSettings, placeOfView } from "./settings/entering";
+import { showSettings, showSettingsLink } from "./settings/show";
 import { onceTheKeyboardIsBack } from "./keyboardBack";
 import { SessionOffersLent } from "./sessionOffers";
 import { askSkillChat, SKILL_CHAT, useSkillDrafts, type SkillChatAsk } from "./skillDraftAsks";
@@ -783,6 +788,7 @@ import {
 import { drawnOf } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
+import { keptKey, letGoOfKeptTerminal } from "./keptTerminals";
 import { carryPaneBand, forgetPaneBand, forgetPaneBands, paneBand } from "./noticeSettle";
 import { useWorkedHere } from "./workedHere";
 import { workChatStarted } from "./workStart";
@@ -985,8 +991,8 @@ function withAskersOf(
  * off the window keeps those terminals and their views of the session open. A project that
  * draws nothing has none, which costs it nothing: the core has held every session's terminal
  * all along, and a view opened again is sent the screen as it already is. Apart from those, the
- * last three chats shown across the window keep theirs (`keptTerminals.ts`), so a tab switched
- * back to one of them starts nothing either.
+ * last chats shown across the window keep theirs while they have a pane, the panes of a tab
+ * together (`keptTerminals.ts`), so switching back to the tab just left starts nothing either.
  *
  * **Held (`memo`), so the window redrawing is not this view redrawing** (SC-3). Every chat move
  * reaches the window as this project's report — the quit warning's states, the project strip's
@@ -1008,15 +1014,10 @@ export const PlaneView = memo(function PlaneView({
   contributed: surveyedPanels = NONE,
   views: surveyedViews = NONE,
   commands: surveyedCommands = NONE,
-  settingsAsked,
   savingAsked,
-  poolSetupAsked,
   licencesAsked,
   focusMode = false,
   tabWindow,
-  settingsTabAsked,
-  settingsLinkAsked,
-  yourSettingsAsked,
   firstChatAsked,
   shellAsked,
   fileAsked,
@@ -1075,13 +1076,9 @@ export const PlaneView = memo(function PlaneView({
   /** The palette commands approved extensions add (charter-app#341), the window's for the same
    *  reason, and filtered here by what this project has on, as the views are. */
   commands?: readonly ExtensionCommand[];
-  /** A count that goes up each time the window is asked for THIS project's Settings tab at the
-   *  Project level (`WindowDoing.openSettings`, SE-19); `undefined` until it is. */
-  settingsAsked?: number;
-  /** The same, for THIS project's Saving tab (`WindowDoing.openSaving`, charter-app#294). */
+  /** A count that goes up each time the window is asked for THIS project's Saving tab
+   *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
-  /** The same, for the Pool setup tab (spec #4469). */
-  poolSetupAsked?: number;
   /** The same, for the Licences tab About opens in the project in front (#1719). */
   licencesAsked?: number;
   /** Focus mode is on (#2921): its palette row says it brings the window's parts back. */
@@ -1093,14 +1090,6 @@ export const PlaneView = memo(function PlaneView({
    * window's to announce. Absent in the project window.
    */
   tabWindow?: number;
-  /** The same, for the Settings tab (`WindowDoing.openSettingsTab`, SE-16): a count that goes
-   *  up each time the window asks for it on THIS project's strip. */
-  settingsTabAsked?: number;
-  /** A link into a Settings group the window followed (SE-22), once per `at`: Settings opens
-   *  at the link's level and group on THIS project's strip. */
-  settingsLinkAsked?: { link: SettingsLink; at: number };
-  /** The same, for the Settings tab at the You level (`WindowDoing.openYourSettings`, SE-23). */
-  yourSettingsAsked?: number;
   /** A file ⌘P found in THIS project (FM-7), opened in its file tab once per `at`; with a
    *  `line`, a jump to it (a search hit, FM-8), opened in the branch's file tab at that line. */
   fileAsked?: { place: Place; path: string; line?: number; at: number };
@@ -1170,13 +1159,24 @@ export const PlaneView = memo(function PlaneView({
   const signingOutIn = useSignOutTerminals(tabs, plane);
   // **A pane closed for good lets its band's memory go** (#3167): a pane's number is never
   // used again, so one gone from every tab is gone for good.
-  const panesDrawn = useRef<{ plane: string; panes: ReadonlySet<number> }>(undefined);
+  //
+  // **And the kept terminal of the chat it showed** (`keptTerminals.ts`, #8820), unless another
+  // pane shows that chat now, such as one moved to another tab. A pane that only went on
+  // to another chat keeps the one before, which its Back shows again.
+  const panesDrawn = useRef<{ plane: string; panes: ReadonlyMap<number, Content> }>(undefined);
   useEffect(() => {
-    const panes = new Set(tabs.order.flatMap((id) => contentsOf(tabs, id).map((one) => one.pane)));
+    const drawn = tabs.order.flatMap((id) => contentsOf(tabs, id));
+    const panes = new Map(drawn.map((one) => [one.pane, one.content]));
     const was = panesDrawn.current;
     if (was !== undefined) {
-      for (const pane of was.panes) {
-        if (was.plane !== plane || !panes.has(pane)) forgetPaneBand(paneBand(was.plane, pane));
+      const chats = new Set(
+        drawn.map(({ content }) => (content.kind === "session" ? content.session : undefined)),
+      );
+      for (const [pane, content] of was.panes) {
+        if (was.plane === plane && panes.has(pane)) continue;
+        forgetPaneBand(paneBand(was.plane, pane));
+        if (content.kind === "session" && (was.plane !== plane || !chats.has(content.session)))
+          letGoOfKeptTerminal(keptKey(was.plane, content.session));
       }
     }
     panesDrawn.current = { plane, panes };
@@ -1427,6 +1427,15 @@ export const PlaneView = memo(function PlaneView({
     dismiss,
     settle: settleNotices,
   });
+  /** **This project's low disks** (#10747), read once: listed in the Inbox, and hung from the chip
+   *  of each workspace with a folder there, with one dismissal. */
+  const lowDisks = useLowDisks(plane);
+  /** What hangs from the workspaces' chips: one list while neither moved. */
+  const onTheChips = useMemo(
+    () =>
+      lowDisks.chips.length === 0 ? staleClones.lines : [...lowDisks.chips, ...staleClones.lines],
+    [lowDisks.chips, staleClones.lines],
+  );
   /** Chats this launch could not start, by name and why. They are still recorded. */
   const [wouldNotStart, setWouldNotStart] = useState<NotStarted[]>([]);
   /**
@@ -2129,11 +2138,11 @@ export const PlaneView = memo(function PlaneView({
           : { name: chat.name, who: whoOf(chat.persona, chat.harness), label: chat.label };
       },
       view: (view, title) => {
-        const now = viewNamedNow(view, title);
-        const studio = isSkillStudio(now.view) || studioOfSkillTab(now.view) !== undefined;
+        if (goneWithItsLaunch(view)) return undefined;
+        const studio = isSkillStudio(view) || studioOfSkillTab(view) !== undefined;
         return {
-          view: studioPutBack(plane, now.view),
-          title: studio ? SKILL_STUDIO_TITLE : now.title,
+          view: studioPutBack(plane, view),
+          title: studio ? SKILL_STUDIO_TITLE : title,
         };
       },
     }),
@@ -2181,11 +2190,10 @@ export const PlaneView = memo(function PlaneView({
         // that came back some other way, or not at all, is let go (`dismissals.ts`). Once every
         // chat has started: one still restoring has not said how it came back.
         if (answer?.status === "ok" && coming.length === 0) settleChatNotes(open);
-        // Each as it is named now: a record an older charter wrote can hold a view since renamed.
-        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).map((tab) => {
-          const now = viewNamedNow(refOf(tab), tab.title);
-          return { ...tab, ...now.view, title: now.title };
-        });
+        // Each but the ones gone with their launch (a tab of Settings, #10011).
+        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).filter(
+          (tab) => !goneWithItsLaunch(refOf(tab)),
+        );
         if (open.length > 0) {
           setReopened(open);
           setHandedFrom((was) => ({
@@ -2678,15 +2686,25 @@ export const PlaneView = memo(function PlaneView({
     },
     [sidebar],
   );
+  /** Every chat the plane's chats list, by its session: looked up once per row of the Chats list
+   *  and per tab, so made once per list and never scanned for (#5615). */
+  const listedBySession = useMemo(
+    () =>
+      new Map(
+        sidebar === undefined
+          ? []
+          : [...sidebar.unfiled, ...sidebar.workspaces.flatMap((ws) => ws.chats)].map((chat) => [
+              chat.session,
+              chat,
+            ]),
+      ),
+    [sidebar],
+  );
   /** Chat `session` as the plane's chats list it, in a workspace or outside them all. */
   const listedChatOf = useCallback(
-    (session: number | undefined) => {
-      if (session === undefined || sidebar === undefined) return undefined;
-      return [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled].find(
-        (chat) => chat.session === session,
-      );
-    },
-    [sidebar],
+    (session: number | undefined) =>
+      session === undefined ? undefined : listedBySession.get(session),
+    [listedBySession],
   );
   /** How much chat `session`'s sandbox holds (#2071), as the plane's chats say it, or `null`. */
   const levelWhys = useLevelWhys(plane);
@@ -2916,7 +2934,9 @@ export const PlaneView = memo(function PlaneView({
   const [savedNotice, setSavedNotice] = useState<{ record: SavedRecord | null }>();
   /** The chats that finished a Smart close with no pass, by session: their record is saved and
    *  their tab stayed open, so each has a Notice with Close tab (#1361, D-1361-7). */
-  const [keptOpen, setKeptOpen] = useState<readonly { session: number; name: string }[]>([]);
+  const [keptOpen, setKeptOpen] = useState<
+    readonly { session: number; name: string; refused?: string }[]
+  >([]);
   const settle = useCallback((session: number) => {
     setLeaving((was) => {
       if (!was.has(session)) return was;
@@ -3066,11 +3086,22 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, isPinned, stoppedFor],
   );
-  /** The chats being stopped, as the core tells it. */
-  const stopping = useStopping(plane, chatStopped);
   /** Every chat the Chats section lists, as of the last render: what a stop is asked about. A
    *  ref, so a read of the list does not make a new catalogue of the rows holding the ask. */
   const chatsListed = useRef<readonly ListedChat[]>([]);
+  /** The chats whose stop the session host did not answer for: a stop of one ends it now. */
+  const [stopsNotAnswered, setStopsNotAnswered] = useState<ReadonlySet<number>>(() => new Set());
+  /** **The session host has not answered for a stop** (#2226): said, as the next press ends it. */
+  const stopMoved = useCallback((step: ChatStop) => {
+    setStopsNotAnswered((was) => notAnswered(was, step));
+    if (step.phase !== "unanswered") return;
+    const { session } = step;
+    const name = chatsListed.current.find((one) => one.session === session)?.name;
+    const words = stopUnanswered(name ?? `chat ${session}`);
+    setReport({ from: `stop-unanswered:${session}`, refused: true, words });
+  }, []);
+  /** The chats being stopped, as the core tells it. */
+  const stopping = useStopping(plane, chatStopped, stopMoved);
   /** Each chat's finished rows as last read, for a press that asks for one (#1491). */
   const finishedNow = useRef<ReadonlyMap<number, readonly FinishedTask[]>>(new Map());
   /**
@@ -3089,12 +3120,13 @@ export const PlaneView = memo(function PlaneView({
         below: below && under.length > 0,
         under: under.length,
         dispatched: chat.parent !== null,
-        already: stopping.has(session),
+        already: stopping.has(session) || stopsNotAnswered.has(session),
+        unanswered: stopsNotAnswered.has(session),
         waitingOn: under.filter((one) => stopping.has(one)).length,
         busy: false,
       });
     },
-    [stopping],
+    [stopping, stopsNotAnswered],
   );
   /** The person answered: the core stops the chat, or says why not, in the question. */
   const stopAsked = useCallback(async () => {
@@ -3201,8 +3233,9 @@ export const PlaneView = memo(function PlaneView({
       const ending = read.data;
       // No answer is no leave to end anything: nothing is guessed about a task.
       if (ending === null || typeof ending !== "object") return;
-      // Being stopped already: it has its one short turn, and is not asked a second time.
-      if (ending.stopping && way === "report") return;
+      // Being stopped already: it has its one short turn, and is not asked a second time. But one
+      // whose stop nobody answered for is asked about, as stopping it again ends it now (#2226).
+      if (ending.stopping && !ending.unanswered && way === "report") return;
       // On screen: a pane of the tab in front draws a breadcrumb that ends in it, which is
       // where the second step is drawn. A tab behind draws none, and neither does a task's own
       // tab with no path to say (its asker is not listed), nor a task's pane switched to a
@@ -3281,16 +3314,40 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => setKeptOpen((was) => was.filter((one) => one.session !== session)),
     [],
   );
-  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
-   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). */
-  const closeKeptOpen = useCallback(
-    (session: number) => {
-      forgetKeptOpen(session);
+  /**
+   * **The core ends chat `session`, or says why not** (#10931). Its pane is marked before the
+   * core is asked, since the end can reach the window before the answer does, and the mark is
+   * taken back where the core refuses: nothing here says a chat ended that did not.
+   */
+  const endNow = useCallback(
+    async (session: number): Promise<string | undefined> => {
+      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
       leavesItsBand(session);
+      const ended = await commands
+        .closeSession(plane, session)
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      if (ended.status === "error") {
+        forgetEndedHere(session);
+        return ended.error;
+      }
       change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+      return undefined;
     },
-    [keepsItsPane, change, filedIn, forgetKeptOpen, isPinned, leavesItsBand, plane],
+    [keepsItsPane, change, filedIn, forgetEndedHere, isPinned, leavesItsBand, plane],
+  );
+  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
+   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). A
+   *  refusal is said in the Notice, which stays (#10931). */
+  const closeKeptOpen = useCallback(
+    async (session: number) => {
+      const refused = await endNow(session);
+      if (refused === undefined) forgetKeptOpen(session);
+      else
+        setKeptOpen((was) =>
+          was.map((one) => (one.session === session ? { ...one, refused } : one)),
+        );
+    },
+    [endNow, forgetKeptOpen],
   );
   /**
    * **End…, a chat's own row, once it is answered** (#4753): the core ends its program, and the
@@ -3298,13 +3355,11 @@ export const PlaneView = memo(function PlaneView({
    * tasks stay wherever they are shown (#4757). Asked first (`EndingChat`), as every row that ends a chat is.
    */
   const endChat = useCallback(
-    (session: number) => {
-      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
-      leavesItsBand(session);
-      change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+    async (session: number): Promise<Ran> => {
+      const refused = await endNow(session);
+      return refused === undefined ? { ok: true } : { ok: false, refused };
     },
-    [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
+    [endNow],
   );
   /** …and the ones just pressed: their tabs, their explorer rows and their menus say so. */
   const wrapping = useMemo<ReadonlySet<number>>(
@@ -4073,10 +4128,11 @@ export const PlaneView = memo(function PlaneView({
       named = false,
       oneJob = false,
       ownTab = false,
-    ) => {
+    ): Promise<void> => {
       const name =
         oneJob && typed?.line !== undefined ? loginName(typed.line) : `shell ${takeChatNumber()}`;
-      void start(name)
+      // Handed back, so the button that asked holds until it has started (#10930).
+      return start(name)
         .then((opened) => {
           if (opened.status === "error") {
             refusedBy("shell", opened.error);
@@ -5309,10 +5365,6 @@ export const PlaneView = memo(function PlaneView({
       present((tabs, strip) => openView(tabs, view, title, on ?? strip));
       // Opening an extension's view by any route clears its offer (#4769).
       viewOpened(plane, view);
-      // Opening Settings, or bringing it forward, is a way into it: the keyboard goes there too
-      // (#1206, `settings/entering.ts`).
-      const place = placeOfView(view, plane);
-      if (place !== undefined) enterSettings(place);
     },
     [plane, present],
   );
@@ -5456,21 +5508,6 @@ export const PlaneView = memo(function PlaneView({
     reread: rereadPanels,
   });
 
-  /**
-   * Settings at the Project level (SE-19; the Project settings page before it, charter-app#252),
-   * opened when the window asks for it — the project's menu and the palette. Asked
-   * through the window even from this project's own palette, so there is one way in: the
-   * window brings the project forward and this opens its tab. `handled` keeps a rebuilt
-   * `showView` — it changes with the focused workspace — from opening it a second time for
-   * the same ask.
-   */
-  const handled = useRef(settingsAsked);
-  useEffect(() => {
-    if (settingsAsked === undefined || handled.current === settingsAsked) return;
-    handled.current = settingsAsked;
-    showView(settingsView("project"), SETTINGS_TAB_TITLE);
-  }, [settingsAsked, showView]);
-
   /** The title bar's ✋ asked for this project's Asks (#1692, #5644): shown, and given the
    *  keyboard. A clicked notification asks it at a chat (`inboxGroup`), which is brought
    *  forward too, beside its ask's row (#6003, ADR 0121 decision 12). */
@@ -5566,14 +5603,6 @@ export const PlaneView = memo(function PlaneView({
     showView(SAVING_VIEW, SAVING_TITLE);
   }, [savingAsked, showView]);
 
-  /** The Pool setup tab (spec #4469), opened from the palette for now. */
-  const poolSetupHandled = useRef(poolSetupAsked);
-  useEffect(() => {
-    if (poolSetupAsked === undefined || poolSetupHandled.current === poolSetupAsked) return;
-    poolSetupHandled.current = poolSetupAsked;
-    showView(POOL_SETUP_VIEW, POOL_SETUP_TITLE);
-  }, [poolSetupAsked, showView]);
-
   /** The Licences tab, asked from About (#1719) while this project is in front, as Saving is. */
   const licencesHandled = useRef(licencesAsked);
   useEffect(() => {
@@ -5612,48 +5641,19 @@ export const PlaneView = memo(function PlaneView({
     return () => window.removeEventListener(FIX_STARTED, started);
   }, [change, plane, showChat, showPlaced]);
 
-  /** Settings at a workspace's level (SE-20; charter-app#280), on that workspace's strip: what
-   *  its menu's and the palette's Workspace settings… open. */
+  /** Settings at a workspace's level (SE-20; charter-app#280), through the window's one way in
+   *  (#9997): what the workspace's menu's and the palette's Workspace settings… open. */
   const openWorkspaceSettings = useCallback(
-    (workspace: string) =>
-      showView(workspaceSettingsView(workspace), workspaceSettingsTitle(workspace), workspace),
-    [showView],
+    (workspace: string) => showSettings({ level: "workspace", plane, workspace }),
+    [plane],
   );
 
-  /**
-   * **Follows a link into Settings** (SE-22, `settings/links.ts`): the group is shown at its
-   * place, and the Settings tab for its level and target is opened — or brought forward, when
-   * it is open. A link this window cannot follow opens nothing.
-   */
+  /** **Follows a link into Settings** (SE-22, `settings/links.ts`) of this project's, through
+   *  the window's one way in (#9997), at the link's level. */
   const openSettingsAt = useCallback(
-    (link: SettingsLink) => {
-      const to = landing(link, plane);
-      if (to === undefined) return;
-      linkToGroup(to.place, link.group, link.setting, link.control);
-      showView(to.view, to.title, to.workspace);
-    },
-    [plane, showView],
+    (link: SettingsLink) => showSettingsLink(link, plane),
+    [plane],
   );
-
-  /** A link a view of this project asked for — the Saving view's Notice (NO-7) — opened the
-   *  same way. */
-  useEffect(() => {
-    const asked = (event: Event) => {
-      const wanted = (event as CustomEvent<SettingsLinkAsk>).detail;
-      if (wanted.plane === plane) openSettingsAt(wanted.link);
-    };
-    window.addEventListener(SETTINGS_LINK, asked);
-    return () => window.removeEventListener(SETTINGS_LINK, asked);
-  }, [plane, openSettingsAt]);
-
-  /** A link the window followed, opened the same way and for the same reason (SE-22). */
-  const settingsLinkHandled = useRef(settingsLinkAsked?.at);
-  useEffect(() => {
-    if (settingsLinkAsked === undefined || settingsLinkHandled.current === settingsLinkAsked.at)
-      return;
-    settingsLinkHandled.current = settingsLinkAsked.at;
-    openSettingsAt(settingsLinkAsked.link);
-  }, [settingsLinkAsked, openSettingsAt]);
 
   /** **Where a task's question is drawn** (#4565): a task's top is the chat it returns to,
    *  the nearest above it with a pane (`returnsTo`); Open task is the person's own press. */
@@ -5670,34 +5670,6 @@ export const PlaneView = memo(function PlaneView({
     }),
     [tabs, askedBy, showChat, openSettingsAt, showSideView, plane],
   );
-
-  /**
-   * The Settings tab, opened the same way and for the same reason (SE-16), **at the focused
-   * level** (SE-23, V89g): the focused workspace's, else this project's. The app menu's
-   * Settings… (`⌘,`, `Ctrl+,` off a Mac) and the palette's Settings… both land here; You is the
-   * window's answer when no project is open (`App.tsx`), and one press of the level switcher
-   * from here. The plane root is not a workspace, so it is the project's level.
-   */
-  const settingsTabHandled = useRef(settingsTabAsked);
-  useEffect(() => {
-    if (settingsTabAsked === undefined || settingsTabHandled.current === settingsTabAsked) return;
-    settingsTabHandled.current = settingsTabAsked;
-    const workspace = focused === OUTSIDE ? undefined : focused;
-    const open =
-      workspace === undefined
-        ? () => showView(settingsView("project"), SETTINGS_TAB_TITLE)
-        : () => openWorkspaceSettings(workspace);
-    open();
-  }, [focused, openWorkspaceSettings, settingsTabAsked, showView]);
-
-  /** Settings at the You level (SE-23's Your settings…), opened the same way. */
-  const yourSettingsHandled = useRef(yourSettingsAsked);
-  useEffect(() => {
-    if (yourSettingsAsked === undefined || yourSettingsHandled.current === yourSettingsAsked)
-      return;
-    yourSettingsHandled.current = yourSettingsAsked;
-    showView(settingsView("you"), SETTINGS_TAB_TITLE);
-  }, [yourSettingsAsked, showView]);
 
   /**
    * Focuses a workspace: the strip below it shows that workspace's chats, and one of them
@@ -5882,6 +5854,15 @@ export const PlaneView = memo(function PlaneView({
   const nameOfNow = useRef<(session: number) => string>((session) => String(session));
   /** What a chat the project lists is called now, or nothing for one it does not list. */
   const nameOfListed = useCallback((session: number) => chatNames.get(session), [chatNames]);
+  /** The open tasks that have reported and wait on their requests (#10654). */
+  const waitingTasks = useMemo(
+    () =>
+      [
+        ...(sidebar?.workspaces.flatMap((ws) => ws.chats) ?? []),
+        ...(sidebar?.unfiled ?? []),
+      ].filter((chat) => chat.from?.task === true && chat.from.request != null),
+    [sidebar],
+  );
   /**
    * What a chat is called here: as its row names it (`shownName`). **A chat the project does not
    * list yet** (#5308) is named as `shownName` will name it once its row arrives: the name of the
@@ -6270,6 +6251,7 @@ export const PlaneView = memo(function PlaneView({
                 harness={factsOf(content.session)?.harness ?? null}
                 report={factsOf(content.session)?.report ?? null}
                 outcome={factsOf(content.session)?.outcome ?? null}
+                request={factsOf(content.session)?.request ?? null}
               />
             ),
             // Its mark wears the chat's state, ✋ among them: the rail draws no second (#5447).
@@ -6831,7 +6813,6 @@ export const PlaneView = memo(function PlaneView({
   useOpenProposalAsked(plane, showView);
   // Open on a runner chat's change its row cannot show whole opens its own tab (#2046).
   useOpenRunnerWriteAsked(plane, showView);
-  useOpenRunnerDispatchAsked(plane, showView);
   /** A browser whose chat asked the person to take it over, taken over from its Ask (#2015):
    *  its view opens, where the bar says they drive and Done hands it back. */
   const showBrowserTakenOver = useCallback(
@@ -7369,6 +7350,16 @@ export const PlaneView = memo(function PlaneView({
     return () => window.removeEventListener(THEME_CHAT, asked);
   }, [change, plane, showPlaced]);
 
+  /** **A new chat on a pool**, asked at the end of its setup in Settings › Pools (#10265). */
+  useEffect(() => {
+    const asked = (event: Event) => {
+      const wanted = (event as CustomEvent<NewChatOnPoolAsk>).detail;
+      if (wanted.plane === plane) newChatOn(wanted.pool, wanted.workspace);
+    };
+    window.addEventListener(NEW_CHAT_ON_POOL, asked);
+    return () => window.removeEventListener(NEW_CHAT_ON_POOL, asked);
+  }, [plane, newChatOn]);
+
   // **Discuss** in an artifact's bar (#5957, ADR 0122 §5): a chat about the page, its tab placed here.
   useArtifactDiscuss(plane, showPlaced, setReport, setStartApproving);
 
@@ -7653,13 +7644,15 @@ export const PlaneView = memo(function PlaneView({
   useEffect(() => {
     branchActs.current = taskBranchActs;
   });
-  /** Clear finished: the rows go, and nothing else does. */
+  /** Clear finished: the rows go, and nothing else does. Answers why not, where the core
+   *  refused, for the row it was pressed on to say (#10931). */
   const clearFinished = useCallback(
-    (ids: string[]) => {
-      void commands
+    async (ids: string[]): Promise<string | undefined> => {
+      const cleared = await commands
         .clearFinishedTasks(plane, ids)
-        .catch(() => undefined)
-        .then(rereadFinished);
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      rereadFinished();
+      return cleared.status === "error" ? cleared.error : undefined;
     },
     [plane, rereadFinished],
   );
@@ -7717,21 +7710,20 @@ export const PlaneView = memo(function PlaneView({
     [reopenById],
   );
   /**
-   * **Resume, on the band of a pane left on a task that ended** (#4757, #4756): its finished row
-   * reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
-   * own. A refusal is the row's to say, as Reopen's is.
+   * **A task that ended, started again where chat `was` was shown** (#4757, #4756): its finished
+   * row reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
+   * own. A refusal is said where every refused press is (#10472), as the row may be out of sight.
    */
-  const resumeTaskIn = useCallback(
-    async (pane: number, task: FinishedTask) => {
-      const id = now.current.inFront;
-      const was =
-        id === undefined
-          ? undefined
-          : shownIn(now.current, id).find((one) => one.pane === pane)?.session;
+  const resumeTaskOver = useCallback(
+    async (was: number | undefined, task: FinishedTask) => {
       const said = await commands
         .reopenFinishedTask(plane, task.id, STARTING_SIZE.columns, STARTING_SIZE.rows)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
-      if (said.status === "error") return;
+      if (said.status === "error") {
+        setReport({ from: `resume:${was ?? task.id}`, refused: true, words: said.error });
+        rereadFinished();
+        return;
+      }
       const chat = said.data;
       noteStarted(chat);
       if (was === undefined)
@@ -7751,6 +7743,15 @@ export const PlaneView = memo(function PlaneView({
       rereadFinished();
     },
     [change, focused, forgetEndedFiled, noteStarted, plane, rereadFinished, showResumed],
+  );
+  /** **Resume, on the band of a pane left on a task that ended** ({@link resumeTaskOver}). */
+  const resumeTaskIn = useCallback(
+    (pane: number, task: FinishedTask) => {
+      const id = now.current.inFront;
+      const shown = id === undefined ? [] : shownIn(now.current, id);
+      return resumeTaskOver(shown.find((one) => one.pane === pane)?.session, task);
+    },
+    [resumeTaskOver],
   );
 
   /**
@@ -7821,9 +7822,11 @@ export const PlaneView = memo(function PlaneView({
       // Its tab keeps its pin: the tab is the same, its chat in a new session.
       noteStarted(chat);
       followRestart(was, chat.session);
+      // Try again, owed after Back's restart, goes into the new run (#10002).
+      retryFollowsRestart(plane, was, chat.session);
       change((tabs) => replaceSession(tabs, was, chat.session));
     },
-    [change, followRestart, noteStarted],
+    [change, followRestart, noteStarted, plane],
   );
 
   /**
@@ -7899,6 +7902,8 @@ export const PlaneView = memo(function PlaneView({
         setOwedRestarts((owed) => owed.filter((one) => one !== session));
         setRestartNotYet((was) => withoutKey(was, session));
         setRestartTrouble((was) => ({ ...was, [session]: why }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
       };
       void commands
         .restartChat(plane, session, STARTING_SIZE.columns, STARTING_SIZE.rows, now)
@@ -8031,8 +8036,9 @@ export const PlaneView = memo(function PlaneView({
       stop?.();
     };
   }, [plane]);
-  // **A chat whose browsers ended because the person narrowed its reach** (#2013): its tab
-  // says so, once. Filtered on the plane, as `chat-moved` is.
+  // **A note for an open chat's tab**: its browsers ended because the person narrowed its reach
+  // (#2013), or a sign-in left it on an older runner (#10687). Its tab says so, once. Filtered on
+  // the plane, as `chat-moved` is.
   useEffect(() => {
     let gone = false;
     let stop: (() => void) | undefined;
@@ -8139,14 +8145,28 @@ export const PlaneView = memo(function PlaneView({
    * owes it the restart (`ask_chat_restart`), and it happens when the chat's turn has ended.
    * Mid-turn it waits, as a restart for a grant does. A chat whose harness reports no state
    * restarts now: the person pressed for it, so there is nobody else to wait for.
+   *
+   * **A task whose program ended is closed in the core** (#10472), which restarts only an open
+   * chat: its way back is its finished row's Reopen, in the pane it was left in.
    */
   const askRestart = useCallback(
     async (session: number, { now }: { now: boolean } = { now: false }) => {
+      const ended = [...finishedNow.current.values()]
+        .flat()
+        .find((task) => task.chat === session && task.waits === null);
+      if (ended !== undefined) {
+        const why = whyNoReopen(ended);
+        if (why === undefined) await resumeTaskOver(session, ended);
+        else setReport({ from: `resume:${session}`, refused: true, words: why });
+        return;
+      }
       const said = await commands
         .askChatRestart(plane, session)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (said.status === "error") {
         setRestartTrouble((was) => ({ ...was, [session]: said.error }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
         return;
       }
       setRestartTrouble((was) => withoutKey(was, session));
@@ -8156,7 +8176,7 @@ export const PlaneView = memo(function PlaneView({
       if (now || !inItsTurn(chats.store.statesFor(chats.plane), session))
         restartOwed(session, { now });
     },
-    [chats, oweRestart, plane, restartOwed],
+    [chats, oweRestart, plane, restartOwed, resumeTaskOver],
   );
   /** **A note another window of the project cleared** (#5225): it is not said here again. */
   useEffect(() => {
@@ -8728,6 +8748,17 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, followRestart, isPinned, noteStarted, plane, settleChatNotes],
   );
+  /** The restarts the core owes, read again beside those this view holds. */
+  const readOwedAgain = useCallback(() => {
+    void commands
+      .owedRestarts(plane)
+      .then((owed) => {
+        if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
+        const core: readonly number[] = owed.data;
+        setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
+      })
+      .catch(() => undefined);
+  }, [plane]);
   const readRestoredNow = useRef(readRestored);
   useEffect(() => {
     readRestoredNow.current = readRestored;
@@ -8745,17 +8776,17 @@ export const PlaneView = memo(function PlaneView({
         .catch(() => undefined);
       // A chat put back from the session host is owed a restart as it comes back, after this
       // view first read the list, where its program holds the old app's forge route (#7962).
-      void commands
-        .owedRestarts(plane)
-        .then((owed) => {
-          if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
-          const core: readonly number[] = owed.data;
-          setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
-        })
-        .catch(() => undefined);
+      readOwedAgain();
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, [plane]);
+  }, [plane, readOwedAgain]);
+  // purlis owes a chat a restart by itself: its pool is signed in again (#10472).
+  useEffect(() => {
+    const listening = listen<string>(RESTARTS_OWED, ({ payload }) => {
+      if (payload === plane) readOwedAgain();
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane, readOwedAgain]);
 
   // Each chat of the launch as it starts, or is found not to. Read once more as the listener
   // is heard, for a chat that started before it was.
@@ -9402,7 +9433,7 @@ export const PlaneView = memo(function PlaneView({
       openWorkspaceSettings,
       switchLive: (workspace: string) => setLiveAsk(workspace),
       renameWorkspace,
-      openSettingsTab: windowDoes.openSettingsTab,
+      showSettingsAtFocus: windowDoes.showSettingsAtFocus,
       openYourSettings: windowDoes.openYourSettings,
       readAgain: rereadPanels,
       taskBranch: (id: string, act: "merge" | "discard") =>
@@ -10580,6 +10611,10 @@ export const PlaneView = memo(function PlaneView({
     running?: readonly string[];
     /** Its persona chats that have reported and close with it, by name. */
     closing?: readonly string[];
+    /** How many tasks waiting on their requests end with it, and with the chats at work below
+     *  it stopped too (#10654). */
+    waiting?: number;
+    waitingIfStopped?: number;
     /** How many tasks below the closing session have a tab of their own (#1489). */
     ownTabs?: number;
     /** The closing chat's theme drafts (#2332), which the close asks Keep or Revert about. */
@@ -10670,7 +10705,17 @@ export const PlaneView = memo(function PlaneView({
         const closing = Array.isArray(said?.tasks)
           ? said.tasks.filter((one) => one.closes_with_its_asker).map((one) => one.name)
           : [];
-        setEndingChat({ offer, session, smart, running, closing, drafts, fromALink });
+        setEndingChat({
+          offer,
+          session,
+          smart,
+          running,
+          closing,
+          waiting: said?.waiting,
+          waitingIfStopped: said?.waiting_if_stopped,
+          drafts,
+          fromALink,
+        });
         return { ok: true };
       }
       return carryOut(offer);
@@ -10799,7 +10844,7 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (stopped.status === "error") {
         setReport({ from: `close-stopping:${session}`, refused: true, words: stopped.error });
-        return false;
+        return stopped.error;
       }
       const gone = Array.isArray(stopped.data) ? stopped.data : [];
       // The chat End… was answered for keeps its pane, as ended (#5019). What the core stopped
@@ -10811,7 +10856,7 @@ export const PlaneView = memo(function PlaneView({
         );
         // Whatever below them the core did not end (it ends what is at work) has no tab left.
       }
-      return true;
+      return undefined;
     },
     [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
   );
@@ -10854,6 +10899,30 @@ export const PlaneView = memo(function PlaneView({
   );
   const goToWorkspace = useCallback(
     (workspace: string) => focusWorkspaceNow.current(workspace),
+    [],
+  );
+  /**
+   * **What a row of the Chats list opens**, held the same way (#5615): these are made anew with
+   * the tabs too, and handed as they are they drew every row for a chat that opened.
+   */
+  const openChatBrowserNow = useRef(openChatBrowser);
+  const reopenFinishedNow = useRef(reopenFinished);
+  const lookedAtFinishedNow = useRef(lookedAtFinished);
+  useEffect(() => {
+    openChatBrowserNow.current = openChatBrowser;
+    reopenFinishedNow.current = reopenFinished;
+    lookedAtFinishedNow.current = lookedAtFinished;
+  }, [openChatBrowser, reopenFinished, lookedAtFinished]);
+  const openChatOfRow = useCallback((session: number) => showChatNow.current(session), []);
+  const openBrowserOfRow = useCallback(
+    (shown: BrowserShown) => openChatBrowserNow.current(shown),
+    [],
+  );
+  const reopenOfRow = useCallback((task: FinishedTask) => reopenFinishedNow.current(task), []);
+  const lookedAtOfRow = useCallback((task: FinishedTask) => lookedAtFinishedNow.current(task), []);
+  const openChangesOfRow = useCallback(
+    (task: FinishedTask) =>
+      showViewNow.current(taskChangesView(task.id), taskChangesTitle(task.name)),
     [],
   );
   /**
@@ -11491,6 +11560,8 @@ export const PlaneView = memo(function PlaneView({
   // **Without what its chats are doing**, which is added as it is reported, below: that changes
   // with every move, and a report rebuilt here for each one was the whole view redrawn for each.
   // **Nor the queue** (#1034), for the same reason: what reads it is added there too (`queued`).
+  /** Its tasks that wait on their requests (#10654), which closing the project ends. */
+  const waitingOnRequests = waitingTasks.length;
   const mine = useMemo<
     Omit<PlaneReport, "ending" | "asking" | "offers" | "workspaces"> & {
       workspaces?: Omit<ReportedWorkspaces, "waiting">;
@@ -11499,6 +11570,7 @@ export const PlaneView = memo(function PlaneView({
     () => ({
       quiet: quietHere,
       settled,
+      waitingOnRequests,
       run,
       // Its stores, which All chats' rows in this window read a working chat's line from (#6013).
       lent: { chats, doings },
@@ -11533,8 +11605,8 @@ export const PlaneView = memo(function PlaneView({
               forget: (name: string) => void forgetDormantPin(name),
               // A chip's drag (#3128): the pins in the order they were dropped in.
               arrange: (order: readonly string[]) => void arrangePins(order),
-              // Its stale repos, for their workspaces' chips (#3650).
-              standing: staleClones.lines,
+              // Its low disks (#10747) and stale repos (#3650), for their workspaces' chips.
+              standing: onTheChips,
               focused,
             },
     }),
@@ -11544,13 +11616,14 @@ export const PlaneView = memo(function PlaneView({
       doings,
       dormantPins,
       forgetDormantPin,
-      staleClones.lines,
+      onTheChips,
       focused,
       pinnedWorkspaces,
       strips,
       nearBranch,
       ofWorkspace,
       quietHere,
+      waitingOnRequests,
       readOnlySaid,
       report,
       run,
@@ -11592,6 +11665,8 @@ export const PlaneView = memo(function PlaneView({
   // **Who it was sent to, and for which project, are part of what was sent** (#1037): a new
   // callback, or this view told it is another project, has heard nothing yet, so it is told once
   // even when nothing else moved.
+  /** What this window last told its Rust side a paired phone is shown of each chat (#10130). */
+  const phoneTold = useRef<string | undefined>(undefined);
   const reported = useRef<
     | {
         to: typeof onReport;
@@ -11642,8 +11717,19 @@ export const PlaneView = memo(function PlaneView({
           }),
         ),
         asks: waiting ?? [],
+        unanswered: stopsNotAnswered,
       });
       const fleetSaid = JSON.stringify(fleet);
+      // **What a paired phone's Chats tab is told of each chat** (#10130): the state this
+      // window worked out and when it came into it, handed to its Rust side as it changes, so
+      // the rule that picks a state is written once. Not every window may tell it: one shown
+      // off purlis's own window is refused, and says nothing.
+      const forPhones = forAPhone(fleet);
+      const phoneSaid = JSON.stringify([plane, forPhones]);
+      if (phoneTold.current !== phoneSaid) {
+        phoneTold.current = phoneSaid;
+        void commands.phoneChatStates(plane, forPhones).catch(() => undefined);
+      }
       const was = reported.current;
       const sameQueue = was?.queued === queued && sameList(was.queue, queue);
       if (
@@ -11708,6 +11794,7 @@ export const PlaneView = memo(function PlaneView({
     chats,
     chatClock,
     chatRows,
+    stopsNotAnswered,
     filedChats,
     quitting,
     mine,
@@ -11753,8 +11840,8 @@ export const PlaneView = memo(function PlaneView({
         });
       },
       // "Start a chat here" from a file's preview, with its lines (#1151): the row's own act.
-      start: (r) => {
-        void startChatHere(
+      start: (r) =>
+        startChatHere(
           { workspace: r.workspace, repo: r.repo, piece: r.piece, path: r.path },
           r.lines,
         ).then((ran) => {
@@ -11762,8 +11849,7 @@ export const PlaneView = memo(function PlaneView({
           // Approve and start… (#3968).
           if (ran.ok && ran.said === undefined) return;
           setReport(saidOf("file.chat", ran));
-        });
-      },
+        }),
     };
   }, [chatsByNumber, nameOf, nameOfListed, plane, showChat, sidebar, startChatHere, tabs]);
 
@@ -11801,7 +11887,7 @@ export const PlaneView = memo(function PlaneView({
   const derivedUpdates = useMemo(() => {
     const at = seenAt();
     return [
-      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at),
+      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at, waitingTasks),
       ...resumeUpdates(reopened, at),
       ...sandboxUpdates(sandboxBlocks, nameOf, at),
       ...awayUpdates(awayRefused ?? []),
@@ -11824,6 +11910,7 @@ export const PlaneView = memo(function PlaneView({
     ];
   }, [
     sidebar,
+    waitingTasks,
     browserAsksEnded,
     finishedTurns,
     onFinishRows,
@@ -11910,6 +11997,20 @@ export const PlaneView = memo(function PlaneView({
       [chatNames, shownElsewhere, tabWindow, tabs],
     ),
   );
+  /** What the sandboxes of the chats in no pane blocked: all the standing lines read of the
+   *  blocks, held while it says the same, so a block of a chat in a pane draws none of them. */
+  const panelessBlocks = useHeldWhileSame(
+    useMemo<Blocks>(
+      () =>
+        Object.fromEntries(
+          paneless.flatMap((session) => {
+            const blocks = sandboxBlocks[session];
+            return blocks === undefined ? [] : [[session, blocks]];
+          }),
+        ),
+      [paneless, sandboxBlocks],
+    ),
+  );
   /** The causes of the Notices each chat in no pane has standing in the Notices centre. */
   const [centred, setCentred] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
   /** Chat `session`'s Notice `cause` came to the Notices centre, or went (`NoticeInCentre`). */
@@ -11953,6 +12054,10 @@ export const PlaneView = memo(function PlaneView({
     const tasks = new Map(
       [...finishedTasks.values()].flat().map((task) => [`task:${task.id}`, task]),
     );
+    // A task that waits on its request has no finished row yet (#10654): Go shows its chat.
+    const onRequest = new Map(
+      waitingTasks.map((chat) => [`task:${chat.from?.waiting?.id}`, chat.session]),
+    );
     const away = new Map((awayRefused ?? []).map((one) => [awayUpdateKey(one), one]));
     const open = (session: number | null) =>
       session !== null && tabHolding(tabs, session) !== undefined ? session : undefined;
@@ -11976,7 +12081,7 @@ export const PlaneView = memo(function PlaneView({
       const session =
         update.kind === "arrived" && update.session !== null && chatNames.has(update.session)
           ? update.session
-          : open(update.session);
+          : (onRequest.get(update.key) ?? open(update.session));
       const go =
         task !== undefined
           ? () => (showFinished(task), read())
@@ -12144,6 +12249,7 @@ export const PlaneView = memo(function PlaneView({
     };
   }, [
     keptUpdates,
+    waitingTasks,
     finishedTurns,
     finishAsks,
     finishedTurns,
@@ -12421,6 +12527,7 @@ export const PlaneView = memo(function PlaneView({
         doctor={doctor}
         newBrowserAt={newBrowserAt}
         staleClones={staleClones}
+        lowDisks={lowDisks}
         savedNotice={savedNotice}
         setSavedNotice={setSavedNotice}
         showView={showView}
@@ -12439,7 +12546,7 @@ export const PlaneView = memo(function PlaneView({
         startNotes={startNotes}
         dismissStartNote={dismissStartNote}
         askRestart={askRestart}
-        sandboxBlocks={sandboxBlocks}
+        sandboxBlocks={panelessBlocks}
         dismissBlock={dismissBlock}
         askWithoutSandbox={restartWithoutSandbox}
         oweRestart={oweRestart}
@@ -12477,6 +12584,7 @@ export const PlaneView = memo(function PlaneView({
       doctor,
       newBrowserAt,
       staleClones,
+      lowDisks,
       savedNotice,
       showView,
       keptOpen,
@@ -12494,7 +12602,7 @@ export const PlaneView = memo(function PlaneView({
       startNotes,
       dismissStartNote,
       askRestart,
-      sandboxBlocks,
+      panelessBlocks,
       dismissBlock,
       restartWithoutSandbox,
       oweRestart,
@@ -12698,32 +12806,30 @@ export const PlaneView = memo(function PlaneView({
                           front={focusedChat(tabs)}
                           besides={besides}
                           noted={noted}
-                          onOpen={showChat}
+                          onOpen={openChatOfRow}
                           offers={found}
-                          onPress={press}
+                          onPress={pressHeld}
                           stopping={stopping}
                           wrapping={wrapping}
                           sandboxOf={sandboxOf}
                           finished={finishedTasks}
                           onClearFinished={clearFinished}
-                          onReopen={reopenFinished}
+                          onReopen={reopenOfRow}
                           clock={chatClock}
                           onDrawn={rowsDrawn}
                           reveal={revealed}
                           onRevealed={revealedSettled}
-                          onLookFinished={lookedAtFinished}
+                          onLookFinished={lookedAtOfRow}
                           restarts={restartsOnRows}
                           ending={taskEndInline}
                           onEndTask={endTaskOnRow}
                           onEndConfirm={answerTaskEndOnRow}
-                          onChanges={(task) =>
-                            showView(taskChangesView(task.id), taskChangesTitle(task.name))
-                          }
+                          onChanges={openChangesOfRow}
                           browsers={chatBrowsersShown}
                           kept={keptShown}
                           // The Browsers grid's button, while the grid has a tile (#2027).
                           anyBrowser={gridTiles.length > 0}
-                          onBrowser={openChatBrowser}
+                          onBrowser={openBrowserOfRow}
                           // The side panel's header (R123): the workspace, then the project, quiet.
                           heading={
                             <>
@@ -13209,15 +13315,10 @@ export const PlaneView = memo(function PlaneView({
                                     changed: memoryEdits.changed,
                                     onSaved: memoryEdits.onSaved,
                                     onClose: closeView,
-                                    showInstead: (from, to, title) => {
-                                      change((tabs) => showInstead(tabs, from, to, title));
-                                      // The level switcher moving Settings is a way into it (#1206).
-                                      const place = placeOfView(to, plane);
-                                      if (place !== undefined) enterSettings(place);
-                                    },
+                                    showInstead: (from, to, title) =>
+                                      change((tabs) => showInstead(tabs, from, to, title)),
                                   }}
                                   firstTask={firstTaskShown}
-                                  onNewChatOn={newChatOn}
                                   split={{
                                     of: (view) => splitOf(tabs, view),
                                     moved: (view, split) =>
@@ -13289,7 +13390,7 @@ export const PlaneView = memo(function PlaneView({
           drawn over the whole window, wherever the project that opened it is. One left open in
           a project that is no longer in front is put away with it and is there again when the
           project is. */}
-              <OnlyInFront>
+              <DialogsInFront>
                 {makingWorkspace && (
                   <NewWorkspace
                     plane={plane}
@@ -13589,10 +13690,17 @@ export const PlaneView = memo(function PlaneView({
 
                 {/* The one question a close asks about a view's unsaved work (#3929). */}
                 {unsavedAsk && (
-                  <UnsavedWorkQuestion
-                    asked={unsavedAsk}
-                    onAnswered={() => askUnsaved(undefined)}
-                  />
+                  <DialogEdge
+                    onClose={() => {
+                      askUnsaved(undefined);
+                      keepEditing(unsavedAsk.work, unsavedAsk.kept);
+                    }}
+                  >
+                    <UnsavedWorkQuestion
+                      asked={unsavedAsk}
+                      onAnswered={() => askUnsaved(undefined)}
+                    />
+                  </DialogEdge>
                 )}
 
                 {removing && (
@@ -13768,21 +13876,37 @@ export const PlaneView = memo(function PlaneView({
                     smart={endingChat.smart}
                     running={endingChat.running}
                     closing={endingChat.closing}
+                    waiting={endingChat.waiting}
+                    waitingIfStopped={endingChat.waitingIfStopped}
                     ownTabs={endingChat.ownTabs}
                     drafts={endingChat.drafts}
                     fromALink={endingChat.fromALink}
                     shell={endingChat.shell}
-                    onEnd={(stop, keepDrafts) => {
+                    // The dialog stays until the core has answered, so a refusal is said
+                    // where the end was pressed (#10931).
+                    onEnd={async (stop, keepDrafts) => {
                       const { offer: ending, session, drafts } = endingChat;
-                      setEndingChat(undefined);
-                      void (async () => {
-                        // The drafts first: they are the chat's, and go with it.
-                        if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        // Stop them: the core closes the chat too, in the one step. Keep them: the
-                        // ordinary close.
-                        if (stop && session !== undefined) void closeStopping(session, "close");
-                        else void carryOut(ending);
-                      })();
+                      // The drafts first: they are the chat's, and go with it.
+                      if (!(await settleDrafts(drafts, keepDrafts))) {
+                        setEndingChat(undefined);
+                        return undefined;
+                      }
+                      // Stop them: the core closes the chat too, in the one step. Keep them: the
+                      // ordinary close.
+                      let refused: string | undefined;
+                      if (stop && session !== undefined)
+                        refused = await closeStopping(session, "close");
+                      else {
+                        const ran = await carryOut(ending);
+                        if (!ran.ok) refused = ran.refused;
+                      }
+                      // Refused, its drafts are settled all the same, and are not asked about again.
+                      setEndingChat((was) =>
+                        refused === undefined || was === undefined
+                          ? undefined
+                          : { ...was, drafts: [] },
+                      );
+                      return refused;
                     }}
                     onSmartClose={(stop, keepDrafts) => {
                       const { session, drafts } = endingChat;
@@ -13790,7 +13914,8 @@ export const PlaneView = memo(function PlaneView({
                       if (session === undefined) return;
                       void (async () => {
                         if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        if (stop && !(await closeStopping(session, "smart_close"))) return;
+                        if (stop && (await closeStopping(session, "smart_close")) !== undefined)
+                          return;
                         await beginSmartClose(session);
                       })();
                     }}
@@ -13798,15 +13923,20 @@ export const PlaneView = memo(function PlaneView({
                   />
                 )}
 
-                {keptOnClose.length > 0 && (
-                  <KeepAsk
+                {/* Once the end's own dialog has gone: no dialog opens another. */}
+                {endingChat === undefined && keptOnClose.length > 0 && (
+                  <DialogEdge
                     key={`${keptOnClose[0].folder} ${keptOnClose.length}`}
-                    plane={plane}
-                    folder={keptOnClose[0].folder}
-                    workspace={keptOnClose[0].workspace}
-                    keptTo={keptOnClose[0].keptTo}
-                    onDone={() => setKeptOnClose((was) => was.slice(1))}
-                  />
+                    onClose={() => setKeptOnClose((was) => was.slice(1))}
+                  >
+                    <KeepAsk
+                      plane={plane}
+                      folder={keptOnClose[0].folder}
+                      workspace={keptOnClose[0].workspace}
+                      keptTo={keptOnClose[0].keptTo}
+                      onDone={() => setKeptOnClose((was) => was.slice(1))}
+                    />
+                  </DialogEdge>
                 )}
 
                 {picking && (
@@ -13912,10 +14042,10 @@ export const PlaneView = memo(function PlaneView({
                       setPicking(undefined);
                       setPickerTrouble(undefined);
                       setPickerPoolGone(undefined);
-                      // On the pool the picker named (#4484): setup carries on with it.
-                      void (pool === undefined ? Promise.resolve() : commands.poolSetupPool(pool))
-                        .catch(() => undefined)
-                        .then(() => showView(POOL_SETUP_VIEW, POOL_SETUP_TITLE));
+                      // The pool the picker named is in Settings › Pools, and with none a new
+                      // one's setup is (#4484, #10265).
+                      if (pool === undefined) windowDoes.openPoolSetup(plane);
+                      else showPool(pool, "overview", plane);
                     }}
                     fixing={pickerFixing}
                     onFix={(id) => void fixInPicker(id)}
@@ -13940,7 +14070,7 @@ export const PlaneView = memo(function PlaneView({
                     }}
                   />
                 )}
-              </OnlyInFront>
+              </DialogsInFront>
               {/* While a pane is dragged or placed (#4763, #4764): where it would land and what
                 it would do, drawn over everything at fixed places, placement mode's targets,
                 and what a reader is told. At the window's root, never inside a section that

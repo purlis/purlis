@@ -100,7 +100,7 @@ const NO_FACTS: TabFacts = { report: null, outcome: null, harness: null };
 
 /** What a tab is told of its chat beside the board, as its row has it (#4935). Its question is
  *  read where its state is (`useShownState`). */
-export type TabFacts = Pick<RowFacts, "report" | "outcome" | "harness">;
+export type TabFacts = Pick<RowFacts, "report" | "outcome" | "request" | "harness">;
 
 /** No names: what a tab with no hidden task that needs you is handed. */
 const NO_NAMES: readonly string[] = [];

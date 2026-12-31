@@ -21,7 +21,7 @@ import {
 } from "../pools";
 import { PoolLimits } from "../settings/PoolLimits";
 import { mintStartId } from "../startId";
-import { Button, ButtonRow } from "../ui/button/Button";
+import { Button } from "../ui/button/Button";
 import { CheckLine, CheckList } from "../ui/checks/Checks";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
@@ -37,7 +37,8 @@ const IMAGE_NOT_NAMED = "This build of purlis names no runner image, so give one
 
 /** What the Options hold, as typed. */
 export type Chosen = {
-  image: "ours" | "team";
+  /** purlis's image that runs chats, its image that builds code too (#9610), or a team's own. */
+  image: "ours" | "builds" | "team";
   team: string;
   cpus: string;
   memory: string;
@@ -117,13 +118,19 @@ function NewPoolOptions({
   chosen,
   choose,
   named,
+  ours,
+  builds,
   version,
   refused,
 }: {
   chosen: Chosen;
   choose: (to: Chosen) => void;
-  /** purlis's image of this version, where this build names one. */
+  /** The image the pool would be made from, where this build names one. */
   named: string | undefined;
+  /** purlis's image of this version that runs chats, where this build names one. */
+  ours: string | undefined;
+  /** Its image that builds code too (#9610), where this build names one. */
+  builds: string | undefined;
   version: string | undefined;
   refused: boolean;
 }) {
@@ -131,22 +138,36 @@ function NewPoolOptions({
   const read = shown.state === "read" ? shown.shown : undefined;
   const set = (key: keyof Chosen) => (to: string) => choose({ ...chosen, [key]: to });
   const team = chosen.image === "team" || named === undefined;
+  const of = version ? `purlis's image, ${version}` : "purlis's image, this version";
   return (
     <Options open={refused || (named === undefined && chosen.team === "")}>
-      {named !== undefined && (
+      {ours !== undefined && (
         <RadioGroup
           aria-label="Runner image"
-          value={chosen.image}
-          onChange={(to) => choose({ ...chosen, image: to === "team" ? "team" : "ours" })}
+          value={chosen.image === "builds" && builds === undefined ? "ours" : chosen.image}
+          onChange={(to) =>
+            choose({
+              ...chosen,
+              image: to === "team" ? "team" : to === "builds" ? "builds" : "ours",
+            })
+          }
         >
-          <Radio
-            value="ours"
-            description="A ready-made image with git, gh and glab, named by its digest below."
-          >
+          <Radio value="ours" description={`${of}, with git, gh and glab. About 0.5 GB.`}>
             <span className="pool-setup-choice">
-              {version ? `purlis's image, ${version}` : "purlis's image, this version"}
+              Runs chats
               <Recommended />
             </span>
+          </Radio>
+          <Radio
+            value="builds"
+            isDisabled={builds === undefined}
+            description={
+              builds === undefined
+                ? "This release has no image that builds code."
+                : `${of}, with Rust, Node and a C compiler too. About 2 GB.`
+            }
+          >
+            Runs chats and builds code
           </Radio>
           <Radio
             value="team"
@@ -169,7 +190,7 @@ function NewPoolOptions({
           help="purlis checks it keeps the contract before it makes anything."
         />
       )}
-      <h2 className="pool-setup-h2">Limits of its runner</h2>
+      <h5 className="pool-setup-h2">Limits of its runner</h5>
       <p className="pool-setup-does">
         Each is set to what purlis recommends. The limits on what's sent to a runner are under
         Options once the pool exists.
@@ -247,6 +268,7 @@ export function asked(name: string, image: string, chosen: Chosen): PoolAdding |
     suspend_after: text(chosen.after),
     frames: frames ?? null,
     width: width ?? null,
+    image_kind: chosen.image === "builds" ? "dev_lane" : null,
   };
 }
 
@@ -311,7 +333,7 @@ function MadePool({
         <Action
           does={action.does}
           main={action.label}
-          busy={adding.making}
+          pressing={adding.making}
           onMain={() => {
             adding.set({ making: true });
             void makeRunnerAgain(pool).then((why) => {
@@ -377,23 +399,35 @@ export function PoolStep({
     [],
   );
   const [offered, setOffered] = useState<ReleaseImage>();
+  // The image that builds code too (#9610), read beside it.
+  const [offeredBuilds, setOfferedBuilds] = useState<ReleaseImage>();
   const [command, setCommand] = useState<string>();
   useEffect(() => {
     if (shown.pool !== null) return;
     let live = true;
-    void readReleaseImage().then((read) => {
-      if (live) setOffered(read);
+    void Promise.all([readReleaseImage(), readReleaseImage("dev_lane")]).then(([read, builds]) => {
+      if (!live) return;
+      setOffered(read);
+      setOfferedBuilds(builds);
     });
     return () => {
       live = false;
     };
   }, [shown.pool]);
 
-  const named = offered && "image" in offered ? offered.image : undefined;
-  const reading = offered === undefined;
-  const newer = offered?.state === "newer" ? offered : undefined;
+  const ours = offered && "image" in offered ? offered.image : undefined;
+  const builds = offeredBuilds && "image" in offeredBuilds ? offeredBuilds.image : undefined;
+  // Code is built only on an image the release names: a choice of one it doesn't is purlis's own.
+  const chosen: Chosen =
+    adding.chosen.image === "builds" && builds === undefined
+      ? { ...adding.chosen, image: "ours" }
+      : adding.chosen;
+  const building = chosen.image === "builds";
+  const of = building ? offeredBuilds : offered;
+  const named = building ? builds : ours;
+  const reading = offered === undefined || offeredBuilds === undefined;
+  const newer = of?.state === "newer" ? of : undefined;
   const trouble = offered?.state === "trouble" ? offered.trouble : undefined;
-  const { chosen } = adding;
   const team = chosen.image === "team" || named === undefined;
   const using = team ? chosen.team.trim() : (named ?? "");
   // An empty box is the recommended name, one no pool here has (#6256), as an empty limit is its own.
@@ -494,12 +528,13 @@ export function PoolStep({
       adding={adding}
       breaks={breaks}
       named={named}
+      ours={ours}
+      builds={builds}
+      building={building}
       name={name}
       recommended={recommended}
       typing={typing}
       taken={taken}
-      others={shown.others}
-      changed={changed}
       chosen={chosen}
       team={team}
       newer={newer?.version}
@@ -520,19 +555,20 @@ export function PoolStep({
 export function MakingLine({
   pool,
   readStep,
+  says = "Making the pool and its runner. The first time, this downloads the runner.",
 }: {
   /** The pool being made, by the name it is given. */
   pool: string;
   readStep: () => Promise<StartStep | null>;
+  /** What the make does as a whole, said while no step of it is named. */
+  says?: string;
 }) {
   const { step, seconds } = useStepUnderWay(true, readStep, false);
   return (
     <p className="pool-setup-busy">
       <Loader2 aria-hidden size={18} className="spinning" />
       <span role="status">
-        {step?.name === "image_pull"
-          ? `${stepSaid(step.name, pool)}…`
-          : "Making the pool and its runner. The first time, this downloads the runner."}
+        {step?.name === "image_pull" ? `${stepSaid(step.name, pool)}…` : says}
       </span>{" "}
       <span>{seconds ?? 0} s</span>
     </p>
@@ -556,12 +592,13 @@ function NewPool({
   adding,
   breaks,
   named,
+  ours,
+  builds,
+  building,
   name,
   recommended,
   typing,
   taken,
-  others,
-  changed,
   chosen,
   team,
   newer,
@@ -575,13 +612,15 @@ function NewPool({
   adding: Adding;
   breaks: readonly string[];
   named: string | undefined;
+  ours: string | undefined;
+  builds: string | undefined;
+  /** The pool would be of purlis's image that builds code (#9610). */
+  building: boolean;
   name: string;
   /** The name an empty box gives the pool. */
   recommended: string;
   typing: (to: string) => void;
   taken: boolean;
-  others: readonly string[];
-  changed: () => void;
   chosen: Chosen;
   team: boolean;
   newer: string | undefined;
@@ -648,25 +687,12 @@ function NewPool({
               taken ? `You already have a pool called ${name.trim() || recommended}.` : undefined
             }
           />
-          {others.length > 0 && (
-            <section className="pool-setup-others" aria-label="Your pools">
-              <p className="pool-setup-does">Or carry on with a pool you already have:</p>
-              <ButtonRow size="md">
-                {others.map((other) => (
-                  <Button
-                    key={other}
-                    onPress={() => void commands.poolSetupPool(other).then(changed)}
-                  >
-                    {`Use pool ${other}`}
-                  </Button>
-                ))}
-              </ButtonRow>
-            </section>
-          )}
           <dl className="pool-setup-facts" aria-label="What purlis chose for you">
             <div>
               <dt>Image</dt>
-              <dd>{team ? "Your team's own" : "purlis's image, this version"}</dd>
+              <dd>
+                {team ? "Your team's own" : building ? "Runs chats and builds code" : "Runs chats"}
+              </dd>
             </div>
             <div>
               <dt>Limits</dt>
@@ -698,6 +724,8 @@ function NewPool({
               chosen={chosen}
               choose={adding.choose}
               named={named}
+              ours={ours}
+              builds={builds}
               version={newer}
               refused={breaks.length > 0}
             />
@@ -708,7 +736,9 @@ function NewPool({
       <Action
         does={step.next?.does}
         main={step.next?.label ?? "Create the pool"}
-        busy={adding.making || reading}
+        lacks={reading}
+        pressing={adding.making}
+        pressingSays="Creating the pool…"
         onMain={create}
       />
     </>

@@ -184,12 +184,17 @@ impl crate::planes::Held {
     /// **Audit, then record** (#1681), for this project: each Allow and removal is audited in
     /// its event log first, then written to `record` with the chat it came from; a record that
     /// cannot be written changes nothing. What every command that grants or takes back answers
-    /// its audit with.
+    /// its audit with. **An Allow this machine cannot keep is refused before it is audited**
+    /// ([`purlis_core::sandbox::local::takes_answers`]), so the audit never says it was given.
     pub(crate) fn audit_then_record<'a>(
         &'a self,
         record: Option<&'a Record>,
     ) -> impl Fn(Option<u32>, &grant::Audited<'_>) -> Result<(), String> + 'a {
         move |number, audited| {
+            if audited.granted && audited.level == grant::Level::You {
+                purlis_core::sandbox::local::takes_answers(self.root())
+                    .map_err(|why| format!("purlis allowed nothing: {why}."))?;
+            }
             self.hooks().record_grant(self.root(), number, audited)?;
             keep_audited(record, self.root(), self.chats(), number, audited);
             Ok(())
@@ -745,18 +750,7 @@ fn chat_network_of(
         .into_iter()
         .flat_map(|one| one.hosts)
         .collect();
-    let persona: Vec<String> = recorded
-        .persona
-        .as_deref()
-        .map(|persona| {
-            sandbox::persona::shown_in(root, &plane, &locks)
-                .into_iter()
-                .filter(|one| one.persona == persona && one.allowed())
-                .flat_map(|one| one.hosts)
-                .map(|host| host.to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let persona = persona_reach(root, &plane, &locks, recorded.persona.as_deref());
     let entries = record.map(|one| one.read(root, now)).unwrap_or_default();
     ChatNetwork {
         open: true,
@@ -779,6 +773,26 @@ fn chat_network_of(
             .flatten(),
         standing_sends: None,
     }
+}
+
+/// The hosts a chat as `persona` reaches as that persona's in the project at `root`: those a
+/// start there arms it with ([`sandbox::persona::Shown::armed_hosts`]), whatever its tool lines'
+/// states.
+fn persona_reach(
+    root: &Path,
+    plane: &sandbox::Plane,
+    locks: &sandbox::policy::Locks,
+    persona: Option<&str>,
+) -> Vec<String> {
+    let Some(persona) = persona else {
+        return Vec::new();
+    };
+    sandbox::persona::shown_in(root, plane, locks)
+        .into_iter()
+        .filter(|one| one.persona == persona)
+        .flat_map(|one| one.armed_hosts())
+        .map(|host| host.to_string())
+        .collect()
 }
 
 /// Each of `hosts` a chat's sandbox reaches, by why: one of the `open` hosts, one of its

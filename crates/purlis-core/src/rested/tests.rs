@@ -201,6 +201,7 @@ fn each_condition_alone_makes_a_chat_not_rested_with_its_own_reason() {
             Facts {
                 as_a_task: Some(AsATask {
                     owes_its_report: true,
+                    waits_on_its_request: false,
                 }),
                 ..at_rest()
             },
@@ -281,14 +282,16 @@ fn a_task_owing_its_report_and_one_whose_parent_waits_are_one_condition() {
     assert_eq!(
         AsATask::of(&from(Owed::Due)),
         AsATask {
-            owes_its_report: true
+            owes_its_report: true,
+            waits_on_its_request: false,
         }
     );
     for sent in [Owed::Nothing, Owed::Sent, Owed::Again, Owed::Failed] {
         assert_eq!(
             AsATask::of(&from(sent)),
             AsATask {
-                owes_its_report: false
+                owes_its_report: false,
+                waits_on_its_request: false,
             },
             "{sent:?}"
         );
@@ -456,6 +459,7 @@ fn the_operators_act_refuses_each_condition_but_those_that_only_hold_the_app_bac
         Facts {
             as_a_task: Some(AsATask {
                 owes_its_report: true,
+                waits_on_its_request: false,
             }),
             ..at_rest()
         },
@@ -485,6 +489,7 @@ fn the_operators_act_takes_a_parent_whose_tasks_reported_and_a_task_whose_report
     let a_task = Facts {
         as_a_task: Some(AsATask {
             owes_its_report: false,
+            waits_on_its_request: false,
         }),
         ..at_rest()
     };
@@ -493,6 +498,7 @@ fn the_operators_act_takes_a_parent_whose_tasks_reported_and_a_task_whose_report
     let owed = Facts {
         as_a_task: Some(AsATask {
             owes_its_report: true,
+            waits_on_its_request: false,
         }),
         ..at_rest()
     };
@@ -593,6 +599,7 @@ fn asking_about_its_own_work_lifts_no_other_refusal() {
         Facts {
             as_a_task: Some(AsATask {
                 owes_its_report: true,
+                waits_on_its_request: false,
             }),
             ..at_rest()
         },
@@ -608,4 +615,68 @@ fn asking_about_its_own_work_lifts_no_other_refusal() {
         );
         assert!(by_hand(&facts).is_err(), "{facts:?}");
     }
+}
+
+#[test]
+fn a_task_waiting_on_its_request_is_over_for_its_asking_chat_once_hibernated() {
+    use crate::dispatched::Ledger;
+    use crate::dispatchrecord::waiting_fixture::waiting_task_fixture;
+    let dir = tempfile::tempdir().unwrap();
+    let from = waiting_task_fixture(dir.path()).from;
+    // A hibernated chat has not ended, as the app sees it.
+    let seen = dispatched::Seen {
+        heard: true,
+        waiting: true,
+        ..Default::default()
+    };
+    let asker = |hibernated: bool| Facts {
+        tasks: vec![Task {
+            state: Ledger::default().state(7, &from, seen),
+            hibernated,
+        }],
+        ..at_rest()
+    };
+    assert_eq!(rested(&asker(true)), Ok(()));
+    assert_eq!(rested(&asker(false)), Err(NotRested::TaskOpen), "awake");
+}
+
+#[test]
+fn a_task_waiting_on_its_request_rests_whoever_looked_at_it_and_owes_no_report() {
+    use crate::dispatchrecord::waiting_fixture::waiting_task_fixture;
+    use crate::reopen::Owed;
+    let dir = tempfile::tempdir().unwrap();
+    let mut from = waiting_task_fixture(dir.path()).from;
+    let looked_at = |from: &crate::reopen::HandedFrom| Facts {
+        as_a_task: Some(AsATask::of(from)),
+        looked_at: true,
+        ..at_rest()
+    };
+    assert_eq!(rested(&looked_at(&from)), Ok(()));
+    // One kept open for another reason is still held by the clock.
+    from.report = Owed::Again;
+    assert_eq!(rested(&looked_at(&from)), Err(NotRested::LookedAt));
+}
+
+#[test]
+fn a_chat_is_never_hibernated_for_what_does_not_pass_and_what_passes_is_not_said_so() {
+    let with = |change: fn(&mut Facts)| {
+        let mut facts = at_rest();
+        change(&mut facts);
+        never(&facts)
+    };
+    assert_eq!(with(|_| {}), None);
+    assert_eq!(with(|one| one.line_coming = true), None);
+    assert_eq!(with(|one| one.looked_at = true), None);
+    assert_eq!(
+        with(|one| one.on_a_runner = true),
+        Some(NotRested::OnARunner)
+    );
+    assert_eq!(
+        with(|one| one.resumes_by_id = false),
+        Some(NotRested::CannotResume)
+    );
+    assert_eq!(
+        with(|one| one.reports_its_own_work = false),
+        Some(NotRested::CannotSeeItsOwnWork)
+    );
 }

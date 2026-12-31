@@ -115,7 +115,7 @@ export function AskFirst({
       cancel={{
         children: seen === undefined ? "Cancel" : "Close",
         reserve: ["Cancel", "Close"],
-        isDisabled: running,
+        unavailable: running,
       }}
       main={{
         // Said while the core runs it (D-630-3): a button that only greys out says nothing

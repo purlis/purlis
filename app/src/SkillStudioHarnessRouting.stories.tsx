@@ -23,7 +23,7 @@ import {
 } from "./skillStudio";
 import { skill, studio } from "./skillsListing.testkit";
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
-import { expectFocusInSight, tabInto } from "./stories.testkit";
+import { expectFocusInSight, pictureNow, scrolledToItsEnd, tabInto } from "./stories.testkit";
 import type {
   RouterGradePlan,
   RouterGradeScorecard,
@@ -427,6 +427,21 @@ export const HarnessSkillsNarrow: Story = {
 };
 
 /**
+ * **Pictured with the list pane at its end** (#8468). A walk by Tab scrolls the pane to each button
+ * it passes, and React Aria moves the keyboard a second time, a frame late, inside the budget
+ * table; so where the pane ends is the route's, which can differ between runs. The picture is of
+ * the pane at its end whatever the route, taken there and then.
+ */
+async function pictureTheListsEnd(canvas: ReturnType<typeof within>): Promise<void> {
+  // Before the pane is moved: the walk itself has to have brought the focus into sight.
+  expectFocusInSight();
+  const grid = canvas.getByRole("grid", { name: "Each chat's routing" });
+  await scrolledToItsEnd(grid, "The Routing page's list");
+  expectFocusInSight();
+  await pictureNow();
+}
+
+/**
  * **Routing**: the router with Change…, the budget and its grade, then each chat's start, the one
  * chosen beside the list with what it hid.
  */
@@ -440,7 +455,7 @@ export const Routing: Story = {
     await waitFor(() =>
       expect(canvas.getByText("figma-handoff, gpu-profile, lint-rs")).toBeInTheDocument(),
     );
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -486,7 +501,7 @@ export const RoutingWithAPromptThatFellBack: Story = {
     await tabInto(() => canvas.getByRole("grid", { name: "Each chat's routing" }));
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText("Last prompt")).toBeInTheDocument());
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -502,7 +517,7 @@ export const RouterScorecard: Story = {
     );
     await expect(canvas.getByRole("heading", { name: "lint-rs" })).toBeInTheDocument();
     await tabInto(() => canvas.getByTestId("router-grade-scorecard"));
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -520,7 +535,7 @@ export const RouterGradePlanPage: Story = {
       canvas.getByRole("button", { name: "Start grading · 18 chats" }),
     ).toBeInTheDocument();
     await tabInto(() => canvas.getByTestId("router-grade-plan"));
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 

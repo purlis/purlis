@@ -10,9 +10,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
-import { PoolSetupTab } from "./PoolSetupTab";
+import { PoolSetup } from "./PoolSetup";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
-import { expectFocusInSight, pinnedNow } from "./stories.testkit";
+import { expectFocusInSight, picturedWhole, pinnedNow, untilAtWork } from "./stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -127,16 +127,17 @@ function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "
 }
 
 const meta = {
-  component: PoolSetupTab,
+  component: PoolSetup,
+  afterEach: picturedWhole,
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div style={{ height: 720, display: "flex" }}>
+      <div style={{ inlineSize: "46rem" }}>
         <Story />
       </div>
     ),
   ],
-} satisfies Meta<typeof PoolSetupTab>;
+} satisfies Meta<typeof PoolSetup>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -279,9 +280,12 @@ export const ThePoolWasRefused: Story = {
   },
 };
 
+// By the keyboard: a click leaves its hover on the button, which WebKit draws on some runs only.
 const fold = async (canvasElement: HTMLElement, name: string) => {
-  const canvas = within(canvasElement);
-  await userEvent.click(await canvas.findByRole("button", { name }));
+  const button = await within(canvasElement).findByRole("button", { name });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(button).toHaveAttribute("aria-expanded", "true"));
 };
 
 /** Options open: the image, and every limit with what purlis recommends. */
@@ -290,10 +294,13 @@ export const OptionsOpen: Story = {
   play: async ({ canvasElement }) => {
     await fold(canvasElement, "Options");
     const canvas = within(canvasElement);
-    const ours = await canvas.findByRole("radio", { name: /purlis's image/ });
+    const ours = await canvas.findByRole("radio", { name: /^Runs chats(?! and)/ });
     ours.focus();
     await expect(ours).toHaveFocus();
     await expectFocusInSight();
+    // The image that builds code too (#9610), then a team's own.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(canvas.getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
     await userEvent.keyboard("{ArrowDown}");
     await expect(canvas.getByRole("radio", { name: /My team's own image/ })).toBeChecked();
     await expect(canvas.getByRole("textbox", { name: /Image, by digest/ })).toBeTruthy();
@@ -325,7 +332,7 @@ export const TheImagesDigestToCopy: Story = {
     pasted = undefined;
     await fold(canvasElement, "Options");
     const canvas = within(canvasElement);
-    const ours = await canvas.findByRole("radio", { name: /purlis's image/ });
+    const ours = await canvas.findByRole("radio", { name: /^Runs chats(?! and)/ });
     ours.focus();
     await userEvent.tab();
     const copy = canvas.getByRole("button", { name: /^Copy digest/ });
@@ -420,6 +427,7 @@ export const DownloadingTheRunnerImage: Story = {
       ),
     );
     await expect(canvas.getByText("0 s")).toBeVisible();
+    await untilAtWork(() => canvas.getByRole("button", { name: "Creating the pool…" }));
   },
 };
 

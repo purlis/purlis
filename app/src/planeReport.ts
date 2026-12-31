@@ -41,6 +41,9 @@ export type FirstChat = {
 export type PlaneReport = {
   /** Every chat it has open, with what each one is doing — what a quit would end. */
   ending: Ending[];
+  /** How many of its tasks wait on their requests (#10654): most have no tab, so {@link ending}
+   *  does not list them, and closing the project ends them too. */
+  waitingOnRequests?: number;
   /** Everything this project can do, for the window's one palette to list. */
   offers: Offer[];
   /** How the window carries a row out: this project's own dispatcher, so a row the palette
@@ -108,8 +111,9 @@ export type ReportedWorkspaces = {
   forget?: (workspace: string) => void;
   /** Puts the pins in `order` (#3128): a chip's drag along the title bar. */
   arrange?: (order: readonly string[]) => void;
-  /** **What stands about its workspaces**, one line each (#3650): its stale repos, read by the
-   *  project and listed in its Inbox, hung from each one's chip too, with the same ways. */
+  /** **What stands about its workspaces**, one line each (#3650): its low disks (#10747) and its
+   *  stale repos, read by the project and listed in its Inbox, hung from each one's chip too,
+   *  with the same ways. */
   standing?: readonly StandingNotice[];
   focused?: string;
   waiting: Readonly<Record<string, number>>;
@@ -148,12 +152,12 @@ export type WindowDoing = {
   /** Brings a project to the front and opens its Saving tab (charter-app#294). */
   openSaving: (plane: string) => void;
   openPoolSetup: (plane: string) => void;
-  /** Opens the Settings tab (SE-16) on the project in front, at its focused level (SE-23), or
-   *  draws it at You where the opener is when there is none. The window's, because which
+  /** Shows Settings over the window (SE-16) at the focused level of the project in front
+   *  (SE-23), or at You over the Welcome when there is none. The window's, because which
    *  project is in front is. */
-  openSettingsTab: () => void;
-  /** Opens the Settings tab at the You level (SE-23): on the project in front, or where the
-   *  opener is when there is none. */
+  showSettingsAtFocus: () => void;
+  /** Shows Settings over the window at the You level (SE-23): over the project in front, or
+   *  over the Welcome when there is none. */
   openYourSettings: () => void;
   /** Pinning a PROJECT is the window's, because the project strip is: a project that is not
    *  in front draws nothing, and its pin still has to be on that strip (ADR 0039). */

@@ -29,7 +29,7 @@ import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetInbox } from "./inboxRules";
 import { chatList, pressMenuPath } from "./menus.testkit";
 import { forgetProjectViews } from "./projectViews";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { findTree } from "./ui/tree/tree.testkit";
 import { showThePanel, stripNamed } from "./test-strips";
 
@@ -407,21 +407,26 @@ describe("the Chat log opens from each of its five entry points", () => {
     await landedOnTalksLog(asked, false);
   });
 
+  // The Blocked log is drawn in Settings, and its row's link leads out of it: Settings closes
+  // first, and the log opens once the project has settled (the leaving queue, #10012).
   it("the Chat log opens from each of its five entry points: a Blocked log row", async () => {
     const { asked } = core();
     render(<App />);
     await screen.findAllByTestId("pane");
 
     act(() =>
-      askSettingsLink(PLANE, {
-        group: "project.sandbox.network",
-        setting: "project.sandbox.network.blocked",
-      }),
+      showSettingsLink(
+        { group: "project.sandbox.network", setting: "project.sandbox.network.blocked" },
+        PLANE,
+      ),
     );
     const log = await screen.findByRole("list", { name: "Blocked log" }, { timeout: 3000 });
+    expect(screen.getByRole("region", { name: "Settings" })).toContainElement(log);
     const [row] = within(log).getAllByRole("listitem");
     await userEvent.click(within(row).getByRole("button", { name: "Open the chat log of talk" }));
 
+    // Settings closed, and the log is a tab of the project it was shown over.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Settings" })).toBeNull());
     await landedOnTalksLog(asked, true);
   });
 

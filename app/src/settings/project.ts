@@ -79,7 +79,7 @@ import {
   projectLevelSaid,
   YOUR_LEVEL,
   yourLevelControls,
-  yourLevelHelp,
+  YOUR_LEVEL_HELP,
 } from "./yourLevel";
 import { READS, askRead } from "../reads";
 import { sandboxCommandReturned } from "../sandboxAsked";
@@ -94,14 +94,15 @@ import {
   expectsRows,
   sandboxControls,
   sandboxNotes,
+  personaAnswersUnreadRow,
   personaHostsRows,
   sandboxReasons,
   sandboxSentence,
 } from "./sandbox";
 
 /**
- * **The Project level** (SE-17, #1167; V89b, V89e, V89h): a project's settings in the Settings
- * tab, grouped as General · Saving · Harness & profiles · Sandbox · Dispatch · Forges · Extensions ·
+ * **The Project level** (SE-17, #1167; V89b, V89e, V89h): a project's settings in
+ * Settings, grouped as General · Saving · Harness & profiles · Sandbox · Dispatch · Forges · Extensions ·
  * Appearance. "Saving" is the old page's Plane and Repos together.
  *
  * **The groups are data**, declared once in {@link projectGroups} with their stable ids, and
@@ -598,7 +599,7 @@ function declaredGroups(
     {
       id: "project.general",
       label: "General",
-      help: "What a chat starts on when nothing else names it, the update channel, the version lock, where branch folders go and what agents may send.",
+      help: "The workspace and persona a chat starts with when nothing else names one, the update channel, the version lock, where branch folders go and what agents may send.",
       settings: fromShared(
         "project.general",
         sharedGeneral.filter((one) => !isDefaultHarness(one)),
@@ -636,13 +637,15 @@ function declaredGroups(
         ? { after: harnessDeclarationRows(read.plane, read.declarations) }
         : {}),
     },
+    // A page of its own per profile. **Straight after the group they are pages of** (#10939): the
+    // nav gives a page to the group listed before it, so nothing may stand between them.
+    ...profilePages(read),
     // Its chats' skill budget (#4610), behind the Skill studio's flag.
     ...(skillStudio && read.plane !== undefined ? [projectSkillsGroup(read.plane)] : []),
     // An org's skill controls, read only, and what was audited (#6031), behind the same flag.
     ...(skillStudio && read.plane !== undefined
       ? [projectSkillSourcesGroup(read.plane, read.shared.file), projectSkillActsGroup(read.plane)]
       : []),
-    ...profilePages(read),
     // Which of purlis's refusals run here (Q308a, instruction 45), and what they let through.
     ...(read.plane !== undefined
       ? [policyGroup(read.plane, read.shared.file), policyLogGroup(read.plane)]
@@ -667,6 +670,8 @@ function declaredGroups(
       after: [
         // What the project expects and this machine has not allowed (ADR 0093).
         ...(read.plane !== undefined ? expectsRows(read.plane, read.sandbox) : []),
+        // Why they wait again, where the answers kept here could not be read (#10239).
+        ...(read.plane !== undefined ? personaAnswersUnreadRow(read.plane) : []),
         ...(read.plane !== undefined ? personaHostsRows(read.plane, read.sandbox) : []),
         ...(sharedOk ? sandboxReasons(read.shared, read.local, read.sandbox) : []),
       ],
@@ -691,7 +696,7 @@ function declaredGroups(
             : {
                 id: MY_HOSTS,
                 label: "Your hosts",
-                help: `Hosts your chats here reach besides the project's, on this machine only. Kept in ${read.local.file}.`,
+                help: "Hosts your chats here reach besides the project's, on this machine only.",
                 settings: [],
                 collection: hostsCollection(read.local, "myHosts"),
                 sub: true,
@@ -705,7 +710,7 @@ function declaredGroups(
           {
             id: YOUR_LEVEL,
             label: "Your level",
-            help: yourLevelHelp(read.local.file),
+            help: YOUR_LEVEL_HELP,
             settings: fromLocal(
               YOUR_LEVEL,
               yourLevelControls(read.entries.persona ?? [], projectLevelSaid(read.sandbox)),

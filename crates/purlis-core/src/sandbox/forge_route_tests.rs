@@ -16,13 +16,13 @@ fn real(path: &Path) -> PathBuf {
 
 /// A started sandbox for `harness` on `os`, where the app made the route folder `root`: found
 /// from `$TMPDIR` on macOS and `$XDG_RUNTIME_DIR` on Linux, as the app finds it.
-struct Started {
+pub(super) struct Started {
     _plane: tempfile::TempDir,
     _home: tempfile::TempDir,
     _runtime: tempfile::TempDir,
     root: PathBuf,
-    cwd: PathBuf,
-    applied: Applied,
+    pub(super) cwd: PathBuf,
+    pub(super) applied: Applied,
 }
 
 fn started(harness: Harness, os: Os) -> Started {
@@ -30,7 +30,7 @@ fn started(harness: Harness, os: Os) -> Started {
 }
 
 /// [`started`], for a chat running as `persona`.
-fn started_as(harness: Harness, os: Os, persona: Option<&str>) -> Started {
+pub(super) fn started_as(harness: Harness, os: Os, persona: Option<&str>) -> Started {
     let plane = tempfile::tempdir().expect("a plane");
     // A persona's chat is guarded only where the sandbox holds the person's credentials back,
     // which the full sandbox does and the plain floor does not.
@@ -287,7 +287,8 @@ fn claude_code_on_linux_is_wrapped_and_holds_the_route_folder_but_for_its_own_so
         let Form::ClaudeWrapped(wrap) = applied.form_in(Some(&it.cwd)) else {
             panic!("Claude Code on Linux is wrapped");
         };
-        let profile = claude_wrap::profile(&wrap, &it.cwd, tmp, &[4040], None).expect("a profile");
+        let profile =
+            claude_wrap::profile(&wrap, &it.cwd, tmp, &[4040], None, None).expect("a profile");
         assert_eq!(
             writes(&profile, &own),
             routed,
@@ -491,6 +492,7 @@ fn started_line_declaring(
     let at = At {
         cwd: Some(&it.cwd),
         hook_socket: None,
+        read_here: None,
         confinement: confined.then_some(&confinement),
         no_opt_out: false,
         purlis: None,

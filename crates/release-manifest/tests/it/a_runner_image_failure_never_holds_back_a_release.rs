@@ -101,3 +101,83 @@ fn a_manifest_names_the_runner_image_only_where_it_was_signed() {
     );
     assert!(script.contains("\"${runner[@]}\""), "{script}");
 }
+
+/// **A dev-lane image that fails never holds back the release either** (#9610): the manifest
+/// downloads its line only where it was signed, names it only then, and says on the run's
+/// summary which images it names.
+#[test]
+fn a_manifest_names_the_dev_lane_image_only_where_it_was_signed() {
+    let jobs = release_jobs();
+    let manifest = job(&jobs, "manifest");
+    assert!(
+        manifest
+            .needs()
+            .contains(&"runner-image-dev-lane-signature".to_owned()),
+        "{:?}",
+        manifest.needs()
+    );
+    let steps = manifest.steps();
+    let download = steps
+        .iter()
+        .find(|step| {
+            step_value(step, "with", "name")
+                == Some("purlis-runner-dev-lane-image-${{ needs.plan.outputs.version }}")
+        })
+        .expect("the manifest downloads the dev-lane image's line");
+    assert_eq!(
+        download
+            .iter()
+            .find_map(|line| line.trim().strip_prefix("if:"))
+            .map(str::trim),
+        Some("needs.runner-image-dev-lane-signature.result == 'success'")
+    );
+    let writes = steps
+        .iter()
+        .find(|step| step[0].contains("name: The manifest, and every check it has to pass first"))
+        .expect("the manifest is written");
+    assert_eq!(
+        step_value(writes, "env", "DEV_LANE_IMAGE_SIGNED"),
+        Some("${{ needs.runner-image-dev-lane-signature.result }}")
+    );
+    let script = run_lines(writes).join("\n");
+    assert!(
+        script.contains("if [ \"$DEV_LANE_IMAGE_SIGNED\" = success ]; then")
+            && script.contains("runner+=(--dev-lane-image runner/dev-lane-image.txt)"),
+        "{script}"
+    );
+    assert!(script.contains("$GITHUB_STEP_SUMMARY"), "{script}");
+}
+
+/// The dev-lane image is built on the runner image the release made, and signed as the
+/// dev-lane image, never as the runner image (#9610).
+#[test]
+fn the_dev_lane_image_is_built_on_the_releases_runner_image_and_signed_as_its_kind() {
+    let jobs = release_jobs();
+    let call = job(&jobs, "runner-image-dev-lane");
+    assert_eq!(call.needs(), ["gate", "plan", "keys", "runner-image"]);
+    assert!(
+        call.body
+            .iter()
+            .any(|l| l.trim() == "uses: ./.github/workflows/runner-image-dev-lane.yml"),
+        "{:?}",
+        call.body
+    );
+    assert!(
+        call.body
+            .iter()
+            .any(|l| l.trim() == "runner: ${{ needs.runner-image.outputs.image }}"),
+        "{:?}",
+        call.body
+    );
+    let signature = job(&jobs, "runner-image-dev-lane-signature");
+    let script: String = signature
+        .steps()
+        .iter()
+        .flat_map(|step| run_lines(step))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        script.contains("runner/dev-lane-image.txt \"$VERSION\" --dev-lane"),
+        "{script}"
+    );
+}

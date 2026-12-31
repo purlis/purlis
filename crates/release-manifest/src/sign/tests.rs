@@ -42,6 +42,26 @@ fn a_line_signed_with_the_updaters_key_is_one_the_app_takes_for_that_version() {
     }
 }
 
+/// **The dev-lane image's line is signed as its own kind** (#9610): the app takes it under
+/// `devLaneImage` and never as the runner image, though both lines are in one package.
+#[test]
+fn a_dev_lane_line_is_taken_as_the_dev_lane_image_and_never_as_the_runner_image() {
+    use purlis_core::runnerimage::{Kind, of_this_version_as};
+    let (secret, public) = a_key(None);
+    let version = "0.5.2-dev.3001";
+    let signature =
+        signed_image(Kind::DevLane, LINE, &secret, None, version, 1_790_077_121).unwrap();
+    let under = |key: &str| {
+        serde_json::json!({
+            "version": version,
+            key: { "image": LINE, "signature": signature },
+        })
+    };
+    let taken = of_this_version_as(Kind::DevLane, &under("devLaneImage"), &public, version);
+    assert_eq!(taken.unwrap().unwrap().as_str(), LINE);
+    assert!(of_this_version_as(Kind::Runner, &under("runnerImage"), &public, version).is_err());
+}
+
 #[test]
 fn a_key_the_password_does_not_open_signs_nothing() {
     let (secret, _) = a_key(Some("hunter2"));

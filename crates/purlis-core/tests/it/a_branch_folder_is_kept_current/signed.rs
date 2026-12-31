@@ -5,7 +5,6 @@
 //! signed with the app's key, and nothing it did not make is.
 
 use super::*;
-use purlis_core::commitsign::Signer;
 
 /// [`update`], as the app runs it for a chat whose person set up `signer`.
 fn signed_update(w: &World, piece: &str, step: &UpdateStep, signer: &Signer) -> (u8, String) {
@@ -58,7 +57,7 @@ fn a_rebase_signs_each_commit_it_replays_and_leaves_the_bases_alone() {
     commit_in(&piece, "two.txt", "two\n");
     w.they_commit("theirs.txt", "theirs\n");
     let main = out(&w.theirs, &["rev-parse", "HEAD"]);
-    let signer = Signer::generate().unwrap();
+    let signer = known_signer();
 
     let (code, said) = signed_update(&w, "p1", &start(None), &signer);
 
@@ -95,7 +94,7 @@ fn a_merge_signs_its_merge_commit_and_rewrites_no_commit_already_pushed() {
     let mine = out(&piece, &["rev-parse", "HEAD"]);
     w.they_commit("theirs.txt", "theirs\n");
     let main = out(&w.theirs, &["rev-parse", "HEAD"]);
-    let signer = Signer::generate().unwrap();
+    let signer = known_signer();
 
     let merge = UpdateStep::Merge {
         base: None,

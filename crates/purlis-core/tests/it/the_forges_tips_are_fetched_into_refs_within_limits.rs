@@ -7,7 +7,9 @@
 //! chunk is sent only what is new; a run past its deadline or its size budget is refused.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use purlis_core::heldact::{BaseObjects, FetchLimits, FromForge};
 use purlis_core::mergehold::HeadSha;
@@ -70,6 +72,7 @@ fn from(path: &Path) -> FromForge {
     FromForge {
         url: path.to_string_lossy().into_owned(),
         helper: None,
+        leave: None,
         cache: None,
     }
 }
@@ -114,6 +117,7 @@ fn an_address_with_user_information_lists_nothing_and_fetches_nothing() {
     let forge = FromForge {
         url: format!("user:secret@{}", s.forge.to_string_lossy()),
         helper: None,
+        leave: None,
         cache: None,
     };
     assert!(forge.advertised(&s.quarantine).is_none());
@@ -208,4 +212,70 @@ fn a_run_past_its_size_budget_is_refused_with_the_reason() {
         .fetch_all_within(&s.quarantine, &s.tips, &limits)
         .unwrap_err();
     assert!(why.contains("MiB beyond the base"), "{why}");
+}
+
+/// Set on the run of the test below that keeps its gits in its own group, as `purlis serve` does.
+#[cfg(unix)]
+const AS_THE_HOST: &str = "A_GIT_ON_LOAN_IS_ENDED_AS_THE_HOST";
+
+/// A forge that takes the request and never answers: git's own `git-remote-http`, which has the
+/// token, would wait on it for minutes. Its lock is free only once that has gone too.
+#[cfg(unix)]
+#[test]
+fn a_git_whose_credential_is_taken_back_is_ended_with_all_it_started() {
+    purlis_core::unsteered!();
+    if std::env::var_os(AS_THE_HOST).is_none() {
+        purlis_core::testrun::rerun_steered(
+            &[
+                "the_forges_tips_are_fetched_into_refs_within_limits::a_git_whose_credential_is_taken_back_is_ended_with_all_it_started",
+            ],
+            &[(AS_THE_HOST, "1".as_ref())],
+        );
+        return;
+    }
+    purlis_core::worktree::git::stay_in_the_callers_group();
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "."]);
+    let forge = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let called_off = Arc::new(AtomicBool::new(false));
+    let at = dir.path().join("reading.lock");
+    let leave: purlis_core::heldact::Leave = {
+        let (called_off, at) = (called_off.clone(), at.clone());
+        Arc::new(move || {
+            let lock = std::fs::File::create(&at).unwrap();
+            lock.try_lock_shared().unwrap();
+            Ok(purlis_core::heldact::InUse {
+                called_off: called_off.clone(),
+                lock,
+                until: Box::new(()),
+            })
+        })
+    };
+    let from = FromForge {
+        url: format!("http://{}/acme/app.git", forge.local_addr().unwrap()),
+        helper: None,
+        leave: Some(leave),
+        cache: None,
+    };
+    let taken_back = std::thread::spawn(move || {
+        // Once it is asked, so what git started is there and waits.
+        let asked = forge.accept().unwrap();
+        called_off.store(true, Ordering::Release);
+        asked
+    });
+    let base = HeadSha::try_from("a".repeat(40).as_str()).unwrap();
+
+    let started = Instant::now();
+    let why = from.fetch(dir.path(), &base).unwrap_err();
+
+    assert!(why.contains("no longer here"), "{why}");
+    let lock = std::fs::File::options().write(true).open(&at).unwrap();
+    while lock.try_lock().is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "what git started still runs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(taken_back.join().unwrap());
 }

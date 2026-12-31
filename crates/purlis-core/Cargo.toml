@@ -68,6 +68,9 @@ purlis-skills.workspace = true
 # purlis's one rule for a character a reader does not see, its one mark, and every generated
 # Unicode table the core asks (SK-49, #3172). A crate of this workspace, with no dependencies.
 purlis-unicode.workspace = true
+# Opt-in Usage data (#10706): the crate that decides what is kept and sent, which the iPhone app
+# can link without this one.
+purlis-usage-data.workspace = true
 # What a cluster lacks for the cluster operator: Pool setup's Check the cluster (#4492).
 purlis-cluster-doctor.workspace = true
 # What a chat's browser tools ask (#2013): the session protocol's browser acts, one vocabulary
@@ -181,7 +184,7 @@ subtle = "2"
 tempfile.workspace = true
 thiserror.workspace = true
 toml = { version = "1.1", features = ["preserve_order"] }
-# The Settings tab's writer (charter-app#252): an edit to `charter.toml` or
+# Settings' writer (charter-app#252): an edit to `charter.toml` or
 # `charter.local.toml` keeps every comment, blank line and key order the operator wrote. The
 # version already in this workspace's lockfile, so it adds no crate to the tree.
 toml_edit = "0.25"
@@ -292,7 +295,7 @@ fenced = []
 # What a test playing a chat's hook inside the host's own process needs and nothing else may
 # call (`hookwire::permission::ask_permission_of_an_admitted_host`, HP-6). Only tests turn it on.
 # It implies `e2e-clock`, so every test that reaches in has the test clock too.
-test-support = ["e2e-clock"]
+test-support = ["e2e-clock", "purlis-usage-data/test-support"]
 # The test clock (`forge::budget::VirtualClock`), the time seam's fakes and, later, the disk's
 # `Volume` and `Measure` fakes, and nothing else `test-support` gates (R-605, D25.6): the built
 # app's `e2e` build turns this on, and the policy stand-in, the token hook and the widened
@@ -337,6 +340,8 @@ purlis-session-protocol = { workspace = true, features = ["any-stream"] }
 purlis-terminal = { workspace = true, features = ["test-support"] }
 # A move of a skill caught at the instant a swap would land, for delete's and restore's tests.
 purlis-skills = { workspace = true, features = ["test-support"] }
+# The recording stand-in: a recipient and a carrier that reach nothing (#10706).
+purlis-usage-data = { workspace = true, features = ["test-support"] }
 # The frozen fuzz subsets under `fixtures/corpora/*-generated.jsonl.gz` are read through it.
 # Test-only, and already in this workspace's lockfile (Tauri's `png` pulls it in), with the
 # same default features — so it adds no crate to the tree and no licence to review.
@@ -345,6 +350,10 @@ proptest = "1"
 # The personal-data rules' patterns, parsed, so a test can show none of them reads past a line
 # break (#5672). The version `regex` itself builds on, so it adds no crate to the tree.
 regex-syntax = "0.8"
+# The lexer the compiler's macros read Rust with, so `seven_unsafe_blocks.rs` reads every source
+# as tokens: a comment, a string or a word is never a hit, and every written form of `unsafe` is
+# (#9910). Already in this workspace's lockfile; `span-locations` gives each token's line.
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 serde_json = { workspace = true }
 # A test that writes a program and then runs it goes through this and nothing else
 # (charter-app#81).

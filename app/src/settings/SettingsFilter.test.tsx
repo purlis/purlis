@@ -53,7 +53,7 @@ const sliders = () =>
   screen.queryAllByRole("slider").map((one) => one.getAttribute("aria-label") ?? one.id);
 const count = () => screen.getByRole("status", { name: "Settings found" });
 
-describe("filtering the Settings tab by name", () => {
+describe("filtering Settings by name", () => {
   it("has a labelled search box, empty, with the whole nav under it", () => {
     render(<SettingsTab />);
 

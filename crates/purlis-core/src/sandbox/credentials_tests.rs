@@ -18,9 +18,9 @@ use serde_json::Value;
 
 use super::*;
 
-const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
+pub(super) const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
 /// The floor under the shipped template, `watch`: the class is not held (Q325).
-const FLOOR: &str = "schema = 1\n";
+pub(super) const FLOOR: &str = "schema = 1\n";
 /// The floor where the project's policy enforces the class by its key (Q325).
 const FLOOR_ENFORCED: &str = "schema = 1\n[policy]\nsecrets.credential_files = \"enforce\"\n";
 /// The floor under `strict`, which enforces every family, this one among them.
@@ -67,7 +67,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
-fn machine(home: &Path, os: Os) -> Machine {
+pub(super) fn machine(home: &Path, os: Os) -> Machine {
     machine_with(home, os, &[])
 }
 
@@ -91,7 +91,7 @@ fn secrets_in(home: &Path) -> Vec<PathBuf> {
 }
 
 /// What a chat of `harness` starts under in a project saying `manifest`.
-fn started(
+pub(super) fn started(
     manifest: &str,
     harness: Harness,
     machine: &Machine,
@@ -127,14 +127,16 @@ fn written_in(applied: &Applied, cwd: &Path) -> String {
         Form::Codex(wrap) if floor => codex::floor_profile(&wrap, &[4040], Some(hook)),
         Form::Opencode(wrap) => opencode::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
         Form::Codex(wrap) => codex::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
-        Form::ClaudeWrapped(wrap) => claude_wrap::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
+        Form::ClaudeWrapped(wrap) => {
+            claude_wrap::profile(&wrap, cwd, tmp, &[4040], Some(hook), None)
+        }
         other => panic!("not a wrap: {other:?}"),
     }
     .expect("a profile")
 }
 
 /// [`written_in`], read as purlis's Linux wrap reads it.
-fn profile_in(applied: &Applied, cwd: &Path) -> Profile {
+pub(super) fn profile_in(applied: &Applied, cwd: &Path) -> Profile {
     Profile::parse(&written_in(applied, cwd)).expect("it reads")
 }
 
@@ -158,7 +160,7 @@ fn reaches(profile: &Profile, socket: &Path) -> bool {
     profile.allows(&Op::Connect(Remote::Unix(Some(socket))))
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub(super) fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
         .map(|items| {
@@ -342,15 +344,15 @@ fn a_claude_code_chat_held_from_credentials_never_reads_one() {
                 denied(&secret) && !read_again(&secret),
                 "{manifest}: {secret} is read: {deny_read:?} {allow_read:?}"
             );
-            // And its own Read tool, which Claude Code's sandbox does not hold.
+            // And its own Read tool, which Claude Code's sandbox does not hold: a rule on the SSH
+            // folder holds what is in it (#11065).
             let held_by = if secret.starts_with(&format!("{ssh}/")) {
-                format!("{}/**", &ssh[1..])
+                &ssh
             } else {
-                secret[1..].to_owned()
+                &secret
             };
             assert!(
-                deny.iter()
-                    .any(|rule| rule.starts_with("Read(") && rule.contains(&held_by)),
+                deny.contains(&format!("Read(/{held_by})")),
                 "{level:?}: no Read rule for {secret}"
             );
         }

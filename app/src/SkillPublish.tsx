@@ -140,7 +140,7 @@ export function SkillPublishPage({
       summary={stopped ? "Fix what stops it first." : "Opens a draft. You mark it ready."}
       summaryReserve={["Fix what stops it first.", "Opens a draft. You mark it ready."]}
       onCancel={onCancel}
-      cancel={{ children: "Cancel", isDisabled: sending }}
+      cancel={{ children: "Cancel", unavailable: sending }}
       main={{
         children: sending ? "Opening…" : main,
         reserve: [

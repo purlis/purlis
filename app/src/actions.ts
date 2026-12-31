@@ -121,7 +121,8 @@ import { inAFile, type Level } from "./settings/groups";
 const WORKSPACE_SKILLS = "workspace.skills";
 const PROJECT_SKILLS = "project.skills";
 import { profilePage } from "./settings/profileAddress";
-import { askSettingsLink, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import { SETTINGS_GROUP_ROW, type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import {
   changesTitle,
   changesView,
@@ -759,12 +760,12 @@ export type Does =
    *  the move are the core's (`workspace_rename`, `wscmd::rename`), as they are for
    *  `charter workspace rename` (charter#367). */
   | { verb: "renameWorkspace"; workspace: string }
-  /** Opens the Settings tab (SE-16) at the focused level (SE-23): the focused workspace's, else
-   *  the project in front's, else You. It writes nothing by itself: a value is changed on the
-   *  tab. */
-  | { verb: "openSettingsTab" }
-  /** Opens the Settings tab at the You level (SE-23): this machine's settings, whatever is
-   *  focused, so they stay one palette row away while a project is in front (V89c). */
+  /** Shows Settings over the window (SE-16) at the focused level (SE-23): the focused
+   *  workspace's, else the project in front's, else You. It writes nothing by itself: a value
+   *  is changed in Settings. */
+  | { verb: "showSettingsAtFocus" }
+  /** Shows Settings at the You level (SE-23): this machine's settings, whatever is focused, so
+   *  they stay one palette row away while a project is in front (V89c). */
   | { verb: "openYourSettings" }
   | { verb: "addDockerPool" }
   | { verb: "addClusterPool" }
@@ -1288,8 +1289,9 @@ export type Doing = {
   openStudioChat: (session: number) => void;
   /** Ends the chat's work link, through `chat_work_unlink`; a refusal is the core's sentence. */
   unlinkWorkItem: (session: number) => Promise<Ran>;
-  /** Ends the chat, once the person has answered End… (`EndingChat`). */
-  endChat: (session: number) => void;
+  /** Ends the chat, once the person has answered End… (`EndingChat`), or says why the core did
+   *  not (#10931). */
+  endChat: (session: number) => Promise<Ran>;
   /** Each answers a `Ran`, because a pin can be refused: the stores are bounded, and
    *  "charter pins at most 32 projects — unpin one first" is a sentence the operator can act
    *  on and must therefore reach them. */
@@ -1482,15 +1484,15 @@ export type Doing = {
   /** Brings that project to the front and opens its Saving tab. */
   openSaving: (plane: string) => void;
   openPoolSetup: (plane: string) => void;
-  /** Opens that workspace's settings tab on its strip, or brings forward the one already open. */
+  /** Shows Settings at that workspace's level. */
   openWorkspaceSettings: (workspace: string) => void;
   /** Asks whether to make that workspace LIVE or LOCAL, in a confirmation. */
   switchLive: (workspace: string) => void;
   /** Opens the rename dialog for one workspace. Nothing is renamed until it is answered. */
   renameWorkspace: (workspace: string) => void;
-  /** Opens the Settings tab at the focused level, or brings forward the one already open. */
-  openSettingsTab: () => void;
-  /** Opens the Settings tab at the You level, or brings forward the one already open. */
+  /** Shows Settings over the window at the focused level. */
+  showSettingsAtFocus: () => void;
+  /** Shows Settings over the window at the You level. */
   openYourSettings: () => void;
   /** Asks the focused workspace's reads again — the plane's, git's and the forge cache's —
    *  after one was refused (#1244): the explorer's Read again. */
@@ -2740,7 +2742,7 @@ export function catalogue(now: Now): Offer[] {
           menuOnly: true,
         });
       }
-    // Its settings (charter-app#280): the Settings tab at this workspace's level (SE-20), told
+    // Its settings (charter-app#280): Settings at this workspace's level (SE-20), told
     // apart by the name in the note, as `project.settings` rows are.
     offers.push({
       ...can(`workspace.settings:${workspace}`, "Workspace settings…", {
@@ -2865,7 +2867,7 @@ export function catalogue(now: Now): Offer[] {
   // You, which is the machine's and not a project's, so the row is there with no project open
   // too, as `extensions.show` is. The app menu's Settings… (`⌘,`) runs the same verb.
   offers.push({
-    ...can("settings.show", "Settings…", { verb: "openSettingsTab" }),
+    ...can("settings.show", "Settings…", { verb: "showSettingsAtFocus" }),
     note: "At the workspace you are in, else the project, else this machine's.",
     plus: PLUS_VIEWS,
   });
@@ -2881,7 +2883,7 @@ export function catalogue(now: Now): Offer[] {
   // front (#4484), else in its dialog; a cluster pool in its own dialog (#3292).
   offers.push({
     ...can("pool.add", "Add a pool…", { verb: "addDockerPool" }),
-    note: "A runner on your Docker, set up step by step in Pool setup.",
+    note: "A runner on your Docker, set up step by step in Settings.",
   });
   offers.push({
     ...can("pool.add-cluster", "Add a cluster pool…", { verb: "addClusterPool" }),
@@ -3937,7 +3939,7 @@ export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   putItBack: "folder_put_back (M4)",
   deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
   reveal: "folder_reveal over revealSaid (M4)",
-  startAnyway: "task_start_anyway (phase 4)",
+  startAnyway: "task_start_anyway (U9 draws it)",
   remove: "folders_preview / folders_apply (F2)",
   putAway: "folders_preview / folders_apply (phase 4)",
   clearBuildOutputs: "folders_preview / folders_apply (phase 4)",
@@ -4070,8 +4072,7 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "unlinkWorkItem":
       return doing.unlinkWorkItem(does.session);
     case "endChat":
-      doing.endChat(does.session);
-      return DID;
+      return doing.endChat(does.session);
     case "pinTab":
       return doing.pinTab(does.tab, does.pinned);
     case "tileAll":
@@ -4339,8 +4340,8 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "renameWorkspace":
       doing.renameWorkspace(does.workspace);
       return DID;
-    case "openSettingsTab":
-      doing.openSettingsTab();
+    case "showSettingsAtFocus":
+      doing.showSettingsAtFocus();
       return DID;
     case "openYourSettings":
       doing.openYourSettings();
@@ -4358,18 +4359,17 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       doing.taskBranch(does.id, does.act);
       return DID;
     case "openSettingsGroup":
-      // Through the window's link into Settings (SE-22), which brings the level's tab forward
-      // with the group shown and puts the keyboard in it. With no project there is no window
-      // of one to ask: the group is shown at You's place and Your settings… opens it.
-      if (does.plane === undefined) {
-        linkToGroup(settingsPlace("you"), does.group, does.setting);
-        doing.openYourSettings();
-      } else
-        askSettingsLink(does.plane, {
+      // Through the window's one way into Settings (SE-22, #9997), which brings the level's tab
+      // forward with the group shown and puts the keyboard in it. With no project the window
+      // shows a You group where the opener is.
+      showSettingsLink(
+        {
           group: does.group,
           ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
           ...(does.setting === undefined ? {} : { setting: does.setting }),
-        });
+        },
+        does.plane,
+      );
       return DID;
     case "curate":
       return doing.curate(does.subject, does.action, does.label);
@@ -4407,6 +4407,32 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
 }
 
 /**
+ * **Whether a row runs with Settings still shown** (spec #9987 § What stays live): the rows that
+ * change what Settings shows (Settings…, Your settings…, a project's or a workspace's settings,
+ * a group's or a setting's row, and a project's row or the switcher, as the rail does), and
+ * project close and move, which stay live; and Quit (#10005), whose question about drafts and a
+ * running sign-in is asked over Settings, so Keep editing finds it still shown. Every other row
+ * closes Settings first, then runs.
+ */
+export function runsUnderSettings(does: Does): boolean {
+  switch (does.verb) {
+    case "showSettingsAtFocus":
+    case "openYourSettings":
+    case "openSettings":
+    case "openWorkspaceSettings":
+    case "openSettingsGroup":
+    case "selectProject":
+    case "switchProject":
+    case "closeProject":
+    case "moveProject":
+    case "quit":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * **One row per Settings group** (#1201; SE-22's follow-ups): "Your settings: Text", "Project
  * settings: Saving", "Workspace settings: Repos". Each level's groups are named after the row
  * that opens the level (Your settings…, Project settings…, Workspace settings…), so a label two
@@ -4431,7 +4457,7 @@ function settingsGroupRows(
   // 2026-10-30).
   const rows: Offer[] = SETTINGS_GROUPS.you.map((one) => ({
     ...can(
-      `settings.group:${one.id}`,
+      `${SETTINGS_GROUP_ROW}${one.id}`,
       `Your settings: ${one.label}`,
       opens(one.id, plane === undefined ? {} : { plane }),
     ),
@@ -4445,7 +4471,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}`,
+        `${SETTINGS_GROUP_ROW}${one.id}`,
         `Project settings: ${one.label}`,
         opens(one.id, { plane }),
       ),
@@ -4458,7 +4484,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}:${workspace}`,
+        `${SETTINGS_GROUP_ROW}${one.id}:${workspace}`,
         `Workspace settings: ${one.label}`,
         opens(one.id, { plane, workspace }),
       ),
@@ -4527,7 +4553,7 @@ function profilePageRows(
   return (profiles ?? []).map((name) => {
     const group = profilePage(name);
     return {
-      ...can(`settings.group:${group}`, `Project settings: Profile ${name}`, {
+      ...can(`${SETTINGS_GROUP_ROW}${group}`, `Project settings: Profile ${name}`, {
         verb: "openSettingsGroup",
         group,
         plane,

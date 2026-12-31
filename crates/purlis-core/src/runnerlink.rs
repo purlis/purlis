@@ -13,6 +13,8 @@
 //! - **A runner holds one peer** (ADR 0078, ruled 2026-10-15): the desktop that paired it, in
 //!   `<config>/peers.json` ([`PEERS_FILE`]), which chats may neither read nor write. A runner
 //!   is paired once: a second pairing is refused whichever desktop asks, and the first stays.
+//! - **A native SSH host may be paired again, as itself** ([`pair_or_again`], D-10266-9): it keeps
+//!   its device id and key, answers the desktop it is paired with, and refuses any other.
 //! - **A kept claim's runner keeps its pairing** (#2057, ruled 2026-10-28): its home is on its
 //!   pod's own volume, so a pod made again finds its device id, key and peer there, and its
 //!   first step publishes the key it keeps ([`make_at_start_in`]). Its pairing is the claim's,
@@ -344,6 +346,81 @@ pub fn pair_with_key_made_at_start(
     Ok(paired)
 }
 
+/// Keeps `key`'s private half in `folder` as the link key, only where none is kept.
+fn keep_key(folder: &purlis_same_user::PrivateDirectory, key: &LinkKey) -> std::io::Result<()> {
+    let private = made_private(key).map_err(std::io::Error::other)?;
+    let hex = Zeroizing::new(hex_of(private.as_ref()));
+    folder.create_file(KEY_FILE, hex.as_bytes())
+}
+
+/// Keeps `desktop` in `store` as the one peer, only where none is kept.
+fn keep_peer(store: &purlis_same_user::PrivateDirectory, desktop: &Pinned) -> std::io::Result<()> {
+    let paired = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default();
+    let peers = serde_json::json!({
+        "version": 1,
+        "peers": [{
+            "device": desktop.device,
+            "key": hex_of(desktop.key.as_bytes()),
+            "paired": paired,
+        }],
+    });
+    store.create_file(PEERS_FILE, format!("{peers:#}\n").as_bytes())
+}
+
+/// `made`, where a file that is there already is no failure: another pairing made it just now.
+fn or_there(made: std::io::Result<()>) -> std::io::Result<()> {
+    match made {
+        Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
+}
+
+/// **Pair a native SSH host with `desktop`, again where it was paired before** (#10266,
+/// D-10266-9): its home is the person's account on a machine they keep, which a failed add or a
+/// removed pool leaves behind, and it can't be thrown away as a container's is.
+///
+/// It stays the machine it was: a device id and a link key it keeps are kept on, and one that is
+/// missing is made. A pairing with this same desktop is answered as it stands. **One with another
+/// desktop is refused and stays**, so no desktop takes a machine from another.
+pub fn pair_or_again(config_root: &Path, desktop: &Pinned) -> Result<Pinned, String> {
+    let paired = || match answering(config_root)? {
+        None => Ok(None),
+        Some((ours, peer)) if &peer == desktop => Ok(Some(Pinned {
+            key: ours.key.public(),
+            device: ours.device,
+        })),
+        Some(_) => Err(format!(
+            "this machine is paired with another desktop, which stays its peer. Remove the pool \
+             on that desktop first. If you no longer have it, delete {} on this machine, then add \
+             it again",
+            crate::machine::dir(config_root).join(PEERS_FILE).display()
+        )),
+    };
+    if let Some(already) = paired()? {
+        return Ok(already);
+    }
+    crate::machine::device_id(config_root)
+        .map_err(|why| format!("this machine's device id could not be kept: {why}"))?;
+    let folder = &crate::machine::charterd(config_root);
+    let held = purlis_same_user::PrivateDirectory::open(folder)
+        .map_err(|why| format!("the session host's folder could not be opened: {why}"))?;
+    let store = purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
+        .map_err(|why| format!("the machine store could not be opened: {why}"))?;
+    if key(folder)?.is_none() {
+        let made = LinkKey::generate().map_err(|why| why.to_string())?;
+        or_there(keep_key(&held, &made))
+            .map_err(|why| format!("this machine's link key could not be kept: {why}"))?;
+    }
+    or_there(keep_peer(&store, desktop)).map_err(|why| {
+        format!("the desktop this machine is paired with could not be kept: {why}")
+    })?;
+    // Read back: of two desktops at once, the one that was kept is answered.
+    paired()?.ok_or_else(|| "this machine's pairing did not read back as it was made".to_owned())
+}
+
 /// [`pair`], with the key `key` gives, asked for once the home is known to hold no pairing.
 fn pair_with(
     config_root: &Path,
@@ -377,30 +454,14 @@ fn pair_with(
                 .to_owned()
         })?;
     let key = key()?;
-    let hex = Zeroizing::new(hex_of(made_private(&key)?.as_ref()));
-    held.create_file(KEY_FILE, hex.as_bytes())
-        .map_err(|why| match why.kind() {
-            std::io::ErrorKind::AlreadyExists => made_already("a link key"),
-            _ => format!("the runner's link key could not be kept: {why}"),
-        })?;
-    let paired = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_secs())
-        .unwrap_or_default();
-    let peers = serde_json::json!({
-        "version": 1,
-        "peers": [{
-            "device": desktop.device,
-            "key": hex_of(desktop.key.as_bytes()),
-            "paired": paired,
-        }],
-    });
-    store
-        .create_file(PEERS_FILE, format!("{peers:#}\n").as_bytes())
-        .map_err(|why| match why.kind() {
-            std::io::ErrorKind::AlreadyExists => made_already("a peers file"),
-            _ => format!("the desktop this runner is paired with could not be kept: {why}"),
-        })?;
+    keep_key(&held, &key).map_err(|why| match why.kind() {
+        std::io::ErrorKind::AlreadyExists => made_already("a link key"),
+        _ => format!("the runner's link key could not be kept: {why}"),
+    })?;
+    keep_peer(&store, desktop).map_err(|why| match why.kind() {
+        std::io::ErrorKind::AlreadyExists => made_already("a peers file"),
+        _ => format!("the desktop this runner is paired with could not be kept: {why}"),
+    })?;
     match answering(config_root)? {
         Some((ours, peer))
             if ours.key.public() == key.public() && ours.device == device && &peer == desktop =>

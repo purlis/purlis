@@ -50,12 +50,26 @@
 /* **Nothing in the window rubber-bands** — the operator: *"our charter app scroll now bouncing -
    lets disable scroll bouncing"*. macOS's WebView overscrolls the page and every scroll
    container with an elastic bounce, which in an app shell pulls the whole window's chrome down
-   and off its edges. `none` on every element stops the bounce and stops a scroll chaining out
-   of a panel into the page, which a desktop app wants too: a region scrolls, the window never
-   does. */
+   and off its edges. `none` on the window and on what scrolls stops the bounce and stops a
+   scroll chaining out of a panel into the page, which a desktop app wants too: a region scrolls,
+   the window never does.
+
+   **Never on every element** (#10940): `none` also keeps the wheel where it is, so a name cut by
+   `overflow: hidden`, or a code box that only scrolls sideways, kept a wheel it could not use and
+   the list under it stood still. The build adds `none` to each rule that makes a box scroll, on
+   the axes it scrolls (`overscroll.ts`); here are the window and what no rule of ours says
+   scrolls. */
 * {
   box-sizing: border-box;
+}
+
+:root,
+body {
   overscroll-behavior: none;
+}
+
+textarea {
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -1451,6 +1465,16 @@ body {
   overflow: hidden;
 }
 
+/* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path
+   keeps room for one name at its least, taken from the end of the state, and starts at its start,
+   so what is past its edge can be scrolled to (`PaneCrumbs.tsx`); cut from its start, it cannot.
+   Only once the keyboard put it there, never for a press, which must not move a name from under the
+   pointer: the component says so, since WebKit's own `:focus-visible` may match after one. */
+.pane-crumbs .crumb-path[data-keyboard] {
+  justify-content: flex-start;
+  min-width: 1.5em;
+}
+
 /* A name in the path, a way to that chat or not: its place in the line, and how it gives way.
    A way is the button family's quiet ghost drawn inline (#3264), which draws its look; a name
    that is no way is words in the line's colour. */
@@ -1497,6 +1521,18 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+}
+
+/* **While the keyboard is on it, it is whole** (#10941): its hint makes it a stop, and a stop is
+   never one with no words. The end of the state gives it the room. */
+.pane-crumbs .crumb-by:focus-visible {
+  flex-shrink: 0;
+}
+
+.pane-crumbs:has(.crumb-by:focus-visible) .shown-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* **Brief, on the breadcrumb line** (#1494, `Brief.tsx`): one small icon button after the
@@ -2178,6 +2214,17 @@ body {
   overflow-y: auto;
 }
 
+/* **Settings over the window is the window's height, never its content's** (#10160). The cover
+   (`settings/Cover.tsx`) draws its view in `.panes` here, where `.panes` was a plain block: the
+   view's `flex` and `min-height: 0` meant nothing, it grew to the page, and the page's rows,
+   the one scroller, had no height to scroll in, while the nav stopped where its groups did. A
+   flex column gives the view the room under the bar, as a tab's pane does.
+   `Cover.stories.tsx` measures it at a short window. */
+.body > .panes:has(> [data-settings-cover]) {
+  display: flex;
+  flex-direction: column;
+}
+
 /* **The regions** (ADR 0038). A column of two: a row of the left side, the panes and the
    right-hand side, and the **Panel** under the three, the row's whole width (#1737). Every
    boundary is a `[data-separator]`, which is the same handle the pane splits use. */
@@ -2681,6 +2728,29 @@ body {
 .inbox-said {
   margin: 0;
 }
+/* **A held dispatch's brief in its card** (#9922): the chat's words, its line breaks kept, in
+   the secondary tier as a chat's own words in a row are. */
+.inbox-brief-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* **A held dispatch's start in its card** (#9606): the step under way, then its time. */
+.inbox-starting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.inbox-starting > p {
+  margin: 0;
+}
+/* A send's bar takes a row of its own, under the step (#9928). */
+.inbox-starting-bar {
+  flex-basis: 100%;
+}
 /* A command over several lines, one per line (#3502). */
 .ask-lines {
   display: flex;
@@ -2756,6 +2826,11 @@ body {
 .inbox-refused {
   margin: 0;
   color: var(--text-secondary);
+}
+/* A vault's refusal is laid out over lines, what its program said on lines of its own. */
+.inbox-refused,
+.secret-ask-refused {
+  white-space: pre-line;
 }
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */
@@ -3499,10 +3574,11 @@ body {
   unicode-bidi: isolate;
 }
 
-/* The filter over the list: the box, then its two chips. The box gives way first. */
+/* The filter over the list: the box, then the button that goes to a hidden chat that needs you
+   (#10926), on one line whatever the width, so its coming moves no row. The box gives way first,
+   and the button is never cut. */
 .chats-filter {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -3527,8 +3603,8 @@ body {
    they take no line of their own; both stay in the accessibility tree while they are empty, so
    what they come to say is announced. They take what the title and the scope switch leave and
    never push the switch to a line of its own; cut short where that is narrow, with the whole
-   of it as its tooltip; the button that goes to a hidden chat that needs you is first and is
-   never cut. */
+   of it as its tooltip. No control stands in them: a line that cuts its words would cut it and
+   its ring too (#10926). */
 /* One line high whether it says something or nothing, so its words coming or going never moves
    the title's line, or a row under it. */
 .chats-notes {
@@ -5129,6 +5205,30 @@ body {
   color: var(--danger-text);
 }
 
+/* The ways to read more before an answer about Usage data (`UsageDataQuestion.tsx`, #10707), and
+   what a dialog holds to be read (`ReadingPane.tsx`). */
+.usage-data-more,
+.reading-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.usage-data-more {
+  margin-block-start: var(--space-5);
+}
+
+/* Its focus ring is drawn inside its edge, clear of the words. */
+.reading-pane {
+  align-items: stretch;
+  padding: var(--space-3);
+}
+
+:is(.usage-data-more, .reading-pane) > p {
+  margin: 0;
+}
+
 /* What the version brought. The body scrolls, bounded, and the title and Close around it stay
    where they are however long a release is. */
 .about-body {
@@ -5543,6 +5643,12 @@ body {
   overflow-y: auto;
 }
 
+/* An act's words are what a person looks for, so where it applies gives way first (#10008). */
+.shortcuts-list [data-part="label"] {
+  flex-shrink: 0;
+  max-inline-size: 70%;
+}
+
 /* **Devices** (#2052, `DevicesView.tsx`): no heading of its own (#3147). Refresh is its first
    row, keeping the room the pane's actions take at its end; the devices and the use scroll under
    it. */
@@ -5755,9 +5861,19 @@ nav.piece-files-head {
   height: 100%;
 }
 
-/* The merge view grows to its two documents; its box scrolls them together. */
+/* CodeMirror makes this box scroll, in a stylesheet of its own (`overscroll.ts`). */
+.light-editor .cm-scroller {
+  overscroll-behavior: none;
+}
+
+/* The merge view grows to its two documents; its box scrolls them together, so each side leaves
+   it the wheel up and down. */
 .light-editor.merge {
   overflow-y: auto;
+}
+
+.light-editor.merge .cm-scroller {
+  overscroll-behavior-y: auto;
 }
 
 /* The merge view's differences from the keyboard (#1862): a button each, under the view. */
@@ -7220,9 +7336,14 @@ nav.piece-files-head {
 .ui-settings {
   display: grid;
   flex: 1 1 auto;
-  /* 236 px (R37) wherever the pane is 944 px or more; narrower, a quarter of it and never under
-     180 px, so a table on the page keeps its columns at the default window (#1859). */
-  grid-template-columns: clamp(180px, 25%, 236px) minmax(0, 1fr);
+  /* 236 px (R37) at the default text's root of 14 px, at every width beside the page, so the level
+     switcher's words are whole there (#10161), and wider as the text grows, so they stay whole at
+     the largest (#10008). It gave way to a quarter of the pane while Settings shared the window
+     with the sidebars (#1859); over the window it has the room. */
+  grid-template-columns: calc(236rem / 14) minmax(0, 1fr);
+  /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
+     column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
   min-inline-size: 0;
 }
@@ -7245,14 +7366,19 @@ nav.piece-files-head {
 
 .ui-settings-side > [data-scope="segmented-control"] {
   align-self: flex-start;
+  /* Its words are the levels' alone (#10161), which fit; in a face wider than any built-in
+     theme's, one is cut inside the column, never past it. */
+  max-inline-size: 100%;
 }
 
+/* A path or a name longer than the column breaks inside it, never past its edge (#10161). */
 .ui-settings-about {
   margin: 0 var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 /* The search (#2920, N27): its box across the column, so its words are whole, and the "Set
-   here" toggle under it, at the column's start. */
+   here" filter under it, at the column's start. */
 .ui-settings-search {
   display: flex;
   flex-direction: column;
@@ -7375,9 +7501,9 @@ nav.piece-files-head {
   max-inline-size: 860px;
 }
 
-/* **A page's header** (R48): its title at 18/600, its blurb in the muted words at most 64
-   characters wide, and the line that says where it is kept, the file as code, then Edit as
-   TOML. */
+/* **A page's header** (R48): its title at 18/600, its blurb in the muted words, as wide as
+   the rows under it (#10161: one width for the page), and the line that says where it is kept, the
+   file as code, then Edit as TOML. */
 .ui-setting-head h2 {
   margin: 0;
   text-wrap: balance;
@@ -7385,7 +7511,6 @@ nav.piece-files-head {
 
 .ui-setting-blurb {
   margin: var(--space-2) 0 0;
-  max-inline-size: 64ch;
 }
 
 .ui-setting-where {
@@ -7394,6 +7519,12 @@ nav.piece-files-head {
   align-items: center;
   gap: var(--space-3);
   margin: var(--space-4) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* A long path breaks in the header rather than running past it (#10161). */
+.ui-setting-where > span {
+  min-inline-size: 0;
 }
 
 .ui-setting-head {
@@ -7454,6 +7585,20 @@ nav.piece-files-head {
   font-size: var(--font-size-xs);
   color: var(--danger-text);
   background: var(--danger-surface);
+}
+
+/* A field that names a vault entry (#3186): its picker over what it holds or refused, and the way
+   to the vault. */
+.secret-field {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  justify-items: start;
+  min-width: 0;
+}
+
+.secret-field > p {
+  margin: 0;
 }
 
 /* What charter refuses in a level's files as they stand, above the chosen group. */
@@ -7602,6 +7747,12 @@ nav.piece-files-head {
   gap: var(--space-3);
 }
 
+/* The keyboard's ring where a setting took the place of its own button (#10942): outside, since
+   the setting has no padding and a ring inside it would be drawn over its words. */
+:is(.ui-setting-status, .ui-setting-entries):focus-visible {
+  outline-offset: var(--focus-ring-offset);
+}
+
 .ui-setting-status p {
   margin: 0;
 }
@@ -7651,6 +7802,13 @@ nav.piece-files-head {
   overflow-wrap: anywhere;
 }
 
+/* A phone's new key under what it approves with (ADR 0136): its line, then the press. */
+.ui-phone-new-key {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
 /* **Where Settings is narrow** (R75): under 728 px of its pane (the prototype's 760 px window
    less its 16 px gutters, the width its tab had) the side column is a band over
    the page, its pages one sideways-scrolling row, and each row's label goes over its control,
@@ -7687,6 +7845,20 @@ nav.piece-files-head {
      (#1859): its frame kept under the table family's 32rem, where it stacks, so it never
      scrolls sideways in a page between that and its own least width. */
   .ui-settings-page .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+    max-inline-size: 31rem;
+  }
+}
+
+/* **And at the narrowest window under the Settings cover** (#1859, #9998): the cover gives
+   Settings the whole window, so at 1024px (ADR 0054) its view is wider than the 728px above, yet
+   a table there still gets less than its full width and would scroll sideways in its frame. Up
+   to a view between that and the default 1280px window, where the tables keep their columns
+   (`settings-tables.e2e.ts`), a table on the page is its form too. Only under the cover, whose
+   width it answers to: a page drawn elsewhere, as a story draws it, keeps the 728px rule. */
+@container settings-view (max-width: 1100px) {
+  [data-settings-cover]
+    .ui-settings-page
+    .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
     max-inline-size: 31rem;
   }
 }
@@ -7894,6 +8066,16 @@ nav.piece-files-head {
   max-inline-size: 320px;
 }
 
+/* A box that says its size (a port, a count of minutes) is as wide as what it holds (#10161). Its
+   refusal may be wider, to the column's 320 px: the box under it does not grow with it. */
+.ui-settings-page .ui-setting-control > .ui-setting-box.ui-setting-box-sized {
+  flex: 0 1 auto;
+}
+
+.ui-settings-page .ui-setting-box-sized > [data-scope="text-input"] {
+  align-self: flex-start;
+}
+
 /* A list field, one entry a line, takes its column's width, starting where every control
    does (R54). */
 .ui-settings-page .ui-setting-control:has(> .ui-setting-list) {
@@ -7937,6 +8119,13 @@ nav.piece-files-head {
   grid-row: 2;
 }
 
+/* **A row that is a page of its own** (#10265, the pools): its control and what the core refused
+   take every column. Its name is heard, not drawn. Only its own line, never a row inside it. */
+.ui-settings-page .ui-setting-row-wide > .ui-setting-line > .ui-setting-control,
+.ui-settings-page .ui-setting-row-wide > .ui-setting-error {
+  grid-column: 1 / -1;
+}
+
 .ui-setting-act {
   display: flex;
   justify-content: flex-end;
@@ -7967,17 +8156,158 @@ nav.piece-files-head {
   margin: 0;
 }
 
-/* **The pools, a table of controls** (#6301): under each pool's heading row, what is said and
-   set about it, one thing under another across the table. */
-.pools-about {
+/* **The pools, a list and a detail** (#10265, variant C of #10240, `PoolCard.tsx`): the pools at
+   the start, a hairline, and one of them beside it. Where their own room is narrow the list
+   stands over the detail. */
+.pools-room {
+  container: pools / inline-size;
+  min-inline-size: 0;
+  margin-block-end: var(--space-6);
+}
+
+.pools-beside {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  border-radius: var(--radius-xl);
+  background-color: var(--surface-base);
+  overflow-wrap: anywhere;
+}
+
+.pools-list {
+  padding: var(--space-4);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.pools-list ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+
+.pool-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.pool-detail-head h3,
+.pool-detail-head p,
+.pool-detail-group h4,
+.pool-detail-group p,
+.pool-detail-panel > p,
+.pool-detail-remove p {
+  margin: 0;
+}
+
+.pool-detail-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+  min-inline-size: 0;
+  padding-block-start: var(--space-6);
+}
+
+/* A button of the panel's own (Check sign-ins again) is as wide as its words. */
+.pool-detail-panel > button {
+  justify-self: start;
+}
+
+.pool-detail-group {
   display: grid;
   justify-items: start;
   gap: var(--space-3);
+  min-inline-size: 0;
 }
 
-/* A pool's profiles, rows of the list family inside it, along the cell's width. */
-.pools-about .pool-profiles {
+/* Remove, apart from what the tab changes: what it deletes, then its button. */
+.pool-detail-remove {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block-start: var(--space-6);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.pool-detail-remove p {
+  flex: 1 1 14rem;
+}
+
+/* What a pool keeps, a field under another (`PoolKept.tsx`). */
+.pool-kept-field,
+.pool-kept-form {
+  display: grid;
+  gap: var(--space-3);
   inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.pool-kept-form {
+  gap: var(--space-4);
+}
+
+.pool-kept-met {
+  outline: none;
+}
+
+.pool-kept-met h5 {
+  margin: 0;
+}
+
+/* The work an older runner holds, one item under another. */
+.pool-held-work {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding-inline-start: var(--space-6);
+}
+
+/* A change of a pool's runner: what is said of it, then its steps, each with its mark. */
+.pool-change {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.pool-change-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-change-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.pool-change-steps li[aria-current="step"] {
+  color: var(--text-primary);
+}
+
+@container pools (max-width: 36rem) {
+  .pools-beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pools-list {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border-subtle);
+  }
 }
 
 /* **A record's lines in a table's cell** (#6301): one under another (a name and where it is,
@@ -9084,30 +9414,20 @@ nav.piece-files-head {
   display: contents;
 }
 
-/* Pool setup (spec #4469, #4480): the step list on the left, one step on the right. */
+/* A new pool's setup (spec #4469, #4480), in Settings › Pools (#10265): the steps over the one
+   shown. The page scrolls. */
 .pool-setup {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  min-inline-size: 0;
 }
 .pool-setup-rail {
-  overflow-y: auto;
-  padding: var(--space-6) var(--space-4);
-  border-right: 1px solid var(--border-subtle);
-  background: var(--surface-sunken);
-}
-.pool-setup-saved {
-  margin: auto var(--space-3) 0;
-  padding-top: var(--space-6);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-body);
+  padding-block-end: var(--space-5);
+  border-block-end: 1px solid var(--border-subtle);
 }
 .pool-setup-main {
-  min-height: 0;
-  overflow-y: auto;
+  min-inline-size: 0;
 }
 .pool-setup-page,
 .pool-setup-alone {
@@ -9115,8 +9435,6 @@ nav.piece-files-head {
   flex-direction: column;
   gap: var(--space-5);
   max-width: 660px;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-6);
 }
 .pool-setup-head {
   display: grid;
@@ -9241,6 +9559,7 @@ nav.piece-files-head {
   color: var(--text-primary);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-strong);
+  outline: none;
 }
 .pool-setup-choice {
   display: inline-flex;
@@ -9277,10 +9596,6 @@ nav.piece-files-head {
 .pool-setup-facts dd {
   margin: 0;
   color: var(--text-primary);
-}
-.pool-setup-others {
-  display: grid;
-  gap: var(--space-2);
 }
 .pool-setup-profiles {
   display: grid;
@@ -9324,17 +9639,6 @@ nav.piece-files-head {
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-subtle);
 }
-@media (max-width: 720px) {
-  .pool-setup {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .pool-setup-rail {
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-}
-
 /* Agent identity (#4485): the tab, and the flow Pool setup's step shares. */
 .agent-identity {
   display: flex;

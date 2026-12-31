@@ -14,7 +14,8 @@
 //!   asked and the chat will be told, and every later call while they have not answered says
 //!   the same and asks nothing more. The Ask is in the asks registry (`crate::asking`), so it
 //!   is on the chat's tab and in the Inbox. The answer reaches the chat on its next turn, in
-//!   `purlis_core::askoutcome`'s one line.
+//!   `purlis_core::askoutcome`'s one line, and a chat waiting for it is typed purlis's line so
+//!   that it has that turn (`crate::dispatched::ask_answered`, #10092).
 //! - **Once allowed, the chat's browser is started in the session host** with what it may reach
 //!   ([`Driver::start`]), and each act is handed on as it is ([`Driver::act`]); the host's
 //!   browser carries it out and enforces the reach. A chat has one browser by default, more on
@@ -961,6 +962,16 @@ fn answer_of(posture: Posture) -> Option<purlis_core::browserposture::Answer> {
 pub fn person_will_drive(projects: &[Arc<crate::planes::Held>], program: &str) {
     for held in projects {
         held.browsers().no_longer_unused(program);
+    }
+}
+
+/// **The person took browser `program` over**, in whichever project its chat is, for Usage data
+/// (#10711). Not told by [`person_drove`], which a window that comes back calls too.
+pub fn person_took_over(projects: &[Arc<crate::planes::Held>], program: &str) {
+    for held in projects {
+        if held.browsers().chat_of(program).is_some() {
+            held.person_browsed(program);
+        }
     }
 }
 
@@ -4462,8 +4473,9 @@ fn reaches_said(address: &str, form: Option<&str>) -> String {
     }
 }
 
-/// The event the window hears a chat's browsers ended on, because the person narrowed its
-/// reach.
+/// The event the window hears a note for an open chat's tab on: that its browsers ended because the
+/// person narrowed its reach, which it is named for, or that a sign-in left it on an older runner of
+/// its pool (#10687).
 pub const ENDED: &str = "chat-browsers-ended";
 
 /// What a chat's tab says once its browsers ended because the person narrowed its reach.
@@ -4658,6 +4670,12 @@ pub fn answered(held: &crate::planes::Held, browse: &BrowseAsk, connection: u64)
         let chat = held.chats().id_of(browse.chat);
         held.login_grants()
             .answered(browse.chat, chat.as_deref(), persona.as_deref(), login, ran);
+    }
+    // A browser this chat used today, for Usage data (#10711): not a call that was refused.
+    if let Answer::Browsed { browser, .. } = &answer
+        && let Some((_, program)) = held.browsers().which(browse.chat, Some(browser))
+    {
+        held.a_chat_browsed(browse.chat, &program);
     }
     // The sites the browser held back wait in the registry (#2018).
     if let Answer::Browsed { browsed, .. } = &answer
@@ -5761,6 +5779,7 @@ pub fn allowed_always(
             level: sandbox::grant::Level::You.word().to_owned(),
             at,
             chat: held.chats().recorded_chat(session).map(|chat| chat.name),
+            rest: Default::default(),
         },
     ) {
         // The Allow stands, and is audited; only the Granted list's "when" is lost.
@@ -6168,6 +6187,7 @@ fn sites_kept(
                     level: level.word().to_owned(),
                     at,
                     chat: chat.clone(),
+                    rest: Default::default(),
                 },
             ) {
                 // The Allow stands, and is audited; only the Granted list's "when" is lost.
@@ -6665,4 +6685,4 @@ pub(crate) use takenback::{Back, Left, TakenBack, take_back_from};
 pub use takenback::{Note, Owner, take_back};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

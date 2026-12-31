@@ -442,13 +442,18 @@ impl ThemeAsked {
 /// **Maps today's in-plane theme picks into the person's choices, once** (#2323,
 /// [`purlis_core::theme::levels::adopt`]): a sentence for each pick copied, which the window says
 /// in a Notice; none when there was nothing to copy.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn theme_levels_adopt(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: Option<String>,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let config = config_root()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -499,9 +504,13 @@ fn moved_said(moved: &purlis_core::theme::levels::Moved) -> String {
 /// kept in machine config by the project's id and never in a project file; `theme` of `None`
 /// takes the choice away. A choice of the theme already chosen there keeps its option values
 /// (#2527). What Settings › Theme writes at the Project and Workspace levels.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn theme_choose(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: Option<String>,
@@ -509,6 +518,7 @@ pub async fn theme_choose(
     appearance: Option<String>,
     from: Option<String>,
 ) -> Result<(), String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let config = config_root()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1683,7 +1693,7 @@ pub struct ProjectExtensionSetting {
     pub source: String,
 }
 
-/// One extension in one project, as the Settings tab draws it.
+/// One extension in one project, as Settings draws it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct ProjectExtension {
     pub id: String,
@@ -1703,7 +1713,7 @@ pub struct ProjectExtension {
 pub struct ProjectExtensions {
     pub extensions: Vec<ProjectExtension>,
     /// The ignore check's sentence while git would carry `charter.local.toml` and it sets an
-    /// extension — the one the Settings tab says at the Project level — so the Extensions
+    /// extension — the one Settings says at the Project level — so the Extensions
     /// group says why a value set there is not applied. The core's `Choices::local_left_out`.
     pub local_left_out: Option<String>,
 }
@@ -1802,7 +1812,7 @@ fn project_rows(
     }
 }
 
-/// The file a source is, as a section of a settings tab names it: a workspace's by its path
+/// The file a source is, as a section of Settings names it: a workspace's by its path
 /// (`workspace_file`, which a reader's `Choices::workspace_file` gives). The extensions and the
 /// harness plugins commands both name it here, so their sentences land in the same section.
 pub(crate) fn file_of(
@@ -2031,7 +2041,7 @@ pub struct ThemeOption {
     pub label: String,
 }
 
-/// A project's theme, as the Settings tab draws it —
+/// A project's theme, as Settings draws it —
 /// `extension::project::theme::resolve`, shaped for the wire.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct ProjectTheme {

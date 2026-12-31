@@ -134,7 +134,7 @@ pub fn keep(config: &Path, pool: &str, on: &str, why: &Refused) -> Result<(), Re
 /// Whether the name is kept is read under the same lock the refusal is written under.
 pub fn keep_unless_kept(config: &Path, pool: &str, on: &str, why: &Refused) {
     let _locked = runners::lock(config);
-    let kept = super::kept_pools(config).is_ok_and(|kept| kept.iter().any(|one| one == pool));
+    let kept = runners::pool_names(config).is_ok_and(|kept| kept.iter().any(|one| one == pool));
     if !kept {
         let _ = keep_locked(config, pool, on, why);
     }

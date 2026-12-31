@@ -196,7 +196,7 @@ fn a_bundle_over_the_limit_says_what_it_needs_and_what_to_raise_it_to() {
     let link = a_link_moving_code(&runtime, home.path());
     let bundle = home.path().join("large.bundle");
     let file = std::fs::File::create(&bundle).unwrap();
-    file.set_len((1024 << 20) + 1).unwrap();
+    file.set_len((2048 << 20) + 1).unwrap();
 
     let started = Instant::now();
     let refused = link
@@ -205,9 +205,57 @@ fn a_bundle_over_the_limit_says_what_it_needs_and_what_to_raise_it_to() {
         .to_string();
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
-    assert!(refused.contains("it needs 1025 MiB"), "{refused}");
+    assert!(refused.contains("it needs 2049 MiB"), "{refused}");
     assert!(refused.contains("Largest code sent"), "{refused}");
-    assert!(refused.contains("raise it to 1296 MiB"), "{refused}");
+    assert!(refused.contains("raise it to 2576 MiB"), "{refused}");
+}
+
+/// **On a native SSH pool, raising Largest code sent to a runner to what the refusal says lets the
+/// next send go** (#10847), over the same link, as on a Docker pool.
+#[test]
+fn a_native_pools_raised_code_size_holds_on_the_next_send() {
+    use purlis_core::poollimits::LimitId::CodeSize;
+    use purlis_core::poollimits::attempt;
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    crate::nativehosts::kept_for_a_test(config.path());
+    let link = a_link_moving_code(&runtime, home.path())
+        .reaching(Some("box"))
+        .with_pools_in(Some(config.path().to_owned()));
+    let bundle = home.path().join("large.bundle");
+    let default = CodeSize.limit().default;
+    let file = std::fs::File::create(&bundle).unwrap();
+    file.set_len((default << 20) + 1).unwrap();
+
+    let (held, refused) = attempt(|| link.held_for_a_send(Some(&bundle)).map(|held| held.most));
+    let said = held.unwrap_err();
+    assert!(said.contains(CodeSize.limit().plain), "{said}");
+    let refused = refused.expect("the limit it is over");
+    assert_eq!(refused.pool, "box");
+    let raised = refused.hits[0].suggested.expect("a value that holds it");
+
+    purlis_core::runners::set_pool_limit(config.path(), "box", CodeSize, Some(raised)).unwrap();
+    let held = link.held_for_a_send(Some(&bundle)).map(|held| held.most);
+    assert_eq!(held, Ok(raised << 20));
+}
+
+/// **A native SSH pool's link leaves this machine** (#10847), so its Where history comes from does
+/// what it says there.
+#[test]
+fn a_native_pools_link_leaves_this_machine() {
+    let runtime = runtime();
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    crate::nativehosts::kept_for_a_test(config.path());
+    let link = a_link_moving_code(&runtime, home.path())
+        .reaching(Some("box"))
+        .with_pools_in(Some(config.path().to_owned()));
+    assert!(
+        link.forge_asks()
+            .expect("a pool's link")
+            .leaves_this_machine
+    );
 }
 
 /// **A send out of time says its limit, by this machine's clock** (spec #4275).
@@ -1408,6 +1456,7 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
         ThisTry {
             named: None,
             left: Duration::MAX,
+            progress: None,
         },
     );
     host.released.store(true, Ordering::SeqCst);

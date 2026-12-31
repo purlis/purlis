@@ -35,6 +35,7 @@
  * ({@link keptOnTheWayDown}). The rest a row and its list hear on their way back up, so the field
  * family's boxes keep them once their own handler has heard them ({@link keptOnTheWayUp}).
  */
+import { isDrawn } from "../drawn";
 import type { KeyboardEvent } from "react";
 
 /** The input types that are not a box words are typed in. */
@@ -236,9 +237,7 @@ function tabbable(row: HTMLElement): HTMLElement[] {
       one.tabIndex >= 0 &&
       !one.hasAttribute("disabled") &&
       !one.inert &&
-      // A document that lays nothing out (a unit test's) cannot tell, and draws them all.
-      (typeof one.checkVisibility !== "function" ||
-        one.checkVisibility({ visibilityProperty: true })) &&
+      isDrawn(one) &&
       rowOf(one) === row,
   );
 }

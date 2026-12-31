@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use super::Mount;
-use crate::reposmodel::{Disk, DiskNotice, Pressure};
+use crate::reposmodel::{ClearedSum, Disk, DiskNotice, Pressure, WaitingTask};
 use crate::sweep::{Folder, Limits};
 
 /// **The disks, as last read.**
@@ -38,6 +38,19 @@ pub struct Disks {
     names: BTreeMap<u64, PathBuf>,
     /// Each filesystem's last good reading, by device.
     read: BTreeMap<u64, Reading>,
+    /// What the last clearing under each filesystem's pressure cleared, by device.
+    cleared: BTreeMap<u64, Sum>,
+    /// The tasks waiting for each filesystem, by device, oldest first (D5, #8208). It is read, and
+    /// shown, whether or not a folder is on it yet.
+    waiting: BTreeMap<u64, Vec<WaitingTask>>,
+}
+
+/// What one clearing under pressure cleared on one filesystem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sum {
+    folders: u32,
+    bytes: u64,
+    at: Timestamp,
 }
 
 /// One filesystem's last good reading.
@@ -47,6 +60,14 @@ struct Reading {
     size: u64,
     at: Timestamp,
     pressure: Pressure,
+}
+
+/// **A filesystem under pressure**, and the workspaces with a folder on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pressed {
+    pub device: u64,
+    pub pressure: Pressure,
+    pub workspaces: BTreeSet<String>,
 }
 
 /// **What the read model shows of the disks** (design §7.1): one [`Disk`] per filesystem
@@ -72,7 +93,36 @@ impl Disks {
             placed: BTreeMap::new(),
             names: BTreeMap::new(),
             read: BTreeMap::new(),
+            cleared: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         }
+    }
+
+    /// **The tasks that wait for disk now**, each on the filesystem its folder would be cut on, in
+    /// the order they began to wait: they take the place of the ones known. Whether any moved.
+    pub fn wait(&mut self, tasks: impl IntoIterator<Item = (Mount, WaitingTask)>) -> bool {
+        let mut waiting: BTreeMap<u64, Vec<WaitingTask>> = BTreeMap::new();
+        for (mount, task) in tasks {
+            self.names.entry(mount.device).or_insert(mount.name);
+            waiting.entry(mount.device).or_default().push(task);
+        }
+        let moved = self.waiting != waiting;
+        self.waiting = waiting;
+        self.keep_only_what_is_held();
+        moved
+    }
+
+    /// The filesystems a task waits for, each once: its device, and where to read it.
+    pub fn waited_for(&self) -> BTreeMap<u64, PathBuf> {
+        self.waiting
+            .keys()
+            .filter_map(|device| Some((*device, self.names.get(device)?.clone())))
+            .collect()
+    }
+
+    /// Whether a task waits for the filesystem on `device`.
+    pub fn is_waited_for(&self, device: u64) -> bool {
+        self.waiting.contains_key(&device)
     }
 
     /// The ones of `folders` whose filesystem is not named yet.
@@ -96,15 +146,52 @@ impl Disks {
     /// `folder` is gone: a filesystem that holds no folder any more is no longer shown.
     pub fn forget(&mut self, folder: &Folder) {
         self.placed.remove(folder);
-        let holding: BTreeSet<u64> = self.placed.values().copied().collect();
-        self.read.retain(|device, _| holding.contains(device));
-        self.names.retain(|device, _| holding.contains(device));
+        self.keep_only_what_is_held();
     }
 
-    /// The filesystems holding folders, each once: its device, and where to read it.
+    /// Lets go of each filesystem that holds no folder and that no task waits for.
+    fn keep_only_what_is_held(&mut self) {
+        let holding: BTreeSet<u64> = self
+            .placed
+            .values()
+            .chain(self.waiting.keys())
+            .copied()
+            .collect();
+        self.read.retain(|device, _| holding.contains(device));
+        self.names.retain(|device, _| holding.contains(device));
+        self.cleared.retain(|device, _| holding.contains(device));
+    }
+
+    /// **`folder`'s build outputs were cleared under pressure, `bytes` of them, by the run at
+    /// `at`** (R-241): added to its filesystem's sum where that is the same run's, else the first
+    /// of a new one. Whether a disk under pressure holds the folder; elsewhere nothing is kept.
+    pub fn cleared(&mut self, folder: &Folder, bytes: u64, at: Timestamp) -> bool {
+        let Some(device) = self.placed.get(folder) else {
+            return false;
+        };
+        if !self
+            .read
+            .get(device)
+            .is_some_and(|read| read.pressure.is_on())
+        {
+            return false;
+        }
+        let was = self.cleared.get(device).filter(|sum| sum.at == at);
+        let sum = Sum {
+            folders: was.map_or(0, |sum| sum.folders).saturating_add(1),
+            bytes: was.map_or(0, |sum| sum.bytes).saturating_add(bytes),
+            at,
+        };
+        self.cleared.insert(*device, sum);
+        true
+    }
+
+    /// The filesystems holding folders, or that a task waits for, each once: its device, and
+    /// where to read it.
     pub fn mounts(&self) -> BTreeMap<u64, PathBuf> {
         self.placed
             .values()
+            .chain(self.waiting.keys())
             .filter_map(|device| Some((*device, self.names.get(device)?.clone())))
             .collect()
     }
@@ -143,10 +230,13 @@ impl Disks {
             tracing::info!(
                 mount = %mount.display(),
                 free,
-                threshold = Pressure::threshold(size, &self.limits),
+                threshold = self.limits.on_disk(size).low,
                 ?pressure,
                 "disk pressure changed"
             );
+        }
+        if !pressure.is_on() {
+            self.cleared.remove(&device);
         }
         let now = Reading {
             free,
@@ -167,7 +257,29 @@ impl Disks {
     /// Whether any filesystem holding folders is under pressure: the measure queue's pace
     /// (design §5.2).
     pub fn under_pressure(&self) -> bool {
-        self.read.values().any(|read| read.pressure.is_on())
+        self.placed.values().any(|device| {
+            self.read
+                .get(device)
+                .is_some_and(|read| read.pressure.is_on())
+        })
+    }
+
+    /// **Each filesystem under pressure** (D4.2, #8207), as last read.
+    pub fn pressed(&self) -> Vec<Pressed> {
+        self.read
+            .iter()
+            .filter(|(_, read)| read.pressure.is_on())
+            .map(|(device, read)| Pressed {
+                device: *device,
+                pressure: read.pressure.clone(),
+                workspaces: self
+                    .placed
+                    .iter()
+                    .filter(|(_, on)| *on == device)
+                    .map(|(folder, _)| folder.ws.clone())
+                    .collect(),
+            })
+            .collect()
     }
 
     /// **What the read model shows**: each filesystem read, by mount, and each workspace's
@@ -187,8 +299,13 @@ impl Disks {
                 size_bytes: bytes(read.size),
                 read_at: read.at,
                 pressure: read.pressure.clone(),
-                waiting_for_disk: Vec::new(),
-                hysteresis: bytes(self.limits.hysteresis),
+                waiting_for_disk: self.waiting.get(device).cloned().unwrap_or_default(),
+                hysteresis: bytes(self.limits.on_disk(read.size).step),
+                cleared: self.cleared.get(device).map(|sum| ClearedSum {
+                    folders: sum.folders,
+                    bytes: bytes(sum.bytes),
+                    at: sum.at,
+                }),
             })
             .collect();
         let mut notices: BTreeMap<String, Vec<DiskNotice>> = BTreeMap::new();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
@@ -10,12 +10,14 @@ import type { DoctorRow, PlaneSaving } from "../bindings";
 import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { stripNamed } from "../test-strips";
+import { showSettingsLink } from "./show";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c): a group's stable id is
- * its address. A doctor row that names a setting opens Settings at that level with that group
- * shown; opening Settings for a target whose tab is open brings that tab forward; and each
- * level shows the group last looked at there, for as long as the window runs. Driven from the
+ * its address. A doctor row that names a setting shows Settings over the window (#10011) at
+ * that level with that group shown; a link while Settings shows moves it to the linked group;
+ * and each level shows the group last looked at there, for as long as the window runs. Driven from the
  * window the way a person drives it, and read back from what is on screen.
  */
 
@@ -111,9 +113,14 @@ const settingsTabs = () =>
   within(stripNamed("Tabs"))
     .queryAllByRole("tab")
     .filter((tab) => /^Settings/.test(tab.textContent ?? ""));
+/** Settings, over the window. */
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }));
+/** A link pressed while Settings shows: to the doctor row's group (story 48, a link to another
+ *  group stays in Settings). */
+const linkAgain = () => act(() => showSettingsLink({ group: "project.saving" }));
 const nav = () => screen.getByRole("navigation", { name: "Groups" });
 const group = (name: string) => within(nav()).getByRole("button", { name });
-const level = (name: string) => screen.getByRole("radio", { name });
 const filterBox = () => screen.getByRole("searchbox", { name: "Search settings" });
 
 /** Opens the doctor from the status line and presses the row's way into Settings. */
@@ -132,28 +139,39 @@ describe("a link into Settings", () => {
     await fromTheDoctor();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     expect(screen.getByRole("region", { name: "Saving" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Doctor" })).not.toBeInTheDocument();
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
+    await done();
+    expect(settingsTabs()).toHaveLength(0);
   });
 
-  it("brings the open tab for that target forward, at the linked group, rather than another", async () => {
+  it("moves Settings to the linked group when it already shows, at another", async () => {
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await fromTheDoctor();
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
     await userEvent.click(group("General"));
-    // Another tab in front: the project's Saving tab.
-    await palette("Saving…");
-    await waitFor(() => expect(settingsTabs()[0]).toHaveAttribute("aria-selected", "false"));
+
+    linkAgain();
+
+    await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
+    expect(levelRadio("project")).toBeChecked();
+  });
+
+  it("shows the linked group again after Done, not the group last looked at", async () => {
+    render(<App />);
+    await screen.findByRole("tab", { name: /plane/ });
+    await fromTheDoctor();
+    await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
+    await userEvent.click(group("General"));
+    await done();
 
     await fromTheDoctor();
 
-    await waitFor(() => expect(settingsTabs()[0]).toHaveAttribute("aria-selected", "true"));
-    expect(level("Project")).toBeChecked();
-    expect(group("Saving")).toHaveAttribute("aria-current", "page");
-    expect(settingsTabs()).toHaveLength(1);
+    await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
+    expect(levelRadio("project")).toBeChecked();
   });
 
   it("shows its group when the tab had a file open as TOML", async () => {
@@ -170,7 +188,7 @@ describe("a link into Settings", () => {
       await screen.findByRole("textbox", { name: "charter.toml, as TOML" }),
     ).toBeInTheDocument();
 
-    await fromTheDoctor();
+    linkAgain();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
     expect(screen.getByRole("region", { name: "Saving" })).toBeInTheDocument();
@@ -187,7 +205,7 @@ describe("a link into Settings", () => {
     fireEvent.change(filterBox(), { target: { value: "icons" } });
     expect(within(nav()).queryByRole("button", { name: "Saving" })).not.toBeInTheDocument();
 
-    await fromTheDoctor();
+    linkAgain();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
     expect(filterBox()).toHaveValue("");
@@ -223,17 +241,19 @@ describe("a notice about this machine that names a setting", () => {
     // You was last left at Editor, reached through the level switcher.
     await fromTheDoctor();
     await waitFor(() => expect(group("Saving")).toBeInTheDocument());
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
     await userEvent.click(await screen.findByRole("button", { name: "Editor" }));
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Saving")).toBeInTheDocument());
+    // The Notices item is the status bar's, which Settings covers.
+    await done();
 
     await userEvent.click(await screen.findByRole("button", { name: /^Notices/ }));
     const inbox = await screen.findByRole("tabpanel", { name: "Notices" });
     const machine = await within(inbox).findByRole("region", { name: "Notices" });
     await userEvent.click(within(machine).getByRole("button", { name: "Fix it in Settings" }));
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     expect(group("Text")).toHaveAttribute("aria-current", "page");
   });
 });
@@ -287,17 +307,17 @@ describe("each level", () => {
     // Reached through a link and the level switcher, whatever Settings… opens at.
     await fromTheDoctor();
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
     await waitFor(() => expect(group("Text")).toHaveAttribute("aria-current", "page"));
     await userEvent.click(group("Editor"));
 
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
     await userEvent.click(group("Sandbox"));
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
 
     await waitFor(() => expect(group("Editor")).toHaveAttribute("aria-current", "page"));
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Sandbox")).toHaveAttribute("aria-current", "page"));
   });
 });
@@ -313,12 +333,15 @@ describe("the Saving view's notice about a request mode no forge serves (NO-7, #
     await userEvent.click(within(line).getByRole("button", { name: "Change the mode" }));
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     await waitFor(() => expect(screen.getByLabelText("Mode")).toHaveFocus());
   });
 });
 
 describe("a link out of Settings (#1387)", () => {
+  // A link out runs a row of the target project's catalogue, which a project under Settings
+  // does not offer: Settings closes first, and the row runs once the project has settled and
+  // offers it (the leaving queue, #10012).
   it("opens the Extensions dialog from the Extensions group, offered while no extension is installed", async () => {
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });

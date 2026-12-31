@@ -5,6 +5,7 @@ import { expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
 import { addAndTryARemoteDockerPool, tabsAdded, watchTheTabs } from "../poolsetup.js";
+import { leaveSettings } from "../settings.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 
 /**
@@ -47,8 +48,9 @@ describe("Pool setup on Docker on another machine", () => {
 
     await addAndTryARemoteDockerPool({ pool: POOL, image: IMAGE, address: ADDRESS });
 
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 
   it("makes the pool in the one press of Trust and create the pool, and a real chat starts on it", async () => {
@@ -68,7 +70,8 @@ describe("Pool setup on Docker on another machine", () => {
       trusting: "and create the pool",
     });
 
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

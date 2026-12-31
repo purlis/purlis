@@ -23,7 +23,19 @@ vi.mock("./SessionPane", () => ({
   ),
 }));
 
+/** The kept theme whose question cannot be drawn. */
+const fault = vi.hoisted(() => ({ folder: undefined as string | undefined }));
+vi.mock("./ThemeDraftStrip", async (original) => {
+  const real = await original<typeof import("./ThemeDraftStrip")>();
+  function KeepAsk(props: Parameters<typeof real.KeepAsk>[0]) {
+    if (fault.folder === props.folder) throw new Error("the question broke");
+    return <real.KeepAsk {...props} />;
+  }
+  return { ...real, KeepAsk };
+});
+
 afterEach(() => {
+  fault.folder = undefined;
   cleanup();
   clearMocks();
   vi.restoreAllMocks();
@@ -191,6 +203,22 @@ describe("a close that keeps several theme drafts", () => {
       "dusk",
       "dawn",
     ]);
+  });
+
+  it("goes on to the next, choosing nothing, when one could not be drawn and is closed (#11011)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fault.folder = "dusk";
+    const { asked: log } = core(["dusk", "dawn"]);
+    render(<App />);
+    await openAChat();
+    await pressEnd();
+    await keepAndClose();
+
+    const broke = await screen.findByRole("dialog", { name: "This dialog hit an error" });
+    await userEvent.click(within(broke).getByRole("button", { name: "Close" }));
+
+    expect(await screen.findByRole("alertdialog", { name: "Who draws dawn?" })).toBeInTheDocument();
+    expect(asked(log, "theme_choose")).toEqual([]);
   });
 });
 
