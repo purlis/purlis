@@ -841,6 +841,9 @@ const PURLIS: &str = crate::dockerpool::PURLIS;
 /// leads to and the machine's own folders ([`crate::programs::SYSTEM_BIN`]), where a
 /// kubeconfig's credential plugin is found when it is installed beside kubectl or system-wide.
 /// One elsewhere is named in the kubeconfig by its absolute path.
+///
+/// **Nothing runs before it is judged** (#11088, [`crate::programtrust`]): its program, and each
+/// one it is known to sign in with ([`Kubectl::holding`]), once, before its first run.
 #[derive(Debug, Clone)]
 pub struct Kubectl {
     program: PathBuf,
@@ -855,6 +858,12 @@ pub struct Kubectl {
     within: Option<std::time::Duration>,
     /// When every run of a check is up, where they share a time ([`Kubectl::all_within`]).
     until: Option<std::time::Instant>,
+    /// The other programs its runs may start ([`Kubectl::holding`]).
+    holds: Vec<PathBuf>,
+    /// Whether it and `holds` are trusted, once asked: its clones hold the same programs.
+    trusted: std::sync::Arc<std::sync::OnceLock<Result<(), String>>>,
+    /// Whether a run of this check was ended because its time was up ([`Kubectl::ran_out`]).
+    ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a run of kubectl answered ([`Kubectl::answered`]).
@@ -905,7 +914,40 @@ impl Kubectl {
             cache_dir: None,
             within: None,
             until: None,
+            holds: Vec::new(),
+            trusted: std::sync::Arc::default(),
+            ran_out: std::sync::Arc::default(),
         }
+    }
+
+    /// **This kubectl, whose runs may also start `programs`** (#11088): what its kubeconfig signs
+    /// in with. They are judged with it, before its next run.
+    #[must_use]
+    pub fn holding(mut self, programs: impl IntoIterator<Item = PathBuf>) -> Kubectl {
+        self.holds.extend(programs);
+        self.trusted = std::sync::Arc::default();
+        self
+    }
+
+    /// **Refused unless only the person and the system can change it, and each program it holds**
+    /// (#11088, [`crate::programtrust`]). Asked of the disk once, and again for a kubectl found
+    /// or pointed at a pool anew. One held by its path alone (a test's) is judged below the
+    /// temporary folder it is in, and a bare name isn't.
+    pub fn trusted(&self) -> Result<(), Refused> {
+        self.trusted
+            .get_or_init(|| self.judged_now())
+            .clone()
+            .map_err(Refused::Other)
+    }
+
+    fn judged_now(&self) -> Result<(), String> {
+        let stand_in = self.path.is_none();
+        let programs: Vec<&std::path::Path> = std::iter::once(&self.program)
+            .chain(&self.holds)
+            .map(PathBuf::as_path)
+            .filter(|program| program.is_absolute() || !stand_in)
+            .collect();
+        crate::programtrust::trusted(&programs, stand_in)
     }
 
     /// This kubectl, each run ended and refused once `within` is up (#4071): what a check that
@@ -921,7 +963,15 @@ impl Kubectl {
     #[must_use]
     pub fn all_within(mut self, all: std::time::Duration) -> Kubectl {
         self.until = Some(std::time::Instant::now() + all);
+        self.ran_out = std::sync::Arc::default();
         self
+    }
+
+    /// **Whether a run of this check got no answer in its time** (#11087), since
+    /// [`Kubectl::all_within`] began it: then what the check didn't learn is unknown, and says
+    /// nothing of the cluster.
+    pub fn ran_out(&self) -> bool {
+        self.ran_out.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How long a run started now is given.
@@ -1067,17 +1117,20 @@ impl Kubectl {
         )
     }
 
-    /// **This kubectl, with `folder` added to the `PATH` of its runs** (#7192): the one folder a
-    /// kubeconfig's credential plugin was found in, never the person's whole shell `PATH`. An
-    /// absolute folder only, and not twice; a kubectl held by its path alone is left as it is.
+    /// **This kubectl, with `folder` first on the `PATH` of its runs** (#7192): the one folder a
+    /// kubeconfig's credential plugin was found in, never the person's whole shell `PATH`. First,
+    /// so the plugin that was found is the one kubectl starts, whatever else holds one of its
+    /// name (#11088). An absolute folder only, and not twice; a kubectl held by its path alone is
+    /// left as it is.
     #[must_use]
     pub fn with_plugin_folder(mut self, folder: &std::path::Path) -> Kubectl {
         let Some(path) = self.path.take() else {
             return self;
         };
         let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        if folder.is_absolute() && !folders.iter().any(|one| one == folder) {
-            folders.push(folder.to_path_buf());
+        if folder.is_absolute() {
+            folders.retain(|one| one != folder);
+            folders.insert(0, folder.to_path_buf());
         }
         self.path = std::env::join_paths(folders).ok().or(Some(path));
         self
@@ -1274,6 +1327,7 @@ impl Kubectl {
                 .cloned()
                 .unwrap_or_default()
         };
+        self.trusted()?;
         let mut command = std::process::Command::new(&self.program);
         let (env, cleared) = self.environment();
         command.envs(env);
@@ -1290,6 +1344,11 @@ impl Kubectl {
         )
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
+            if matches!(&why, Unanswered::NotFinished(why) if why.kind() == std::io::ErrorKind::TimedOut)
+            {
+                self.ran_out
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Refused::Other(match why {
                 Unanswered::NotStarted(why) => format!("{}{why}", self.not_started()),
                 Unanswered::PrintedTooMuch => format!(

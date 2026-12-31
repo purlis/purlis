@@ -146,6 +146,38 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
     poolsetup::install_part(config.path(), &kubectl, PartId::Operator)
         .unwrap_or_else(|why| panic!("the operator, pressed again: {why}"));
 
+    // The operator is installed again over itself, then over one whose image was set by hand.
+    poolsetup::install_part(config.path(), &kubectl, PartId::Operator).unwrap();
+    let on = kubectl.clone().with_context(&context);
+    const MANIFEST: &str = include_str!("../../../../operator/deploy/operator.yaml");
+    let by_hand = || {
+        on.asked(&["apply", "--server-side", "-f", "-"], Some(MANIFEST))
+            .unwrap()
+    };
+    let applied = by_hand();
+    assert!(applied.ok, "{applied:?}");
+    let image = format!("operator={}", needed("POOL_SETUP_TEST_OPERATOR_IMAGE"));
+    let set = on
+        .asked(
+            &[
+                "--namespace",
+                "purlis-system",
+                "set",
+                "image",
+                "deployment/purlis-cluster-operator",
+                &image,
+            ],
+            None,
+        )
+        .unwrap();
+    assert!(set.ok, "{set:?}");
+    let refused = by_hand();
+    assert!(
+        !refused.ok && refused.said.contains("kubectl-set"),
+        "the image is held by kubectl set image: {refused:?}"
+    );
+    poolsetup::install_part(config.path(), &kubectl, PartId::Operator).unwrap();
+
     let installed = poolsetup::read(&here, None).unwrap();
     assert_eq!(
         installed.step(StepId::Install).unwrap().state,

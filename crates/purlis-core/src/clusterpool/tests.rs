@@ -1255,6 +1255,41 @@ fn only_the_plugin_folder_named_joins_a_runs_path_and_never_a_relative_or_repeat
     assert!(!path.contains(".local/bin"), "{path}");
 }
 
+/// The plugin found, checked and shown is the one kubectl starts (#11088).
+#[cfg(unix)]
+#[test]
+fn a_plugin_is_started_from_the_folder_it_was_found_in_whatever_else_has_its_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let cluster = FakeCluster::new();
+    let named = cluster.dir.path().join("named");
+    let beside = cluster.dir.path().join("bin");
+    std::fs::create_dir(&named).unwrap();
+    for folder in [&named, &beside] {
+        let plugin = folder.join("oci");
+        std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let kubectl = cluster.kubectl();
+    assert_eq!(kubectl.plugin_at("oci"), Some(beside.join("oci")));
+    let crate::poolsetup::plugin::Where::In(found) =
+        crate::poolsetup::plugin::find("oci", Some(&named), None)
+    else {
+        panic!("oci was not found in the folder named");
+    };
+    let kubectl = kubectl.with_plugin_folder(&found);
+    assert_eq!(kubectl.plugin_at("oci"), Some(named.join("oci")));
+    kubectl.whoami().unwrap();
+    let env = cluster.environments();
+    let (_, path) = env.trim().split_once('|').unwrap();
+    assert_eq!(
+        path.split(':').next(),
+        Some(named.display().to_string().as_str())
+    );
+    // A folder that is on it already comes first too, once.
+    let first = kubectl.with_plugin_folder(&beside);
+    assert_eq!(first.plugin_at("oci"), Some(beside.join("oci")));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_kubeconfigs_contexts_and_its_contexts_namespace_are_read() {

@@ -3374,9 +3374,13 @@ impl ClusterPool {
         }
     }
 
-    /// `kubectl`, pointed at this pool's kubeconfig and context.
+    /// `kubectl`, pointed at this pool's kubeconfig and context, and holding the programs its
+    /// runs start, which are judged again before the first of them (#11088).
     pub fn kubectl(&self, kubectl: &Kubectl) -> Kubectl {
-        kubectl.clone().pointed_at(&self.kubeconfig, &self.context)
+        kubectl
+            .clone()
+            .pointed_at(&self.kubeconfig, &self.context)
+            .holding(self.holds.iter().cloned())
     }
 }
 

@@ -3367,8 +3367,8 @@ pub const ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// **The programs a pool's kubectl runs, as they are found now** (#3292): kubectl itself and each
 /// credential plugin `context` (the pool's context as JSON) names, each both as it is named (a
 /// link on the way among them) and by its real path, links followed. Refused, with a sentence,
-/// for a plugin purlis does not find, and for a program it cannot hold for no chat to write
-/// ([`holdable`]).
+/// for a plugin purlis does not find, and for a program someone else can change
+/// ([`crate::programtrust`], #11088).
 fn programs_run(
     kubectl: &crate::clusterpool::Kubectl,
     context: &str,
@@ -3402,9 +3402,11 @@ fn programs_run(
             }
         }
     }
-    for program in &programs {
-        holdable(program)?;
-    }
+    kubectl
+        .clone()
+        .holding(programs.iter().cloned())
+        .trusted()
+        .map_err(said)?;
     Ok(programs)
 }
 
@@ -3451,44 +3453,6 @@ fn package_holdable(real: &Path, home: Option<&Path>) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **Whether `program` can be held for no chat to write** (#3292): a file, where it and the
-/// folder it is in belong to this user or the system and nobody else may write either.
-fn holdable(program: &Path) -> Result<(), Refused> {
-    let cannot = |why: &str| {
-        Err(Refused::Other(format!(
-            "{} {why}, so purlis cannot keep it from being changed and nothing was added; \
-             install it where only you or the system can write",
-            program.display()
-        )))
-    };
-    let Ok(file) = std::fs::metadata(program) else {
-        return cannot("could not be read");
-    };
-    if !file.is_file() {
-        return cannot("is not a program's file");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let me = purlis_same_user::Uid::effective().as_raw();
-        let Some(folder) = program
-            .parent()
-            .and_then(|folder| std::fs::metadata(folder).ok())
-        else {
-            return cannot("is in a folder that could not be read");
-        };
-        for (what, held) in [("it", &file), ("its folder", &folder)] {
-            if held.uid() != me && held.uid() != 0 {
-                return cannot(&format!("is held by someone else ({what})"));
-            }
-            if held.mode() & 0o022 != 0 {
-                return cannot(&format!("can be written by others ({what})"));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// **Adds the cluster pool `pool` on this machine** (#3292), through `kubectl` (found on this
 /// machine, pointed at the pool's kubeconfig and context here), for the desktop that is
 /// `desktop`:
@@ -3518,6 +3482,20 @@ pub fn add_cluster(
     let _adding = adding(config_root, pool.name());
     let taken_from = pool.kubectl(kubectl);
     let pin = pool.pin()?;
+    // Before the cluster is reached (#11088): these only read the kubeconfig.
+    let context = taken_from
+        .context_kept()
+        .map_err(|why| Refused::Other(why.to_string()))?;
+    // Each plugin by the path it is found at now, so no later run looks it up on `PATH`.
+    let context = crate::clusterpool::plugins_pinned(&context, &taken_from)
+        .map_err(|why| Refused::Other(why.to_string()))?;
+    let held = programs_run(
+        &taken_from,
+        &context,
+        crate::profiles::home()
+            .map(|home| crate::sandbox::real(&home))
+            .as_deref(),
+    )?;
     // One read of the Pool, so the pin checked and the opt-in recorded are of one version of it.
     let seen = taken_from
         .pool(pool.pool())
@@ -3533,19 +3511,6 @@ pub fn add_cluster(
     }
     let confirmed = crate::poolsetup::confirm_key(config_root, pool.context(), &named, pasted)?;
     let pool = &pool.clone().confirmed_by(confirmed);
-    let context = taken_from
-        .context_kept()
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    // Each plugin by the path it is found at now, so no later run looks it up on `PATH`.
-    let context = crate::clusterpool::plugins_pinned(&context, &taken_from)
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    let held = programs_run(
-        &taken_from,
-        &context,
-        crate::profiles::home()
-            .map(|home| crate::sandbox::real(&home))
-            .as_deref(),
-    )?;
     // Recorded pointing at its own copy, which is kept only once its name is the pool's.
     let pool = &pool
         .kept_at(&runners::kubeconfig_kept_at(config_root, pool.name()))
@@ -3626,8 +3591,7 @@ pub fn reach_cluster_by(
             Refused::Other(format!("no cluster pool named {name} is on this machine"))
         })?;
     let taken_from = kubectl.clone().pointed_at(kubeconfig, context);
-    let seen = taken_from.pool(pool.pool()).map_err(said)?;
-    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
+    // Before the cluster is reached (#11088): these only read the kubeconfig.
     let kept = taken_from.context_kept().map_err(said)?;
     let kept = crate::clusterpool::plugins_pinned(&kept, &taken_from).map_err(said)?;
     let holds = programs_run(
@@ -3637,6 +3601,8 @@ pub fn reach_cluster_by(
             .map(|home| crate::sandbox::real(&home))
             .as_deref(),
     )?;
+    let seen = taken_from.pool(pool.pool()).map_err(said)?;
+    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
     runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
 }
 

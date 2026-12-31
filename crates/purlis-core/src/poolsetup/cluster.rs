@@ -34,8 +34,14 @@ pub const SIGNING_KEY_SECRET: &str = "purlis-cluster-operator-signing-key";
 /// purlis's own definitions, which the install's definitions step applies.
 pub const DEFINITIONS: [&str; 2] = ["pools.runners.purlis.dev", "claims.runners.purlis.dev"];
 
-/// How long one read of a cluster's setup may take, all its kubectl runs together.
-pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one kubectl run of a cluster's setup may take (#11087): a call to a cluster far away
+/// takes a second or more, and one that signs in first takes longer.
+pub const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How long one read of a cluster's setup may take, all its kubectl runs together: doctor alone
+/// asks about 26 questions, one after another, so a cluster that takes three seconds to answer
+/// each is still read whole.
+pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// How the operator's deployment stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +121,11 @@ pub struct ClusterFacts {
     pub kubeconfig: Option<String>,
     /// The credential plugin the chosen context signs in with, and where it is (#7192).
     pub plugin: Option<PluginFacts>,
+    /// Why nothing was asked of the chosen context's cluster ([`Reaching::on`]), where it wasn't.
+    pub held_back: Option<String>,
+    /// Whether the chosen context's cluster didn't answer in time (#11087), so what it holds and
+    /// lacks isn't known.
+    pub no_answer: bool,
 }
 
 /// **A chosen context's credential plugin** (#7192): its command, the names of the variables its
@@ -548,11 +559,77 @@ fn pools_of(kubectl: &Kubectl) -> Option<Vec<String>> {
     )
 }
 
-/// **This machine's kubectl, pointed at the kubeconfig file chosen on Where** (#7192), where one
-/// was: only that file is read, and `KUBECONFIG` is never inherited (#3292).
+/// **How a setup reaches its cluster** (#11086): the kubeconfig file, the context in it, and the
+/// folder the person named for that context's credential plugin. A setup under way takes them from
+/// Where ([`Choices::way`]), and a pool already made from its own record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Way<'a> {
+    /// `None` is the file kubectl reads when none is named.
+    pub kubeconfig: Option<&'a std::path::Path>,
+    pub context: Option<&'a str>,
+    pub plugin_dir: Option<&'a std::path::Path>,
+}
+
+/// This machine's kubectl, as a [`Way`] reaches a cluster ([`reaching`]).
+#[derive(Debug, Clone)]
+pub struct Reaching {
+    /// Reads the way's kubeconfig alone, on no context yet, with its plugin's folder on `PATH`.
+    pub kubectl: Kubectl,
+    /// The credential plugin the way's context signs in with, where it signs in with one, or why
+    /// that couldn't be read.
+    pub plugin: Result<Option<PluginFacts>, String>,
+}
+
+impl Reaching {
+    /// **The same kubectl, on `context`, once it may reach the cluster** (#11088): how the context
+    /// signs in was read, the program it signs in with was found, and only the person and the
+    /// system can change that program and kubectl ([`crate::programtrust`]). Else a sentence that
+    /// says what to do, and nothing ran on the cluster.
+    pub fn on(&self, context: &str) -> Result<Kubectl, Refused> {
+        let on = self.kubectl.clone().with_context(context);
+        let on = match self
+            .plugin
+            .as_ref()
+            .map_err(|why| Refused::Other(why.clone()))?
+        {
+            None => on,
+            Some(plugin) => {
+                // By the path a run of this kubectl finds it at, which is the one it starts.
+                let program = plugin
+                    .found
+                    .as_ref()
+                    .and_then(|_| on.plugin_at(&plugin.command))
+                    .ok_or_else(|| Refused::Other(super::plugin::needs(&plugin.command)))?;
+                on.holding([program])
+            }
+        };
+        on.trusted()
+            .map_err(|why| Refused::Other(why.to_string()))?;
+        Ok(on)
+    }
+}
+
+/// **This machine's kubectl, by `way`** (#11086): every read and every write of a cluster's setup
+/// goes through here. Only the way's kubeconfig is read, `KUBECONFIG` is never inherited (#3292),
+/// and the folder its context's credential plugin was found in joins the runs' `PATH` (#7192).
 #[must_use]
-pub fn pointed(kubectl: &Kubectl, choices: &Choices) -> Kubectl {
-    match &choices.kubeconfig {
+pub fn reaching(kubectl: &Kubectl, way: Way<'_>, home: Option<&std::path::Path>) -> Reaching {
+    let pointed = pointed(kubectl, way.kubeconfig);
+    let plugin = match way.context {
+        Some(context) => plugin_facts(&pointed, context, way.plugin_dir, home),
+        None => Ok(None),
+    };
+    let found = plugin.as_ref().ok().and_then(Option::as_ref);
+    let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
+        Some(folder) => pointed.with_plugin_folder(folder),
+        None => pointed,
+    };
+    Reaching { kubectl, plugin }
+}
+
+/// `kubectl`, reading `kubeconfig` alone, where one is named.
+pub(super) fn pointed(kubectl: &Kubectl, kubeconfig: Option<&std::path::Path>) -> Kubectl {
+    match kubeconfig {
         Some(file) => kubectl.clone().with_kubeconfig(file),
         None => kubectl.clone(),
     }
@@ -572,38 +649,68 @@ pub fn kubeconfig_shown(
 }
 
 /// **The credential plugin `context` signs in with, and where it is** (#7192), read through
-/// kubectl, which leaves every credential out: none where the context signs in another way.
-#[must_use]
+/// kubectl, which leaves every credential out: none where the context signs in another way, and
+/// why, where how it signs in couldn't be read.
 pub fn plugin_facts(
     kubectl: &Kubectl,
     context: &str,
     named: Option<&std::path::Path>,
     home: Option<&std::path::Path>,
-) -> Option<PluginFacts> {
+) -> Result<Option<PluginFacts>, String> {
+    let unread = |why: &str| {
+        format!(
+            "purlis couldn't read how context {} signs in, so it asked nothing of the cluster: {}",
+            crate::shown::short(context),
+            crate::shown::readable(why, MOST_OF_A_REFUSAL)
+        )
+    };
     let view = kubectl
         .clone()
         .with_context(context)
         .asked(&["config", "view", "--minify", "--output", "json"], None)
-        .ok()
-        .filter(|answer| answer.ok)?;
-    let view: serde_json::Value = serde_json::from_str(&view.printed).ok()?;
-    let wanted = super::plugin::wanted(&view)?;
+        .map_err(|why| unread(&why.to_string()))?;
+    if !view.ok {
+        return Err(unread(&view.said));
+    }
+    // Nothing printed names nothing to sign in with.
+    if view.printed.trim().is_empty() {
+        return Ok(None);
+    }
+    let view: serde_json::Value = serde_json::from_str(&view.printed)
+        .map_err(|_| unread("kubectl config view did not answer JSON"))?;
+    let Some(wanted) = super::plugin::wanted(&view) else {
+        return Ok(None);
+    };
     let found = match super::plugin::find(&wanted.command, named, home) {
         super::plugin::Where::In(folder) => Some(folder),
         super::plugin::Where::Missing => None,
     };
-    Some(PluginFacts {
+    Ok(Some(PluginFacts {
         command: wanted.command,
         env: wanted.env,
         found,
-    })
+    }))
 }
+
+/// The most of a refusal that is shown: the command that puts it right is its end.
+const MOST_OF_A_REFUSAL: usize = 1000;
 
 /// **Reads a cluster for Pool setup**: the kubeconfig's contexts, and on the chosen one, what the
 /// cluster holds of the install and, before an operator runs there, doctor. `deep` is whether the
 /// cluster itself is asked: only where the setup is on a cluster.
 #[must_use]
 pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool) -> ClusterFacts {
+    read_within(kubectl, chosen, deep, RUN_WITHIN, READ_WITHIN)
+}
+
+/// [`read`], each run on the cluster held to `run` and all of them to `all`.
+fn read_within(
+    kubectl: Result<&Kubectl, String>,
+    chosen: Option<&str>,
+    deep: bool,
+    run: std::time::Duration,
+    all: std::time::Duration,
+) -> ClusterFacts {
     let kubectl = match kubectl {
         Ok(kubectl) => kubectl,
         Err(why) => {
@@ -620,7 +727,7 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
             ..ClusterFacts::default()
         },
         Err(why) => ClusterFacts {
-            unread: Some(crate::shown::short(&why.to_string())),
+            unread: Some(crate::shown::readable(&why.to_string(), MOST_OF_A_REFUSAL)),
             ..ClusterFacts::default()
         },
     };
@@ -633,18 +740,26 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
     let on = kubectl
         .clone()
         .with_context(&context)
-        .all_within(READ_WITHIN);
+        .within(run)
+        .all_within(all);
     let read = installed(&on);
-    if read.is_err() && joins(&on) {
+    let joins = read.is_err() && !on.ran_out() && joins(&on);
+    if !joins && read.is_err() && on.ran_out() {
+        facts.no_answer = true;
+        return facts;
+    }
+    if joins {
         facts.joining = true;
         // Before the nodes: both share one time, and a slow list of nodes costs only its note.
         facts.pools = pools_of(&on);
+        facts.no_answer = facts.pools.is_none() && on.ran_out();
         facts.kernels = Some(nodes::kernels(&on, &context));
         return facts;
     }
     facts.installed = Some(read);
     if facts.operator_runs() {
         facts.pools = pools_of(&on);
+        facts.no_answer = facts.pools.is_none() && on.ran_out();
         facts.kernels = Some(nodes::kernels(&on, &context));
     }
     if !facts.operator_runs() {
@@ -655,6 +770,12 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
             server: server_of(&on),
         }));
         facts.doctor_took = Some(watch.done().took);
+        // A question without an answer is no lack: none of its lines is shown.
+        if on.ran_out() {
+            facts.no_answer = true;
+            facts.doctor = None;
+            facts.doctor_took = None;
+        }
     }
     facts
 }
@@ -722,7 +843,7 @@ pub fn kubectl_here() -> Result<Kubectl, String> {
     Kubectl::on_this_machine(path.as_deref(), home.as_deref()).map_err(|why| why.to_string())
 }
 
-use super::{Action, ActionId, Choices, Facts, Kind, Reading, action};
+use super::{Action, ActionId, Choices, Facts, Kind, Reading, Refused, action};
 
 /// kubectl's own install page.
 pub const KUBECTL_INSTALL_PAGE: &str = "https://kubernetes.io/docs/tasks/tools/";
@@ -826,6 +947,17 @@ fn check_again(does: &str) -> Option<Action> {
     action(ActionId::CheckAgain, "Check again", does)
 }
 
+/// A cluster that didn't answer in time (#11087), so `what` isn't known, and nothing is said of it.
+fn no_answer(what: &str) -> Reading {
+    Reading::attention(
+        format!(
+            "The cluster didn't answer in time, so purlis doesn't know yet {what}. Make sure this \
+             machine can reach it, over your VPN if it needs one, then check again."
+        ),
+        check_again("Asks the cluster again. It changes nothing."),
+    )
+}
+
 /// **Check the cluster**: doctor's findings, first (#4492, #2239). What the install's own steps
 /// apply is left to Install; anything else stops the set-up here, with what it lacks.
 pub(super) fn check_reading(facts: &Facts) -> Reading {
@@ -845,6 +977,17 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
                  again. Nothing else on this machine changes.",
             ),
         );
+    }
+    if let Some(why) = &cluster.held_back {
+        return Reading::attention(
+            why.clone(),
+            check_again("Looks at kubectl and what signs you in again. It changes nothing."),
+        );
+    }
+    // Once the operator runs or the team's install is joined, only the pools weren't read, which
+    // the Pool step says.
+    if cluster.no_answer && !cluster.operator_runs() && !cluster.joining {
+        return no_answer("what it has");
     }
     if let Some(Ok(Installed {
         operator: Operator::Running { image },
@@ -998,15 +1141,28 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
     }
 }
 
-/// The words that point a command by hand at the context chosen (` --context <name>`).
-fn on_of(facts: &Facts) -> String {
+/// The words that point a command by hand at the kubeconfig file the setup reads
+/// (` --kubeconfig <file>`), so it reads the same file whatever the person's shell sets.
+fn file_of(facts: &Facts) -> String {
     facts
+        .cluster
+        .kubeconfig
+        .as_deref()
+        .map(crate::shellseg::shell_quote)
+        .map_or_else(String::new, |file| format!(" --kubeconfig {file}"))
+}
+
+/// The words that point a command by hand at the file and the context chosen
+/// (` --kubeconfig <file> --context <name>`).
+fn on_of(facts: &Facts) -> String {
+    let context = facts
         .cluster
         .chosen
         .as_deref()
         .or(facts.cluster.recommended())
         .map(crate::shellseg::shell_quote)
-        .map_or_else(String::new, |context| format!(" --context {context}"))
+        .map_or_else(String::new, |context| format!(" --context {context}"));
+    format!("{}{context}", file_of(facts))
 }
 
 /// **Install's parts as the cluster holds them** (#4493).
@@ -1050,7 +1206,7 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
             note: "This is how purlis lists your kubeconfig's contexts. It only reads, and \
                    leaves out what each signs in with."
                 .to_owned(),
-            text: "kubectl config get-contexts".to_owned(),
+            text: format!("kubectl{} config get-contexts", file_of(facts)),
         }),
         StepId::Check => Some(See {
             note: "Doctor asks these, with your own sign-in. Each only reads; auth can-i asks the \
@@ -1166,6 +1322,7 @@ pub(crate) fn pool_kept(
                 // One asleep is vouched for by no one, which is no reason to doubt whose it is.
                 Err(why) => match cluster
                     .kubectl(kubectl)
+                    .within(RUN_WITHIN)
                     .all_within(READ_WITHIN)
                     .resting(&kept.claimed.namespace, &kept.claimed.name)
                 {
@@ -1217,7 +1374,7 @@ pub(crate) fn pool_kept(
             now: match here.kubectl {
                 Ok(kubectl) => crate::pools::pin_now(
                     here.config,
-                    &kubectl.clone().all_within(READ_WITHIN),
+                    &kubectl.clone().within(RUN_WITHIN),
                     name,
                     runners::now(),
                 ),
@@ -1280,6 +1437,9 @@ fn pool_itself(facts: &Facts) -> Reading {
             }
         }
         return super::pool_reading(facts);
+    }
+    if facts.cluster.no_answer {
+        return no_answer("which pools it has");
     }
     if facts.cluster.joining
         && facts
