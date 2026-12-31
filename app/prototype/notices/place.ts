@@ -293,7 +293,7 @@ addEventListener("keydown", (event) => {
   }
   if ((event.key === "Enter" || event.key === " ") && rests) {
     event.preventDefault();
-    if (!event.repeat) tellAt(over ? "This one is over. Escape goes back" : "Nothing is chosen. Press Tab, then the arrows", on);
+    if (!event.repeat) tellAt(over ? "This one is over. Escape goes back" : "Nothing is chosen. Press Tab first", on);
     return;
   }
   if (event.key.length === 1 && event.key !== " " && !on.matches("textarea, input")) tellAt("The keyboard is in this ask. Escape goes back", on);

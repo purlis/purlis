@@ -2,7 +2,7 @@
 // going to another workspace and back loses nothing (152 S2). And the one scripted answer of a new chat (152 M5): it reads, edits
 // one file, asks to run the tests, and ends. Interrupted it stops where it is, and the next words go on from there.
 import type { Terminal } from "@xterm/xterm";
-import { get, say, set, wrote } from "../whole/store";
+import { get, say, set, wrote, heldBack } from "../whole/store";
 import { add, listen, make, q } from "./queue";
 
 const E = "\x1b[", dim = (text: string) => `${E}2m${text}${E}0m`, dot = `${E}32m●${E}0m`;
@@ -79,7 +79,7 @@ export function sent(id: string): boolean {
     return false;
   }
   // Nothing that was typed is dropped: what cannot go now stays in the prompt, and that is said.
-  if (says.trim() !== "" && get().stopped?.includes(id)) { say("This chat is stopped, so your words wait in its prompt. Start again at the foot of the window"); return false; }
+  if (says.trim() !== "" && heldBack(get(), get().chats[id])) { say("Chats are stopped, so your words wait in its prompt. Press Let chats start, at the foot of the window"); return false; }
   lines.delete(id);
   tell(id, "\r\n");
   if (says.trim() === "") { tell(id, "> "); return true; }
@@ -139,6 +139,6 @@ export function signIn(id: string) {
   }, 2400) });
 }
 /** Resume of a new chat that was interrupted: its answer goes on. */
-export const goesOn = (id: string) => { if (at.has(id)) { change(id, { state: "working", doing: "Thinking" }); goes(id); } };
+export const goesOn = (id: string) => { if (at.has(id) && !heldBack(get(), get().chats[id])) { change(id, { state: "working", doing: "Thinking" }); goes(id); } };
 /** The way in begins again: nothing of the last time is left. */
 export function forget() { for (const one of at.values()) clearTimeout(one.next); at.clear(); told.clear(); lines.clear(); }

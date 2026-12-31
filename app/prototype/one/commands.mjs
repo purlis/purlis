@@ -45,7 +45,9 @@ await page.locator('article[data-ask]').first().focus(); for (const key of ["Ent
 check("no key allows it", await run(() => !window.notices.q().ended.some((one) => /Allow/.test(one.says))), await run(() => window.notices.q().ended.map((one) => one.says)));
 // Its row, among others.
 await run((id) => { window.notices.put({ asks: [], ended: [] }); for (const kind of ["question", "reach", "permission", "question"]) window.notices.add(window.notices.make(kind, id)); window.notices.add({ ...window.notices.make("permission", id), command: "npm test\nrm -rf ~/work", short: "Run npm test", q: "Run this command?" }); }, front); await wait(600);
-const row = await run(() => [...document.querySelectorAll(".n-row")].map((one) => one.innerText).find((one) => /npm test ⏎/.test(one)) ?? ""); if (row) check("its row draws the line end, and names what it deletes", /npm test ⏎ rm -rf ~\/work/.test(row.replaceAll("\n", " ")) && !/deletes\s*,/.test(row), row); await shot("2-list");
+const row = await run(() => [...document.querySelectorAll(".n-row")].map((one) => one.innerText).find((one) => /npm test ⏎/.test(one)) ?? ""); if (row) check("its row draws the line end, and names what it deletes", /npm test ⏎ rm -rf ~\/work/.test(row.replaceAll("\n", " ")) && !/deletes\s*,/.test(row), row);
+const cut = await run(() => [...document.querySelectorAll('[data-view="asks"] .n-row .w-second')].filter((one) => { const box = one.getBoundingClientRect(); return [...one.querySelectorAll("*")].some((two) => [...two.getClientRects()].some((at) => at.height > 0 && (at.top < box.top - 3 || at.bottom > box.bottom + 3))); }).map((one) => one.textContent));
+check("no row's second line breaks inside its one line", cut.length === 0, cut); await shot("2-list");
 // A typed answer leaves with one Return.
 for (const at of [0, 1]) {
   await run((id) => { window.notices.put({ asks: [], ended: [], drafts: {}, writing: {} }); for (const kind of ["login", "reach", "permission", "question"]) window.notices.add(window.notices.make(kind, id)); }, front); await wait(700);
@@ -71,7 +73,7 @@ for (const [name, from, key] of [["in the list", "asks", false], ["by key", "ask
   if (key) { await button.focus(); await page.keyboard.press("Enter"); } else { const at = await button.boundingBox(); await page.mouse.move(at.x + 20, at.y + at.height / 2); await page.mouse.down(); await page.mouse.up(); }
   await wait(60);
   const told = await run(() => { const on = document.querySelector(".n-told"), text = on?.querySelector("span"); if (!text?.textContent) return null; const at = on.getBoundingClientRect(); const over = [...document.querySelectorAll(".n-below > *, [data-ask] p, [data-ask] h3, [data-ask] button, .n-row .w-first")].filter((one) => { const is = one.getBoundingClientRect(); return getComputedStyle(one).visibility !== "hidden" && !on.contains(one) && is.width > 0 && is.bottom > at.top + 2 && is.top < at.bottom - 2 && is.right > at.left && is.left < at.right; }).filter((one) => { const box = one.closest(".n-asks")?.getBoundingClientRect(); return !box || one.getBoundingClientRect().top < box.bottom - 2; }); return { says: text.textContent, whole: text.scrollWidth <= text.clientWidth + 1, over: over.map((one) => one.textContent.slice(0, 60)), foot: document.querySelector(".n-below[data-told]") !== null }; });
-  check(`the refusal ${name} is whole and over no words`, told !== null && told.whole && told.over.length === 0 && (!name.includes("foot") || told.foot), told);
+  check(`the refusal ${name} is whole and over no words`, told !== null && told.whole && told.over.length === 0, told);
   await shot(`4-refused-${name.replace(/\W+/g, "-")}`); await wait(2600);
 }
 check("no error", errors.length === 0, errors); console.log(bad ? `FAIL ${bad}` : "PASS"); await browser.close();

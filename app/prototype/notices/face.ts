@@ -61,6 +61,27 @@ const harmIn = (command: string) => { const all = HARM.flatMap(([is, says]) => {
 /** The gravest thing a command says of itself, at any length: it stands on its card and puts it among the grave ones (150). */
 export const harmOf = (ask: Ask) => (ask.kind === "permission" && ask.command && !/^Approve /.test(ask.short) ? harmIn(raw(ask.command)).grave : undefined);
 
+/** What of a yes asks a second time, by the classes of today's app (askrisk.rs): a delete, a protected push, a production host, a
+ *  write outside the project, and every stored key or password that is handed over. Never offered as a rule (180). */
+const RISKS: [RegExp, (hit: RegExpExecArray) => string][] = [
+  [/(?:^|[;&|(`]|\bsudo |\bxargs )\s*(?:rm|rmdir|unlink|git rm(?! --cached))\s+((?:-\S+\s+)*)([^\s;|&`]+)/m, (hit) => `Allow deleting \`${hit[2]}\`?`],
+  [/\bfind\b.*\s-delete\b/, () => "Allow deleting what find matches?"],
+  [/\bgit\s+branch\s+(?:-\w*[dD]\w*|--delete)\s+(\S+)/, (hit) => `Allow deleting \`${hit[1]}\`?`],
+  [/\bgit\s+push\b.*(?:\s--delete\s+|\s:)(\S+)/, (hit) => `Allow deleting \`${hit[1]}\` on the host?`],
+  [/\bgit\s+push\b.*\s(?:--all|--mirror)\b/, () => "Allow a push of every branch?"],
+  [/\bgit\s+push\b.*[\s:](main|master|release\/\S+)(?:\s|$)/, (hit) => `Allow a push to \`${hit[1]}\`?`],
+  [/\b((?:[\w-]+\.)*(?:[\w-]+-)?(?:prod|production)(?:-[\w-]+)?(?:\.[\w-]+)+)\b/, (hit) => `Allow reaching \`${hit[1]}\`?`],
+  [/(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv)\s+\S+\s+)((?:~|\/(?!dev\/null)|\.\.\/)\S*)/, () => "Allow a write outside the project?"],
+];
+export function riskOf(ask: Ask): string | undefined {
+  if (ask.kind === "login") return `Give the password to ${raw(ask.q.split("`")[1] ?? "this site")}?`;
+  if (ask.kind === "run") return ask.yes?.again;
+  if (ask.kind !== "permission" && ask.kind !== "reach") return undefined;
+  const said = ask.kind === "reach" ? ask.q.split("`")[1] ?? "" : ask.command ?? "";
+  for (const [is, asks] of RISKS) { const hit = is.exec(said); if (hit) return ask.yes?.again ?? raw(asks(hit)).replaceAll("\uE000", "`"); }
+  return undefined;
+}
+
 /** Two rows at most: a place too long for them says its repo in the details. */
 const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.where?.split("/").at(-1)}`; return whole.length > 66 ? says : whole; };
 

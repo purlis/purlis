@@ -103,7 +103,7 @@ await part("S7 stop at the foot", async () => {
   const box = await run(() => document.querySelector('[role="dialog"]')?.textContent ?? "");
   check("S7 it asks, and names the one that works for another", /works for a chat in another workspace/.test(box) && /for Make the basket/.test(box), box.slice(0, 200)); await shot("s7-stop");
   await wait(1700); await page.getByRole("dialog").getByRole("button", { name: /^Stop \d+ chats/ }).click(); await wait(400);
-  check("S7 and Start again is there", await run(() => /Start again/.test(document.querySelector(".w-stop-all").textContent))); await page.locator(".w-stop-all").click(); await wait(300);
+  check("S7 and Start again is there", await run(() => /Let chats start/.test(document.querySelector(".w-stop-all").textContent))); await page.locator(".w-stop-all").click(); await wait(300);
 });
 await part("M6 delete a workspace", async () => {
   await run(() => window.whole.set({ dialog: { is: "modal", row: 67, name: "search-rewrite" } })); await wait(400);

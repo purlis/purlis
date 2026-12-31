@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
+import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -70,7 +70,7 @@ export function Palette() {
     ]),
     ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
-    [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${wouldStop(s, true).length} chats` : "Start again what was stopped", "", () => pressStop(true)], ...(s.stopped === null ? [[`Stop everything: ${wouldStop(s, false).length} chats, in every project`, "", () => pressStop()] as [string, string, () => void]] : []),
+    [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${wouldStop(s, true).length} chats` : "Let chats start", "", () => pressStop(true)], ...(s.stopped === null ? [[`Stop everything: ${wouldStop(s, false).length} chats, in every project`, "", () => stopAll(false)] as [string, string, () => void]] : []),
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => { set({ ws: { ...s.ws, [s.project]: one } }); toTerminal(); }]),
     ...PROJECTS.slice(0, s.size.projects).flatMap((one, at): [string, string, () => void][] => (at === s.project ? [] : [[`Go to ${one}`, "Project", () => { set({ project: at }); toTerminal(); }]])),
     // This workspace's, this project's, then every other project's.

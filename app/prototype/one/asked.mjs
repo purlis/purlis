@@ -22,7 +22,7 @@ if (await page.getByRole("dialog").count()) { await wait(1200); await page.getBy
 const left = await run(() => { const s = window.whole.get(), ws = s.chats["0:1"].ws; return Object.values(s.chats).filter((one) => one.project === 0 && one.ws === ws && ["working", "waiting"].includes(one.state)).map((one) => `${one.name}: ${one.state}, ${one.doing}`); });
 check("after it nothing here works or waits", left.length === 0, left.join("; "));
 check("no tab says it waits", !(await page.locator(".w-tab").allInnerTexts()).some((one) => /Waiting on|Thinking/.test(one)));
-await page.getByRole("button", { name: /Start again/ }).first().click(); await wait(600);
-check("started again, those that waited wait", await run(() => Object.values(window.whole.get().chats).some((one) => one.state === "waiting" && one.doing.startsWith("Waiting"))));
+await page.getByRole("button", { name: /Let chats start/ }).first().click(); await wait(600);
+check("letting chats start sets none of them to work", await run(() => { const s = window.whole.get(), ws = s.chats["0:1"].ws; return s.stopped === null && !Object.values(s.chats).some((one) => one.project === 0 && one.ws === ws && ["working", "waiting"].includes(one.state)); }));
 check("no error", errors.length === 0, errors.join("; "));
 console.log(bad ? `FAIL ${bad}` : "PASS"); await browser.close();

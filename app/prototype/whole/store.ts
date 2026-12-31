@@ -220,7 +220,7 @@ export const askedOf = (chat: Chat | undefined): { says: string; when: string } 
  *  its first words; its workspace never does. */
 export function wrote(id: string, says: string, own = false) {
   const chat = state.chats[id];
-  if (!chat || says.trim() === "" || state.stopped?.includes(id)) return;
+  if (!chat || says.trim() === "" || heldBack(state, chat)) return;
   const goes = ["idle", "ended", "hibernated", "failed"].includes(chat.state);
   set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(chat.name === "New chat" ? { name: says.trim().slice(0, 60) } : {}), ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
   if (goes && !own) setTimeout(() => state.chats[id]?.state === "working" && set({ ...change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined }), sawFiles: state.sawFiles.filter((one) => one !== id) }), 4000);
@@ -300,9 +300,12 @@ const toAsk = () => keyTo('[data-view="asks"] .w-ask :is(.w-answers button, .w-r
 export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || (s.stoppedHere === s.project && (s.stoppedWs === null || s.stoppedWs === wsOf(s))));
 /** Who a new chat starts as: the project's default persona. */
 export const starts = { who: () => "steward" };
+/** Whether a stop holds this chat back: every way to start, resume, wake or write to it asks here (180). */
+export const heldBack = (s: S, chat: Pick<Chat, "project" | "ws"> | undefined) => s.stopped !== null && chat !== undefined && (s.stoppedHere === null || (s.stoppedHere === chat.project && (s.stoppedWs === null || s.stoppedWs === chat.ws)));
+export const HELD = "Chats are stopped. Press Let chats start first, at the foot of the window";
 const halted = () => {
   if (!isTwo || !isStopped(state)) return false;
-  say("This project is stopped. Start again first, at the foot of the window");
+  say(HELD);
   return true;
 };
 let made = 0;
@@ -417,7 +420,6 @@ export const wouldStop = (s: S, here: boolean | "ws") => {
   const ids = running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
   return [...ids, ...stopsToo(s, ids)];
 };
-let waited: Record<string, Partial<Chat>> = {};
 /** Those that wait on a chat, where every chat they wait on is stopped. */
 export const stopsToo = (s: S, ids: readonly string[]) => {
   const out = new Set(ids);
@@ -426,15 +428,12 @@ export const stopsToo = (s: S, ids: readonly string[]) => {
 };
 export function stopAll(here: boolean | "ws" = false) {
   if (state.stopped !== null) {
-    const chats = { ...state.chats };
-    for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking", ...waited[id] };
-    return set({ chats, stopped: null, stoppedWs: null });
+    // It only lets them start: none goes back to work by it (ADR 0071).
+    return set({ stopped: null, stoppedHere: null, stoppedWs: null });
   }
   const ids = wouldStop(state, here);
   const chats = { ...state.chats };
   // One that waits on another is stopped too: no ring and no "Waiting" stays behind (170).
-  const waits = ids.filter((id) => chats[id].state === "waiting");
-  waited = Object.fromEntries(waits.map((id) => [id, { state: chats[id].state, doing: chats[id].doing }]));
   for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
   set({ chats, stopped: ids, stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
 }

@@ -38,7 +38,7 @@ await step("stop", async () => {
   await stop.click(); await wait(300);
   const left = await count();
   said(left[0] === 0 && left[2] === n[2] - n[0], "and stops this workspace alone", left.join(", "));
-  await page.getByRole("button", { name: /Start again/ }).click(); await wait(300);
+  await page.getByRole("button", { name: /Let chats start/ }).click(); await wait(300);
   said((await count())[2] === n[2], "and starts them again");
   await page.getByRole("button", { name: /Stop more/ }).click(); await wait(250);
   const rows = await page.getByRole("menuitem").allInnerTexts();

@@ -15,7 +15,7 @@ import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
 import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
-import { faceOf, isSmall, liesIn, withheldOf } from "./face";
+import { faceOf, isSmall, liesIn, riskOf, withheldOf } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
@@ -158,7 +158,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const why = all.troubles[ask.id];
   const halted = all.stops[ask.id] !== undefined;
   // What was read first is not asked a second time: two presses, for every kind that is grave.
-  const again = working?.act !== "yes" && yes?.again !== undefined && face.first === undefined;
+  const again = working?.act !== "yes" && (riskOf(ask) !== undefined || (yes?.again !== undefined && face.first === undefined));
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
   useWhy(box, why);
   const reading = all.shows?.ask === ask.id;
@@ -197,7 +197,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const [also, setAlso] = useState<readonly Ask[] | null>(null);
   const named = also === null ? same : also.filter((one) => same.some((two) => two.id === one.id));
   // One of them ends with the task, so the button does not say always.
-  const some = ask.more?.some((one) => /^Allow for this task/.test(one)) ?? false;
+  const some = ask.more?.every((one) => /^Allow for /.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
   return (
     <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1}>
@@ -242,9 +242,9 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
-              {ask.more && (
+              {ask.more && riskOf(ask) === undefined && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
-                  <Button data-reads="" variant="ghost">{some ? "Allow for…" : "Always…"}</Button>
+                  <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden"}>{some ? "Allow for…" : "Always…"}</Button>
                   <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}

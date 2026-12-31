@@ -219,7 +219,7 @@ function TitleBar() {
       {/* The second round has it at the foot, at the other end of the window from the hand. */}
       {!two && (
         <Icon
-          aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
+          aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Let chats start"}
           icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={() => stopAll()}
         />
       )}
@@ -272,20 +272,19 @@ function StatusBar() {
   const inWs = running(s, true).filter((one) => one.ws === wsOf(s)).length;
   const { two, choices } = useLook();
   if (two) {
-    const stopSays = s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped";
+    const stopSays = s.stopped === null ? "Stops every chat, in every project. None starts again by itself" : "Lets chats start again. None starts by this press";
     // Its words say what it does: no tooltip, and a reader is told the rest.
     const all = running(s, true).length;
     const n = wouldStop(s, inWs > 0 ? "ws" : true).length;
     const stop = s.stopped === null ? (
       <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {n}</button>
     ) : (
-      <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped · Start again</button>
+      <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped. Let chats start</button>
     );
     return (
       <footer className="w-status" aria-label="Status">
-        {/* No question (ADR 0071): nothing is lost, and one press starts them again. */}
-        {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
-        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
+                {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
+        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you let them.`}</span>
         {s.stopped === null && all === 0 && <span>No chat is working in {PROJECTS[s.project]}</span>}
         {/* A tab of one pane has no room for both, so what can be undone stands here with its Undo, side by side (143). */}
         {onFoot(s, s.result) && <Result />}

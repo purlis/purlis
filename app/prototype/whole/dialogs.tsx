@@ -103,7 +103,9 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
   const [more, setMore] = useState(false);
   const first = words.value;
   const models = MODELS[harness];
-  const [open, setOpen] = useState(false), [reason, setReason] = useState("");
+  const [bare, setOpen] = useState(false), [reason, setReason] = useState("");
+  // On a runner the sandbox is always on, as in today's app: the tick stays in its place, off, and says why (180).
+  const pool = where !== "mac", open = bare && !pool;
   // A program nobody has approved yet, and a start without the sandbox, are grants: pressed, never found by a key.
   const fresh = harness === "Codex", grants = fresh || open;
   const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
@@ -141,7 +143,7 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
             <Radio value="mac">This Mac</Radio>
             {(get().first ? [] : RUNNERS).map((one) => <Radio key={one.id} value={one.id} isDisabled={one.dead} description={one.says}>{one.id}</Radio>)}
           </RadioGroup>
-          <Checkbox isSelected={open} onChange={setOpen} description="This one chat could reach every host and your vaults. Its tab says so, and purlis records it. After a relaunch or a resume, the sandbox is back.">Start without the sandbox</Checkbox>
+          <Checkbox isSelected={open} onChange={setOpen} isDisabled={pool} description={pool ? `A chat on ${where} always runs in the sandbox.` : "This one chat could reach every host and your vaults. Its tab says so, and purlis records it. After a relaunch or a resume, the sandbox is back."}>Start without the sandbox</Checkbox>
           {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this Mac with the record that this chat ran without the sandbox." />}
         </>}
         {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
@@ -205,8 +207,8 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
-    <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }}>
-      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={ids} whom /></div>
+    <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: "Stop everything", onPress: () => { close(); stopAll(false); } }}>
+      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
 }

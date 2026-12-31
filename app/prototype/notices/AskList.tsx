@@ -2,6 +2,7 @@
 // their answers, the rest are rows. While the pointer or the keyboard is in it every ask keeps its
 // place: an answered one leaves its room with a word in it, a new one comes last, and the foot says
 // what is out of sight.
+import { plain } from "./raw";
 import { sized } from "../one/still";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Clock, TriangleAlert, Undo2, X } from "lucide-react";
@@ -256,7 +257,7 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
       <span className="w-two">
         <span className="w-first">{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
         {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
-        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy"><Rich text={ask.heavy ?? harm!} /></b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
+        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>
     </button>

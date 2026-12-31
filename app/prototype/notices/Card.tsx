@@ -11,7 +11,7 @@ import { openChat } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
-import { isSmall } from "./face";
+import { isSmall, riskOf } from "./face";
 import { byKey, goBack, hold, keyTo, STEP } from "./place";
 import { plain, raw } from "./raw";
 import { inWindow, keyOf, missingSays, useSeen, type Missing } from "./sight";
@@ -106,7 +106,7 @@ export function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
   const yes = ask.yes!;
   return (
     <div ref={box} className="n-once">
-      <p className="n-again" data-heard="" role="status"><Rich text={yes.again ?? `${ask.q} There is no undo.`} /></p>
+      <p className="n-again" data-heard="" role="status"><Rich text={yes.again ?? riskOf(ask) ?? `${ask.q} There is no undo.`} /></p>
       <Answers ask={ask}>
         <AskAct ask={ask} name="yes" variant={yes.variant === "grants" ? "secondary" : yes.variant} says={yes.says} working={yes.working} press={() => answerYes(ask)} />
         <Button data-cancel="" onPress={cancel}>Cancel</Button>
@@ -181,7 +181,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
   const waits = yes?.opens !== undefined && (opened === undefined || missed.length > 0 || unread(ask) || all.fresh[ask.id]?.waits === true);
   // Two presses for a push at least: B opens the change first, so its yes needs no second one.
   const sending = all.works[ask.id]?.act === "yes";
-  const again = !sending && (yes?.again !== undefined || (ask.kind === "push" && (switches.flow === "a" || small)));
+  const again = !sending && (riskOf(ask) !== undefined || yes?.again !== undefined || (ask.kind === "push" && (switches.flow === "a" || small)));
   const why = all.troubles[ask.id];
   // A failure takes the first press back: what it was asked of may have moved.
   const halted = all.stops[ask.id] !== undefined;

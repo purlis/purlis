@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. What the leaders' research asked for, each as small as it can be:
 // back after a while, the next chat that needs you and the way back, your own last words, and "allowed 3 times".
+import { riskOf } from "../notices/face";
 import { useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
@@ -94,8 +95,9 @@ export function LastWords({ id, close }: { id: string; close: () => void }) {
 // ---- A third yes to the same ------------------------------------------------------------------------------------
 const FOR_CHAT = "Allow for this chat";
 /** Harmless and undoable by nature: a command, with no risk and no second question. */
-const routine = (ask: Ask) => ask.kind === "permission" && !ask.risk && !grave(ask) && ask.yes?.again === undefined && (ask.more ?? []).includes(FOR_CHAT);
-const kindOf = (ask: Ask) => (ask.command ?? "").split(" ").slice(0, 2).join(" ");
+const routine = (ask: Ask) => ask.kind === "permission" && !ask.risk && !grave(ask) && ask.yes?.again === undefined && riskOf(ask) === undefined && (ask.more ?? []).includes(FOR_CHAT);
+/** Only the identical request counts: a test allowed three times says nothing of a deploy (180). */
+const kindOf = (ask: Ask) => ask.command ?? "";
 export const timesAllowed = (ask: Ask, ended: readonly Ended[]) =>
   routine(ask) ? ended.filter((one) => one.how === "answered" && one.ask.chat === ask.chat && routine(one.ask) && kindOf(one.ask) === kindOf(ask) && /^Allowed/.test(one.says)).length : 0;
 /** Its number is fixed as long as the card is under a hand or has the keyboard: what comes later is not covered. */

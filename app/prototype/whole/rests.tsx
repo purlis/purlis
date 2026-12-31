@@ -17,7 +17,7 @@ import { terms } from "../notices/Term";
 import { sendTo, typeTo } from "../notices/told";
 import { askFor } from "./dialogs";
 import { CASES, type Act, type Case, type How } from "./cases";
-import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad } from "./store";
+import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad, heldBack, HELD } from "./store";
 import { useAll } from "./ui";
 
 const later = new Map<string, number>();
@@ -38,6 +38,7 @@ export function rest(id: string, how: How | null) {
 const outbox = new Map<string, string>();
 /** Back to work: the same press for Resume, Reopen, Wake and Try again. What was typed meanwhile stands in its prompt. */
 function goOn(id: string, how: How, ms = 2200) {
+  if (heldBack(get(), get().chats[id])) return say(HELD);
   const says = CAN_SEND(how) ? get().words[id] : undefined;
   if (says?.trim()) { outbox.set(id, says.trim()); set((s) => { const words = { ...s.words }; delete words[id]; return { words }; }); }
   // A last screen that stands stays until the terminal goes on.

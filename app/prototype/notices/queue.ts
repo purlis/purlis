@@ -1,11 +1,11 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
-import { withheldOf } from "./face";
+import { faceOf, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
-import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope } from "../whole/store";
+import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope, heldBack } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
@@ -76,7 +76,7 @@ function agreed(ids: readonly (string | null)[]) {
     const chat = id === null ? undefined : now[id];
     if (!chat) continue;
     if (state.asks.some((one) => one.chat === id)) now[chat.id] = { ...chat, state: "needs", doing: "Needs you" };
-    else if (chat.state === "needs") now[chat.id] = { ...chat, ...(stopped?.includes(chat.id) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
+    else if (chat.state === "needs") now[chat.id] = { ...chat, ...(stopped !== null && heldBack(get(), chat) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
   }
   return now;
 }
@@ -342,7 +342,7 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
 }
 export const drop = (id: string) => finish(id, "Answered");
 /** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
-export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => withheldOf(ask) ? Promise.resolve() : act(ask, "more", says, others.length ? `${ran(says)}, and ${others.length} waiting` : ran(says), () => wait(90)).then(() => {
+export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => withheldOf(ask) || riskOf(ask) || (faceOf(ask).first !== undefined && !readFirst(ask)) ? Promise.resolve() : act(ask, "more", says, others.length ? `${ran(says)}, and ${others.length} waiting` : ran(says), () => wait(90)).then(() => {
   // Its words named them: the same request, which the rule answers too.
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
