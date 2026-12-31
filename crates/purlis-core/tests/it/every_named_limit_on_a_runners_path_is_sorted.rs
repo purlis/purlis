@@ -60,12 +60,31 @@ const TREES: &[&str] = &[
     "crates/host/src/relay.rs",
     "crates/host/src/code.rs",
     "crates/host/src/code",
+    "crates/host/src/makingroom.rs",
     "crates/purlis-core/src/codelink.rs",
     "crates/purlis-core/src/codelink",
 ];
 
 /// Every one: its file, its name, its group, and why.
 const SORTED: &[(&str, &str, Group, &str)] = &[
+    (
+        "crates/host/src/makingroom.rs",
+        "MAKING_ROOM_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long a send or a start waits for room on a runner's disk, inside the half minute a desktop waits for each (#10752)",
+    ),
+    (
+        "crates/host/src/makingroom.rs",
+        "LOOKS_EVERY",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/session-protocol/src/session.rs",
+        "MOST_HOLDERS",
+        Internal,
+        "how many holders of a full disk a refusal names, the largest first (#10752)",
+    ),
     (
         "app/src-tauri/src/routedsessions.rs",
         "FETCH_BACK_AT_MOST_EVERY",
@@ -659,6 +678,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_REPEATED",
         Internal,
         "how much of the cluster's words a refusal repeats",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "MOST_REFUSAL",
+        Internal,
+        "how much of the operator's refusal is repeated: room for every label it names (#11092)",
     ),
     (
         "crates/purlis-core/src/dockerpool.rs",

@@ -5,12 +5,12 @@ build (`app/e2e/wdio.conf.ts`, `driverProvider: "embedded"`). It is only in the 
 feature, which no build anyone is given carries (`tools/release-features.mjs`).
 
 This folder is the crates.io package `tauri-plugin-wdio-webdriver` 1.5.1 (upstream commit
-`ba733f66`, `packages/tauri-plugin-webdriver`), under its own licence (MIT, `LICENSE`), with one
-change. The root `Cargo.toml` puts it in place of the published crate with `[patch.crates-io]`.
+`ba733f66`, `packages/tauri-plugin-webdriver`), under its own licence (MIT, `LICENSE`), with two
+changes. The root `Cargo.toml` puts it in place of the published crate with `[patch.crates-io]`.
 The first commit that added it holds the package byte for byte, so `git diff` against that commit
 shows the whole patch. Every line the patch adds or changes is marked `purlis patch`.
 
-## Why
+## Why a window with an artifact in it is found
 
 An artifact's page is a child webview laid in the main window (`Window::add_child`,
 `app/src-tauri/src/artifacts.rs`; ADR 0122). tauri 2 only counts a window among its webview
@@ -22,7 +22,7 @@ tests red from #5952 on (run 42714082223, `artifact-links.e2e.ts`). It does not 
 platform. `ipc::tests::a_window_holding_an_artifact_is_no_webview_window_to_tauri_but_its_own_webview_is_found`
 pins the tauri behaviour.
 
-## What changed
+## What changed for it
 
 - `src/target.rs` (new): a `WebviewWindow` that stands in for tauri's, which cannot be built
   outside tauri. It holds a window and its own webview, the one with the window's label. It
@@ -45,6 +45,31 @@ pins the tauri behaviour.
 Child webviews are still not offered as window handles, as upstream intended. The window they
 are in is.
 
+## An element that has left the page is let go
+
+Upstream keeps every element it finds as a property of the page's `window` (`__wd_el_<id>`, and
+`__wd_temp_<n>` for the last lists found) and never deletes one. An element removed from the page
+then stays in memory for as long as the page lives, with whatever it holds. The scenario tests run
+in one page for the whole run, and the stress run opens and closes hundreds of dialogs in it, so
+the driver itself added to the memory the run measures (#10589). How much it added is not known.
+
+- `src/webdriver/element.rs`: `keep_handle_js` keeps an element and lists its name in
+  `window.__wd_handles`. `DROP_DETACHED_HANDLES_JS` walks that list and deletes each handle whose
+  element, or shadow root, is no longer connected.
+- `src/platform/executor.rs`: every script that finds an element drops the detached handles, then
+  keeps the new one. A search that finds nothing drops nothing.
+- `src/server/handlers/element.rs`, `src/server/handlers/shadow.rs`: the handles of a list of
+  elements are listed too.
+
+What a test can notice: a removed element handed to `browser.execute` may now answer "stale element
+reference", as WebDriver says it should, where the script was always given the removed element
+before. An element taken out of the page and put back is stale too, if another was found meanwhile.
+WebdriverIO looks an element up again when one of its own commands (`isDisplayed`, `click`) meets
+that answer; `browser.execute` does not.
+
+`app/e2e/specs/driver-handles.e2e.ts` holds this. Drop the change when upstream lets go of removed
+elements itself.
+
 ## What the repository's guards make of it
 
 - `vendor` is in the workspace's `exclude`: the crate is built as a dependency, never linted or
@@ -60,8 +85,9 @@ are in is.
 ## When to drop it
 
 When upstream finds a window that holds child webviews, update to that release and delete this
-folder and the `[patch.crates-io]` entry. If tauri's `webview_windows` starts counting such a
-window, the `ipc` test above goes red, and the patch may no longer be needed.
+folder and the `[patch.crates-io]` entry, once it lets go of removed elements too. If tauri's
+`webview_windows` starts counting such a window, the `ipc` test above goes red, and the patch may
+no longer be needed.
 
 ## The upstream issue, drafted (not filed)
 

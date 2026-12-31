@@ -1404,6 +1404,142 @@ fn a_pod_is_held_to_the_labels_and_annotations_upstream_gives_it() {
     }
 }
 
+/// What the operator says of a pod that carries its claim's label, and `labels` and
+/// `annotations` besides.
+fn vouching_with(labels: &[(&str, &str)], annotations: &[(&str, &str)]) -> Vouching {
+    let mut all = vec![(vouch::CLAIM_UID_LABEL, UPSTREAM_UID)];
+    all.extend_from_slice(labels);
+    vouching(
+        &upstream_claim("ada-1"),
+        Some(&sandbox(UPSTREAM_UID)),
+        Some(&labelled(&all, annotations)),
+        None,
+    )
+}
+
+/// Why the operator refuses a pod with `labels` and `annotations` besides its claim's label.
+fn refusal_with(labels: &[(&str, &str)], annotations: &[(&str, &str)]) -> String {
+    match vouching_with(labels, annotations) {
+        Vouching::Refused(why) => why,
+        said => panic!("{labels:?} {annotations:?} was not refused: {said:?}"),
+    }
+}
+
+const REGION: &str = "topology.kubernetes.io/region";
+const ZONE: &str = "topology.kubernetes.io/zone";
+
+/// **Oracle's OKE** (#11092): the platform labels each pod with its node's region and zone.
+#[test]
+fn a_pod_its_platform_labelled_with_its_nodes_region_and_zone_is_vouched_for() {
+    let longest = "a".repeat(63);
+    for labels in [
+        &[(REGION, "eu-frankfurt-1")][..],
+        &[(ZONE, "EU-FRANKFURT-1-AD-1")],
+        &[(REGION, "eu-frankfurt-1"), (ZONE, "EU-FRANKFURT-1-AD-1")],
+        &[(REGION, "a"), (ZONE, "a_b.c-1")],
+        &[(ZONE, &longest)],
+    ] {
+        let said = vouching_with(labels, &[]);
+        assert!(matches!(said, Vouching::Vouched(_)), "{labels:?}: {said:?}");
+    }
+}
+
+#[test]
+fn a_platforms_label_with_no_valid_value_is_refused() {
+    let too_long = "a".repeat(64);
+    for label in [REGION, ZONE] {
+        for value in ["", " ", "-a", "a-", "a b", "a/b", "é", &too_long] {
+            assert_eq!(
+                refusal_with(&[(label, value)], &[]),
+                format!("its label {label} has an empty or invalid value"),
+                "{value:?}"
+            );
+        }
+    }
+}
+
+/// Two keys are accepted, not their prefix, and as labels only.
+#[test]
+fn a_label_a_platform_may_not_set_is_refused_by_name() {
+    for label in [
+        "made-up",
+        "example.com/made-up",
+        "topology.kubernetes.io/subzone",
+        "topology.kubernetes.io/region2",
+        "topology.kubernetes.io",
+        "my.topology.kubernetes.io/region",
+        "failure-domain.beta.kubernetes.io/region",
+        "kubernetes.io/hostname",
+    ] {
+        assert_eq!(
+            refusal_with(&[(REGION, "eu-frankfurt-1"), (label, "x")], &[]),
+            format!("it carries a label that is not one of the labels a platform may set: {label}")
+        );
+    }
+    assert_eq!(
+        refusal_with(&[], &[(REGION, "eu-frankfurt-1")]),
+        format!("it carries an annotation that is not agent-sandbox's: {REGION}")
+    );
+}
+
+/// The two prove nothing, so no selector, policy or lookup may read them: the operator's source
+/// and what it installs name them on their list alone.
+#[test]
+fn nothing_of_the_operators_selects_a_pod_by_a_platforms_label() {
+    fn files(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                files(&path, into);
+            } else {
+                into.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all = Vec::new();
+    for dir in ["src", "deploy", "charts"] {
+        files(&root.join(dir), &mut all);
+    }
+    let naming: Vec<String> = all
+        .iter()
+        .flat_map(|path| {
+            let text = String::from_utf8_lossy(&std::fs::read(path).expect("a file")).into_owned();
+            let lines = text.matches("topology.kubernetes.io/").count();
+            vec![path.file_name().unwrap().to_string_lossy().into_owned(); lines]
+        })
+        .collect();
+    assert_eq!(naming, ["vouch.rs", "vouch.rs"]);
+}
+
+#[test]
+fn a_refusal_names_every_label_and_annotation_it_does_not_accept() {
+    assert_eq!(
+        refusal_with(
+            &[("app", "x"), ("example.com/tier", "x"), (ZONE, "")],
+            &[("example.com/a", "SECRET"), ("example.com/b", "x")],
+        ),
+        format!(
+            "it carries labels that are not among the labels a platform may set: app, \
+             example.com/tier; its label {ZONE} has an empty or invalid value; it carries \
+             annotations that are not agent-sandbox's: example.com/a, example.com/b"
+        )
+    );
+}
+
+#[test]
+fn a_refusal_names_at_most_eight_labels_and_counts_the_rest() {
+    let names: Vec<String> = (0..11).map(|n| format!("example.com/l{n:02}")).collect();
+    let labels: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "x")).collect();
+    assert_eq!(
+        refusal_with(&labels, &[]),
+        format!(
+            "it carries labels that are not among the labels a platform may set: {} and 3 more",
+            names[..8].join(", ")
+        )
+    );
+}
+
 #[test]
 fn a_pools_template_is_held_to_the_operators_own_whatever_manager_changed_it() {
     let wanted = pod_template();
