@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798725953628,
+  "lastUpdate": 1798726719285,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94458,6 +94458,48 @@ window.BENCHMARK_DATA = {
             "value": 101.37568300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.284, 101.307, 101.376, 101.428, 102.515 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1afb3c4d670d8b130c9faed707cb1d8c62c25af3",
+          "message": "A path denied inside a chat's read-here folder stays denied to its Edit tool (#11065) (#11151)\n\nIts Edit rule was left out for the spool's own, which the chat's folder takes out. It is written again from denyWrite. The large project's test holds each kind of path at the project's root too, so all four paths beside it can fail. Docs, the ADR and the changelog entry say what the rules do now.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T10:23:07Z",
+          "tree_id": "da27150c5af2eff7292868b7aa620878d1ed0bc5",
+          "url": "https://github.com/purlis/purlis/commit/1afb3c4d670d8b130c9faed707cb1d8c62c25af3"
+        },
+        "date": 1798726695774,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5735045000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.563, 0.574, 0.583, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.333848500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.192, 16.300, 16.334, 16.412, 16.450 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.600662,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.097, 101.596, 101.601, 101.959, 102.240 ms"
           }
         ]
       }
