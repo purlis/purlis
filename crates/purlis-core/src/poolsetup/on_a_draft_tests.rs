@@ -341,11 +341,12 @@ fn a_pool_removed_is_forgotten_by_the_draft_that_made_it() {
 fn work_says_it_is_under_way_and_a_setup_with_no_draft_yet_has_one_by_then() {
     let config = config();
     let none = read_choices(config.path()).unwrap();
-    let kind = under_way(config.path(), &none, drafts::WorkKind::AddPool, || {
-        drafts_of(config.path())[0].work().map(|work| work.kind)
+    let adding = (drafts::WorkKind::AddPool, None);
+    let kind = under_way(config.path(), &none, adding, |_| {
+        drafts_of(config.path())[0].work()[0].kind
     });
-    assert_eq!(kind.unwrap(), Some(drafts::WorkKind::AddPool));
-    assert_eq!(drafts_of(config.path())[0].work(), None);
+    assert_eq!(kind.unwrap(), drafts::WorkKind::AddPool);
+    assert_eq!(drafts_of(config.path())[0].work(), []);
 }
 
 #[test]

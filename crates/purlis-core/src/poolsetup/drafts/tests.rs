@@ -201,7 +201,7 @@ fn a_file_that_cannot_be_read_is_never_written_over() {
         });
         assert!(renamed.is_err(), "{text}");
         assert!(discard(config.path(), &draft).is_err(), "{text}");
-        assert!(under_way(config.path(), &draft, WorkKind::Install, || ()).is_err());
+        assert!(under_way(config.path(), &draft, WorkKind::Install, None, |_| ()).is_err());
         let kept = std::fs::read_to_string(file_of(config.path(), draft.id())).unwrap();
         assert_eq!(kept, text);
     }
@@ -374,19 +374,45 @@ fn only(config: &Path) -> Draft {
     found.remove(0)
 }
 
+/// Installs `part` on `draft`.
+fn install<T>(
+    config: &Path,
+    draft: &Draft,
+    part: &str,
+    work: impl FnOnce(&Draft) -> T,
+) -> Result<T, Refused> {
+    under_way(config, draft, WorkKind::Install, Some(part), work)
+}
+
+fn parts_of(draft: &Draft) -> Vec<&str> {
+    let parts = draft.work().iter().map(|one| one.part.as_deref());
+    parts.collect::<Option<_>>().unwrap()
+}
+
 #[test]
 fn work_is_in_the_draft_before_it_starts_and_gone_when_it_ends() {
     let config = config();
     let draft = start(config.path(), a_cluster).unwrap();
 
-    let seen = under_way(config.path(), &draft, WorkKind::Install, || {
-        only(config.path()).work().cloned()
+    let seen = install(config.path(), &draft, "operator", |given| {
+        assert_eq!(
+            given,
+            &only(config.path()),
+            "it is given the draft as it is"
+        );
+        on_disk(config.path(), draft.id())
     })
-    .unwrap()
-    .expect("written before it starts");
+    .unwrap();
 
-    assert_eq!(seen.kind, WorkKind::Install);
-    assert!(!seen.id.is_empty() && seen.since > 1_700_000_000);
+    let [work] = &seen["work"].as_array().expect("a list")[..] else {
+        panic!("one start: {seen}")
+    };
+    assert_eq!(
+        (&work["kind"], &work["part"]),
+        (&json!("install"), &json!("operator"))
+    );
+    assert!(work["since"].as_u64().unwrap() > 1_700_000_000);
+    assert!(!work["id"].as_str().unwrap().is_empty());
     assert_eq!(only(config.path()), draft);
 }
 
@@ -395,20 +421,19 @@ fn work_that_panics_is_not_left_under_way() {
     let config = config();
     let draft = start(config.path(), a_cluster).unwrap();
     let ended = std::panic::catch_unwind(|| {
-        under_way(config.path(), &draft, WorkKind::Install, || {
-            panic!("it broke")
-        })
+        install(config.path(), &draft, "operator", |_| panic!("it broke"))
     });
     assert!(ended.is_err());
-    assert_eq!(only(config.path()).work(), None);
+    assert_eq!(only(config.path()).work(), []);
+    install(config.path(), &draft, "operator", |_| ()).expect("and starts again");
 }
 
 #[test]
 fn answers_given_during_the_work_stay_and_a_discarded_draft_stays_gone() {
     let config = config();
     let draft = start(config.path(), a_cluster).unwrap();
-    under_way(config.path(), &draft, WorkKind::Install, || {
-        change(config.path(), &only(config.path()), |one| {
+    install(config.path(), &draft, "operator", |draft| {
+        change(config.path(), draft, |one| {
             one.name = Some("builds".into());
             Ok(())
         })
@@ -418,38 +443,85 @@ fn answers_given_during_the_work_stay_and_a_discarded_draft_stays_gone() {
     let draft = only(config.path());
     assert_eq!(draft.name.as_deref(), Some("builds"));
 
-    under_way(config.path(), &draft, WorkKind::Install, || {
-        discard(config.path(), &only(config.path())).unwrap();
+    install(config.path(), &draft, "operator", |draft| {
+        discard(config.path(), draft).unwrap();
     })
     .unwrap();
     assert!(all(config.path()).drafts.is_empty());
 }
 
-/// purlis closed in the middle, the work was started again, and the first one's end arrives late.
 #[test]
-fn an_end_clears_its_own_start_only() {
+fn two_parts_go_on_side_by_side_and_each_end_clears_its_own() {
     let config = config();
     let draft = start(config.path(), a_cluster).unwrap();
-    let second = under_way(config.path(), &draft, WorkKind::Install, || {
-        let first = only(config.path());
-        let on = file_of(config.path(), first.id());
-        let mut again: Value = on_disk(config.path(), first.id());
-        again["work"]["id"] = json!("another-start");
-        overwrite(config.path(), first.id(), &again.to_string());
-        on
+    install(config.path(), &draft, "operator", |_| {
+        // The window still shows the draft as it was before the first.
+        install(config.path(), &draft, "definitions", |_| {
+            assert_eq!(parts_of(&only(config.path())), ["operator", "definitions"]);
+        })
+        .unwrap();
+        assert_eq!(parts_of(&only(config.path())), ["operator"]);
     })
     .unwrap();
-    assert!(second.exists());
-    let left = only(config.path());
-    assert_eq!(left.work().unwrap().id, "another-start");
+    assert_eq!(only(config.path()).work(), []);
+}
 
-    let refused = under_way(config.path(), &draft, WorkKind::Install, || ());
-    assert!(
-        refused.is_err(),
-        "the window showed no work, and some is there"
+#[test]
+fn a_part_that_runs_does_not_start_twice() {
+    let config = config();
+    let draft = start(config.path(), a_cluster).unwrap();
+    install(config.path(), &draft, "operator", |running| {
+        for shown in [&draft, running] {
+            let again = install(config.path(), shown, "operator", |_| panic!("it ran twice"));
+            assert!(again.is_err());
+        }
+        assert_eq!(parts_of(&only(config.path())), ["operator"]);
+    })
+    .unwrap();
+    assert_eq!(only(config.path()).work(), []);
+}
+
+/// purlis closed in the middle: the draft says so until the work is started again.
+#[test]
+fn work_a_closed_purlis_left_is_taken_over_and_other_work_left_stays_as_written() {
+    let config = config();
+    let draft = start(config.path(), a_cluster).unwrap();
+    let mut left = on_disk(config.path(), draft.id());
+    left["work"] = json!([
+        {"kind": "install", "part": "operator", "id": "01-closed", "since": 5},
+        {"kind": "make-pool", "id": "02-closed", "since": 6, "later": 1.5},
+    ]);
+    overwrite(config.path(), draft.id(), &left.to_string());
+    assert_eq!(only(config.path()).work().len(), 2);
+
+    install(config.path(), &draft, "operator", |given| {
+        assert_eq!(given.work().len(), 2);
+        assert_ne!(given.work()[1].id, "01-closed");
+    })
+    .unwrap();
+
+    assert_eq!(
+        on_disk(config.path(), draft.id())["work"],
+        json!([{"kind": "make-pool", "id": "02-closed", "since": 6, "later": 1.5}])
     );
-    under_way(config.path(), &left, WorkKind::Install, || ()).expect("shown, and gone on with");
-    assert_eq!(only(config.path()).work(), None);
+}
+
+#[test]
+fn work_leaves_no_lock_file_behind() {
+    let config = config();
+    let draft = start(config.path(), a_cluster).unwrap();
+    let locks = || {
+        let files = std::fs::read_dir(crate::machine::charterd(config.path())).unwrap();
+        files
+            .map(|one| one.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("pool-work-"))
+            .count()
+    };
+    install(config.path(), &draft, "operator", |_| {
+        assert_eq!(locks(), 1)
+    })
+    .unwrap();
+    assert_eq!(locks(), 0);
 }
 
 #[test]
@@ -462,7 +534,7 @@ fn work_never_starts_on_a_cluster_or_machine_the_window_did_not_show() {
     })
     .unwrap();
     let mut ran = false;
-    assert!(under_way(config.path(), &shown, WorkKind::Install, || ran = true).is_err());
+    assert!(install(config.path(), &shown, "operator", |_| ran = true).is_err());
     assert!(!ran);
 }
 

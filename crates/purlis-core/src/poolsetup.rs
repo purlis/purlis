@@ -2768,20 +2768,24 @@ pub fn choose_plugin_folder_typed<'a>(
     choose_plugin_folder(on, &plugin_folder_typed(typed, home)?)
 }
 
-/// Does `work` with the draft `choices` were read from saying it is under way.
-fn under_way<T>(
-    config: &Path,
+/// Does `work` with the draft `choices` were read from saying it is under way, or with a new one
+/// where there was none. `work` is given that draft, for all it writes later.
+fn under_way<'a, T>(
+    config: &'a Path,
     choices: &Choices,
-    kind: drafts::WorkKind,
-    work: impl FnOnce() -> T,
+    (kind, part): (drafts::WorkKind, Option<&str>),
+    work: impl FnOnce(On<'a>) -> T,
 ) -> Result<T, Refused> {
-    match &choices.draft {
-        Some(draft) => drafts::under_way(config, draft, kind, work),
-        None => {
-            let draft = drafts::start(config, |_| Ok(()))?;
-            drafts::under_way(config, &draft, kind, work)
-        }
-    }
+    let started;
+    let draft = if let Some(draft) = &choices.draft {
+        draft
+    } else {
+        started = drafts::start(config, |_| Ok(()))?;
+        &started
+    };
+    drafts::under_way(config, draft, kind, part, |draft| {
+        work(On::from((config, Some(draft.clone()))))
+    })
 }
 
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
@@ -2799,13 +2803,20 @@ pub fn install_part<'a>(
             "nothing was applied: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    let made = under_way(on.config, &choices, drafts::WorkKind::Install, || {
-        install::apply(
-            &kubectl.clone().with_context(context),
-            part,
-            choices.operator_image.as_deref(),
-        )
-    })??;
+    let word = serde_json::to_value(part).ok();
+    let word = word.as_ref().and_then(serde_json::Value::as_str);
+    let made = under_way(
+        on.config,
+        &choices,
+        (drafts::WorkKind::Install, word),
+        |_| {
+            install::apply(
+                &kubectl.clone().with_context(context),
+                part,
+                choices.operator_image.as_deref(),
+            )
+        },
+    )??;
     // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
     // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
     // asked for as on every other path.
@@ -2908,9 +2919,12 @@ pub fn create_cluster_pool<'a>(
             "nothing was made: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    let made = under_way(on.config, &choices, drafts::WorkKind::MakePool, || {
-        cluster::create_pool(&kubectl.clone().with_context(context), name, image)
-    })?;
+    let made = under_way(
+        on.config,
+        &choices,
+        (drafts::WorkKind::MakePool, None),
+        |_| cluster::create_pool(&kubectl.clone().with_context(context), name, image),
+    )?;
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
         (on.config, choices.draft.clone()),

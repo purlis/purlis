@@ -30,6 +30,7 @@ use purlis_same_user::PrivateDirectory;
 
 mod copies;
 pub(super) mod moving;
+mod running;
 
 use super::declined::Declined;
 use super::{Chosen, Kind, MadeKey, admin};
@@ -78,7 +79,7 @@ impl std::fmt::Display for DraftId {
 pub struct Draft {
     id: DraftId,
     started: u64,
-    work: Option<Work>,
+    work: Vec<Work>,
     /// The name typed.
     pub name: Option<String>,
     /// That no pool had `name` when it was typed: one that has it now was made since, by hand.
@@ -108,10 +109,13 @@ pub struct Cluster {
     pub image: Option<String>,
 }
 
-/// **Work under way on a draft**: what, since when, and which start of it.
+/// **Work under way on a draft**: what, which part of it, since when, and which start of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
     pub kind: WorkKind,
+    /// The part of the install ([`super::install::PartId`]), where the work is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
     pub id: String,
     pub since: u64,
 }
@@ -125,6 +129,8 @@ pub enum WorkKind {
     MakePool,
     /// Adding the pool here, with its runner.
     AddPool,
+    /// Checking the machine the person trusts.
+    Trust,
 }
 
 impl Draft {
@@ -137,7 +143,7 @@ impl Draft {
         Draft {
             id,
             started,
-            work: None,
+            work: Vec::new(),
             name: None,
             name_free: false,
             place: None,
@@ -173,8 +179,8 @@ impl Draft {
 
     /// The work under way on it, which only [`under_way`] writes.
     #[must_use]
-    pub fn work(&self) -> Option<&Work> {
-        self.work.as_ref()
+    pub fn work(&self) -> &[Work] {
+        &self.work
     }
 }
 
@@ -396,83 +402,112 @@ fn remove(config: &Path, shown: &Draft) -> Result<(), Refused> {
 }
 
 /// **Does `work` with the draft `shown` saying it is under way**: written before it starts, with a
-/// start id of its own, and cleared as it ends, a panic included.
+/// start id of its own, and cleared as it ends, a panic included. `work` is given the draft as it
+/// is then, for what it writes later.
 ///
 /// Refused, and not started, where the place, the cluster or the machine it would be done on is
-/// not the one shown, or other work is there that wasn't. Work the window did show, left by a
-/// purlis that closed, is taken over.
+/// not the one shown, or where the same part of the same work runs already. The same work left by a
+/// purlis that closed in the middle is taken over; other work beside it stays.
 pub fn under_way<T>(
     config: &Path,
     shown: &Draft,
     kind: WorkKind,
-    work: impl FnOnce() -> T,
+    part: Option<&str>,
+    work: impl FnOnce(&Draft) -> T,
 ) -> Result<T, Refused> {
-    let start = new_ulid();
-    {
+    let (draft, under_way) = {
         let _locked = lock(config);
-        let on_file = load(config, &shown.id)?;
+        let mut on_file = load(config, &shown.id)?;
         let (before, seen) = (to_json(&on_file.draft), to_json(shown));
-        if ["place", "cluster", "machine", "work"]
+        if ["place", "cluster", "machine"]
             .into_iter()
             .any(|key| before.get(key) != seen.get(key))
         {
             return Err(moved_since_shown());
         }
-        let mut draft = on_file.draft;
-        draft.work = Some(Work {
+        let same = |one: &Work| one.kind == kind && one.part.as_deref() == part;
+        let earlier: Vec<Work> = on_file
+            .draft
+            .work
+            .iter()
+            .filter(|one| same(one))
+            .cloned()
+            .collect();
+        if earlier.iter().any(|one| running::runs(config, &one.id)) {
+            return Err(Refused::Other(
+                "that is under way already, so it was not started again".to_owned(),
+            ));
+        }
+        let started = Work {
             kind,
-            id: start.clone(),
+            part: part.map(str::to_owned),
+            id: new_ulid(),
             since: now(),
+        };
+        let running = running::begin(config, &started.id)?;
+        without_starts(&mut on_file.raw, |id| {
+            earlier.iter().any(|one| one.id == id)
         });
-        write(
+        let all = on_file.raw.entry("work").or_insert_with(|| json!([]));
+        if let Some(all) = all.as_array_mut() {
+            all.push(json!(started));
+        }
+        write(config, &shown.id, &on_file.raw)?;
+        on_file.draft.work.retain(|one| !same(one));
+        on_file.draft.work.push(started.clone());
+        let under_way = UnderWay {
             config,
-            &shown.id,
-            &merged(&on_file.raw, &before, &to_json(&draft)),
-        )?;
-    }
-    let _under_way = UnderWay {
-        config,
-        id: &shown.id,
-        start,
+            id: shown.id.clone(),
+            start: started.id,
+            _running: running,
+        };
+        (on_file.draft, under_way)
     };
-    Ok(work())
+    let done = work(&draft);
+    drop(under_way);
+    Ok(done)
 }
 
 /// Work that started, until it is dropped.
 struct UnderWay<'a> {
     config: &'a Path,
-    id: &'a DraftId,
+    id: DraftId,
     start: String,
+    _running: running::Running,
 }
 
 impl Drop for UnderWay<'_> {
     fn drop(&mut self) {
-        if let Err(why) = ended(self.config, self.id, &self.start) {
+        if let Err(why) = ended(self.config, &self.id, &self.start) {
             tracing::warn!("purlis: a pool draft still says work is under way: {why}");
         }
     }
 }
 
-/// Clears the work started as `start`, and no later start's. The draft may be discarded by then.
+/// Clears the work started as `start`, and no other start's. The draft may be discarded by then.
 fn ended(config: &Path, id: &DraftId, start: &str) -> Result<(), Refused> {
     let _locked = lock(config);
-    let on_file = match read_file(&folder(config).join(id.file()), id.clone()) {
+    let mut on_file = match read_file(&folder(config).join(id.file()), id.clone()) {
         Ok(on_file) => on_file,
         Err(FileRefused::Gone) => return Ok(()),
         Err(FileRefused::Said(why)) => return Err(Refused::Other(why)),
     };
-    if on_file
-        .draft
-        .work
-        .as_ref()
-        .is_none_or(|work| work.id != start)
-    {
+    if !on_file.draft.work.iter().any(|one| one.id == start) {
         return Ok(());
     }
-    let before = to_json(&on_file.draft);
-    let mut draft = on_file.draft;
-    draft.work = None;
-    write(config, id, &merged(&on_file.raw, &before, &to_json(&draft)))
+    without_starts(&mut on_file.raw, |id| id == start);
+    write(config, id, &on_file.raw)
+}
+
+/// Takes the starts `gone` names out of the file's own list, and leaves every other as it is written.
+fn without_starts(raw: &mut Map<String, Value>, gone: impl Fn(&str) -> bool) {
+    let Some(all) = raw.get_mut("work").and_then(Value::as_array_mut) else {
+        return;
+    };
+    all.retain(|one| !one.get("id").and_then(Value::as_str).is_some_and(&gone));
+    if all.is_empty() {
+        raw.remove("work");
+    }
 }
 
 /* ---------- the file ---------- */
@@ -661,7 +696,8 @@ fn to_json(draft: &Draft) -> Map<String, Value> {
         draft.refused.as_ref().map(|it| json!(it)),
     );
     put(&mut held, "pool", draft.pool.as_ref().map(|it| json!(it)));
-    put(&mut held, "work", draft.work.as_ref().map(|it| json!(it)));
+    let work = (!draft.work.is_empty()).then(|| json!(draft.work));
+    put(&mut held, "work", work);
     held
 }
 
@@ -731,7 +767,7 @@ fn from_json(id: DraftId, raw: &Map<String, Value>) -> Option<Draft> {
     Some(Draft {
         id,
         started: raw.get("started")?.as_u64()?,
-        work: known(raw, "work")?,
+        work: known(raw, "work")?.unwrap_or_default(),
         name: known(raw, "name")?,
         name_free: known(raw, "nameFree")?.unwrap_or(false),
         place: known(raw, "place")?,
@@ -762,7 +798,7 @@ fn known<T: DeserializeOwned>(raw: &Map<String, Value>, key: &str) -> Option<Opt
 /// refusal's words, which can hold what Docker or kubectl said.
 fn hold_no_credential(draft: &mut Draft) -> Result<(), Refused> {
     if let Some(refused) = draft.refused.as_mut() {
-        refused.reason = admin::held_free_of_secrets(&refused.reason);
+        refused.hold_no_credential();
     }
     match draft.machine.as_ref().and_then(credential_in) {
         Some(why) => Err(Refused::Other(why)),
@@ -771,6 +807,9 @@ fn hold_no_credential(draft: &mut Draft) -> Result<(), Refused> {
 }
 
 fn credential_in(machine: &Chosen) -> Option<String> {
+    if crate::sshroute::carries_a_password(&machine.route) {
+        return Some(crate::sshroute::PASSWORD_IN_IT.to_owned());
+    }
     if admin::held_free_of_secrets(&machine.route) != machine.route {
         return Some(
             "that address carries a password or a token, which purlis doesn't keep. Leave it out \

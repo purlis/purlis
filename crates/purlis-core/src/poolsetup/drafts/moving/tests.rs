@@ -121,7 +121,8 @@ fn a_setup_that_made_no_pool_becomes_one_draft_with_every_answer() {
     assert_eq!(draft.admin.as_ref().unwrap().ready, Some(9));
     assert_eq!(draft.made.as_ref().unwrap().cluster, "uid-1");
     assert_eq!(draft.refused.as_ref().unwrap().reason, "no room");
-    assert_eq!((draft.pool.as_ref(), draft.work()), (None, None));
+    assert_eq!(draft.pool, None);
+    assert_eq!(draft.work(), []);
     assert_eq!(
         file_now(config.path()),
         json!({

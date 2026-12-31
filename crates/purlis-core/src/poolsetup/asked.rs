@@ -543,8 +543,8 @@ pub fn create_in_setup<'a>(
     super::under_way(
         on.config,
         &choices,
-        super::drafts::WorkKind::AddPool,
-        || create(on.config, docker, asked, desktop),
+        (super::drafts::WorkKind::AddPool, None),
+        |_| create(on.config, docker, asked, desktop),
     )?
 }
 
