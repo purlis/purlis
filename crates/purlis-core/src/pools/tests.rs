@@ -3037,12 +3037,65 @@ mod cluster {
         let swept =
             || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
 
-        // One a start still makes, on a machine that slept on the way, is left however old.
-        let making = MakingAClaim::of(config.path(), &named("0123abcd")).unwrap();
-        assert_eq!(swept(), Vec::<String>::new());
-        drop(making);
-
         assert_eq!(swept(), vec![named("0123abcd")]);
+    }
+
+    /// **A claim a start is making now is never taken for a crash's, however old it is**: the
+    /// machine may have slept while the start waited.
+    #[test]
+    fn a_fresh_claim_a_start_is_making_now_is_left_by_the_sweep() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let second = added_and_a_second_runner(config.path(), &cluster);
+        let now = judged(config.path()).paired + 4 * 3600;
+        let made = jiff::Timestamp::from_second(i64::try_from(now - 3 * 3600).unwrap()).unwrap();
+        // Two claims alike but for the chat: one's start is under way, one's crashed.
+        let item = |chat: &str| {
+            serde_json::json!({
+                "metadata": {
+                    "name": fresh_claim_name(OURS, "team", chat),
+                    "uid": "0b2f1a54-4d7b-4a64-9c0e-000000000001",
+                    "creationTimestamp": made.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                    "annotations": {
+                        crate::clusterpool::DESKTOP_ANNOTATION:
+                            crate::clusterpool::desktop_label(OURS),
+                    },
+                },
+                "spec": {"pool": "team", "requester": "ada@example.com", "kept": false},
+            })
+        };
+        cluster.write(
+            "claims.json",
+            &serde_json::json!({"items": [item("01CHAT"), item("01GONE")]}).to_string(),
+        );
+        // Not vouched for yet, so the start waits.
+        cluster.write("claim.json", "{}");
+        let made_before = cluster.calls().matches("create --filename").count();
+        let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
+        let starting = std::thread::spawn(move || {
+            claim_fresh(
+                &root,
+                &kubectl,
+                "team",
+                "01CHAT",
+                of_a_project(),
+                &desktop(),
+                Duration::from_secs(120),
+            )
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while cluster.calls().matches("create --filename").count() == made_before {
+            assert!(!starting.is_finished(), "{:?}", starting.join());
+            assert!(std::time::Instant::now() < until, "{}", cluster.calls());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        assert_eq!(swept(), vec![fresh_claim_name(OURS, "team", "01GONE")]);
+
+        let claim = fresh_claim_name(OURS, "team", "01CHAT");
+        cluster.vouch("ada", &claim, "fresh-pod", second.key);
+        assert_eq!(starting.join().unwrap().unwrap().claimed.name, claim);
     }
 
     /// Where a fresh runner's work goes back to.
