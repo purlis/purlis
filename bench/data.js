@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798728293224,
+  "lastUpdate": 1798730771512,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94584,6 +94584,48 @@ window.BENCHMARK_DATA = {
             "value": 101.43587400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.954, 101.313, 101.436, 102.700, 102.712 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cc55824efa39d32442c6b48dfa02621940cb96cf",
+          "message": "Usage data: a milestone is told whenever it first happens (#10957) (#11159)\n\n* Tell a milestone whenever it first happens (#10957)\n\nEach start of purlis noted every milestone not yet reached as passed, once\nthe device was a day old, so a first answer on day two was never told.\n\nWhat may have happened unrecorded is now judged at the yes, and again only\nafter a time purlis was not recording. A file says that nothing went\nunrecorded, and whatever runs without recording deletes it. A build too old\nto do so is noticed by the time it wrote as it opened a project.\n\nADR 0083 is amended for it. Nothing new leaves the machine.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3CC8K47Q7S7Y5M8K0G3VFT\nPurlis-Persona: steward\n\n* End a watch that cannot be deleted by emptying it (#10957)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3CC8K47Q7S7Y5M8K0G3VFT\nPurlis-Persona: steward\n\n* Say in ADR 0083 what happens to a watch that cannot be deleted (#10957)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3CC8K47Q7S7Y5M8K0G3VFT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T11:12:47Z",
+          "tree_id": "cd2247c7a8e1c55f829e6441260c807fcf439488",
+          "url": "https://github.com/purlis/purlis/commit/cc55824efa39d32442c6b48dfa02621940cb96cf"
+        },
+        "date": 1798730748139,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7169885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.701, 0.717, 0.724, 0.736 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5019035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.273, 16.487, 16.502, 16.682, 16.695 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.585041,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.242, 101.330, 101.585, 102.072, 102.095 ms"
           }
         ]
       }
