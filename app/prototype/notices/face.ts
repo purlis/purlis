@@ -1,7 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What the closed card of an ask says, for every kind in
 // the same few places: what happens, to what, the one thing that is grave, and what is folded.
 import type { Ask, FileChange } from "./cards";
-import { lies, raw } from "./raw";
+import { lies, linesOf, raw, withheldSays } from "./raw";
 
 /** Its own backticks are not ours. */
 
@@ -68,9 +68,15 @@ const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.whe
 const says = (quote: string | undefined) => (quote && !/^Merge \S+ into /.test(quote) ? quote : undefined);
 
 export const liesIn = (ask: Ask) => lies([ask.command, ask.q, ask.short, ...(ask.details ?? []).map(([, one]) => one)]);
+/** Why this ask has no Allow at all, in one line; nothing where it may be allowed. */
+export const withheldOf = (ask: Ask) => withheldSays(ask.command, [ask.q, ask.short.replaceAll("⏎", " "), ...(ask.details ?? []).map(([, one]) => one)]);
+/** Its name on one line, each end of a line drawn. */
+export const onOneLine = (ask: Ask) => (ask.command !== undefined && ask.kind === "permission" && linesOf(ask.command).length > 1 ? `Run ${linesOf(ask.command).join(" ⏎ ")}` : ask.short);
 const LIES = { hidden: "It holds characters nobody can see, so it can't be allowed", address: "This address has a letter that is not a plain one" };
 export function faceOf(ask: Ask): Face {
   const is = { why: says(ask.quote), ...face(ask) }, lie = liesIn(ask);
+  // No Allow: the command stands whole at once, its harm stays, and the reason is a line of its own.
+  if (withheldOf(ask)) return { ...is, ...(ask.command && ask.kind === "permission" ? { title: "Run a command", what: raw(ask.command), code: true } : {}), first: undefined, fold: undefined };
   return lie ? { ...is, grave: LIES[lie], short: LIES[lie], more: is.grave ? 1 : 0 } : is;
 }
 function face(ask: Ask): Face {

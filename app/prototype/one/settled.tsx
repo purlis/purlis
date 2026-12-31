@@ -87,6 +87,18 @@ function inSight(way: Element, now: number): boolean {
   return true;
 }
 
+/** An answer the person types: what they write, and the card growing for it, start nothing again. It waits only for its question, which
+ *  has to have stood there unchanged (178). */
+let asked = new WeakMap<Element, { q: string; since: number }>();
+function typed(way: Element, now: number): boolean {
+  const card = way.closest("[data-ask], .n-view");
+  if (!card) return false;
+  const q = card.querySelector("h2, h3")?.textContent ?? "", was = asked.get(card);
+  if (was?.q === q) return now - was.since >= SETTLE_MS;
+  asked.set(card, { q, since: now });
+  return false;
+}
+const writes = (way: Element) => way.hasAttribute("data-typed") && way.closest("form")?.contains(document.activeElement) === true;
 type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean };
 const AGAIN = "Press again";
 export function Settled() {
@@ -117,12 +129,14 @@ export function Settled() {
       return is;
     };
     const counts = (way: Element, now: number) => {
+      const own = typed(way, now);
+      if (writes(way)) return own;
       const { since } = see(way, now);
       return now - Math.max(since, moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way));
     };
     const look = () => {
       const now = performance.now();
-      if (now - looked > APART || !inWindow()) seen = new WeakMap();
+      if (now - looked > APART || !inWindow()) { seen = new WeakMap(); asked = new WeakMap(); }
       looked = now;
       if (!inWindow()) return;
       scrolled = scrolled.filter((one) => now - one.at < SCROLLED);
@@ -130,13 +144,13 @@ export function Settled() {
       // One that is off is looked at too: what is read while it is off is read.
       for (const way of ways(document.body)) { const is = counts(way, now); way.toggleAttribute("data-early", !off(way) && !is); }
     };
-    let asked = 0;
-    const soon = () => { asked ||= requestAnimationFrame(() => { asked = 0; look(); }); };
+    let frame = 0;
+    const soon = () => { frame ||= requestAnimationFrame(() => { frame = 0; look(); }); };
     const timer = setInterval(look, 100);
     const words = new MutationObserver((all) => { if (all.some((one) => !(one.target instanceof Element ? one.target : one.target.parentElement)?.closest(".n-term"))) soon(); });
     words.observe(document.body, { childList: true, characterData: true, subtree: true });
     const scroll = (event: Event) => { scrolled = [...scrolled.filter((one) => one.box !== event.target), { at: performance.now(), box: event.target as Node }]; };
-    const shown = () => { seen = new WeakMap(); look(); };
+    const shown = () => { seen = new WeakMap(); asked = new WeakMap(); look(); };
     // From the turn of the wheel on: what it scrolls comes a frame later.
     const wheel = (event: Event) => { for (let at = event.target as Element | null; at; at = at.parentElement) if (at.scrollHeight > at.clientHeight + 1) scrolled = [...scrolled, { at: performance.now(), box: at }]; };
     addEventListener("wheel", wheel, { capture: true, passive: true });
@@ -161,14 +175,16 @@ why: (on) => {
           else card.scrollIntoView({ block: "nearest" });
         } };
         if (scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way))) return { says: `Not counted. It was scrolling. ${AGAIN}` };
-        const at = moved.current(way);
+        if (writes(way)) return { says: `Not counted. The question came just now. ${AGAIN}` };
+        const at = moved.current(way), box = way.getBoundingClientRect();
+        if (!hits(way, box.left + box.width / 2, box.top + box.height / 2)) return { says: "Not counted. The button is out of sight", go: () => way.scrollIntoView({ block: "center" }) };
         if (now - at < SETTLE_MS && at - (seen.get(way)?.born ?? at) > 200) return { says: `Not counted. It moved just now. ${AGAIN}` };
         return { says: `Not counted. ${seen.get(way)?.changed ? "Its words changed" : "It came"} just now. ${AGAIN}` };
       },
       sends: (field) => { const way = (field.closest("form") ?? field.closest("[data-ask], .n-view"))?.querySelector(GRANTS); return way && way.closest("[data-ask], .n-view") ? way : null; },
       words: (on) => { const way = on.closest(GRANTS); return way === null || off(way) ? undefined : wordsOf(way); },
     });
-    return () => { clearInterval(timer); cancelAnimationFrame(asked); words.disconnect(); removeEventListener("scroll", scroll, true); removeEventListener("wheel", wheel, true); document.removeEventListener("visibilitychange", shown); };
+    return () => { clearInterval(timer); cancelAnimationFrame(frame); words.disconnect(); removeEventListener("scroll", scroll, true); removeEventListener("wheel", wheel, true); document.removeEventListener("visibilitychange", shown); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return null;

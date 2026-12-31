@@ -28,7 +28,16 @@ export function Rich({ text }: { text: string }) {
 const RUNS = /(^|\/)(package\.json|Makefile|Dockerfile|build\.rs|Cargo\.toml|\.husky\/.*|hooks\/.*|[^/]+\.(sh|gradle)|[^/]+\.config\.[cm]?[jt]s)$/;
 export const Breaks = ({ text }: { text: string }) => plain(text).replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
 /** A command: it breaks between its words, and inside one only where that word is longer than the line (151). */
-export const Command = ({ text }: { text: string }) => <span className="n-cmd">{plain(text).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</span>;
+/** The one part that draws a command, wherever it stands (178): line under line as it runs, each end of a line drawn and said. Only
+ *  such an end starts a line that looks like one: a long line that wraps is set in. */
+export const Command = ({ text }: { text: string }) => {
+  const all = plain(text).replaceAll("\uE000", "`").split("\n");
+  return (
+    <span className="n-cmd" data-lines={all.length > 1 || undefined}>{all.map((line, nth) => (
+      <span key={nth} className="n-cmd-line">{line.split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}{nth < all.length - 1 && <><i aria-hidden="true"> ⏎</i>{all[nth + 1] !== "" && <span className="sr-only">, then, on a new line: </span>}</>}</span>
+    ))}</span>
+  );
+};
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
 
@@ -211,7 +220,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
       </p>}
       {ask.words && <p>{ask.words}</p>}
       {ask.facts?.filter((one) => one !== inPane).map((one) => <p key={one.says} data-warn={one.warn || undefined}>{one.warn && <Warn />}<span><Rich text={one.says} /></span></p>)}
-      {ask.command && <code className="n-command">{ask.command.split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
+      {ask.command && <code className="n-command"><Command text={raw(ask.command)} /></code>}
       {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
       {!small && files.length > 0 && <Files files={files} press={view} />}
       {small && files.map((one) => <div key={one.path} className="n-small"><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}

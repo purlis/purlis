@@ -931,3 +931,11 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .dg-place svg { vertical-align: -2px; }
 .dg-place > button { align-items: center; }
 .pg-new .dg-two { max-inline-size: 420px; }
+.n-cmd[data-lines] { display: block; }
+.n-cmd[data-lines] > .n-cmd-line { display: block; padding-inline-start: 2ch; text-indent: -2ch; }
+.n-cmd > .n-cmd-line { max-inline-size: 100%; }
+.n-cmd:not([data-lines]) > .n-cmd-line { display: inline; }
+.n-cmd-line > span:not(.sr-only) { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; text-indent: 0; white-space: pre-wrap; }
+.n-cmd-line > i { font-style: normal; color: var(--text-muted); }
+.n-command > .n-cmd { display: block; }
+.w-window .n-never { margin: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }

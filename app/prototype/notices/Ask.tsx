@@ -3,7 +3,7 @@
 // yes, no, then what else. What has to be read first is the first answer until it was read, so every
 // grave yes is two presses. It needs `queue`, `place` and `ask.css`, and nothing of a page.
 import { askerOf, Dot, placeOf } from "../whole/place";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, GitMerge, Globe, KeyRound, LogIn, MessageCircle, Package, Pause, Save, Send, Server, Shield, Tag, Terminal, Upload, X, type LucideIcon } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -15,7 +15,7 @@ import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
 import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
-import { faceOf, isSmall, liesIn } from "./face";
+import { faceOf, isSmall, liesIn, withheldOf } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
@@ -66,7 +66,7 @@ function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => v
   return (
     <div className="n-folded" data-rest="" data-folded="" tabIndex={-1} role="group" aria-label={`More about: ${ask.short}`}>
       {grave > 1 && <p>{grave - 1} more {grave === 2 ? "change" : "changes"} to look at</p>}
-      {ask.command && <code className="n-command" data-read-part="first">{raw(ask.command).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
+      {ask.command && <code className="n-command" data-read-part="first"><Command text={raw(ask.command)} /></code>}
       {ask.rules && <dl className="n-rules" data-read-part="first">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
       {small ? files.map((one) => <div key={one.path} data-read-part="first"><Lines lines={one.lines} /></div>) : files.length > 0 && <Files files={files} press={view} />}
       {others.length > 0 && <p>{files.length > 0 ? `And ${others.length} others that differ from main` : `${others.length} files`}</p>}
@@ -78,7 +78,25 @@ function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => v
 }
 function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press, so it has the keyboard from the first letter. */ take: React.RefObject<boolean>; back: () => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => { if (!take.current) return; take.current = false; field.current!.focus(); field.current!.setSelectionRange(99_999, 99_999); }, [take]);
+  useLayoutEffect(() => {
+    if (!take.current) return undefined;
+    take.current = false; field.current!.focus({ preventScroll: true }); field.current!.setSelectionRange(99_999, 99_999);
+    const form = field.current!.form!, card = form.closest<HTMLElement>("[data-ask]")!, box = card.closest<HTMLElement>(".n-asks");
+    if (!box) { card.scrollIntoView({ block: "nearest" }); return undefined; }
+    // The list's own foot covers its last lines; rows out of sight take their true height only as they come: so it is held a moment.
+    const until = performance.now() + 300;
+    let on = true, frame = 0;
+    const stop = () => { on = false; };
+    const show = () => {
+      if (!on || !form.isConnected) return;
+      const all = box.getBoundingClientRect(), low = form.getBoundingClientRect().bottom + 12 - all.bottom, high = card.getBoundingClientRect().top - all.top - 8;
+      if (low > 0) box.scrollTop += low; else if (high < 0 && -high <= -low) box.scrollTop += high;
+      if (performance.now() < until) frame = requestAnimationFrame(show);
+    };
+    show();
+    box.addEventListener("wheel", stop, { passive: true });
+    return () => { stop(); cancelAnimationFrame(frame); box.removeEventListener("wheel", stop); };
+  }, [take]);
   const draft = useQ().drafts[ask.id] ?? "";
   const send = () => void (draft.trim() && act(ask, "send", "Sending", "Answered", () => wait(90)));
   return (
@@ -146,6 +164,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const reading = all.shows?.ask === ask.id;
   const missing = useSeen(ask, box, face.first !== undefined && open && waits);
   const lie = liesIn(ask);
+  /** No Allow at all, and why (179). */
+  const never = withheldOf(ask);
   const views = (ask.files !== undefined || ask.others !== undefined || ask.brief !== undefined) && !small;
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
   /** Read in its place. The keyboard goes to what came, so a second Enter answers nothing. */
@@ -190,6 +210,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       </div>
       {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : <Breaks text={face.what} />}</p>}
       {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
+      {never && <p className="n-never" data-heard="">{never}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
       {look !== "c" && who}
@@ -201,7 +222,12 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>
-          {sure ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
+          {sure ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : never && !ask.choices ? (
+            <Answers ask={ask}>
+              {ask.chat && <Button data-reads="" onPress={() => openChat(ask.chat!)}>Open chat</Button>}
+              {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
+            </Answers>
+          ) : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
             <Answers ask={ask} data-choices={ask.choices && ""}>
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
@@ -230,7 +256,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {/* On the answers' own line, and what it opens is under them: no answer moves. */}
         {four && more && !sure && !all.writing[ask.id] && <button type="button" className="n-fold n-fold-end" aria-expanded={open} onClick={toggle}><span>Details</span><ChevronRight aria-hidden="true" /></button>}
       </div>
-      {!sure && !working && !all.writing[ask.id] && <Often ask={ask} others={same.filter((one) => one.chat === ask.chat)} />}
+      {!sure && !working && !never && !all.writing[ask.id] && <Often ask={ask} others={same.filter((one) => one.chat === ask.chat)} />}
       {four && !read && folded}
     </article>
   );

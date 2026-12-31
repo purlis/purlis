@@ -30,6 +30,17 @@ export function plain(text: string, strict = false): string {
 }
 export const raw = (text: string) => plain(text, true).replaceAll("\t", "⇥").replaceAll("`", TICK);
 
+/** Why a command gets no Allow, as in today's app (InboxAsks.tsx, #3502, #3202): it runs over several lines, or holds what nobody can
+ *  see, which is named. The new window is never looser than the old one (179). */
+export const linesOf = (command: string) => command.replace(/\n+$/, "").split("\n");
+export function withheldSays(command: string | undefined, said: readonly (string | undefined)[] = []): string | undefined {
+  const n = command === undefined ? 1 : linesOf(command).length;
+  const all = [command, ...said].filter((one): one is string => one !== undefined).join(" ").replaceAll("\n", " ").replaceAll("\t", " ");
+  const mark = /⟦[^⟧]*⟧/.exec([...all].filter((ch) => ch !== " " && (hides(ch, "kept") || blank(ch))).map((ch) => markOf(ch)).join(""))?.[0];
+  if (n < 2 && !mark && lies([command, ...said]) !== "hidden") return undefined;
+  return `Allow is not offered. ${[n > 1 && `It runs over ${n} lines.`, (mark || n < 2) && `It holds ${mark ?? "characters"}, which nobody can see.`].filter(Boolean).join(" ")}`;
+}
+
 /** What an ask's own words hide: nothing, an address with a letter that is not plain, or what nobody can see. */
 export function lies(said: readonly (string | undefined)[]): "hidden" | "address" | undefined {
   const all = said.filter((one): one is string => one !== undefined);

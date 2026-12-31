@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
@@ -199,6 +200,8 @@ export async function act(ask: Ask, name: string, working: string, done: string 
 /** Its yes: read again, then sent. A Stop reads what the forge has now, and only then is the same
  *  act offered again. */
 export function yes(ask: Ask) {
+  // Held here too, so that no way in, by pointer, key or menu, can give it (179).
+  if (withheldOf(ask)) return Promise.resolve();
   const { ms, steps, working, done } = ask.yes!;
   let stop = () => undefined as void;
   let stopped = false;
@@ -339,7 +342,7 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
 }
 export const drop = (id: string) => finish(id, "Answered");
 /** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
-export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => act(ask, "more", says, others.length ? `${ran(says)}, and ${others.length} waiting` : ran(says), () => wait(90)).then(() => {
+export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => withheldOf(ask) ? Promise.resolve() : act(ask, "more", says, others.length ? `${ran(says)}, and ${others.length} waiting` : ran(says), () => wait(90)).then(() => {
   // Its words named them: the same request, which the rule answers too.
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
