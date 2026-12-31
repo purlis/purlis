@@ -18138,21 +18138,30 @@ export type SignInProgram = {
 	/**  Names exactly this question, for the yes to it. */
 	id: string,
 	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
 	/**  The program's whole path. */
 	program: string,
 	arguments: SignInProgramText[],
 	variables: SignInProgramVariable[],
-	server: string | null,
-	proxy: string | null,
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
 	certificate: string | null,
 	/**  The name the server's certificate is checked for, where it isn't the server's own. */
 	certificate_name: string | null,
 	/**  Whether the server's certificate isn't checked. */
 	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
 	/**
 	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
-	 *  `variables`, `server`, `proxy`, `certificate`, `certificate-name` or `certificate-check`.
-	 *  Empty where there was none.
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as` or `interactive-mode`. Empty where there was none.
 	 */
 	changed: string[],
 };
@@ -18163,11 +18172,15 @@ export type SignInProgramAsked = {
 	asks: SignInProgram | null,
 };
 
-/**  Text of a sign-in program, and whether a value that isn't sent follows it. */
+/**  Text of a sign-in program, and what of it isn't sent. */
 export type SignInProgramText = {
 	text: string,
 	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
 	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
 };
 
 /**  A variable a sign-in program is handed. */

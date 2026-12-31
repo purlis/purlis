@@ -3,6 +3,7 @@
 
 /** **How a pool's machine is reached, changed in place** (#10265, ADR 0123): nothing is kept until
  *  the person trusts what the machine shows. */
+import { questionSettles } from "../approvePlane.testkit";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -275,14 +276,18 @@ describe("The program a cluster pool's context signs in with", () => {
   const asks = (context: string) => ({
     id: `of-${context}`,
     context,
+    kubeconfig: "/work/team.yaml",
     program: "/opt/bin/team-login",
     arguments: [],
     variables: [],
-    server: "https://10.0.0.1:6443",
+    server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
     proxy: null,
+    certificate_file: null,
     certificate: null,
     certificate_name: null,
     unchecked: false,
+    acts_as: [],
+    interactive_mode: null,
     changed: [],
   });
   /** The core, which asks about what `unasked` holds until it is told yes. */
@@ -303,7 +308,9 @@ describe("The program a cluster pool's context signs in with", () => {
   it("asks about the pool's own as its settings open", async () => {
     const sent = asking(new Set(["asks-own"]));
     render(<PoolCluster pool={{ ...TEAM, name: "asks-own" }} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Run this program" }));
+    const run = await screen.findByRole("button", { name: "Run this program" });
+    await questionSettles();
+    await userEvent.click(run);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull(),
     );
@@ -323,6 +330,7 @@ describe("The program a cluster pool's context signs in with", () => {
     await press("Check and save");
     const yes = await screen.findByRole("button", { name: "Run this program" });
     expect(sent.some((one) => one.cmd === "set_cluster_pool_context")).toBe(false);
+    await questionSettles();
     await userEvent.click(yes);
     await waitFor(() =>
       expect(sent).toContainEqual({

@@ -4,6 +4,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { commands, type SignInProgram as Asked, type SignInProgramText } from "../bindings";
 import { whyOf } from "../commandAnswer";
+import { NothingDone, useSettledPlace } from "../inboxRowParts";
 import type { SignInOf } from "../pools";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { Fact, Facts } from "../ui/card/Facts";
@@ -18,9 +19,12 @@ const CHANGED: Record<string, string> = {
   variables: "variables",
   server: "server",
   proxy: "proxy",
-  certificate: "certificate file",
+  "certificate-file": "certificate file",
+  certificate: "certificate",
   "certificate-name": "certificate name",
   "certificate-check": "certificate check",
+  "acts-as": "who it acts as",
+  "interactive-mode": "interactive mode",
 };
 
 const FIRST =
@@ -28,6 +32,10 @@ const FIRST =
 
 const changedSaid = (changed: readonly string[]) =>
   `These changed since you last said yes: ${changed.map((one) => CHANGED[one] ?? one).join(", ")}. Check them before purlis signs in again.`;
+
+/** What a press on a question drawn or moved just now says: nothing was run. */
+const DRAWN_JUST_NOW =
+  "This question was drawn or moved just now, so nothing ran. Read it and press again.";
 
 /**
  * **The program a Kubernetes context signs in with, asked about before anything runs on it.** The
@@ -39,6 +47,8 @@ const changedSaid = (changed: readonly string[]) =>
  *   Show, which asks for that one value and holds it only while it is on screen.
  * - **Run this program grants**, so it never takes the keyboard as the question opens, and is no
  *   louder than Choose another context beside it.
+ * - **It waits to settle** (#1695): the question is drawn where the person pressed just now, so a
+ *   quick second press answers nothing, and says so.
  * - **The yes names the question shown.** Where the kubeconfig changed since, it is refused and read
  *   again.
  */
@@ -53,7 +63,7 @@ export function SignInProgram({
   /** Whose sign-in it is, as the core is told. */
   of: SignInOf;
   /** The yes was kept, or what is asked changed: read again. The press is at work until it settles. */
-  onAnswered: (yes: boolean) => void | Promise<unknown>;
+  onAnswered: (yes: boolean) => unknown;
   onAnother: () => void;
   /** Drawn among a form's fields, not as a step of its own. */
   inline?: boolean;
@@ -61,6 +71,8 @@ export function SignInProgram({
   const heading = useId();
   const [saying, setSaying] = useState(false);
   const [trouble, setTrouble] = useState<string>();
+  const [early, setEarly] = useState(false);
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLElement>([asks.id, trouble ?? ""].join("\n"));
   const again = asks.changed.length > 0;
   const title = again
     ? `${asks.context}'s sign-in changed`
@@ -68,6 +80,9 @@ export function SignInProgram({
   const lead = again ? changedSaid(asks.changed) : FIRST;
   const run = () => {
     if (saying) return;
+    const tooEarly = tooSoon();
+    setEarly(tooEarly);
+    if (tooEarly) return;
     setSaying(true);
     setTrouble(undefined);
     void commands
@@ -112,15 +127,16 @@ export function SignInProgram({
           Choose another context
         </Button>
       </ButtonRow>
+      <NothingDone said={early ? DRAWN_JUST_NOW : undefined} />
       <p className="ui-text-secondary">purlis asks again if any of this changes.</p>
     </>
   );
   return inline ? (
-    <section className="sign-in-program" aria-labelledby={heading}>
+    <section ref={drawnAt} className="sign-in-program" aria-labelledby={heading}>
       {body}
     </section>
   ) : (
-    <section className="sign-in-program" aria-label={title}>
+    <section ref={drawnAt} className="sign-in-program" aria-label={title}>
       {body}
     </section>
   );
@@ -129,7 +145,14 @@ export function SignInProgram({
 /** What the program is, what it is handed, and how the cluster is reached. */
 function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
   const value = (variable: boolean, at: number, what: string) => (
-    <Hidden asks={asks} of={of} variable={variable} at={at} what={what} />
+    <Hidden
+      asks={asks}
+      of={of}
+      variable={variable}
+      at={at}
+      what={what}
+      several={(variable ? asks.variables[at]?.value : asks.arguments[at])?.several ?? false}
+    />
   );
   // An argument whose value is the next one is what the person knows that value by.
   const named = (at: number) => {
@@ -139,6 +162,9 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
   };
   return (
     <Facts aria-label="What it runs and reaches">
+      <Fact label="Kubeconfig">
+        <code className="sign-in-program-value">{asks.kubeconfig}</code>
+      </Fact>
       <Fact label="Program">
         <code className="sign-in-program-value">{asks.program}</code>
       </Fact>
@@ -157,10 +183,7 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
         <Fact label="Variables">
           <Lines>
             {asks.variables.map((one, at) => (
-              <Line
-                key={at}
-                text={{ text: `${one.name}=${one.value.text}`, hidden: one.value.hidden }}
-              >
+              <Line key={at} text={{ ...one.value, text: `${one.name}=${one.value.text}` }}>
                 {value(true, at, one.name)}
               </Line>
             ))}
@@ -171,8 +194,22 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
         [
           ["Server", asks.server],
           ["Proxy", asks.proxy],
-          ["Certificate file", asks.certificate],
+        ] as const
+      ).map(
+        ([label, said]) =>
+          said !== null && (
+            <Fact key={label} label={label}>
+              <code className="sign-in-program-value">{said.text}</code>
+              {said.left_out && <LeftOut />}
+            </Fact>
+          ),
+      )}
+      {(
+        [
+          ["Certificate file", asks.certificate_file],
+          ["Certificate", asks.certificate && `SHA-256 ${asks.certificate}`],
           ["Certificate name", asks.certificate_name],
+          ["Interactive mode", asks.interactive_mode],
         ] as const
       ).map(
         ([label, said]) =>
@@ -182,9 +219,25 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
             </Fact>
           ),
       )}
+      {asks.acts_as.length > 0 && (
+        <Fact label="Acts as">
+          <Lines>
+            {asks.acts_as.map((one, at) => (
+              <li key={at} className="sign-in-program-line">
+                <code className="sign-in-program-value">{one}</code>
+              </li>
+            ))}
+          </Lines>
+        </Fact>
+      )}
     </Facts>
   );
 }
+
+/** Said beside text with a user name or password taken out of an address in it. */
+const LeftOut = () => (
+  <span className="ui-text-secondary"> A user name or password in it is left out.</span>
+);
 
 const Lines = ({ children }: { children: ReactNode }) => (
   <ul className="sign-in-program-lines">{children}</ul>
@@ -209,14 +262,17 @@ function Hidden({
   variable,
   at,
   what,
+  several,
 }: {
   asks: Asked;
   of: SignInOf;
   variable: boolean;
   at: number;
   what: string;
+  /** It holds more than one word, so it may do more than sign in. */
+  several: boolean;
 }) {
-  const [value, setValue] = useState<string>();
+  const [value, setValue] = useState<SignInProgramText>();
   const [why, setWhy] = useState<string>();
   const [asking, setAsking] = useState(false);
   const press = () => {
@@ -241,9 +297,16 @@ function Hidden({
   return (
     <>
       {value === undefined ? (
-        <span className="ui-text-secondary">value not shown</span>
+        <span className="ui-text-secondary">
+          {several
+            ? "value not shown. It holds more than one word: look at it before you continue."
+            : "value not shown"}
+        </span>
       ) : (
-        <code className="sign-in-program-value">{value}</code>
+        <>
+          <code className="sign-in-program-value">{value.text}</code>
+          {value.left_out && <LeftOut />}
+        </>
       )}
       <Button
         size="sm"

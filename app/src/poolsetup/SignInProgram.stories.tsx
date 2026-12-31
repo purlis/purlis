@@ -17,17 +17,21 @@ import { SignInProgram } from "./SignInProgram";
 const ASKS: Asked = {
   id: "q1",
   context: "kind-team",
+  kubeconfig: "/Users/me/.kube/config",
   program: "/opt/homebrew/bin/team-login",
   arguments: [
-    { text: "get-token", hidden: false },
-    { text: "--cluster=team", hidden: false },
+    { text: "get-token", hidden: false, several: false, left_out: false },
+    { text: "--cluster=team", hidden: false, several: false, left_out: false },
   ],
   variables: [],
-  server: "https://10.0.0.1:6443",
+  server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
   proxy: null,
-  certificate: "/Users/me/.kube/team-ca.pem",
+  certificate_file: "/Users/me/.kube/team-ca.pem",
+  certificate: "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78",
   certificate_name: null,
   unchecked: false,
+  acts_as: [],
+  interactive_mode: null,
   changed: [],
 };
 
@@ -35,18 +39,23 @@ const EVERYTHING: Asked = {
   ...ASKS,
   id: "q2",
   arguments: [
-    { text: "get-token", hidden: false },
-    { text: "--client-secret", hidden: false },
-    { text: "", hidden: true },
-    { text: "--password=", hidden: true },
+    { text: "get-token", hidden: false, several: false, left_out: false },
+    { text: "--client-secret", hidden: false, several: false, left_out: false },
+    { text: "", hidden: true, several: false, left_out: false },
+    { text: "--password=", hidden: true, several: false, left_out: false },
   ],
   variables: [
-    { name: "PATH", value: { text: "/opt/team/tools:/usr/bin", hidden: false } },
-    { name: "TEAM_PROFILE", value: { text: "", hidden: true } },
+    {
+      name: "PATH",
+      value: { text: "/opt/team/tools:/usr/bin", hidden: false, several: false, left_out: false },
+    },
+    { name: "TEAM_PROFILE", value: { text: "", hidden: true, several: true, left_out: false } },
   ],
-  proxy: "http://proxy.example:3128",
+  proxy: { text: "http://proxy.example:3128", hidden: false, several: false, left_out: true },
   certificate_name: "api.team.example",
   unchecked: true,
+  acts_as: ["as: ada", "as-groups: admins"],
+  interactive_mode: "IfAvailable",
 };
 
 const meta = {
@@ -59,7 +68,11 @@ const meta = {
     onAnother: () => undefined,
   },
   beforeEach: () => {
-    mockIPC((cmd) => (cmd === "sign_in_program_value" ? "made-up-value" : null));
+    mockIPC((cmd) =>
+      cmd === "sign_in_program_value"
+        ? { text: "made-up-value", hidden: false, several: false, left_out: false }
+        : null,
+    );
   },
   decorators: [
     (Story) => (
@@ -93,7 +106,7 @@ export const Everything: Story = {
   args: { asks: EVERYTHING },
   play: async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getAllByText("value not shown")).toHaveLength(3);
+    await expect(canvas.getAllByText(/^value not shown/)).toHaveLength(3);
     canvas.getByRole("button", { name: "Show the value of --client-secret" }).focus();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText("made-up-value")).toBeVisible());

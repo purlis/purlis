@@ -9628,6 +9628,8 @@ nav.piece-files-head {
 }
 .sign-in-program-value {
   overflow-wrap: anywhere;
+  /* Every blank stands as it is written: two in a row are not one. */
+  white-space: pre-wrap;
 }
 .pool-setup-facts dt {
   min-width: 64px;

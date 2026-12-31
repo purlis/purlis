@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { questionSettles } from "../approvePlane.testkit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -240,14 +241,18 @@ beforeEach(() => {
             ? {
                 id: "q1",
                 context: a.context,
+                kubeconfig: "/work/team.yaml",
                 program: "/opt/bin/team-login",
                 arguments: [],
                 variables: [],
                 server: null,
                 proxy: null,
+                certificate_file: null,
                 certificate: null,
                 certificate_name: null,
                 unchecked: false,
+                acts_as: [],
+                interactive_mode: null,
                 changed: [],
               }
             : null,
@@ -1921,6 +1926,7 @@ describe("A cluster pool (#3292)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Check its key" }));
     const yes = await within(dialog).findByRole("button", { name: "Run this program" });
     expect(calls.some((one) => one.cmd === "cluster_pool_key")).toBe(false);
+    await questionSettles();
     await userEvent.click(yes);
     expect(await within(dialog).findByText(OPERATOR_KEY)).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Run this program" })).toBeNull();

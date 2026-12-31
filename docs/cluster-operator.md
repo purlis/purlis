@@ -641,7 +641,7 @@ them. Check its key compares that key with the one the Pool's status names, and 
 where they are the same (#4495); nothing is pinned otherwise. Only Pool setup on the machine that
 made the signing key in that same setup, through the same context and in the same cluster, pins
 without a paste. Where the context signs in with a program, the window shows that program first and
-runs nothing on the context until the person says yes to it. Give your people the key from the signing key's own Secret, never from a Pool's
+reaches the cluster only once the person says yes to it. Give your people the key from the signing key's own Secret, never from a Pool's
 status, which is what their purlis checks it against:
 
 ```bash

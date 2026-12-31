@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { questionSettles } from "./approvePlane.testkit";
 import {
   act,
   cleanup,
@@ -972,14 +973,18 @@ describe("Where, on a context that signs in with a program", () => {
   const asks = {
     id: "q1",
     context: "kind-team",
+    kubeconfig: "/work/team.yaml",
     program: "/opt/bin/team-login",
     arguments: [],
     variables: [],
-    server: "https://10.0.0.1:6443",
+    server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
     proxy: null,
+    certificate_file: null,
     certificate: null,
     certificate_name: null,
     unchecked: false,
+    acts_as: [],
+    interactive_mode: null,
     changed: [],
   };
   const asking = (pool: string | null = null, signsIn: typeof asks | null = asks) => ({
@@ -1014,6 +1019,7 @@ describe("Where, on a context that signs in with a program", () => {
     expect(screen.getByText("/opt/bin/team-login")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Kubeconfig file" })).toBeNull();
     said = true;
+    await questionSettles();
     await userEvent.click(yes);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull(),
@@ -1033,7 +1039,9 @@ describe("Where, on a context that signs in with a program", () => {
 
   it("asks about a pool already made by the pool's name", async () => {
     const sent = opened(() => asking("team"));
-    await userEvent.click(await screen.findByRole("button", { name: "Run this program" }));
+    const run = await screen.findByRole("button", { name: "Run this program" });
+    await questionSettles();
+    await userEvent.click(run);
     await waitFor(() =>
       expect(sent).toContainEqual({
         cmd: "sign_in_program_confirm",

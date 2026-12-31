@@ -696,12 +696,27 @@ fn with_its_plugin(
         .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
 }
 
-/// Text of a sign-in program, and whether a value that isn't sent follows it.
+/// Text of a sign-in program, and what of it isn't sent.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct SignInProgramText {
     pub text: String,
     /// Whether a value follows that only [`sign_in_program_value`] answers.
     pub hidden: bool,
+    /// Whether that value holds more than one word.
+    pub several: bool,
+    /// Whether a user name or password inside an address is left out of the text.
+    pub left_out: bool,
+}
+
+impl From<&purlis_core::poolsetup::signin::Shown> for SignInProgramText {
+    fn from(shown: &purlis_core::poolsetup::signin::Shown) -> SignInProgramText {
+        SignInProgramText {
+            text: shown.text.clone(),
+            hidden: shown.hidden,
+            several: shown.several,
+            left_out: shown.left_out,
+        }
+    }
 }
 
 /// A variable a sign-in program is handed.
@@ -718,20 +733,29 @@ pub struct SignInProgram {
     /// Names exactly this question, for the yes to it.
     pub id: String,
     pub context: String,
+    /// The kubeconfig file it is in.
+    pub kubeconfig: String,
     /// The program's whole path.
     pub program: String,
     pub arguments: Vec<SignInProgramText>,
     pub variables: Vec<SignInProgramVariable>,
-    pub server: Option<String>,
-    pub proxy: Option<String>,
+    pub server: Option<SignInProgramText>,
+    pub proxy: Option<SignInProgramText>,
+    /// The file the server's certificate is checked against.
+    pub certificate_file: Option<String>,
+    /// The SHA-256 of that certificate, in hex.
     pub certificate: Option<String>,
     /// The name the server's certificate is checked for, where it isn't the server's own.
     pub certificate_name: Option<String>,
     /// Whether the server's certificate isn't checked.
     pub unchecked: bool,
+    /// Whom the cluster is asked to take the person for, each as the kubeconfig names it.
+    pub acts_as: Vec<String>,
+    /// Whether the program may ask the person itself, as the kubeconfig says it.
+    pub interactive_mode: Option<String>,
     /// What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
-    /// `variables`, `server`, `proxy`, `certificate`, `certificate-name` or `certificate-check`.
-    /// Empty where there was none.
+    /// `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+    /// `certificate-check`, `acts-as` or `interactive-mode`. Empty where there was none.
     pub changed: Vec<String>,
 }
 
@@ -744,28 +768,32 @@ pub struct SignInProgramAsked {
 
 impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
     fn from(asked: &purlis_core::poolsetup::signin::Question) -> SignInProgram {
-        let text = |shown: &purlis_core::poolsetup::signin::Shown| SignInProgramText {
-            text: shown.text.clone(),
-            hidden: shown.hidden,
-        };
         SignInProgram {
             id: asked.id.clone(),
             context: asked.context.clone(),
+            kubeconfig: asked.kubeconfig.clone(),
             program: asked.program.clone(),
-            arguments: asked.arguments.iter().map(text).collect(),
+            arguments: asked
+                .arguments
+                .iter()
+                .map(SignInProgramText::from)
+                .collect(),
             variables: asked
                 .variables
                 .iter()
                 .map(|variable| SignInProgramVariable {
                     name: variable.name.clone(),
-                    value: text(&variable.value),
+                    value: SignInProgramText::from(&variable.value),
                 })
                 .collect(),
-            server: asked.server.clone(),
-            proxy: asked.proxy.clone(),
+            server: asked.server.as_ref().map(SignInProgramText::from),
+            proxy: asked.proxy.as_ref().map(SignInProgramText::from),
+            certificate_file: asked.certificate_file.clone(),
             certificate: asked.certificate.clone(),
             certificate_name: asked.certificate_name.clone(),
             unchecked: asked.unchecked,
+            acts_as: asked.acts_as.clone(),
+            interactive_mode: asked.interactive_mode.clone(),
             changed: asked
                 .changed
                 .iter()
@@ -783,16 +811,12 @@ fn asked_of(
     kubeconfig: Option<&str>,
     context: &str,
 ) -> Result<purlis_core::poolsetup::Named, String> {
-    use purlis_core::poolsetup::Named;
-    let named = match pool {
-        Some(pool) => Named::kept(config, Some(pool)),
-        None => Named::of(
-            config,
-            Some(kubeconfig_of(kubeconfig, home().as_deref())?),
-            context.trim(),
-        ),
-    };
-    named.map_err(|why| why.to_string())
+    if pool.is_some() {
+        return purlis_core::poolsetup::Named::kept(config, pool).map_err(|why| why.to_string());
+    }
+    let file = kubeconfig_of(kubeconfig, home().as_deref())?;
+    purlis_core::poolsetup::Named::of(config, Some(file), context.trim())
+        .map_err(|why| why.to_string())
 }
 
 /// **The program a context signs in with, where the person hasn't said yes to it**: the cluster
@@ -849,7 +873,8 @@ pub async fn sign_in_program_confirm(
 }
 
 /// **One value the question `id` didn't show**, on the person's press of Show beside it: the
-/// argument (`variable` false) or the variable at `at`. The window's alone, and its answer is
+/// argument (`variable` false) or the variable at `at`. It is whole, but for a user name or
+/// password inside an address, which it says is left out. The window's alone, and its answer is
 /// never logged or kept.
 #[tauri::command]
 #[specta::specta]
@@ -860,7 +885,7 @@ pub async fn sign_in_program_value(
     id: String,
     variable: bool,
     at: u32,
-) -> Result<String, String> {
+) -> Result<SignInProgramText, String> {
     crate::answer(
         "sign_in_program_value",
         "reading one value of a kubeconfig",
@@ -868,13 +893,15 @@ pub async fn sign_in_program_value(
             use purlis_core::poolsetup::signin::Which;
             let config = config_root()?;
             let named = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
-            let at = usize::try_from(at).map_err(|why| why.to_string())?;
+            // One past counting is no value of the question's, which the core says.
+            let at = usize::try_from(at).unwrap_or(usize::MAX);
             let which = if variable {
                 Which::Variable(at)
             } else {
                 Which::Argument(at)
             };
             purlis_core::poolsetup::signs_in_value(&config, &kubectl(&config)?, &named, &id, which)
+                .map(|shown| SignInProgramText::from(&shown))
                 .map_err(|why| why.to_string())
         },
     )

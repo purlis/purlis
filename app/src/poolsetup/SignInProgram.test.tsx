@@ -6,31 +6,43 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { questionSettles } from "../approvePlane.testkit";
 import type { SignInProgram as Asked } from "../bindings";
 import { SignInProgram } from "./SignInProgram";
 
 const ASKS: Asked = {
   id: "q1",
   context: "kind-team",
+  kubeconfig: "/work/team.yaml",
   program: "/opt/homebrew/bin/team-login",
   arguments: [
-    { text: "get-token", hidden: false },
-    { text: "--client-secret", hidden: false },
-    { text: "", hidden: true },
-    { text: "--password=", hidden: true },
+    { text: "get-token", hidden: false, several: false, left_out: false },
+    { text: "--client-secret", hidden: false, several: false, left_out: false },
+    { text: "", hidden: true, several: false, left_out: false },
+    { text: "--password=", hidden: true, several: false, left_out: false },
   ],
   variables: [
-    { name: "PATH", value: { text: "/opt/tools", hidden: false } },
-    { name: "TEAM_TOKEN", value: { text: "", hidden: true } },
+    { name: "PATH", value: { text: "/opt/tools", hidden: false, several: false, left_out: false } },
+    { name: "TEAM_TOKEN", value: { text: "", hidden: true, several: false, left_out: false } },
   ],
-  server: "https://10.0.0.1:6443",
+  server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
   proxy: null,
-  certificate: "/etc/team/ca.pem",
+  certificate_file: "/etc/team/ca.pem",
+  certificate: null,
   certificate_name: null,
   unchecked: false,
+  acts_as: [],
+  interactive_mode: null,
   changed: [],
 };
 const OF = { pool: null, kubeconfig: "/work/team.yaml", context: "kind-team" };
+
+const shown = (text: string, left_out = false) => ({
+  text,
+  hidden: false,
+  several: false,
+  left_out,
+});
 
 let sent: { cmd: string; args: unknown }[];
 const asked = (asks: Asked = ASKS, answers: (cmd: string) => unknown = () => null) => {
@@ -78,15 +90,28 @@ describe("The question about a context's sign-in program", () => {
 
   it("tells the core yes to the question shown, then reads again", async () => {
     const { onAnswered } = asked();
+    await questionSettles();
     await press("Run this program");
     await waitFor(() => expect(onAnswered).toHaveBeenCalledWith(true));
     expect(sent).toEqual([{ cmd: "sign_in_program_confirm", args: { ...OF, id: "q1" } }]);
+  });
+
+  it("runs nothing on a press right as it is drawn, and says so", async () => {
+    asked();
+    await press("Run this program");
+    expect(screen.getByText(/drawn or moved just now, so nothing ran/)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    await questionSettles();
+    await press("Run this program");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(screen.queryByText(/drawn or moved just now/)).toBeNull();
   });
 
   it("says why a yes wasn't kept, and reads again", async () => {
     const { onAnswered } = asked(ASKS, () => {
       throw new Error("the kubeconfig changed since you were shown this");
     });
+    await questionSettles();
     await press("Run this program");
     expect(
       await screen.findByText(/the kubeconfig changed since you were shown this/),
@@ -95,7 +120,7 @@ describe("The question about a context's sign-in program", () => {
   });
 
   it("asks for one hidden value on Show, and lets go of it on Hide", async () => {
-    asked(ASKS, (cmd) => (cmd === "sign_in_program_value" ? "opened-up" : null));
+    asked(ASKS, (cmd) => (cmd === "sign_in_program_value" ? shown("opened-up") : null));
     await press("Show the value of --client-secret");
     expect(await screen.findByText("opened-up")).toBeInTheDocument();
     expect(sent).toEqual([
@@ -109,6 +134,33 @@ describe("The question about a context's sign-in program", () => {
     await press("Show the value of TEAM_TOKEN");
     expect(await screen.findByText("opened-up")).toBeInTheDocument();
     expect(sent[1]?.args).toEqual({ ...OF, id: "q1", variable: true, at: 1 });
+  });
+
+  it("says of a value of more than one word that it is one, and what Show leaves out", async () => {
+    asked(
+      {
+        ...ASKS,
+        arguments: [{ text: "--token=", hidden: true, several: true, left_out: false }],
+        variables: [],
+        proxy: { text: "http://proxy:3128", hidden: false, several: false, left_out: true },
+      },
+      () => shown("sh -c x  y", true),
+    );
+    expect(
+      screen.getByText(
+        "value not shown. It holds more than one word: look at it before you continue.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("A user name or password in it is left out.")).toHaveLength(1);
+    await press("Show the value of --token");
+    expect((await screen.findByText(/sh -c x/)).textContent).toBe("sh -c x  y");
+    expect(screen.getAllByText("A user name or password in it is left out.")).toHaveLength(2);
+  });
+
+  it("shows the certificate itself, whom it acts as and whether it may ask", () => {
+    asked({ ...ASKS, certificate: "b5d4", acts_as: ["as: ada"], interactive_mode: "Always" });
+    for (const said of ["/work/team.yaml", "SHA-256 b5d4", "as: ada", "Always"])
+      expect(screen.getByText(said)).toBeInTheDocument();
   });
 
   it("names what changed since the last yes", () => {
