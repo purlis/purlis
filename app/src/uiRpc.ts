@@ -18146,6 +18146,8 @@ export type SignInProgram = {
 	variables: SignInProgramVariable[],
 	server: SignInProgramText | null,
 	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
 	/**  The file the server's certificate is checked against. */
 	certificate_file: string | null,
 	/**  The SHA-256 of that certificate, in hex. */
@@ -18159,9 +18161,15 @@ export type SignInProgram = {
 	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
 	interactive_mode: string | null,
 	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
 	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
 	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
-	 *  `certificate-check`, `acts-as` or `interactive-mode`. Empty where there was none.
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
 	 */
 	changed: string[],
 };
@@ -18181,6 +18189,8 @@ export type SignInProgramText = {
 	several: boolean,
 	/**  Whether a user name or password inside an address is left out of the text. */
 	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
 };
 
 /**  A variable a sign-in program is handed. */

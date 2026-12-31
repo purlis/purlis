@@ -14,24 +14,34 @@ import type { SignInProgram as Asked } from "../bindings";
 import { expectFocusInSight, picturedWhole } from "../stories.testkit";
 import { SignInProgram } from "./SignInProgram";
 
+const PLAIN = { text: "", hidden: false, several: false, left_out: false, cut: false };
+
 const ASKS: Asked = {
   id: "q1",
   context: "kind-team",
   kubeconfig: "/Users/me/.kube/config",
   program: "/opt/homebrew/bin/team-login",
   arguments: [
-    { text: "get-token", hidden: false, several: false, left_out: false },
-    { text: "--cluster=team", hidden: false, several: false, left_out: false },
+    { text: "get-token", hidden: false, several: false, left_out: false, cut: false },
+    { text: "--cluster=team", hidden: false, several: false, left_out: false, cut: false },
   ],
   variables: [],
-  server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
+  server: {
+    text: "https://10.0.0.1:6443",
+    hidden: false,
+    several: false,
+    left_out: false,
+    cut: false,
+  },
   proxy: null,
   certificate_file: "/Users/me/.kube/team-ca.pem",
   certificate: "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78",
   certificate_name: null,
+  unencrypted: false,
   unchecked: false,
   acts_as: [],
   interactive_mode: null,
+  cluster_details: null,
   changed: [],
 };
 
@@ -39,23 +49,44 @@ const EVERYTHING: Asked = {
   ...ASKS,
   id: "q2",
   arguments: [
-    { text: "get-token", hidden: false, several: false, left_out: false },
-    { text: "--client-secret", hidden: false, several: false, left_out: false },
-    { text: "", hidden: true, several: false, left_out: false },
-    { text: "--password=", hidden: true, several: false, left_out: false },
+    { text: "get-token", hidden: false, several: false, left_out: false, cut: false },
+    { text: "--client-secret", hidden: false, several: false, left_out: false, cut: false },
+    { text: "", hidden: true, several: false, left_out: false, cut: false },
+    { text: "--password=", hidden: true, several: false, left_out: false, cut: false },
   ],
   variables: [
     {
       name: "PATH",
-      value: { text: "/opt/team/tools:/usr/bin", hidden: false, several: false, left_out: false },
+      value: {
+        text: "/opt/team/tools:/usr/bin",
+        hidden: false,
+        several: false,
+        left_out: false,
+        cut: false,
+      },
     },
-    { name: "TEAM_PROFILE", value: { text: "", hidden: true, several: true, left_out: false } },
+    {
+      name: "TEAM_PROFILE",
+      value: { text: "", hidden: true, several: true, left_out: false, cut: false },
+    },
   ],
-  proxy: { text: "http://proxy.example:3128", hidden: false, several: false, left_out: true },
+  proxy: {
+    text: "http://proxy.example:3128",
+    hidden: false,
+    several: false,
+    left_out: true,
+    cut: false,
+  },
   certificate_name: "api.team.example",
+  unencrypted: true,
+  server: { ...PLAIN, text: "http://10.0.0.1:6443" },
   unchecked: true,
   acts_as: ["as: ada", "as-groups: admins"],
   interactive_mode: "IfAvailable",
+  cluster_details: [
+    { name: "audience", value: { ...PLAIN, text: "team" } },
+    { name: "apiToken", value: { ...PLAIN, hidden: true } },
+  ],
 };
 
 const meta = {
@@ -70,7 +101,7 @@ const meta = {
   beforeEach: () => {
     mockIPC((cmd) =>
       cmd === "sign_in_program_value"
-        ? { text: "made-up-value", hidden: false, several: false, left_out: false }
+        ? { text: "made-up-value", hidden: false, several: false, left_out: false, cut: false }
         : null,
     );
   },
@@ -106,7 +137,7 @@ export const Everything: Story = {
   args: { asks: EVERYTHING },
   play: async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getAllByText(/^value not shown/)).toHaveLength(3);
+    await expect(canvas.getAllByText(/^value not shown/)).toHaveLength(4);
     canvas.getByRole("button", { name: "Show the value of --client-secret" }).focus();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText("made-up-value")).toBeVisible());

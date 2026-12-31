@@ -16,23 +16,37 @@ const ASKS: Asked = {
   kubeconfig: "/work/team.yaml",
   program: "/opt/homebrew/bin/team-login",
   arguments: [
-    { text: "get-token", hidden: false, several: false, left_out: false },
-    { text: "--client-secret", hidden: false, several: false, left_out: false },
-    { text: "", hidden: true, several: false, left_out: false },
-    { text: "--password=", hidden: true, several: false, left_out: false },
+    { text: "get-token", hidden: false, several: false, left_out: false, cut: false },
+    { text: "--client-secret", hidden: false, several: false, left_out: false, cut: false },
+    { text: "", hidden: true, several: false, left_out: false, cut: false },
+    { text: "--password=", hidden: true, several: false, left_out: false, cut: false },
   ],
   variables: [
-    { name: "PATH", value: { text: "/opt/tools", hidden: false, several: false, left_out: false } },
-    { name: "TEAM_TOKEN", value: { text: "", hidden: true, several: false, left_out: false } },
+    {
+      name: "PATH",
+      value: { text: "/opt/tools", hidden: false, several: false, left_out: false, cut: false },
+    },
+    {
+      name: "TEAM_TOKEN",
+      value: { text: "", hidden: true, several: false, left_out: false, cut: false },
+    },
   ],
-  server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
+  server: {
+    text: "https://10.0.0.1:6443",
+    hidden: false,
+    several: false,
+    left_out: false,
+    cut: false,
+  },
   proxy: null,
   certificate_file: "/etc/team/ca.pem",
   certificate: null,
   certificate_name: null,
+  unencrypted: false,
   unchecked: false,
   acts_as: [],
   interactive_mode: null,
+  cluster_details: null,
   changed: [],
 };
 const OF = { pool: null, kubeconfig: "/work/team.yaml", context: "kind-team" };
@@ -42,6 +56,7 @@ const shown = (text: string, left_out = false) => ({
   hidden: false,
   several: false,
   left_out,
+  cut: false,
 });
 
 let sent: { cmd: string; args: unknown }[];
@@ -126,23 +141,29 @@ describe("The question about a context's sign-in program", () => {
     expect(sent).toEqual([
       {
         cmd: "sign_in_program_value",
-        args: { ...OF, id: "q1", variable: false, at: 2 },
+        args: { ...OF, id: "q1", place: "argument", at: 2 },
       },
     ]);
     await press("Hide the value of --client-secret");
     expect(screen.queryByText("opened-up")).toBeNull();
     await press("Show the value of TEAM_TOKEN");
     expect(await screen.findByText("opened-up")).toBeInTheDocument();
-    expect(sent[1]?.args).toEqual({ ...OF, id: "q1", variable: true, at: 1 });
+    expect(sent[1]?.args).toEqual({ ...OF, id: "q1", place: "variable", at: 1 });
   });
 
   it("says of a value of more than one word that it is one, and what Show leaves out", async () => {
     asked(
       {
         ...ASKS,
-        arguments: [{ text: "--token=", hidden: true, several: true, left_out: false }],
+        arguments: [{ text: "--token=", hidden: true, several: true, left_out: false, cut: false }],
         variables: [],
-        proxy: { text: "http://proxy:3128", hidden: false, several: false, left_out: true },
+        proxy: {
+          text: "http://proxy:3128",
+          hidden: false,
+          several: false,
+          left_out: true,
+          cut: false,
+        },
       },
       () => shown("sh -c x  y", true),
     );
@@ -161,6 +182,50 @@ describe("The question about a context's sign-in program", () => {
     asked({ ...ASKS, certificate: "b5d4", acts_as: ["as: ada"], interactive_mode: "Always" });
     for (const said of ["/work/team.yaml", "SHA-256 b5d4", "as: ada", "Always"])
       expect(screen.getByText(said)).toBeInTheDocument();
+  });
+
+  it("says a cluster is reached without encryption", () => {
+    asked({ ...ASKS, unencrypted: true });
+    expect(
+      screen.getByText(
+        "This cluster is reached without encryption, so others on the network can read and change what is sent.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("puts all of a long value in the place of its start", async () => {
+    asked(
+      {
+        ...ASKS,
+        arguments: [],
+        variables: [{ name: "PATH", value: { ...shown("/start"), cut: true } }],
+      },
+      () => shown("/start/and/end"),
+    );
+    expect(screen.getByText("PATH=/start")).toBeInTheDocument();
+    expect(screen.getByText("… This is only the start of it.")).toBeInTheDocument();
+    await press("Show all of PATH");
+    expect(await screen.findByText("PATH=/start/and/end")).toBeInTheDocument();
+    expect(screen.queryByText("PATH=/start")).toBeNull();
+  });
+
+  it("shows what the program is handed about its cluster, and asks for a hidden detail", async () => {
+    asked(
+      {
+        ...ASKS,
+        arguments: [],
+        variables: [],
+        cluster_details: [
+          { name: "audience", value: shown("team") },
+          { name: "apiToken", value: { ...shown(""), hidden: true } },
+        ],
+      },
+      () => shown("opened-up"),
+    );
+    expect(screen.getByText("audience: team")).toBeInTheDocument();
+    await press("Show the value of apiToken");
+    expect(await screen.findByText("opened-up")).toBeInTheDocument();
+    expect(sent.at(-1)?.args).toMatchObject({ place: "detail", at: 1 });
   });
 
   it("names what changed since the last yes", () => {

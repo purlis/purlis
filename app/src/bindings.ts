@@ -6961,11 +6961,11 @@ export const commands = {
 	vaultSecretCopy: (plane: PlaneId, vault: string, key: string) => typedError<null, string>(__TAURI_INVOKE("vault_secret_copy", { plane, vault, key })),
 	/**
 	 *  **One value the question `id` didn't show**, on the person's press of Show beside it: the
-	 *  argument (`variable` false) or the variable at `at`. It is whole, but for a user name or
-	 *  password inside an address, which it says is left out. The window's alone, and its answer is
+	 *  one at `at` of its `place`. It is whole: only an address has its user name and password left
+	 *  out, and says so. The window's alone, and its answer is
 	 *  never logged or kept.
 	 */
-	signInProgramValue: (pool: string | null, kubeconfig: string | null, context: string, id: string, variable: boolean, at: number) => typedError<SignInProgramText, string>(__TAURI_INVOKE("sign_in_program_value", { pool, kubeconfig, context, id, variable, at })),
+	signInProgramValue: (pool: string | null, kubeconfig: string | null, context: string, id: string, place: SignInProgramPlace, at: number) => typedError<SignInProgramText, string>(__TAURI_INVOKE("sign_in_program_value", { pool, kubeconfig, context, id, place, at })),
 	/**
 	 *  The accounts the 1Password app on this machine lists, for a vault that signs in through it
 	 *  ([`setup_accounts`]). No credential is involved and no value crosses.
@@ -22196,6 +22196,8 @@ export type SignInProgram = {
 	variables: SignInProgramVariable[],
 	server: SignInProgramText | null,
 	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
 	/**  The file the server's certificate is checked against. */
 	certificate_file: string | null,
 	/**  The SHA-256 of that certificate, in hex. */
@@ -22209,9 +22211,15 @@ export type SignInProgram = {
 	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
 	interactive_mode: string | null,
 	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
 	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
 	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
-	 *  `certificate-check`, `acts-as` or `interactive-mode`. Empty where there was none.
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
 	 */
 	changed: string[],
 };
@@ -22222,6 +22230,15 @@ export type SignInProgramAsked = {
 	asks: SignInProgram | null,
 };
 
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace =
+/**  Among its arguments. */
+"argument" |
+/**  Among its variables. */
+"variable" |
+/**  Among the cluster details it is handed. */
+"detail";
+
 /**  Text of a sign-in program, and what of it isn't sent. */
 export type SignInProgramText = {
 	text: string,
@@ -22231,6 +22248,8 @@ export type SignInProgramText = {
 	several: boolean,
 	/**  Whether a user name or password inside an address is left out of the text. */
 	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
 };
 
 /**  A variable a sign-in program is handed. */

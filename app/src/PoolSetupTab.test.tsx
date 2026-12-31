@@ -977,14 +977,22 @@ describe("Where, on a context that signs in with a program", () => {
     program: "/opt/bin/team-login",
     arguments: [],
     variables: [],
-    server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
+    server: {
+      text: "https://10.0.0.1:6443",
+      hidden: false,
+      several: false,
+      left_out: false,
+      cut: false,
+    },
     proxy: null,
     certificate_file: null,
     certificate: null,
     certificate_name: null,
+    unencrypted: false,
     unchecked: false,
     acts_as: [],
     interactive_mode: null,
+    cluster_details: null,
     changed: [],
   };
   const asking = (pool: string | null = null, signsIn: typeof asks | null = asks) => ({

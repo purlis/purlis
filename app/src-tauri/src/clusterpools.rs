@@ -706,6 +706,20 @@ pub struct SignInProgramText {
     pub several: bool,
     /// Whether a user name or password inside an address is left out of the text.
     pub left_out: bool,
+    /// Whether the text is only the start of it, which [`sign_in_program_value`] answers whole.
+    pub cut: bool,
+}
+
+/// Where in a sign-in program's question a value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInProgramPlace {
+    /// Among its arguments.
+    Argument,
+    /// Among its variables.
+    Variable,
+    /// Among the cluster details it is handed.
+    Detail,
 }
 
 impl From<&purlis_core::poolsetup::signin::Shown> for SignInProgramText {
@@ -715,6 +729,7 @@ impl From<&purlis_core::poolsetup::signin::Shown> for SignInProgramText {
             hidden: shown.hidden,
             several: shown.several,
             left_out: shown.left_out,
+            cut: shown.cut,
         }
     }
 }
@@ -741,6 +756,8 @@ pub struct SignInProgram {
     pub variables: Vec<SignInProgramVariable>,
     pub server: Option<SignInProgramText>,
     pub proxy: Option<SignInProgramText>,
+    /// Whether the server is reached without encryption.
+    pub unencrypted: bool,
     /// The file the server's certificate is checked against.
     pub certificate_file: Option<String>,
     /// The SHA-256 of that certificate, in hex.
@@ -753,9 +770,13 @@ pub struct SignInProgram {
     pub acts_as: Vec<String>,
     /// Whether the program may ask the person itself, as the kubeconfig says it.
     pub interactive_mode: Option<String>,
+    /// What the program is handed about its cluster beyond how it is reached. Null where it is
+    /// handed nothing of its cluster.
+    pub cluster_details: Option<Vec<SignInProgramVariable>>,
     /// What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
     /// `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
-    /// `certificate-check`, `acts-as` or `interactive-mode`. Empty where there was none.
+    /// `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+    /// was none.
     pub changed: Vec<String>,
 }
 
@@ -768,6 +789,10 @@ pub struct SignInProgramAsked {
 
 impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
     fn from(asked: &purlis_core::poolsetup::signin::Question) -> SignInProgram {
+        let named = |one: &purlis_core::poolsetup::signin::Variable| SignInProgramVariable {
+            name: one.name.clone(),
+            value: SignInProgramText::from(&one.value),
+        };
         SignInProgram {
             id: asked.id.clone(),
             context: asked.context.clone(),
@@ -778,14 +803,7 @@ impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
                 .iter()
                 .map(SignInProgramText::from)
                 .collect(),
-            variables: asked
-                .variables
-                .iter()
-                .map(|variable| SignInProgramVariable {
-                    name: variable.name.clone(),
-                    value: SignInProgramText::from(&variable.value),
-                })
-                .collect(),
+            variables: asked.variables.iter().map(named).collect(),
             server: asked.server.as_ref().map(SignInProgramText::from),
             proxy: asked.proxy.as_ref().map(SignInProgramText::from),
             certificate_file: asked.certificate_file.clone(),
@@ -794,6 +812,11 @@ impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
             unchecked: asked.unchecked,
             acts_as: asked.acts_as.clone(),
             interactive_mode: asked.interactive_mode.clone(),
+            unencrypted: asked.unencrypted,
+            cluster_details: asked
+                .cluster_details
+                .as_ref()
+                .map(|details| details.iter().map(named).collect()),
             changed: asked
                 .changed
                 .iter()
@@ -873,8 +896,8 @@ pub async fn sign_in_program_confirm(
 }
 
 /// **One value the question `id` didn't show**, on the person's press of Show beside it: the
-/// argument (`variable` false) or the variable at `at`. It is whole, but for a user name or
-/// password inside an address, which it says is left out. The window's alone, and its answer is
+/// one at `at` of its `place`. It is whole: only an address has its user name and password left
+/// out, and says so. The window's alone, and its answer is
 /// never logged or kept.
 #[tauri::command]
 #[specta::specta]
@@ -883,7 +906,7 @@ pub async fn sign_in_program_value(
     kubeconfig: Option<String>,
     context: String,
     id: String,
-    variable: bool,
+    place: SignInProgramPlace,
     at: u32,
 ) -> Result<SignInProgramText, String> {
     crate::answer(
@@ -895,10 +918,10 @@ pub async fn sign_in_program_value(
             let named = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
             // One past counting is no value of the question's, which the core says.
             let at = usize::try_from(at).unwrap_or(usize::MAX);
-            let which = if variable {
-                Which::Variable(at)
-            } else {
-                Which::Argument(at)
+            let which = match place {
+                SignInProgramPlace::Argument => Which::Argument(at),
+                SignInProgramPlace::Variable => Which::Variable(at),
+                SignInProgramPlace::Detail => Which::Detail(at),
             };
             purlis_core::poolsetup::signs_in_value(&config, &kubectl(&config)?, &named, &id, which)
                 .map(|shown| SignInProgramText::from(&shown))

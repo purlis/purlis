@@ -1,8 +1,9 @@
 ### Security
 
 - **purlis asks before Pool setup, Add a cluster pool or a pool's settings run the program a
-  Kubernetes context signs in with.** It shows the program, its arguments and variables, and the
-  server, proxy and certificate it is used with, and waits for **Run this program**. It asks again,
+  Kubernetes context signs in with.** It shows the program, what it is handed, and the
+  server, proxy and certificate it is used with, and waits for **Run this program**. It says when a
+  cluster is reached without encryption. It asks again,
   naming what changed, when any of that changes. A value that may be a credential says so and is
   shown only when you press **Show**. In a terminal, `purlis pool setup` shows the same with a short
   code, and `--run-program <path> --as-shown <code>` says yes to exactly that. A cluster pool you

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId, useState, type ReactNode } from "react";
-import { commands, type SignInProgram as Asked, type SignInProgramText } from "../bindings";
+import {
+  commands,
+  type SignInProgram as Asked,
+  type SignInProgramPlace,
+  type SignInProgramText,
+} from "../bindings";
 import { whyOf } from "../commandAnswer";
 import { NothingDone, useSettledPlace } from "../inboxRowParts";
 import type { SignInOf } from "../pools";
@@ -25,6 +30,7 @@ const CHANGED: Record<string, string> = {
   "certificate-check": "certificate check",
   "acts-as": "who it acts as",
   "interactive-mode": "interactive mode",
+  "cluster-details": "cluster details for the program",
 };
 
 const FIRST =
@@ -106,6 +112,12 @@ export function SignInProgram({
       ) : (
         <StepHead title={title} lead={lead} />
       )}
+      {asks.unencrypted && (
+        <Say
+          tone="attention"
+          title="This cluster is reached without encryption, so others on the network can read and change what is sent."
+        />
+      )}
       {asks.unchecked && (
         <Say
           tone="attention"
@@ -144,21 +156,14 @@ export function SignInProgram({
 
 /** What the program is, what it is handed, and how the cluster is reached. */
 function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
-  const value = (variable: boolean, at: number, what: string) => (
-    <Hidden
-      asks={asks}
-      of={of}
-      variable={variable}
-      at={at}
-      what={what}
-      several={(variable ? asks.variables[at]?.value : asks.arguments[at])?.several ?? false}
-    />
+  const line = (place: SignInProgramPlace, at: number, what: string, text: SignInProgramText) => (
+    <Line key={at} asks={asks} of={of} place={place} at={at} what={what} text={text} />
   );
   // An argument whose value is the next one is what the person knows that value by.
   const named = (at: number) => {
     const own = asks.arguments[at]?.text.replace(/=$/, "");
     const before = asks.arguments[at - 1]?.text;
-    return own || before || `argument ${at + 1}`;
+    return (!asks.arguments[at]?.cut && own) || before || `argument ${at + 1}`;
   };
   return (
     <Facts aria-label="What it runs and reaches">
@@ -170,23 +175,13 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
       </Fact>
       {asks.arguments.length > 0 && (
         <Fact label="Arguments">
-          <Lines>
-            {asks.arguments.map((one, at) => (
-              <Line key={at} text={one}>
-                {value(false, at, named(at))}
-              </Line>
-            ))}
-          </Lines>
+          <Lines>{asks.arguments.map((one, at) => line("argument", at, named(at), one))}</Lines>
         </Fact>
       )}
       {asks.variables.length > 0 && (
         <Fact label="Variables">
           <Lines>
-            {asks.variables.map((one, at) => (
-              <Line key={at} text={{ ...one.value, text: `${one.name}=${one.value.text}` }}>
-                {value(true, at, one.name)}
-              </Line>
-            ))}
+            {asks.variables.map((one, at) => line("variable", at, one.name, one.value))}
           </Lines>
         </Fact>
       )}
@@ -230,6 +225,17 @@ function Parts({ asks, of }: { asks: Asked; of: SignInOf }) {
           </Lines>
         </Fact>
       )}
+      {asks.cluster_details !== null && (
+        <Fact label="Cluster details for the program">
+          {asks.cluster_details.length === 0 ? (
+            "Only how the cluster is reached."
+          ) : (
+            <Lines>
+              {asks.cluster_details.map((one, at) => line("detail", at, one.name, one.value))}
+            </Lines>
+          )}
+        </Fact>
+      )}
     </Facts>
   );
 }
@@ -243,34 +249,25 @@ const Lines = ({ children }: { children: ReactNode }) => (
   <ul className="sign-in-program-lines">{children}</ul>
 );
 
-/** One argument or variable: its text, then `children` where a value isn't shown. */
-function Line({ text, children }: { text: SignInProgramText; children: ReactNode }) {
-  return (
-    <li className="sign-in-program-line">
-      {(text.text !== "" || !text.hidden) && (
-        <code className="sign-in-program-value">{text.text === "" ? '""' : text.text}</code>
-      )}
-      {text.hidden && children}
-    </li>
-  );
-}
-
-/** **A value that isn't shown**, and Show, which asks for it alone. */
-function Hidden({
+/**
+ * **One argument, variable or detail of the cluster**: its text, and where that isn't all of it, what
+ * isn't shown and Show, which asks for that one value.
+ */
+function Line({
   asks,
   of,
-  variable,
+  place,
   at,
   what,
-  several,
+  text,
 }: {
   asks: Asked;
   of: SignInOf;
-  variable: boolean;
+  place: SignInProgramPlace;
   at: number;
+  /** What the person knows it by. */
   what: string;
-  /** It holds more than one word, so it may do more than sign in. */
-  several: boolean;
+  text: SignInProgramText;
 }) {
   const [value, setValue] = useState<SignInProgramText>();
   const [why, setWhy] = useState<string>();
@@ -284,7 +281,7 @@ function Hidden({
     setAsking(true);
     setWhy(undefined);
     void commands
-      .signInProgramValue(of.pool, of.kubeconfig, of.context, asks.id, variable, at)
+      .signInProgramValue(of.pool, of.kubeconfig, of.context, asks.id, place, at)
       .then(
         (answer) => {
           if (answer.status === "ok") setValue(answer.data);
@@ -294,30 +291,41 @@ function Hidden({
       )
       .finally(() => setAsking(false));
   };
+  const name = place === "variable" ? `${what}=` : place === "detail" ? `${what}: ` : "";
+  // All of a cut one takes the place of its start. A hidden value follows what is shown of it.
+  const start = name + (text.cut && value !== undefined ? value.text : text.text);
   return (
-    <>
-      {value === undefined ? (
-        <span className="ui-text-secondary">
-          {several
-            ? "value not shown. It holds more than one word: look at it before you continue."
-            : "value not shown"}
-        </span>
-      ) : (
+    <li className="sign-in-program-line">
+      {(start !== "" || !text.hidden) && (
+        <code className="sign-in-program-value">{start === "" ? '""' : start}</code>
+      )}
+      {text.hidden && value !== undefined && (
+        <code className="sign-in-program-value">{value.text}</code>
+      )}
+      {(value ?? text).left_out && <LeftOut />}
+      {(text.hidden || text.cut) && (
         <>
-          <code className="sign-in-program-value">{value.text}</code>
-          {value.left_out && <LeftOut />}
+          {value === undefined && (
+            <span className="ui-text-secondary">
+              {text.cut
+                ? "… This is only the start of it."
+                : text.several
+                  ? "value not shown. It holds more than one word: look at it before you continue."
+                  : "value not shown"}
+            </span>
+          )}
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-label={`${value === undefined ? "Show" : "Hide"} ${text.cut ? "all" : "the value"} of ${what}`}
+            pending={asking}
+            onPress={press}
+          >
+            {value === undefined ? "Show" : "Hide"}
+          </Button>
         </>
       )}
-      <Button
-        size="sm"
-        variant="quiet"
-        aria-label={`${value === undefined ? "Show" : "Hide"} the value of ${what}`}
-        pending={asking}
-        onPress={press}
-      >
-        {value === undefined ? "Show" : "Hide"}
-      </Button>
       {why !== undefined && <span className="ui-text-secondary">{`Not shown: ${why}`}</span>}
-    </>
+    </li>
   );
 }

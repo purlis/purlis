@@ -280,14 +280,22 @@ describe("The program a cluster pool's context signs in with", () => {
     program: "/opt/bin/team-login",
     arguments: [],
     variables: [],
-    server: { text: "https://10.0.0.1:6443", hidden: false, several: false, left_out: false },
+    server: {
+      text: "https://10.0.0.1:6443",
+      hidden: false,
+      several: false,
+      left_out: false,
+      cut: false,
+    },
     proxy: null,
     certificate_file: null,
     certificate: null,
     certificate_name: null,
+    unencrypted: false,
     unchecked: false,
     acts_as: [],
     interactive_mode: null,
+    cluster_details: null,
     changed: [],
   });
   /** The core, which asks about what `unasked` holds until it is told yes. */

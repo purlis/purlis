@@ -250,9 +250,11 @@ beforeEach(() => {
                 certificate_file: null,
                 certificate: null,
                 certificate_name: null,
+                unencrypted: false,
                 unchecked: false,
                 acts_as: [],
                 interactive_mode: null,
+                cluster_details: null,
                 changed: [],
               }
             : null,
