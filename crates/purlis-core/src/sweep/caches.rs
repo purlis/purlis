@@ -240,7 +240,7 @@ fn unused(home: &Path, with: &Clears<'_>) -> Result<Option<std::fs::File>, Strin
     let unread = |why: io::Error| format!("they could not be read: {why}");
     let since = super::clearing::before(with.now, with.limits.unused_after);
     let top = HeldDirectory::open_below(home, Path::new("")).map_err(unread)?;
-    if last_write(&top, WRITES_WITHIN).map_err(unread)? > since {
+    if written_since(&top, WRITES_WITHIN, since).map_err(unread)? {
         return Err("they were used in the last hour".to_owned());
     }
     let lock = top
@@ -257,17 +257,26 @@ fn unused(home: &Path, with: &Clears<'_>) -> Result<Option<std::fs::File>, Strin
     }
 }
 
-/// The latest write in `dir` and in the folders at most `within` below it, in nanoseconds.
-fn last_write(dir: &HeldDirectory, within: usize) -> io::Result<i128> {
-    let mut last = i128::MIN;
+/// **Whether anything in `dir`, or in the folders at most `within` below it, was written after
+/// `since`**, in nanoseconds. It stops at the first that was, each folder's own entries first, so
+/// only caches nothing used are read whole, once, before they go.
+fn written_since(dir: &HeldDirectory, within: usize, since: i128) -> io::Result<bool> {
+    let mut folders = Vec::new();
     for name in dir.names()? {
         let read = dir.stat(&name)?;
-        last = last.max(read.mtime_ns);
+        if read.mtime_ns > since {
+            return Ok(true);
+        }
         if read.kind == EntryKind::Folder && within > 1 {
-            last = last.max(last_write(&dir.open_dir(&name)?, within - 1)?);
+            folders.push(name);
         }
     }
-    Ok(last)
+    for name in folders {
+        if written_since(&dir.open_dir(&name)?, within - 1, since)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// **What was set aside at `aside`, deleted**: by held folders, never through a link or into

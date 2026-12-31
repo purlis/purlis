@@ -7,4 +7,5 @@
   that lost them downloads and compiles again in its next chat. The same happens on your runners
   (#10751).
 - **A project's shared compile cache has a stated size limit** of 10 GiB, for all of its personas
-  together (#10751). It applies where `compile-cache = "sccache"` is on.
+  together (#10751). Each persona has 2 GiB at least, so a project with more than five may
+  hold more. It applies where `compile-cache = "sccache"` is on.

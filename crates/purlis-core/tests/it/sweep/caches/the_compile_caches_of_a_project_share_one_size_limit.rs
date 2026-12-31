@@ -64,8 +64,10 @@ fn the_shares_of_a_projects_compile_caches_never_come_to_more_than_its_limit_nor
         assert!(shares.iter().all(|one| *one == shares[0]), "even shares");
         assert!(shares[0] >= LEAST_MB, "{} folders", there.len());
         let together: u64 = shares.iter().sum();
-        assert!(
-            together <= PROJECT_MB || shares[0] == LEAST_MB,
+        // The floor wins from the sixth on, as `docs/disk.md` says.
+        assert_eq!(
+            together <= PROJECT_MB,
+            there.len() <= 5,
             "{} folders hold {together} MB",
             there.len()
         );

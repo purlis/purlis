@@ -35,7 +35,7 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 | Branch folder, Mac | `workspaces/<ws>/.worktrees/` | the app | it is a **finished folder** (ADR 0110) |
 | Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
 | Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
-| Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache, and the host of that disk | sccache drops the least recently used entries past the size limit purlis sets, 10 GiB for a project's together; all of it goes with the package caches below |
+| Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache, and the host of that disk | sccache drops the least recently used entries past the size limit purlis sets, 10 GiB for a project's together, or 2 GiB for each folder where there are more than five; all of it goes with the package caches below |
 | Package caches (cargo, npm and others) | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is still low once build outputs were cleared, no chat of the project started for 30 days and none is open |
 | Conversations and sign-ins on a runner | the runner's home volume | the person | they are carried to the pool's current runner, or the person discards them |
 | An older runner: container and home volume | the pool's Docker engine | the desktop that made it | it has no chat, its work is fetched and its conversations are carried |
@@ -74,8 +74,10 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`). purlis states its size
   limit (`SCCACHE_CACHE_SIZE`, #10751): 10 GiB for a project, shared out evenly over its personas'
-  and levels' cache folders, and never less than 2 GiB for one. sccache keeps to it as a chat's own
-  server starts, so a folder made later is made room for at the others' next starts.
+  and levels' cache folders, and never less than 2 GiB for one. **The floor wins**: up to
+  five folders stay within the 10 GiB, and each one more may add 2 GiB (six 12 GiB, ten 20 GiB).
+  sccache keeps to it as a chat's own server starts, so a folder made later is made room for at the
+  others' next starts.
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
   `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
