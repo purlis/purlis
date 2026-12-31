@@ -1197,9 +1197,9 @@ export const DiskWithRoom: Story = {
     const { group, disk } = await theDisk(canvas);
     await within(disk).findByText("210 GB of 387 GB");
     await expect(within(disk).getByText("Build outputs")).toBeVisible();
-    await expect(within(group).getByRole("button", { name: /^builds/ })).toHaveTextContent(
-      "Linked",
-    );
+    await expect(
+      within(group).getByRole("button", { name: /^builds/ }),
+    ).toHaveAccessibleDescription("Linked");
   },
 };
 

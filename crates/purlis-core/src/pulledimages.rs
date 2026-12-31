@@ -171,6 +171,50 @@ pub fn pool_on(config_root: &Path, engine: &str) -> Result<Option<String>, Refus
         .find_map(|one| one.pool))
 }
 
+/// **The engine pool `pool` is on**, where a record here names one.
+pub fn engine_of(config_root: &Path, pool: &str) -> Result<Option<String>, Refused> {
+    Ok(uses(config_root)?
+        .into_iter()
+        .filter(|one| one.pool.as_deref() == Some(pool))
+        .find_map(|one| one.engine))
+}
+
+/// **What the runner images purlis knows of hold on the engine `docker` reaches** (#10756), in
+/// bytes: each a pool or a runner here uses, and each this desktop pulled. One that is not there
+/// holds nothing. Refused where the engine did not say the size of one it has. A layer two of them
+/// share is counted in each, as the engine says their sizes.
+pub fn held_on(config_root: &Path, docker: &Docker) -> Result<u64, Refused> {
+    let engine = docker.image_engine()?;
+    let pulled = read(config_root)?;
+    let mut images: Vec<Image> = pulled
+        .into_iter()
+        .filter(|one| one.engine == engine)
+        .map(|one| one.image)
+        .chain(
+            uses(config_root)?
+                .into_iter()
+                .filter(|one| one.engine.as_ref() == Some(&engine))
+                .map(|one| one.image),
+        )
+        .collect();
+    images.sort_by(|one, other| one.digest().cmp(other.digest()));
+    images.dedup_by(|one, other| one.digest() == other.digest());
+    let mut held = 0_u64;
+    for image in images {
+        match docker.image_held(&image)? {
+            None => {}
+            Some(Some(bytes)) => held = held.saturating_add(bytes),
+            Some(None) => {
+                return Err(Refused(format!(
+                    "the engine did not say what {} holds",
+                    image.as_str()
+                )));
+            }
+        }
+    }
+    Ok(held)
+}
+
 /// **Removes from the engine `docker` reaches each image recorded there that nothing uses**, by
 /// its digest and never by force. Under the pools' lock, so no runner is made of one meanwhile.
 /// Refused, with nothing removed, where a record or the engine's id cannot be read.
@@ -214,7 +258,7 @@ fn unused(config_root: &Path) -> Result<Vec<Pulled>, Refused> {
     images.retain(|image| {
         let due = image.ran || now.saturating_sub(image.pulled) >= NEVER_RUN_KEPT_FOR.as_secs();
         due && !uses.iter().any(|one| {
-            one.digest == image.image.digest()
+            one.image.digest() == image.image.digest()
                 && one
                     .engine
                     .as_ref()
@@ -226,7 +270,7 @@ fn unused(config_root: &Path) -> Result<Vec<Pulled>, Refused> {
 
 /// One use of an image by what this machine keeps: on `engine`, or on any where that is not known.
 struct Use {
-    digest: String,
+    image: Image,
     engine: Option<String>,
     pool: Option<String>,
 }
@@ -245,12 +289,12 @@ fn uses(config_root: &Path) -> Result<Vec<Use>, Refused> {
             .map(engine_pinned)
     };
     let of_runners = kept.iter().map(|one| Use {
-        digest: one.made.runner.image().digest().to_owned(),
+        image: one.made.runner.image().untagged(),
         engine: one.engine.clone().or_else(|| remote(one.pool())),
         pool: Some(one.pool().to_owned()),
     });
     let of_pools = pools.iter().map(|pool| Use {
-        digest: pool.image().digest().to_owned(),
+        image: pool.image().untagged(),
         engine: remote(pool.name()).or_else(|| {
             kept.iter()
                 .find(|one| one.pool() == pool.name() && !one.draining)
@@ -259,7 +303,7 @@ fn uses(config_root: &Path) -> Result<Vec<Use>, Refused> {
         pool: Some(pool.name().to_owned()),
     });
     let left_behind = left.iter().map(|one| Use {
-        digest: one.made.runner.image().digest().to_owned(),
+        image: one.made.runner.image().untagged(),
         engine: Some(one.engine.clone()),
         pool: None,
     });

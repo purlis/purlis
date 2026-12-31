@@ -23,7 +23,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use purlis_session_protocol::session::{DiskHeld, HolderKind};
 
-use crate::dockerpool::Docker;
+use crate::dockerpool::{Docker, Refused};
 use crate::poolsetup::doctoring::and_listed;
 use crate::reposmodel::Pressure;
 use crate::sweep::Limits;
@@ -160,7 +160,7 @@ impl Kind {
 
 /// How much one kind holds, as far as it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Size {
+enum RowSize {
     /// How many bytes, and when they were read.
     Bytes(u64, u64),
     Measuring,
@@ -181,11 +181,11 @@ struct Fallen {
 
 /// How a pool's runner answered its last look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answered {
+enum LastAnswer {
     Said,
     OlderVersion,
     NotLinked,
-    NotAnswered,
+    Nothing,
 }
 
 /// How a pool's engine answered its last look.
@@ -199,7 +199,7 @@ enum Engine {
 #[derive(Debug, Clone)]
 struct Known {
     disk: String,
-    runner: Answered,
+    runner: LastAnswer,
     engine: Engine,
     /// What is free, of how much, and when that was read.
     free: Option<(u64, u64, u64)>,
@@ -215,7 +215,7 @@ impl Known {
     fn none(disk: String) -> Known {
         Known {
             disk,
-            runner: Answered::NotLinked,
+            runner: LastAnswer::NotLinked,
             engine: Engine::Asked,
             free: None,
             kinds: Vec::new(),
@@ -238,11 +238,11 @@ impl Known {
                     self.kinds.retain(|(kind, ..)| *kind != one.kind);
                     self.kinds.push((one.kind, one.bytes, at));
                 }
-                Answered::Said
+                LastAnswer::Said
             }
-            RunnersPart::OlderVersion => Answered::OlderVersion,
-            RunnersPart::NotLinked => Answered::NotLinked,
-            RunnersPart::NotAnswered => Answered::NotAnswered,
+            RunnersPart::OlderVersion => LastAnswer::OlderVersion,
+            RunnersPart::NotLinked => LastAnswer::NotLinked,
+            RunnersPart::NotAnswered => LastAnswer::Nothing,
         };
         self.engine = match now.engine {
             EnginesPart::Read { older, images } => {
@@ -270,15 +270,15 @@ impl Known {
 
     /// What holds it: the largest first, then what is being measured, then what was not read. A kind
     /// that holds nothing is left out.
-    fn sizes(&self) -> Vec<(Kind, Size)> {
+    fn sizes(&self) -> Vec<(Kind, RowSize)> {
         let read = |read: Option<(u64, u64)>| {
-            read.map_or(Size::NotRead, |(bytes, at)| Size::Bytes(bytes, at))
+            read.map_or(RowSize::NotRead, |(bytes, at)| RowSize::Bytes(bytes, at))
         };
         let mut all = if self.kinds.is_empty() {
             // The runner names the rest once it says anything of them.
-            let size = match self.measuring && self.runner == Answered::Said {
-                true => Size::Measuring,
-                false => Size::NotRead,
+            let size = match self.measuring && self.runner == LastAnswer::Said {
+                true => RowSize::Measuring,
+                false => RowSize::NotRead,
             };
             vec![
                 (Kind::BuildOutputs, size),
@@ -295,11 +295,11 @@ impl Known {
                 (Some((all, at)), Some((outputs, then))) => {
                     // Two readings, or folders that changed under one: no size is made up of them.
                     let rest = all.checked_sub(outputs).filter(|_| at == then);
-                    let size = rest.map_or(Size::Measuring, |rest| Size::Bytes(rest, at));
+                    let size = rest.map_or(RowSize::Measuring, |rest| RowSize::Bytes(rest, at));
                     (Kind::BranchFolders, size)
                 }
                 (Some((all, at)), None) if all > 0 => {
-                    (Kind::WholeBranchFolders, Size::Bytes(all, at))
+                    (Kind::WholeBranchFolders, RowSize::Bytes(all, at))
                 }
                 (folders, _) => (Kind::BranchFolders, read(folders)),
             };
@@ -315,11 +315,11 @@ impl Known {
             all.push((Kind::OlderRunners, read(self.older)));
             all.push((Kind::Images, read(self.images)));
         }
-        all.retain(|(_, size)| !matches!(size, Size::Bytes(0, _)));
+        all.retain(|(_, size)| !matches!(size, RowSize::Bytes(0, _)));
         all.sort_by_key(|(_, size)| match size {
-            Size::Bytes(bytes, _) => (0, std::cmp::Reverse(*bytes)),
-            Size::Measuring => (1, std::cmp::Reverse(0)),
-            Size::NotRead => (2, std::cmp::Reverse(0)),
+            RowSize::Bytes(bytes, _) => (0, std::cmp::Reverse(*bytes)),
+            RowSize::Measuring => (1, std::cmp::Reverse(0)),
+            RowSize::NotRead => (2, std::cmp::Reverse(0)),
         });
         all
     }
@@ -415,12 +415,12 @@ impl Disks {
             format!("{} of {}{low}", free_said(free), free_said(size))
         });
         let why = match known.runner {
-            Answered::Said => None,
-            Answered::OlderVersion => {
+            LastAnswer::Said => None,
+            LastAnswer::OlderVersion => {
                 Some("this runner's version does not say what holds its disk.")
             }
-            Answered::NotLinked => Some("purlis has no link to this runner now."),
-            Answered::NotAnswered => {
+            LastAnswer::NotLinked => Some("purlis has no link to this runner now."),
+            LastAnswer::Nothing => {
                 Some("purlis asked this runner about its disk, and it did not answer.")
             }
         };
@@ -433,9 +433,9 @@ impl Disks {
                 _ => at,
             };
             let (said, at) = match size {
-                Size::Bytes(bytes, at) => (free_said(bytes), Some(at)),
-                Size::Measuring => (BEING_MEASURED.to_owned(), None),
-                Size::NotRead => (NOT_READ.to_owned(), None),
+                RowSize::Bytes(bytes, at) => (free_said(bytes), Some(at)),
+                RowSize::Measuring => (BEING_MEASURED.to_owned(), None),
+                RowSize::NotRead => (NOT_READ.to_owned(), None),
             };
             Row {
                 label: kind.label().to_owned(),
@@ -472,7 +472,7 @@ impl Disks {
                 }
                 let mut largest: Option<(&String, Kind, u64)> = None;
                 for (pool, known) in on_it() {
-                    if let Some((kind, Size::Bytes(bytes, _))) = known.sizes().first().copied()
+                    if let Some((kind, RowSize::Bytes(bytes, _))) = known.sizes().first().copied()
                         && largest.is_none_or(|(_, _, most)| bytes > most)
                     {
                         largest = Some((pool, kind, bytes));
@@ -501,7 +501,7 @@ impl Disks {
                     ),
                     fall: fallen.fall,
                     at: on_it()
-                        .all(|(_, one)| one.runner != Answered::Said)
+                        .all(|(_, one)| one.runner != LastAnswer::Said)
                         .then_some(fallen.at),
                     pools,
                 })
@@ -512,14 +512,49 @@ impl Disks {
 
 /// **What pool `pool`'s engine, reached by `docker`, says of its disk.**
 #[must_use]
-pub fn engines_part(_config: &Path, _docker: &Docker, _pool: &str) -> EnginesPart {
-    EnginesPart::NotRead
+pub fn engines_part(config: &Path, docker: &Docker, pool: &str) -> EnginesPart {
+    let older = older_homes(config, docker, pool);
+    let images = crate::pulledimages::held_on(config, docker);
+    for why in [older.as_ref().err(), images.as_ref().err()]
+        .into_iter()
+        .flatten()
+    {
+        tracing::debug!("purlis: part of the disk of pool {pool} was not read: {why}");
+    }
+    EnginesPart::Read {
+        older: older.ok(),
+        images: images.ok(),
+    }
 }
 
-/// **Which disk pool `pool` is on** ([`Reading::disk`]).
+/// What the homes of `pool`'s older runners hold together. Refused where the size of one is not
+/// known: the others' sum would be too small.
+fn older_homes(config: &Path, docker: &Docker, pool: &str) -> Result<u64, Refused> {
+    let older: Vec<String> = crate::runners::draining(config)
+        .map_err(|why| Refused(why.to_string()))?
+        .iter()
+        .filter(|one| one.pool() == pool)
+        .map(|one| one.made.runner.volume())
+        .collect();
+    if older.is_empty() {
+        return Ok(0);
+    }
+    let held = docker.homes_held()?;
+    older
+        .iter()
+        .map(|home| held.get(home).copied().flatten())
+        .sum::<Option<u64>>()
+        .ok_or_else(|| Refused("the engine did not say what an older runner's home holds".into()))
+}
+
+/// **Which disk pool `pool` is on** ([`Reading::disk`]): its engine's, as this machine's own records
+/// name it, so no engine is asked; its own where they name none, as for a cluster pool.
 #[must_use]
-pub fn disk_of(_config: &Path, _pool: &str) -> String {
-    String::new()
+pub fn disk_of(config: &Path, pool: &str) -> String {
+    match crate::pulledimages::engine_of(config, pool) {
+        Ok(Some(engine)) => format!("engine:{engine}"),
+        _ => format!("pool:{pool}"),
+    }
 }
 
 /// This process's.
