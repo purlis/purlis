@@ -62,7 +62,8 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
   host knows that something is there
   ([ADR 0139, as amended](adr/0139/2026-12-30-the-window-asks-its-session-host-whether-a-prompt-is-empty.md)).
 - **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while
-  the chats run on, and when systemd starts the session host again. It does not stay when purlis quits,
+  the chats run on, and when systemd starts the same version of the session host again. An update is no
+  such restart: the new version takes over none of the chats. The value does not stay when purlis quits,
   which ends every chat, nor when the host crashes: a chat the next host takes back is then *not
   known* for the rest of its run.
 - **Built: the home keeps the value across its own restart**, on Linux under systemd. As it stops it
