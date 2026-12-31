@@ -17,6 +17,7 @@ import {
   expectAnchored,
   expectFocusInSight,
   inAWindow,
+  keysOnTheEnginesKeyboard,
   pictureNow,
   untilFocused,
 } from "../../stories.testkit";
@@ -426,6 +427,75 @@ async function answersInAWindow(size: { width: number; height: number }) {
     await expect(inside(answer, footer.getBoundingClientRect())).toBe(true);
   }
 }
+
+/** Thirty lines of text and nothing in them to press: more than a short window holds. */
+const LINES = Array.from({ length: 30 }, (_, at) => `Chat ${at + 1} ends`);
+
+/** A dialog, or an alert, that holds only text to read. */
+function OnlyText({ alert = false }: { alert?: boolean }) {
+  const Kind = alert ? AlertDialog : Dialog;
+  return (
+    <Opened label="Delete workspace">
+      {(close) => (
+        <Kind
+          onClose={() => close("Kept")}
+          title="Delete workspace writing?"
+          description={<p>Every chat in it ends.</p>}
+          main={{ children: "Delete", variant: "danger", onPress: () => close("Deleted") }}
+        >
+          <ul>
+            {LINES.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Kind>
+      )}
+    </Opened>
+  );
+}
+
+/** Opens on Cancel, then reaches `OnlyText`'s last line with the engine's own keys, and comes back
+ *  to the answers with nothing answered. */
+async function readToTheEnd(role: "dialog" | "alertdialog") {
+  const page = within(document.body);
+  const dialog = await page.findByRole(role, { name: "Delete workspace writing?" });
+  if (!(await inAWindow(SHORT_WINDOW.width, SHORT_WINDOW.height))) return;
+  const cancel = () => page.getByRole("button", { name: "Cancel" });
+  await untilFocused(cancel, "the keyboard starts on Cancel, as in a dialog that does not scroll");
+  const body = dialog.querySelector('[data-part="body"]') as HTMLElement;
+  const last = page.getByText(LINES[LINES.length - 1]);
+  const seen = () => inside(last.getBoundingClientRect(), body.getBoundingClientRect());
+  await expect(seen()).toBe(false);
+  await keysOnTheEnginesKeyboard("{Shift>}{Tab}{/Shift}");
+  await untilFocused(
+    () => within(dialog).getByRole("group", { name: "Delete workspace writing?" }),
+    "the text is the stop before the answers",
+  );
+  expectFocusInSight();
+  await expect(getComputedStyle(body).outlineStyle).toBe("solid");
+  await keysOnTheEnginesKeyboard("{End}");
+  await waitFor(() => expect(seen()).toBe(true));
+  // Return on the text answers nothing.
+  await keysOnTheEnginesKeyboard("{Enter}");
+  await expect(dialog).toBeVisible();
+  await keysOnTheEnginesKeyboard("{Tab}");
+  await untilFocused(cancel, "Tab goes on to the answers");
+}
+
+/** **Text longer than the window is read to its last line by the keyboard alone** (#11105, WCAG
+ *  2.1.1). No picture: the window is resized for this story. */
+export const ReadToTheEndByTheKeyboard: Story = {
+  render: () => <OnlyText />,
+  parameters: { screenshot: false },
+  play: () => readToTheEnd("dialog"),
+};
+
+/** **And so is an alert's**, which opens on its safe answer still. */
+export const AnAlertReadToTheEndByTheKeyboard: Story = {
+  render: () => <OnlyText alert />,
+  parameters: { screenshot: false },
+  play: () => readToTheEnd("alertdialog"),
+};
 
 const PERSONAS = [
   "steward",
