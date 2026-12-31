@@ -1253,6 +1253,19 @@ fn a_key_met_is_revoked_where_its_own_line_is_marked_so() {
     assert!(revoked(&format!(
         "box {KEY}\n@revoked box {KEY} a comment\n"
     )));
+    // However the line is spaced.
+    for spaced in [
+        format!("@revoked\tbox {KEY}\n"),
+        format!("@revoked\tbox\t{}\n", KEY.replace(' ', "\t")),
+        format!("  @revoked   box   {KEY}\n"),
+    ] {
+        assert!(revoked(&spaced), "{spaced:?}");
+        assert_eq!(connect::known_in(&spaced, &key()), None, "{spaced:?}");
+    }
+    assert_eq!(
+        connect::known_in(&format!("box\t{KEY}\n"), &key()),
+        Some(key())
+    );
     // Another key revoked, or this one only known or named as an authority's, is no warning.
     assert!(!revoked(&format!("@revoked box {ECDSA}\nbox {KEY}\n")));
     assert!(!revoked(&format!("@cert-authority box {KEY}\n")));
@@ -1267,6 +1280,10 @@ fn an_authority_trusted_for_a_machine_is_told_and_never_a_match() {
         format!("# Host box found: line 2 CA\n@cert-authority *.lan,box {KEY} a comment\n");
     assert!(connect::authority_in(&marked));
     assert_eq!(connect::known_in(&marked, &key()), None);
+    // However the line is spaced.
+    let spaced = format!("@cert-authority\tbox {KEY}\n");
+    assert!(connect::authority_in(&spaced));
+    assert_eq!(connect::known_in(&spaced, &key()), None);
     assert!(connect::authority_in(&format!(
         "box {ECDSA}\n@cert-authority box {KEY}\n"
     )));

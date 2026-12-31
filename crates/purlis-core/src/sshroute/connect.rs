@@ -637,15 +637,32 @@ pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostK
     }
 }
 
+/// The first word of `text` and what follows the blanks after it: spaces or tabs, however many.
+fn first_word(text: &str) -> Option<(&str, &str)> {
+    let (word, rest) = text.trim_start().split_once(char::is_whitespace)?;
+    Some((word, rest.trim_start()))
+}
+
+/// **A line of a `known_hosts` file read** (sshd(8)): its mark (`@revoked`), where it has one, and
+/// its key. `None` for a comment, and where it holds no key.
+fn known_line(line: &str) -> Option<(Option<&str>, HostKey)> {
+    let (first, rest) = first_word(line).filter(|(first, _)| !first.starts_with('#'))?;
+    let (mark, key) = if first.starts_with('@') {
+        (Some(first), first_word(rest)?.1)
+    } else {
+        (None, rest)
+    };
+    HostKey::parse(key).ok().map(|key| (mark, key))
+}
+
 /// **Whether `met` is marked `@revoked`** among the lines `ssh-keygen -F` printed (sshd(8)): ssh
 /// refuses such a key whatever else lists it.
 #[must_use]
 pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
     printed
         .lines()
-        .filter_map(|line| line.strip_prefix("@revoked")?.trim_start().split_once(' '))
-        .filter_map(|(_, key)| HostKey::parse(key).ok())
-        .any(|key| key == *met)
+        .filter_map(known_line)
+        .any(|(mark, key)| mark == Some("@revoked") && key == *met)
 }
 
 /// **Whether an authority is trusted for the machine** (`@cert-authority`), among the lines
@@ -666,8 +683,8 @@ pub fn authority_in(printed: &str) -> bool {
 pub fn known_in(printed: &str, met: &HostKey) -> Option<HostKey> {
     let known: Vec<HostKey> = printed
         .lines()
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| HostKey::parse(line.split_once(' ')?.1).ok())
+        .filter_map(known_line)
+        .filter_map(|(mark, key)| mark.is_none().then_some(key))
         .collect();
     known
         .iter()
