@@ -1083,3 +1083,97 @@ fn a_kept_pools_setup_reads_the_kubeconfig_the_pool_keeps() {
         Some(copy.display().to_string().as_str())
     );
 }
+
+/// A stand-in kubectl in `folder`, on the context `team`, which signs in with `plugin`: it writes
+/// down every run in `ran`.
+#[cfg(unix)]
+fn signing_in_with(folder: &Path, plugin: &Path, ran: &Path) -> Kubectl {
+    let script = folder.join("kubectl");
+    runnable_at(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in
+  *"config view --minify"*) printf '%s' '{{"users":[{{"name":"ada","user":{{"exec":{{"command":"{plugin}"}}}}}}]}}' ;;
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
+esac
+exit 0
+"#,
+            ran = ran.display(),
+            plugin = plugin.display(),
+        ),
+    );
+    Kubectl::at(script)
+}
+
+#[cfg(unix)]
+fn runnable_at(script: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(script, text).unwrap();
+    std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// What each step that reaches the cluster says when it runs through `kubectl`.
+#[cfg(unix)]
+fn every_step(config: &Path, kubectl: &Kubectl) -> Vec<(&'static str, String)> {
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let setup = read_through(config, kubectl, None);
+    let read = setup
+        .steps
+        .iter()
+        .find(|step| step.state == Attention)
+        .map(|step| step.findings.join(" "))
+        .unwrap_or_default();
+    let install = install_part(config, kubectl, install::PartId::Upstream);
+    let made = create_cluster_pool(config, kubectl, "team", &image);
+    admin::asked(config, None, 1).unwrap();
+    assert!(!admin::recheck(config, Ok(kubectl), 2).unwrap());
+    vec![
+        ("the read", read),
+        ("Install", install.unwrap_err().to_string()),
+        ("making the pool", made.unwrap_err().to_string()),
+    ]
+}
+
+/// kubectl is checked before its first run, in every step (#11088).
+#[cfg(unix)]
+#[test]
+fn no_step_runs_a_kubectl_that_everyone_can_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let (open, ran) = (config.path().join("bin"), config.path().join("ran"));
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o757)).unwrap();
+    // Anew for each step, as each finds this machine's.
+    let kubectl = signing_in_with(&open, Path::new("/bin/sh"), &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(said.contains("chmod o-w "), "{step}: {said}");
+    }
+    assert!(!ran.exists(), "{:?}", std::fs::read_to_string(&ran));
+}
+
+/// So is the program the context signs in with, before the cluster is reached (#11088).
+#[cfg(unix)]
+#[test]
+fn no_step_reaches_the_cluster_with_a_sign_in_program_that_everyone_can_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let (open, ran) = (config.path().join("plugins"), config.path().join("ran"));
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o757)).unwrap();
+    let plugin = open.join("oci");
+    runnable_at(&plugin, "#!/bin/sh\n");
+    let kubectl = signing_in_with(config.path(), &plugin, &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(
+            said.contains(&plugin.display().to_string()),
+            "{step}: {said}"
+        );
+        assert!(said.contains("chmod o-w "), "{step}: {said}");
+    }
+    let ran = std::fs::read_to_string(&ran).unwrap();
+    assert!(ran.lines().all(|run| run.contains("config view")), "{ran}");
+}

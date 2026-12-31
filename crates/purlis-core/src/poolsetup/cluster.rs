@@ -115,6 +115,8 @@ pub struct ClusterFacts {
     pub kubeconfig: Option<String>,
     /// The credential plugin the chosen context signs in with, and where it is (#7192).
     pub plugin: Option<PluginFacts>,
+    /// Why nothing was asked of the chosen context's cluster ([`Reaching::on`]), where it wasn't.
+    pub held_back: Option<String>,
 }
 
 /// **A chosen context's credential plugin** (#7192): its command, the names of the variables its
@@ -564,15 +566,37 @@ pub struct Way<'a> {
 pub struct Reaching {
     /// Reads the way's kubeconfig alone, on no context yet, with its plugin's folder on `PATH`.
     pub kubectl: Kubectl,
-    /// The credential plugin the way's context signs in with, where it signs in with one.
-    pub plugin: Option<PluginFacts>,
+    /// The credential plugin the way's context signs in with, where it signs in with one, or why
+    /// that couldn't be read.
+    pub plugin: Result<Option<PluginFacts>, String>,
 }
 
 impl Reaching {
-    /// The same kubectl, on `context`.
-    #[must_use]
-    pub fn on(&self, context: &str) -> Kubectl {
-        self.kubectl.clone().with_context(context)
+    /// **The same kubectl, on `context`, once it may reach the cluster** (#11088): how the context
+    /// signs in was read, the program it signs in with was found, and only the person and the
+    /// system can change that program and kubectl ([`crate::programtrust`]). Else a sentence that
+    /// says what to do, and nothing ran on the cluster.
+    pub fn on(&self, context: &str) -> Result<Kubectl, Refused> {
+        let on = self.kubectl.clone().with_context(context);
+        let on = match self
+            .plugin
+            .as_ref()
+            .map_err(|why| Refused::Other(why.clone()))?
+        {
+            None => on,
+            Some(plugin) => {
+                // By the path a run of this kubectl finds it at, which is the one it starts.
+                let program = plugin
+                    .found
+                    .as_ref()
+                    .and_then(|_| on.plugin_at(&plugin.command))
+                    .ok_or_else(|| Refused::Other(super::plugin::needs(&plugin.command)))?;
+                on.holding([program])
+            }
+        };
+        on.trusted()
+            .map_err(|why| Refused::Other(why.to_string()))?;
+        Ok(on)
     }
 }
 
@@ -582,10 +606,12 @@ impl Reaching {
 #[must_use]
 pub fn reaching(kubectl: &Kubectl, way: Way<'_>, home: Option<&std::path::Path>) -> Reaching {
     let pointed = pointed(kubectl, way.kubeconfig);
-    let plugin = way
-        .context
-        .and_then(|context| plugin_facts(&pointed, context, way.plugin_dir, home));
-    let kubectl = match plugin.as_ref().and_then(|plugin| plugin.found.as_deref()) {
+    let plugin = match way.context {
+        Some(context) => plugin_facts(&pointed, context, way.plugin_dir, home),
+        None => Ok(None),
+    };
+    let found = plugin.as_ref().ok().and_then(Option::as_ref);
+    let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
         Some(folder) => pointed.with_plugin_folder(folder),
         None => pointed,
     };
@@ -614,32 +640,51 @@ pub fn kubeconfig_shown(
 }
 
 /// **The credential plugin `context` signs in with, and where it is** (#7192), read through
-/// kubectl, which leaves every credential out: none where the context signs in another way.
-#[must_use]
+/// kubectl, which leaves every credential out: none where the context signs in another way, and
+/// why, where how it signs in couldn't be read.
 pub fn plugin_facts(
     kubectl: &Kubectl,
     context: &str,
     named: Option<&std::path::Path>,
     home: Option<&std::path::Path>,
-) -> Option<PluginFacts> {
+) -> Result<Option<PluginFacts>, String> {
+    let unread = |why: &str| {
+        format!(
+            "purlis couldn't read how context {} signs in, so it asked nothing of the cluster: {}",
+            crate::shown::short(context),
+            crate::shown::readable(why, MOST_OF_A_REFUSAL)
+        )
+    };
     let view = kubectl
         .clone()
         .with_context(context)
         .asked(&["config", "view", "--minify", "--output", "json"], None)
-        .ok()
-        .filter(|answer| answer.ok)?;
-    let view: serde_json::Value = serde_json::from_str(&view.printed).ok()?;
-    let wanted = super::plugin::wanted(&view)?;
+        .map_err(|why| unread(&why.to_string()))?;
+    if !view.ok {
+        return Err(unread(&view.said));
+    }
+    // Nothing printed names nothing to sign in with.
+    if view.printed.trim().is_empty() {
+        return Ok(None);
+    }
+    let view: serde_json::Value = serde_json::from_str(&view.printed)
+        .map_err(|_| unread("kubectl config view did not answer JSON"))?;
+    let Some(wanted) = super::plugin::wanted(&view) else {
+        return Ok(None);
+    };
     let found = match super::plugin::find(&wanted.command, named, home) {
         super::plugin::Where::In(folder) => Some(folder),
         super::plugin::Where::Missing => None,
     };
-    Some(PluginFacts {
+    Ok(Some(PluginFacts {
         command: wanted.command,
         env: wanted.env,
         found,
-    })
+    }))
 }
+
+/// The most of a refusal that is shown: the command that puts it right is its end.
+const MOST_OF_A_REFUSAL: usize = 1000;
 
 /// **Reads a cluster for Pool setup**: the kubeconfig's contexts, and on the chosen one, what the
 /// cluster holds of the install and, before an operator runs there, doctor. `deep` is whether the
@@ -662,7 +707,7 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
             ..ClusterFacts::default()
         },
         Err(why) => ClusterFacts {
-            unread: Some(crate::shown::short(&why.to_string())),
+            unread: Some(crate::shown::readable(&why.to_string(), MOST_OF_A_REFUSAL)),
             ..ClusterFacts::default()
         },
     };
@@ -764,7 +809,7 @@ pub fn kubectl_here() -> Result<Kubectl, String> {
     Kubectl::on_this_machine(path.as_deref(), home.as_deref()).map_err(|why| why.to_string())
 }
 
-use super::{Action, ActionId, Choices, Facts, Kind, Reading, action};
+use super::{Action, ActionId, Choices, Facts, Kind, Reading, Refused, action};
 
 /// kubectl's own install page.
 pub const KUBECTL_INSTALL_PAGE: &str = "https://kubernetes.io/docs/tasks/tools/";
@@ -886,6 +931,12 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
                 "Adds only that folder to the commands purlis runs for this cluster, and checks \
                  again. Nothing else on this machine changes.",
             ),
+        );
+    }
+    if let Some(why) = &cluster.held_back {
+        return Reading::attention(
+            why.clone(),
+            check_again("Looks at kubectl and what signs you in again. It changes nothing."),
         );
     }
     if let Some(Ok(Installed {

@@ -1816,18 +1816,23 @@ pub fn read_pressed(
         let plugin = reaching
             .as_ref()
             .ok()
-            .and_then(|reaching| reaching.plugin.clone());
-        // Nothing is asked of a cluster that can't be signed in to.
-        let signs_in = plugin.as_ref().is_none_or(|plugin| plugin.found.is_some());
+            .and_then(|reaching| reaching.plugin.clone().ok().flatten());
+        // Nothing is asked of a cluster that can't be signed in to, nor through a program someone
+        // else can change (#11088).
+        let held_back = match (&reaching, way.context) {
+            (Ok(reaching), Some(context)) => reaching.on(context).err(),
+            _ => None,
+        };
         let mut deep = cluster::read(
             reaching
                 .as_ref()
                 .map(|reaching| &reaching.kubectl)
                 .map_err(|why| (*why).to_owned()),
             way.context,
-            signs_in,
+            held_back.is_none(),
         );
         deep.plugin = plugin;
+        deep.held_back = held_back.map(|why| why.to_string());
         deep.kubeconfig.clone_from(&contexts.kubeconfig);
         deep
     } else {
@@ -2808,7 +2813,7 @@ pub fn install_part(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context);
+    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context)?;
     let made = install::apply(&on, part, choices.operator_image.as_deref())?;
     // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
     // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
@@ -2913,7 +2918,7 @@ pub fn create_cluster_pool(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context);
+    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context)?;
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
         config,

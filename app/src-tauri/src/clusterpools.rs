@@ -156,7 +156,7 @@ pub fn contexts_with(kubectl: &Kubectl, kubeconfig: &Path) -> Result<ClusterCont
         .clone()
         .with_kubeconfig(kubeconfig)
         .contexts()
-        .map_err(|why| crate::devices::shown_safely(&why.to_string()))?;
+        .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))?;
     Ok(ClusterContexts {
         kubeconfig: kubeconfig.display().to_string(),
         contexts,
@@ -558,7 +558,7 @@ pub fn key_with(
     pool: &str,
     pasted: Option<&str>,
 ) -> Result<ClusterPoolKey, String> {
-    let pointed = kubectl.clone().pointed_at(kubeconfig, context);
+    let pointed = with_its_plugin(config, kubectl, kubeconfig, context, home().as_deref())?;
     let said =
         |why: purlis_core::clusterpool::Refused| crate::devices::shown_safely(&why.to_string());
     let pin = pointed.pool_pin(pool.trim()).map_err(said)?;
@@ -672,14 +672,15 @@ fn vouch_wait_of(adding: &ClusterPoolAdding) -> Result<std::time::Duration, Stri
 
 /// **`kubectl`, with the credential plugin `context` of `kubeconfig` signs in with** (#7192):
 /// found in a usual install folder, or in the one the person named in Pool setup, its folder alone
-/// joins the `PATH` of every run, and so of the plugin path the pool keeps.
+/// joins the `PATH` of every run, and so of the plugin path the pool keeps. Refused, saying what
+/// puts it right, where someone else can change kubectl or the plugin (#11088).
 fn with_its_plugin(
     config: &Path,
     kubectl: &Kubectl,
     kubeconfig: &Path,
     context: &str,
     home: Option<&Path>,
-) -> Kubectl {
+) -> Result<Kubectl, String> {
     let named = purlis_core::poolsetup::read_choices(config)
         .ok()
         .and_then(|choices| choices.plugin_dir);
@@ -688,8 +689,14 @@ fn with_its_plugin(
         context: Some(context),
         plugin_dir: named.as_deref(),
     };
-    purlis_core::poolsetup::cluster::reaching(kubectl, way, home).kubectl
+    purlis_core::poolsetup::cluster::reaching(kubectl, way, home)
+        .on(context)
+        // Whole: the command that puts it right is its end.
+        .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
 }
+
+/// The most of a refusal to run kubectl that the window is told.
+const MOST_OF_A_REFUSAL: usize = 1000;
 
 /// **The person gives the cluster pool `name` a changed kubeconfig, or another context of it**
 /// (#10265): kept only where it reaches the same Pool, in the cluster and under the operator key
@@ -720,7 +727,7 @@ pub async fn set_cluster_pool_context(
                 &kubeconfig,
                 context,
                 home.as_deref(),
-            );
+            )?;
             purlis_core::pools::reach_cluster_by(&config, &kubectl, &name, &kubeconfig, context)
                 .map_err(|why| crate::devices::shown_safely(&why.to_string()))
         },
@@ -740,7 +747,7 @@ pub fn add_on(
     within: std::time::Duration,
 ) -> Result<ClusterPoolRow, String> {
     let kubeconfig = kubeconfig_of(adding.kubeconfig.as_deref(), home)?;
-    let kubectl = &with_its_plugin(config, kubectl, &kubeconfig, adding.context.trim(), home);
+    let kubectl = &with_its_plugin(config, kubectl, &kubeconfig, adding.context.trim(), home)?;
     let pointed = kubectl
         .clone()
         .pointed_at(&kubeconfig, adding.context.trim());

@@ -257,7 +257,10 @@ pub fn recheck(
             .map(|reaching| &reaching.kubectl)
             .map_err(Clone::clone),
         Some(&asked.context),
-        true,
+        // Nothing is asked of the cluster through a program someone else can change (#11088).
+        reaching
+            .as_ref()
+            .is_ok_and(|reaching| reaching.on(&asked.context).is_ok()),
     );
     // Ready is only what was read: the operator runs, the person joins their team's install, or
     // doctor finds nothing the install can't add. A context gone or a cluster that didn't answer
