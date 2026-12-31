@@ -285,7 +285,11 @@ fn parted_addresses(words: &mut Vec<String>) {
             .filter(|next| !decoded(&words[*next]).contains("://"));
         let host_of = |word: &str| {
             let word = decoded(word);
-            word.rfind('@')
+            let last = word.rfind('@');
+            // An image's digest is no host: the host is after the `@` before it.
+            last.filter(|sign| is_digest(&word[*sign..]))
+                .and_then(|sign| word[..sign].rfind('@'))
+                .or(last)
                 .map(|sign| word[sign..].to_owned())
                 .unwrap_or_default()
         };

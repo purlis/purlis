@@ -397,6 +397,8 @@ mod report_line_tests {
             ("https://me:pw@reg/img", "https://...@reg/img"),
             ("https://me:pw@reg/img:1.2", "https://...@reg/img:1.2"),
             ("me:pw@reg/img", "...@reg/img"),
+            // Parted by a blank: the host stays, as it does without a digest.
+            ("https://me:p w@reg/img", "https://... ...@reg/img"),
             ("https%3A%2F%2Fme%3Apw%40reg/img", "https://...@reg/img"),
             ("https://reg:5000/img:1.2", "https://reg:5000/img:1.2"),
             ("reg/img:1.2", "reg/img:1.2"),
