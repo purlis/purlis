@@ -138,6 +138,21 @@ export const FOOT_DROPS: readonly {
   { part: "workspace", below: 270 },
 ];
 
+/** Every width at which a line of a pane drops something, widest first. */
+const STEPS = [
+  FOOTLESS_DETAILS_BELOW,
+  ...[...HEAD_DROPS, ...FOOT_DROPS].map((drop) => drop.below),
+].sort((a, b) => b - a);
+
+/**
+ * **The narrowest width whose lines are those of a pane `width` pixels wide** (#11106): what a
+ * pane keeps of its width as an edge is dragged, so it is drawn again only where a part comes or
+ * goes. {@link paneLinesOf} answers the same for both.
+ */
+export function widthStep(width: number | undefined): number | undefined {
+  return width === undefined ? undefined : (STEPS.find((step) => width >= step) ?? 0);
+}
+
 /** The parts a pane `width` pixels wide drops, in the ruled order: none where it is not
  *  measured, as in a test with no layout. */
 export function droppedAt(width: number | undefined): ReadonlySet<HeadPart> {

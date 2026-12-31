@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { ForgeAccountRow } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { ForgeDeviceSignIn } from "./ForgeDeviceSignIn";
 import { ForgeGitLabSignIn } from "./ForgeGitLabSignIn";
 import { Button, ButtonRow } from "./ui/button/Button";
@@ -39,24 +40,26 @@ export function ForgeBrowserSignIn({
           Sign in with GitLab
         </Button>
       </ButtonRow>
-      {through === "github" && (
-        <ForgeDeviceSignIn
-          onCancel={() => setThrough(undefined)}
-          onSignedIn={(account) => {
-            setThrough(undefined);
-            onSignedIn(account);
-          }}
-        />
-      )}
-      {through === "gitlab" && (
-        <ForgeGitLabSignIn
-          onCancel={() => setThrough(undefined)}
-          onSignedIn={(account) => {
-            setThrough(undefined);
-            onSignedIn(account);
-          }}
-        />
-      )}
+      <DialogEdges>
+        {through === "github" && (
+          <ForgeDeviceSignIn
+            onCancel={() => setThrough(undefined)}
+            onSignedIn={(account) => {
+              setThrough(undefined);
+              onSignedIn(account);
+            }}
+          />
+        )}
+        {through === "gitlab" && (
+          <ForgeGitLabSignIn
+            onCancel={() => setThrough(undefined)}
+            onSignedIn={(account) => {
+              setThrough(undefined);
+              onSignedIn(account);
+            }}
+          />
+        )}
+      </DialogEdges>
     </>
   );
 }

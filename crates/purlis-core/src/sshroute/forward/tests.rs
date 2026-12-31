@@ -86,6 +86,34 @@ fn kill(pid: u32) {
     assert!(killed.success(), "{killed:?}");
 }
 
+/// **A forward opened directly answers, and in time**: as the check in Connect opens one, with no
+/// slot of its pool's. Opened on a thread of its own, so one that hangs fails here.
+#[test]
+fn a_forward_opened_directly_answers_in_time() {
+    let (says, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = an_ssh(dir.path());
+        let route = Route::parse("ssh://me@box/var/run/docker.sock").unwrap();
+        let key = key();
+        let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+        let held = open(&Opening {
+            ssh: &ssh,
+            route: &route,
+            pool: "direct",
+            key: &key,
+            engine_links: &links,
+            settings_in: &settings,
+        });
+        let _ = says.send(held.map(|held| something_answers(held.socket())));
+    });
+    assert_eq!(
+        said.recv_timeout(Duration::from_secs(30))
+            .expect("it opened or was refused in time"),
+        Ok(true)
+    );
+}
+
 #[test]
 fn a_holder_whose_ssh_ends_lets_go_so_another_process_opens_a_forward_that_answers() {
     let dir = tempfile::tempdir().unwrap();
@@ -240,6 +268,111 @@ fn a_forward_slow_to_open_holds_up_no_other_pools() {
             began.elapsed()
         );
     });
+}
+
+/// The folder [`quits_while_a_forward_is_being_opened`] works in.
+const QUITTING: &str = "PURLIS_TEST_QUITTING";
+
+/// **This test binary as a purlis that quits**, run by the test below: every forward of the process
+/// is let go of, so it runs in one of its own. Run any other way, it does nothing.
+#[test]
+#[ignore = "run in a child, by the test below"]
+fn quits_while_a_forward_is_being_opened() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(dir) = crate::envvar::var_os(QUITTING).map(PathBuf::from) else {
+        return;
+    };
+    // An ssh that names the machine (`-G`), and otherwise waits for a sign-in nobody approves.
+    let (ssh, began) = (dir.join("ssh"), dir.join("pid"));
+    let script = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -G ] && {{ printf 'hostname box\\nuser me\\n'; \
+         exit 0; }}; done\necho $$ > '{0}.new'\nmv '{0}.new' '{0}'\nexec sleep 60\n",
+        began.display()
+    );
+    std::fs::write(&ssh, script).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let route = Route::parse("ssh://me@box/var/run/docker.sock").unwrap();
+    let key = key();
+    let (links, settings) = (dir.join("l"), dir.join("s"));
+    let opening = Opening {
+        ssh: &ssh,
+        route: &route,
+        pool: "waits",
+        key: &key,
+        engine_links: &links,
+        settings_in: &settings,
+    };
+    let asks = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let opens = scope.spawn(|| hold(&opening));
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !began.exists() {
+            assert!(std::time::Instant::now() < until, "its ssh never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = std::fs::read_to_string(&began).unwrap();
+        // Another asks for the same pool, and waits behind the one being opened.
+        let waits = scope.spawn(|| {
+            asks.store(true, Ordering::Release);
+            hold(&opening)
+        });
+        while !asks.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let quits = std::time::Instant::now();
+        let_go_of_all();
+        assert!(
+            quits.elapsed() < Duration::from_secs(5),
+            "quitting waited {:?} for the forward",
+            quits.elapsed()
+        );
+        let there =
+            crate::forklock::output(std::process::Command::new("kill").args(["-0", pid.trim()]))
+                .expect("kill runs");
+        assert!(!there.status.success(), "its ssh was left behind");
+        assert!(opens.join().unwrap().is_err(), "it opened after all");
+        assert!(waits.join().unwrap().is_err(), "the one behind it opened");
+        assert_eq!(
+            std::fs::read_to_string(&began).unwrap(),
+            pid,
+            "the one behind it started an ssh"
+        );
+        assert!(ssh_of("waits").is_none());
+    });
+    // One opened later opens as ever: letting go of every forward ends those there are.
+    let later = an_ssh(&dir);
+    hold(&Opening {
+        ssh: &later,
+        pool: "later",
+        ..opening
+    })
+    .expect("a forward opened later");
+    let_go_of_all();
+    assert!(ssh_of("later").is_none());
+}
+
+/// **Quitting waits for no forward that is still being opened**, which may be waiting on the person
+/// to approve a sign-in, and leaves no ssh of one behind.
+#[test]
+fn quitting_waits_for_no_forward_being_opened_and_leaves_no_ssh_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = crate::forklock::output(
+        std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "sshroute::forward::tests::quits_while_a_forward_is_being_opened",
+                "--ignored",
+            ])
+            .env(QUITTING, dir.path()),
+    )
+    .expect("it runs");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }
 
 /// **A pool reached another way is never handed the forward to where it was** (#10265): its

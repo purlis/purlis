@@ -7,7 +7,7 @@
 //! its decision. Every sentence here is about merging along the lineage and nothing else, so
 //! `tools/merge-lineage-words.test.mjs` reads the whole file for its vocabulary.
 
-use crate::forge::createdbranches::{AtMerge, BaseHeld, NotOwned};
+use crate::forge::createdbranches::{AtMerge, BaseHeld, NotOwned, PushedBelow};
 use crate::forge::mergeending::quoted;
 use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 
@@ -16,10 +16,12 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 /// **The order the conditions are read in**, each a value here, so that a chat is never sent for
 /// one thing and then stopped by another it could have been told of first:
 ///
-/// 1. the pin and the request's own shape: [`Self::Refused`], and nobody is asked;
+/// 1. the pin and the request's own shape, a `jump` of the queue among it (#10668):
+///    [`Self::Refused`], and nobody is asked;
 /// 2. whose the head is, and how the chat stands to them: it pushed the head, or is above the chat
 ///    that did, on a branch purlis cut for that chat, with lineage allowed and every dispatch
-///    record between them read, in that order ([`crate::dispatchrecord::link_on`]): [`Self::Held`];
+///    record between them read, in that order ([`crate::dispatchrecord::link_on`]): [`Self::Held`].
+///    Then a merge by a chat above that asks to delete the head: [`Self::Refused`] (#10668);
 /// 3. every other hold: a base another chat's record holds (#10663): [`Self::Held`];
 /// 4. the vouch, last (#10660): [`Self::Refused`], but for the two that ask the person, a record of
 ///    vouches that can't be read and a head none above its chat can vouch for (#10661).
@@ -105,6 +107,19 @@ impl MergeHeldBy {
                 ..
             }
         )
+    }
+
+    /// This hold, of a merge that would be refused for another reason too where `wanting`: no key
+    /// alone is what it wants then.
+    pub(super) fn with_more_wanting(mut self, wanting: bool) -> Self {
+        if let Self::NotOwned {
+            why: Some(NotOwned::MoreThanOneStep { the_key_alone, .. }),
+            ..
+        } = &mut self
+        {
+            *the_key_alone &= !wanting;
+        }
+        self
     }
 
     /// The sentence the 403 ends with, and the person's row begins with, but for
@@ -211,6 +226,25 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
         ),
         None => "this chat does not own the head at the forge's tip".to_owned(),
     }
+}
+
+/// What a chat is told of a merge that asks, by `key`, to go ahead of the merges that wait (#10668,
+/// R-049): GitHub's `jump`, or GitLab's `skip_merge_train`.
+pub(super) fn jumps(key: &str) -> String {
+    format!(
+        "Refused: a merge purlis carries without the person can't jump the queue. Send it again \
+         without `{key}`."
+    )
+}
+
+/// What a chat is told of a merge that asks the forge to delete the head a chat `below` it pushed
+/// (#10668, R-050).
+pub(super) fn deletes_anothers(below: &PushedBelow) -> String {
+    format!(
+        "Refused: a merge purlis carries without the person can't delete {}'s branch. Send it \
+         again without asking to delete the source branch.",
+        chat_named(below.owner.as_deref(), "another chat")
+    )
 }
 
 /// Who can vouch, where the merging chat can't and purlis names no one chat that can.

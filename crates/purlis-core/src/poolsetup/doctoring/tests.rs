@@ -106,7 +106,7 @@ fn every() -> Vec<Row> {
             },
             ssh,
             "not-met-through",
-            "purlis couldn't sign in to build-box (it said: me@build-box: Permission denied \
+            "purlis couldn't sign in to build-box (it said: ...@build-box: Permission denied \
              (publickey)). It then couldn't read build-box's key, so it couldn't check that this \
              is still the machine you trusted. Check that build-box is on, and that your jump \
              host or VPN is up if you use one, then check again.",
@@ -141,6 +141,16 @@ fn every() -> Vec<Row> {
              If `ssh-add -l` in your terminal lists it already, purlis can't see an agent only \
              your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then check \
              again.",
+            ActionId::CheckAgain,
+        ),
+        row(
+            Finding::SignInLate {
+                host: "build-box".into(),
+            },
+            ssh,
+            "sign-in-late",
+            "Signing in to build-box didn't finish within 2 minutes. If your SSH agent or security \
+             key asked you to approve it, check again and approve it there.",
             ActionId::CheckAgain,
         ),
         row(
@@ -420,11 +430,12 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
         Finding::KeyNotChecked { .. } => 27,
-        Finding::ImageLate { .. } => 28,
+        Finding::SignInLate { .. } => 28,
+        Finding::ImageLate { .. } => 29,
     }
 }
 
-const VARIANTS: usize = 28;
+const VARIANTS: usize = 29;
 
 fn facts(route: &str, finding: &Finding) -> Facts {
     let tls = crate::tlsroute::is_tcp(route).then(|| crate::tlsroute::Files {
@@ -435,6 +446,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
     Facts {
         engine: Engine::Ready,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(Connecting {
             route: Some(route.to_owned()),
@@ -951,7 +963,7 @@ fn a_refused_download_says_what_docker_said() {
         last.contains("All is well") && last.contains("Trust it"),
         "{words}"
     );
-    assert!(last.contains("https://registry/v2/"), "{words}");
+    assert!(last.contains("https://...@registry/v2/"), "{words}");
     assert!(!words.contains("hunter2"), "{words}");
     stand.set("pull-said", &"x".repeat(5000));
     let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
@@ -1581,6 +1593,7 @@ fn only_the_findings_named_for_the_admin_go_to_the_admin() {
         "not-a-route",
         "no-such-name",
         "sign-in-refused",
+        "sign-in-late",
         "tls-file",
         "context-moved",
         "a-cause-added-later",

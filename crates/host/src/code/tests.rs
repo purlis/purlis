@@ -24,6 +24,7 @@ use crate::standin::StandIns;
 use crate::{Compose, Dial, Relay, ToCompose};
 
 mod resume;
+mod room;
 
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -1508,7 +1509,8 @@ fn a_disk_full_as_the_bundle_is_kept_is_no_room_and_any_other_failure_is_not_sta
         assert_eq!(refused.code, session::NO_ROOM, "{refused:?}");
         assert_eq!(
             (refused.data().needs, refused.data().free),
-            (Some(9), Some(5))
+            (Some(9), None),
+            "what was free as it began is not what is free now"
         );
     }
     for refused in [

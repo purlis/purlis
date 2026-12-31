@@ -561,6 +561,8 @@ pub struct Facts {
     pub engine: Engine,
     /// Why this machine's Docker isn't used, where it is [`Engine::NotAnswering`].
     pub stopped: Option<Stopped>,
+    /// This machine's Docker socket that was passed over, and the one used in its place.
+    pub passed_over: Option<(PathBuf, PathBuf)>,
     /// Connect's facts, for a pool on another machine (#6266): `None` for this machine's.
     pub connect: Option<connecting::Connecting>,
     /// **Where this machine's Docker points elsewhere** (#6268): the SSH or TLS address its
@@ -868,6 +870,22 @@ impl Reading {
     }
 }
 
+/// **What a new pool on this machine's Docker says where the first socket was passed over**: it may
+/// be another engine than the one the person's own `docker` reaches.
+fn passed_over_said(facts: &Facts) -> Option<String> {
+    let (first, used) = facts
+        .passed_over
+        .as_ref()
+        .filter(|_| facts.pool.is_none())?;
+    Some(format!(
+        "purlis uses the Docker at {}. It passed over {}, which purlis doesn't use, so your own \
+         docker command may reach another Docker than this pool does. To use another one, set \
+         DOCKER_HOST to its socket and start purlis again. It then uses that one, or says why not.",
+        used.display(),
+        first.display()
+    ))
+}
+
 fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
     if kind == Kind::RemoteDocker {
         return remote_where_reading(facts, choices);
@@ -907,7 +925,8 @@ fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
                 "Continue with Docker",
                 "Saves your choice. Nothing on this machine changes yet.",
             ),
-        ),
+        )
+        .ending_with(passed_over_said(facts)),
     }
 }
 
@@ -1022,7 +1041,8 @@ fn pool_reading(facts: &Facts) -> Reading {
                     made_on(facts)
                 ),
             ),
-        );
+        )
+        .ending_with(passed_over_said(facts));
     };
     let name = &pool.name;
     let make_again = |finding: String| {
@@ -1040,7 +1060,8 @@ fn pool_reading(facts: &Facts) -> Reading {
         Runner::None => Reading::attention(
             format!(
                 "Pool {name} has no runner yet. If it is being made, this clears by itself. If \
-                 not, remove the pool in Settings › Pools and add it again."
+                 purlis was closed while it was being made, nothing makes it now: remove the pool \
+                 in Settings › Pools and add it again."
             ),
             action(
                 ActionId::CheckAgain,
@@ -1770,6 +1791,7 @@ pub fn read_pressed(
         Kind::Docker
     };
     let mut stopped = None;
+    let mut passed_over = None;
     let (engine, docker, mut connect) = match (
         kind,
         kept.as_ref()
@@ -1845,6 +1867,9 @@ pub fn read_pressed(
         (_, None) => {
             let (engine, why) = engine_of(here);
             stopped = why;
+            if let (Engine::Ready, Ok(used)) = (engine, &here.engine) {
+                passed_over = Docker::passed_over_for(used).map(|first| (first, used.clone()));
+            }
             (
                 engine,
                 here.docker.cloned(),
@@ -1980,6 +2005,8 @@ pub fn read_pressed(
     let facts = Facts {
         engine,
         stopped,
+        // Only what a pool in this machine's Docker would be made on.
+        passed_over: passed_over.filter(|_| kind == Kind::Docker),
         elsewhere,
         connect: remote.then_some(connect),
         pool,

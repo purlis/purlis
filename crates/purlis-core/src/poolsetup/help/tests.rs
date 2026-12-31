@@ -20,6 +20,7 @@ fn stuck_on_check(holds: Vec<String>) -> Setup {
     let facts = Facts {
         engine: Engine::Missing,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,

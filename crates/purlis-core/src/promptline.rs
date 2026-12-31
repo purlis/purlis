@@ -1057,9 +1057,17 @@ impl Followed {
             .find(|&long| bytes.ends_with(&PASTE_ENDS[..long]))
             .filter(|_| end.is_none())
             .unwrap_or(0);
-        for &byte in &bytes[..end.unwrap_or(bytes.len() - begun)] {
+        let pasted = &bytes[..end.unwrap_or(bytes.len() - begun)];
+        for (at, &byte) in pasted.iter().enumerate() {
             // A newline in a paste is a newline in the prompt, never an Enter.
             if byte < 0x20 {
+                let rest = &pasted[at + 1..];
+                let key = &rest[..rest.len() - past_escape(rest).len()];
+                // A Ctrl+S inside a paste counts as words put aside too.
+                if byte == PUTS_ASIDE || (byte == 0x1b && spells_ctrl_s(key)) {
+                    self.puts_aside();
+                    self.not_whole = self.proof.is_some();
+                }
                 self.lose(Unsure::NotFollowed);
                 self.line = Line::Unknown;
             } else {
@@ -1323,6 +1331,33 @@ mod tests {
                 assert_eq!(line.follow(key), None, "{keys:?}: nothing was sent");
             }
             assert_eq!(line.left(), left, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_ctrl_s_inside_a_paste_counts_as_words_put_aside_too() {
+        let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+        for pasted in [
+            &b"one\x13two"[..],
+            b"\x13",
+            b"one\x1b[115;5u",
+            b"\x1b[27;5;115~two",
+        ] {
+            for start in [
+                Followed::default(),
+                Followed::default().proving(key.clone()),
+            ] {
+                let mut line = start;
+                line.session_started();
+                line.follow(PASTE_STARTS);
+                line.follow(pasted);
+                assert_eq!(line.left(), InPrompt::Words, "{pasted:?}: it has not ended");
+                line.follow(PASTE_ENDS);
+                line.follow(b"\r");
+                line.own_turn_began();
+                line.own_turn_ended();
+                assert_eq!(line.left(), InPrompt::NotKnown, "{pasted:?}");
+            }
         }
     }
 

@@ -19,11 +19,35 @@ export const CELL = 10;
 
 export type Box = { left: number; top: number; width: number; height: number };
 
-/** The box an element is drawn at: the pixels written on it, else its frame's, else its own. */
+/** A split's side, or its separator, where `react-resizable-panels` has it now: each side its share
+ *  of the group (the `flex-grow` the library writes), and the separator on the line between them. */
+function sideOf(el: Element): Box | undefined {
+  const group = el.parentElement;
+  if (!group?.hasAttribute("data-group")) return undefined;
+  const across = getComputedStyle(group).flexDirection !== "column";
+  const room = boxOf(group);
+  const share = (side: Element) => parseFloat((side as HTMLElement).style.flexGrow) || 0;
+  const sides = [...group.children].filter((child) => child.hasAttribute("data-panel"));
+  const whole = sides.reduce((sum, side) => sum + share(side), 0) || 1;
+  const long = across ? room.width : room.height;
+  const before = sides.filter(
+    (side) => side !== el && el.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_PRECEDING,
+  );
+  const from = (long * before.reduce((sum, side) => sum + share(side), 0)) / whole;
+  const length = el.hasAttribute("data-panel") ? (long * share(el)) / whole : 0;
+  return across
+    ? { ...room, left: room.left + from, width: length }
+    : { ...room, top: room.top + from, height: length };
+}
+
+/** The box an element is drawn at: its side of a split, the pixels written on it, else its
+ *  frame's, else its own. */
 export function boxOf(el: Element): Box {
+  const side = sideOf(el);
+  if (side !== undefined) return side;
   const own = el.getAttribute("data-box");
   const written = el as HTMLElement;
-  const pixels = (value: string) => (value === "" ? undefined : parseFloat(value));
+  const pixels = (value: string) => (value.endsWith("px") ? parseFloat(value) : undefined);
   const from =
     own !== null
       ? (() => {
@@ -64,10 +88,10 @@ export function layOutAsABrowserDoes() {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(private readonly heard: () => void) {}
+      constructor(private readonly heard: (entries: unknown[]) => void) {}
       observe(on: Element) {
         // As a browser does, it is heard once when it starts being watched.
-        watched.push({ owner: this, heard: () => this.heard(), on, size: "" });
+        watched.push({ owner: this, heard: () => this.heard([]), on, size: "" });
       }
       unobserve() {}
       disconnect() {

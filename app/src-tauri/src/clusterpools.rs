@@ -788,14 +788,18 @@ pub fn add_on(
     Ok(row(&pool))
 }
 
-/// What a refused add says: only one the wait itself ended offers to raise it (#4398), as this
-/// machine's own loop found it, never from the cluster's words.
+/// The most characters of a refused add's reason the window is shown (#11092): room for the
+/// operator's refusal with every label and annotation it names, which a row's cap would cut.
+const MOST_REFUSAL_SHOWN: usize = 2000;
+
+/// What a refused add says, whole up to [`MOST_REFUSAL_SHOWN`]: only one the wait itself ended
+/// offers to raise it (#4398), as this machine's own loop found it, never from the cluster's words.
 fn add_refused(
     name: &str,
     within: std::time::Duration,
     why: &purlis_core::runners::Refused,
 ) -> String {
-    let said = crate::dockerpools::refused_said(&why.to_string());
+    let said = crate::devices::shown_safely_within(&why.to_string(), MOST_REFUSAL_SHOWN);
     if matches!(why, purlis_core::runners::Refused::WaitRanOut(_)) {
         ran_out_vouching(name, within, &said)
     } else {

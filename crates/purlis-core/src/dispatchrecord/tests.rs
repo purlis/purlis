@@ -4636,3 +4636,39 @@ fn a_record_that_ended_any_other_way_is_not_open_again_for_a_wait() {
         assert!(!read(&root, &id).unwrap().running(), "{outcome:?} {by:?}");
     }
 }
+
+/// #11132: the person is driving it, so its later `done` report ends it.
+#[test]
+fn a_blocked_task_the_person_took_over_does_not_start_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+    assert!(read(&root, &id).unwrap().ended_blocked(), "precondition");
+    assert!(kept_open(&root, &id).unwrap());
+
+    assert!(!read(&root, &id).unwrap().ended_blocked());
+    assert!(!starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(!record.running());
+    assert_eq!(record.waits, None);
+}
+
+/// #11132.
+#[test]
+fn how_a_request_ended_keeps_every_field_a_newer_build_put_there() {
+    use crate::requestended::How;
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    assert!(request_ended_as(&root, &id, "acme/app", How::Closed).unwrap());
+    let file = path_of(&root, &id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    assert!(request_ended_as(&root, &id, "acme/app", How::Merged).unwrap());
+
+    newer["waits"]["ended_as"]["how"] = "merged".into();
+    assert_eq!(stored(), newer);
+}

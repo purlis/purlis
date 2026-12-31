@@ -7,7 +7,7 @@ import { $, browser, expect } from "@wdio/globals";
 import { choose, press, typeInto, untilSays } from "../acting.js";
 import { anAnswerIsWaiting, noAnswerWaits, theNextFolderPickAnswers } from "../dialogs.js";
 import { THE_RUNS_TREE } from "../harness.js";
-import { closeProject } from "../opening.js";
+import { closeProject, untilTheQuestionTakesAPress } from "../opening.js";
 import {
   aForgeThatCreates,
   holdThePush,
@@ -164,6 +164,7 @@ describe("creating a project on a forge", function () {
     // The first commit reached the forge's repository before the project was opened.
     expect(pushedCommits()).toEqual(["Start garden with purlis"]);
     expect(existsSync(join(folder, ".git"))).toBe(true);
+    await untilTheQuestionTakesAPress();
     await asking.$("button=Open project").click();
     await browser.waitUntil(async () => (await ask<string[]>("open_planes")).includes(folder), {
       timeout: 60_000,
@@ -194,6 +195,7 @@ describe("creating a project on a forge", function () {
         existsSync(folder) ? "was laid out" : "was not laid out"
       }`,
     });
+    await untilTheQuestionTakesAPress();
     await asking.$("button=Open project").click();
     await browser.waitUntil(async () => (await ask<string[]>("open_planes")).includes(folder), {
       timeout: 60_000,

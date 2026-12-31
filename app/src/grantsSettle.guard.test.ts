@@ -80,7 +80,6 @@ const DEBT = "debt: drawn inside a Notice, and its press asks no guard. Outside 
 /** Each file that draws a grant and asks no settle guard, with why. */
 const NOT_ROWS: Record<string, string> = {
   "ApproveExtension.tsx": DIALOG,
-  "ApprovePlane.tsx": DIALOG,
   "ArtifactLinks.tsx": DIALOG,
   "ArtifactRegenerate.tsx": DIALOG,
   "RestartWithoutSandbox.tsx": DIALOG,
@@ -93,7 +92,6 @@ const NOT_ROWS: Record<string, string> = {
   "RunnerWriteTab.tsx": TAB,
   "settings/DispatchGrants.tsx": SETTINGS,
   "settings/NetworkLists.tsx": SETTINGS,
-  "settings/olderChats.tsx": SETTINGS,
   "settings/phones.tsx": SETTINGS,
   "settings/sandbox.tsx": SETTINGS,
   "settings/teamPolicy.tsx": SETTINGS,

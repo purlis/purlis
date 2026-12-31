@@ -10,6 +10,7 @@ fn on_a_cluster(cluster: ClusterFacts) -> Facts {
     Facts {
         engine: Engine::Missing,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,

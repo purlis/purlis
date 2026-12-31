@@ -83,6 +83,8 @@ fn a_draft_is_read_back_with_every_answer_it_was_given() {
             since: 7,
             project: Some("/work/api".into()),
             ready: Some(9),
+            kubeconfig: Some("/home/me/team.yaml".into()),
+            plugin_dir: Some("/opt/plugins".into()),
         });
         draft.made = Some(MadeKey {
             context: "team".into(),
@@ -371,6 +373,8 @@ fn discarding_a_draft_clears_everything_it_owns_and_no_other_draft() {
             since: 7,
             project: None,
             ready: None,
+            kubeconfig: None,
+            plugin_dir: None,
         });
         Ok(())
     })
