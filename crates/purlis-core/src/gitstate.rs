@@ -161,7 +161,7 @@ impl Operation {
 
     /// The operation stopped in `git_dir`, or `None`. A marker counts whatever it is — a
     /// file, a directory, a dangling link — because git's own test is that the name exists.
-    fn in_progress(git_dir: &Path) -> Option<Self> {
+    pub(crate) fn in_progress(git_dir: &Path) -> Option<Self> {
         Self::MARKERS
             .into_iter()
             .find(|(marker, _)| std::fs::symlink_metadata(git_dir.join(marker)).is_ok())

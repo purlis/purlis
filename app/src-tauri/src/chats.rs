@@ -9371,6 +9371,11 @@ impl Chats {
         if !self.ending.load(Ordering::SeqCst) {
             purlis_core::secrets::handedto::forget(&self.project, session, its_id.as_deref());
         }
+        // Read before the close, which forgets where it ran.
+        let leaves_a_folder_on = ran_in
+            .as_ref()
+            .filter(|_| last_of.is_some())
+            .and_then(|_| self.pool_of_its_own_runner(session));
         let closed = self.sessions.close(session);
         // A task's branch that ran on a runner is moved at most once more now (#9608). Not as
         // the project is let go of: the chat comes back.
@@ -9379,6 +9384,12 @@ impl Chats {
             && let Err(why) = purlis_core::codelink::run_ended(&self.project, &cwd)
         {
             tracing::warn!("purlis: chat {session}'s branch keeps its runner: {why}");
+        }
+        // Its commits come back now, and its folder leaves the runner with them (#10328).
+        if closed.is_ok()
+            && let Some(pool) = leaves_a_folder_on
+        {
+            self.sessions.chat_ended_on(&pool);
         }
         self.write_it_down();
         // **The branch names of ended chats are freed** where the forge no longer lists them
@@ -9398,6 +9409,16 @@ impl Chats {
         // no other running chat uses it (SK-24).
         purlis_core::skills::tidy_here_later(purlis_core::skills::TIDY_AFTER_A_CLOSE);
         closed
+    }
+
+    /// **The pool whose own runner chat `session` runs on**, over a link open now: none for a
+    /// chat here, for one on a fresh runner of its own, which gives back everything as it goes,
+    /// and for a runner nothing is linked to, which is not started to be asked for a folder.
+    fn pool_of_its_own_runner(&self, session: u32) -> Option<String> {
+        self.sessions
+            .runner_reached_by(session)
+            .filter(|reached| !reached.contains("/fresh-"))?;
+        self.sessions.pool_of(session)
     }
 
     /// [`crate::forgeroute::free_ended_names_later`] for this project, with the chats this

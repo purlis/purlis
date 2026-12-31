@@ -8,12 +8,11 @@
 //! or reads the real clock (R-606). The disk and `du` are the test's: each output is as large as
 //! the test says, and what goes comes free.
 
-use std::cell::{Cell, RefCell};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use purlis_core::eventlog::{self, Log, Recorder};
@@ -42,6 +41,7 @@ mod a_stopped_home_is_cleared_in_one_look_that_says_what_it_left;
 mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
 mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
+mod fetched;
 mod nothing_outside_the_runners_own_project_copies_is_read_or_cleared;
 mod room_is_made_for_a_send_or_a_start_by_the_looks_own_rule;
 mod what_holds_the_disk_is_measured_by_kind_and_what_was_not_is_left_out;
@@ -110,15 +110,35 @@ impl Measure for Seen {
     }
 }
 
+/// What a test sets of its host, which the runner may read from any thread.
+#[derive(Default)]
+pub struct Set<T>(Mutex<T>);
+
+impl<T> Set<T> {
+    pub fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.borrow()
+    }
+
+    pub fn set(&self, to: T) {
+        *self.borrow() = to;
+    }
+}
+
 /// **The host a look asks**: the chats a test says, and what it does as a folder is held.
 pub struct Host {
     projects: PathBuf,
-    pub known: RefCell<Vec<KnownChat>>,
-    pub open: RefCell<Vec<OpenHere>>,
+    pub known: Set<Vec<KnownChat>>,
+    pub open: Set<Vec<OpenHere>>,
+    /// The chats closed whose programs have not gone.
+    pub leaving: Set<Vec<OpenHere>>,
     /// Whether a chat is starting, so no folder can be held.
-    pub starting: Cell<bool>,
+    pub starting: Set<bool>,
     /// A chat that opens in the moment before a folder is held.
-    pub opens_first: RefCell<Option<OpenHere>>,
+    pub opens_first: Set<Option<OpenHere>>,
     /// How many holds are out now, and were ever.
     pub held: Arc<Mutex<(usize, usize)>>,
 }
@@ -144,11 +164,16 @@ impl ChatsHere for Host {
         self.open.borrow().clone()
     }
 
+    fn leaving(&self, _: &Path) -> Vec<OpenHere> {
+        self.leaving.borrow().clone()
+    }
+
     fn hold(&self, _: &Path) -> Option<Box<dyn Send>> {
-        if self.starting.get() {
+        if *self.starting.borrow() {
             return None;
         }
-        self.open.borrow_mut().extend(self.opens_first.take());
+        let first = self.opens_first.borrow_mut().take();
+        self.open.borrow_mut().extend(first);
         let mut held = self.held.lock().unwrap();
         *held = (held.0 + 1, held.1 + 1);
         Some(Box::new(Holding(Arc::clone(&self.held))))
@@ -206,10 +231,11 @@ impl Bench {
             clock,
             host: Host {
                 projects,
-                known: RefCell::default(),
-                open: RefCell::default(),
-                starting: Cell::new(false),
-                opens_first: RefCell::default(),
+                known: Set::default(),
+                open: Set::default(),
+                leaving: Set::default(),
+                starting: Set::default(),
+                opens_first: Set::default(),
                 held: Arc::default(),
             },
             runner,

@@ -11151,7 +11151,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `you`) removed no folder: its build outputs were cleared. Its `branch` is `kept`, its
   `checkout_bytes` 0, its `bytes_freed` the outputs' sizes as last measured, or `null` where one
   was not, it has no Restore, and no `freed_for` line joins it. A purlis from before #8206 does not
-  read that `why`: it skips the line and counts it as one it could not read.
+  read that `why`: it skips the line and counts it as one it could not read. A `why` of `{"kind":"fetched"}` (#10328)
+  is a runner's: its session host removed the folder once the desktop had fetched its work. A purlis
+  from before #10328 skips and counts that line the same way.
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
   a join line is applied to its entry and skipped where no entry has its `id`, and only entries
