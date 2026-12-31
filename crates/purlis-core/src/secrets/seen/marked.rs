@@ -17,9 +17,12 @@
 //!
 //! **It also keeps which chats each list of what a chat told has reached**, by ids: those that read it, and
 //! those given words of one it had reached ([`Marks::gives`]). As a list is let go of, those chats alone are
-//! marked ([`Marks::lets_go`]). An ordinary chat's words write nothing.
+//! marked ([`Marks::lets_go`]). An ordinary chat's words write nothing. **Where one of a list that goes is not
+//! known, every chat there is counts as marked**, once for all such lists: whoever read one was there then.
+//!
+//! **A mark goes with its chat's record** ([`have_no_record`]), as nothing brings that chat back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -36,11 +39,9 @@ const V: u32 = 1;
 /// oldest mark goes, and every chat from before counts as marked instead.
 const MOST: usize = 4096;
 
-/// The most chats kept as reached by one list. Past it they are not all known.
-const A_LIST_REACHES: usize = 1024;
-
-/// The most kept as reached by all lists together. Past it those of the one that reached the most are not
-/// all known.
+/// The most ids kept of the chats that lists reached. Past it lists that reached mostly the same chats are
+/// taken as having reached the same ones, and where none did, those of the one that reached the most are
+/// marked now.
 const MOST_REACHED: usize = 8192;
 
 /// The most bytes the file is read to: more than a full one has.
@@ -62,10 +63,53 @@ struct File {
     /// and those this process alone knows the values of ([`marked_from_the_next_start_unwritten`]).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     waiting: BTreeSet<String>,
-    /// The chats each list of what a chat told has reached, by the list's own id. **One that is kept and is
-    /// not here has reached some that are not known.**
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    reached: BTreeMap<String, BTreeSet<String>>,
+    /// Whether some chat was marked that no id here names any more, or never did: one of which it cannot be
+    /// told who it is, or what it goes on from, counts as marked where any is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    others: bool,
+    /// The chats that each list of what a chat told has reached. **Of one that is kept and is not here, none is
+    /// known.**
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reached: Vec<Reached>,
+}
+
+/// The chats that some lists reached. Each of the lists counts as having reached all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Reached {
+    /// The lists, by their own ids.
+    lists: BTreeSet<String>,
+    /// Those of them that reached some chat more, which is not known.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    in_doubt: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    chats: BTreeSet<String>,
+}
+
+impl Reached {
+    fn of(list: &str) -> Self {
+        Self {
+            lists: BTreeSet::from([list.to_owned()]),
+            ..Self::default()
+        }
+    }
+
+    /// What `other` has is here too.
+    fn takes(&mut self, other: Self) {
+        self.lists.extend(other.lists);
+        self.in_doubt.extend(other.in_doubt);
+        self.chats.extend(other.chats);
+    }
+}
+
+/// When a list is let go of: the first of these goes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Goes {
+    /// No chat it reached is open.
+    First,
+    /// A chat it reached is open, and would be marked by it.
+    AfterThose,
+    /// Not every chat it reached is known, so every chat there is would be marked by it.
+    Last,
 }
 
 /// What this process knows of the marks.
@@ -76,6 +120,10 @@ struct Marks {
     file: File,
     /// The chats marked from the next start on, which are written among the waiting.
     from_the_next: BTreeSet<String>,
+    /// The chats open now.
+    open: BTreeSet<String>,
+    /// Whether this is the app, which alone keeps them. Another process says nothing of any chat by them.
+    is_the_apps: bool,
     /// How many times the file changed here, and how many of those the disk has.
     changed: u64,
     written: u64,
@@ -93,6 +141,8 @@ impl Marks {
             dir,
             file: File::default(),
             from_the_next: BTreeSet::new(),
+            open: BTreeSet::new(),
+            is_the_apps: true,
             changed: 1,
             written: 0,
         };
@@ -113,10 +163,19 @@ impl Marks {
         self.changed += u64::from(is_new);
     }
 
-    /// Every chat there is now counts as marked.
+    /// Every chat there is now counts as marked. So whichever chats a list had reached are, known or not, and
+    /// it has reached none beside them.
     fn some_are_missing(&mut self) {
         self.file.some_missing = true;
         self.file.begun_since.clear();
+        let every = std::mem::take(&mut self.file.reached);
+        let lists: BTreeSet<String> = every.into_iter().flat_map(|one| one.lists).collect();
+        if !lists.is_empty() {
+            self.file.reached.push(Reached {
+                lists,
+                ..Reached::default()
+            });
+        }
         self.changes(true);
     }
 
@@ -166,49 +225,151 @@ impl Marks {
         self.changes(was_there);
     }
 
+    /// Those that list `list` reached: made where there are none, and then `in_doubt` or not.
+    fn of_list(&mut self, list: &str, in_doubt: bool) -> &mut Reached {
+        let every = &mut self.file.reached;
+        let at = every.iter().position(|one| one.lists.contains(list));
+        let at = at.unwrap_or_else(|| {
+            let mut one = Reached::of(list);
+            if in_doubt {
+                one.in_doubt.insert(list.to_owned());
+            }
+            every.push(one);
+            self.changed += 1;
+            every.len() - 1
+        });
+        &mut every[at]
+    }
+
     /// Chat `reader` read what list `list` holds, which `is_new` or was there. With no id, those it reached
     /// are not all known.
     fn is_told(&mut self, list: &str, reader: Option<&str>, is_new: bool) {
-        let Some(reader) = reader else {
-            self.is_not_known(list);
-            return;
+        let of_it = self.of_list(list, !is_new);
+        let is_more = match reader {
+            Some(reader) => of_it.chats.insert(reader.to_owned()),
+            None => of_it.in_doubt.insert(list.to_owned()),
         };
-        if is_new {
-            self.file.reached.insert(list.to_owned(), BTreeSet::new());
-        }
-        self.reaches(list, [reader.to_owned()]);
+        self.changes(is_more);
         self.keeps_within_the_most();
     }
 
-    /// Which chats list `list` reached is not all known, for as long as it is kept.
-    fn is_not_known(&mut self, list: &str) {
-        let was_there = self.file.reached.remove(list).is_some();
-        self.changes(was_there);
+    /// List `list` is there no more: the chats it reached, and whether those are all of them. None where
+    /// nothing is known of it.
+    fn takes_off(&mut self, list: &str) -> Option<(BTreeSet<String>, bool)> {
+        let every = &mut self.file.reached;
+        let at = every.iter().position(|one| one.lists.contains(list))?;
+        let one = &mut every[at];
+        one.lists.remove(list);
+        let is_all = !one.in_doubt.remove(list);
+        let chats = if one.lists.is_empty() {
+            every.swap_remove(at).chats
+        } else {
+            one.chats.clone()
+        };
+        self.changes(true);
+        Some((chats, is_all))
     }
 
-    /// List `list` reached `chats` too. Nothing where those it reached are not all known.
-    fn reaches(&mut self, list: &str, chats: impl IntoIterator<Item = String>) {
-        let Some(reached) = self.file.reached.get_mut(list) else {
-            return;
-        };
-        let before = reached.len();
-        reached.extend(chats);
-        let now = reached.len();
-        self.changes(now != before);
-        if now > A_LIST_REACHES {
-            self.is_not_known(list);
+    /// List `list` is kept as list `into` from now on, which has reached what each did.
+    fn is_kept_as(&mut self, list: &str, into: &str) {
+        let (chats, is_all) = self.takes_off(list).unwrap_or_default();
+        let one = self.of_list(into, true);
+        one.chats.extend(chats);
+        if !is_all {
+            one.in_doubt.insert(into.to_owned());
+        }
+        self.changes(true);
+        self.keeps_within_the_most();
+    }
+
+    /// Each of `lists` is about to be let go of, or is not there: the chats each reached are marked. Where some
+    /// of those are not known, so is every chat there is.
+    fn marks_those_of(&mut self, lists: impl IntoIterator<Item = String>) {
+        let mut in_doubt = false;
+        for list in lists {
+            let (chats, is_all) = self.takes_off(&list).unwrap_or_default();
+            chats.into_iter().for_each(|id| self.adds(id));
+            in_doubt |= !is_all;
+        }
+        if in_doubt && self.is_the_apps {
+            self.some_are_missing();
         }
     }
 
     fn keeps_within_the_most(&mut self) {
-        while self.file.reached.values().map(BTreeSet::len).sum::<usize>() > MOST_REACHED {
-            let every = self.file.reached.iter();
-            let the_most = every.max_by_key(|(_, reached)| reached.len());
-            let Some(list) = the_most.map(|(list, _)| list.clone()) else {
-                return;
-            };
-            self.is_not_known(&list);
+        let many = |every: &[Reached]| every.iter().map(|one| one.chats.len()).sum::<usize>();
+        while many(&self.file.reached) > MOST_REACHED {
+            if !self.joins_the_two_most_alike() {
+                let most = self
+                    .file
+                    .reached
+                    .iter_mut()
+                    .max_by_key(|one| one.chats.len());
+                let marked = most.map(|one| std::mem::take(&mut one.chats));
+                marked.into_iter().flatten().for_each(|id| self.adds(id));
+            }
+            self.changes(true);
         }
+    }
+
+    /// The two of [`File::reached`] that have the most chats in common are one from now on: false where no two
+    /// have any.
+    fn joins_the_two_most_alike(&mut self) -> bool {
+        let every = &self.file.reached;
+        let mut most = (0, 0, 0);
+        for (at, one) in every.iter().enumerate() {
+            for (after, other) in every.iter().enumerate().skip(at + 1) {
+                let (few, many) = if one.chats.len() < other.chats.len() {
+                    (one, other)
+                } else {
+                    (other, one)
+                };
+                if few.chats.len() > most.0 {
+                    let both = few.chats.iter().filter(|id| many.chats.contains(*id));
+                    most = most.max((both.count(), at, after));
+                }
+            }
+        }
+        let (in_common, at, after) = most;
+        if in_common == 0 {
+            return false;
+        }
+        let other = self.file.reached.swap_remove(after);
+        self.file.reached[at].takes(other);
+        true
+    }
+
+    /// When list `list` is let go of, among the others.
+    fn goes(&self, list: &str) -> Goes {
+        let mut every = self.file.reached.iter();
+        match every.find(|one| one.lists.contains(list)) {
+            Some(one) if one.in_doubt.contains(list) => Goes::Last,
+            None => Goes::Last,
+            Some(one) if one.chats.iter().any(|id| self.open.contains(id)) => Goes::AfterThose,
+            Some(_) => Goes::First,
+        }
+    }
+
+    /// Nothing brings chats `gone` back: nothing is kept of them, but that some were marked. One open now
+    /// stays.
+    fn have_no_record(&mut self, gone: &BTreeSet<String>) {
+        let goes = |id: &String| gone.contains(id) && !self.open.contains(id);
+        let before = self.file.chats.len();
+        self.file.chats.retain(|id| !goes(id));
+        let mut is_new = before != self.file.chats.len();
+        self.file.others |= is_new;
+        for one in &mut self.file.reached {
+            let before = one.chats.len();
+            one.chats.retain(|id| !goes(id));
+            is_new |= before != one.chats.len();
+        }
+        self.changes(is_new);
+    }
+
+    /// A chat is marked of which no id is known.
+    fn one_has_no_id(&mut self) {
+        let is_new = !std::mem::replace(&mut self.file.others, true);
+        self.changes(is_new);
     }
 
     /// Whether one of `from`, a chat and those it goes on from, is marked; and where those are not all known,
@@ -217,22 +378,11 @@ impl Marks {
         from.iter().any(|one| self.has(one)) || (!is_whole && self.has_any())
     }
 
-    /// Each list that reached one of `from` and not `to`: every one that did not reach `to`, where `from` are
-    /// not all known.
-    fn to_reach<'a>(
-        &'a self,
-        from: &'a [String],
-        is_whole: bool,
-        to: &'a str,
-    ) -> impl Iterator<Item = &'a String> {
-        let has_one = move |reached: &BTreeSet<String>| {
-            !is_whole || from.iter().any(|one| reached.contains(one))
-        };
-        self.file
-            .reached
-            .iter()
-            .filter(move |(_, reached)| has_one(reached) && !reached.contains(to))
-            .map(|(list, _)| list)
+    /// Whether words of `from` give `to` what `one` reached: where it reached one of them and not that one. Every
+    /// list may have, where `from` are not all known.
+    fn is_given(one: &Reached, from: &[String], is_whole: bool, to: &str) -> bool {
+        let has_one = !is_whole || from.iter().any(|id| one.chats.contains(id));
+        has_one && !one.chats.contains(to)
     }
 
     /// Whether [`Self::gives`] would change anything.
@@ -240,7 +390,8 @@ impl Marks {
         if self.is_one_marked(from, is_whole) {
             return !self.has(to);
         }
-        self.to_reach(from, is_whole, to).next().is_some()
+        let mut every = self.file.reached.iter();
+        every.any(|one| Self::is_given(one, from, is_whole, to))
     }
 
     /// **Words of `from`, a chat and those it goes on from, are given to chat `to`**: each list that reached one
@@ -253,43 +404,38 @@ impl Marks {
             self.adds(to.to_owned());
             return true;
         }
-        let lists: Vec<String> = self.to_reach(from, is_whole, to).cloned().collect();
-        for list in &lists {
-            self.reaches(list, [to.to_owned()]);
+        let mut is_new = false;
+        for one in &mut self.file.reached {
+            if Self::is_given(one, from, is_whole, to) {
+                is_new |= one.chats.insert(to.to_owned());
+            }
         }
+        self.changes(is_new);
         self.keeps_within_the_most();
         false
     }
 
     /// **Each list of `gone` is about to be let go of**, and each of `merged` is kept as the other one from now
-    /// on: every chat one of `gone` reached is marked. How many of them reached some that are not known.
-    fn lets_go(&mut self, merged: &[(String, String)], gone: &[String]) -> u64 {
+    /// on, in turn: every chat one of `gone` reached is marked ([`Self::marks_those_of`]).
+    fn lets_go(&mut self, merged: &[(String, String)], gone: &[String]) {
         for (list, into) in merged {
-            if let Some(reached) = self.file.reached.remove(list) {
-                self.changes(true);
-                self.reaches(into, reached);
-            } else {
-                self.is_not_known(into);
-            }
+            self.is_kept_as(list, into);
         }
-        let mut not_known = 0;
-        for list in gone {
-            if let Some(reached) = self.file.reached.remove(list) {
-                self.changes(true);
-                reached.into_iter().for_each(|id| self.adds(id));
-            } else {
-                not_known += 1;
-            }
-        }
-        self.keeps_within_the_most();
-        not_known
+        self.marks_those_of(gone.iter().cloned());
     }
 
-    /// No list is kept but those of `lists`.
+    /// The lists there are, are `lists`. What another held is let go of, so the chats it reached are marked. Of
+    /// one that nothing was known of, as an older app wrote it, no chat is known.
     fn keeps_only(&mut self, lists: &BTreeSet<String>) {
-        let before = self.file.reached.len();
-        self.file.reached.retain(|list, _| lists.contains(list));
-        self.changes(before != self.file.reached.len());
+        let known = self.file.reached.iter().flat_map(|one| &one.lists);
+        let gone: Vec<String> = known
+            .filter(|list| !lists.contains(*list))
+            .cloned()
+            .collect();
+        self.marks_those_of(gone);
+        for list in lists {
+            self.of_list(list, true);
+        }
     }
 
     /// Chat `id` begins, which is kept while marks may be missing.
@@ -309,7 +455,7 @@ impl Marks {
     }
 
     fn has_any(&self) -> bool {
-        self.file.some_missing || !self.file.chats.is_empty()
+        self.file.some_missing || self.file.others || !self.file.chats.is_empty()
     }
 }
 
@@ -402,12 +548,7 @@ impl Kept {
             self.held().written = changed;
             return;
         }
-        {
-            let mut marks = self.held();
-            // Nothing more is said of any list: which chats it reached is not known now.
-            marks.file.reached.clear();
-            marks.some_are_missing();
-        }
+        self.held().some_are_missing();
         let emptied = crate::contain::create_no_link(&dir, &dir.join(FILE));
         let _ = emptied.and_then(|file| file.sync_all());
     }
@@ -480,16 +621,49 @@ pub(super) fn is_told(list: &str, reader: Option<&str>, is_new: bool) {
     KEPT.with(|marks| marks.is_told(list, reader, is_new));
 }
 
-/// The lists of `gone` are let go of, and each of `merged` is kept as another ([`Marks::lets_go`]): how many
-/// of `gone` reached some chats that are not known. The disk has it as this returns, which is before they
-/// are gone.
-pub(super) fn lets_go(merged: &[(String, String)], gone: &[String]) -> u64 {
-    KEPT.with(|marks| marks.lets_go(merged, gone))
+/// The lists of `gone` are let go of, and each of `merged` is kept as another ([`Marks::lets_go`]). The disk
+/// has it as this returns, which is before they are gone.
+pub(super) fn lets_go(merged: &[(String, String)], gone: &[String]) {
+    KEPT.with(|marks| marks.lets_go(merged, gone));
 }
 
-/// No list is kept but those of `lists`.
+/// The lists there are, are `lists` ([`Marks::keeps_only`]).
 pub(super) fn keeps_only(lists: &BTreeSet<String>) {
     KEPT.with(|marks| marks.keeps_only(lists));
+}
+
+/// When list `list` is let go of, among the others.
+pub(super) fn goes(list: &str) -> Goes {
+    marks().goes(list)
+}
+
+/// Chat `id` is open from now on: a list that reached it is let go of after those that reached none that is.
+pub fn is_open(id: &str) {
+    marks().open.insert(id.to_owned());
+}
+
+/// Chat `id` is closed.
+pub fn is_closed(id: &str) {
+    marks().open.remove(id);
+}
+
+/// Whether anything is kept here of a chat, by its id.
+pub fn names_any() -> bool {
+    let marks = marks();
+    !marks.file.chats.is_empty() || marks.file.reached.iter().any(|one| !one.chats.is_empty())
+}
+
+/// **Nothing brings the chats `gone` back**, as the last record of each is gone: their marks go too, but for
+/// one that is open. One that goes on from such a chat can't be told what it goes on from, and counts as
+/// marked where any chat was.
+pub fn have_no_record(gone: &BTreeSet<String>) {
+    KEPT.with(|marks| marks.have_no_record(gone));
+}
+
+/// **A chat of which no id is known was handed a value that is not masked**: each chat that has none counts
+/// as marked. On the disk only once [`marks_are_written`] returns.
+pub fn handed_one_with_no_id_unwritten() {
+    marks().one_has_no_id();
 }
 
 /// Chat `id` waits no more, where that is written ([`marks_are_written`]): it was marked first where it is

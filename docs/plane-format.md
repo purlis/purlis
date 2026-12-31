@@ -2281,19 +2281,25 @@ and its tab says so (#3787).
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
   begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
   not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
-  and `reached`, the `list` of each entry of `chats` in `remembered/values`, or of one the running app alone
-  keeps, with the ids of the chats it reached, 1,024 of one and 8,192 of all at most ([as amended
-  2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). An entry that is kept and is
+  `others`, true where some chat was marked that no id here names, which a chat that can't be told apart then
+  counts as; and `reached`, one entry for the lists that reached the same chats: `lists`, the `list` of
+  entries of `chats` in `remembered/values`, or of ones the running app alone keeps, `chats`, the ids of the
+  chats each of them reached, 8,192 in all at most, and `in_doubt`, those of the lists that reached some that
+  are not known ([as amended
+  2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). A list that is kept and is
   not in `reached` has reached some that are not known. It holds no value, and nothing of one.
-- **Another version of the app:** a file with no `reached` is read with every mark it has, and with no entry
-  known. An app from before `reached` reads this file's marks, and writes them again with no `reached`, so
-  the next start of this one knows of none. No mark is lost either way.
+- **Another version of the app:** a file with no `reached` is read with every mark it has, and with no list
+  known. An app that knows this file and not `reached` reads its marks, and writes them again with no
+  `reached`, so the next start of this one knows of no list. No mark is lost either way. **An app that knows
+  neither this file nor `remembered/values`, 0.5.1 and older, leaves no trace here**: what its chats were told
+  and gave each other while it ran is not known to a later start, which reads both files as they were.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
   is marked, before anything is given that rests on the mark, as an entry reaches one more chat, before
-  that one is given the words, and, while `some_missing` is true, as a chat begins. An entry leaves
-  `reached` in the write that marks the chats it reached. A chat is written into `waiting` before the
+  that one is given the words, and, while `some_missing` is true, as a chat begins. A list leaves
+  `reached` in the write that marks the chats it reached. A chat's id leaves `chats` and `reached` once its
+  last record is gone, a closed chat's or a task's, where it is not open. A chat is written into `waiting` before the
   words it waits with are given to it, and taken out once it is judged, or where the words were not
   given after all. A chat is written there too, and stays, where it may repeat a value that only the
   running app and its session host mask

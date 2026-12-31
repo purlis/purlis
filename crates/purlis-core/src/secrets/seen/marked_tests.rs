@@ -38,13 +38,33 @@ impl Kept {
     }
 
     /// The lists `gone` are let go of, and each of `merged` is kept as the other.
-    fn lets_go(&self, merged: &[(usize, usize)], gone: &[usize]) -> u64 {
+    fn lets_go(&self, merged: &[(usize, usize)], gone: &[usize]) {
         let merged: Vec<(String, String)> = merged
             .iter()
             .map(|(one, into)| (id(*one), id(*into)))
             .collect();
         let gone: Vec<String> = gone.iter().copied().map(id).collect();
-        self.with(|marks| marks.lets_go(&merged, &gone))
+        self.with(|marks| marks.lets_go(&merged, &gone));
+    }
+
+    /// The lists there are, are `lists`.
+    fn keeps_only(&self, lists: &[usize]) {
+        self.with(|marks| marks.keeps_only(&ids(lists)));
+    }
+
+    /// The chats that list `list` reached, and whether those are all of them.
+    fn reached_by(&self, list: usize) -> Option<(BTreeSet<String>, bool)> {
+        let marks = self.held();
+        let mut every = marks.file.reached.iter();
+        let one = every.find(|one| one.lists.contains(&id(list)))?;
+        Some((one.chats.clone(), !one.in_doubt.contains(&id(list))))
+    }
+
+    /// Every list something is known of.
+    fn lists(&self) -> BTreeSet<String> {
+        let marks = self.held();
+        let every = marks.file.reached.iter();
+        every.flat_map(|one| one.lists.clone()).collect()
     }
 
     fn has(&self, id: &str) -> bool {
@@ -247,11 +267,11 @@ fn a_list_let_go_of_marks_each_chat_it_reached_and_no_other() {
     marks.gives(&[4], 7);
 
     let marks = started(dir.path());
-    assert_eq!(marks.lets_go(&[], &[5]), 0);
+    marks.lets_go(&[], &[5]);
     assert_eq!(marks.held().file.chats, ids(&[5, 6]));
 
     let marks = started(dir.path());
-    assert_eq!(marks.lets_go(&[], &[1]), 0);
+    marks.lets_go(&[], &[1]);
     let marks = started(dir.path());
     assert_eq!(marks.held().file.chats, ids(&[1, 2, 3, 5, 6]));
     assert!(marks.held().file.reached.is_empty());
@@ -267,7 +287,7 @@ fn lists_let_go_of_together_each_mark_the_chats_they_reached() {
         marks.gives(&[at + 10], at + 20);
     }
 
-    assert_eq!(marks.lets_go(&[], &[1, 2, 3]), 0);
+    marks.lets_go(&[], &[1, 2, 3]);
 
     let marks = started(dir.path());
     let every = ids(&[1, 2, 3, 11, 12, 13, 21, 22, 23]);
@@ -317,33 +337,130 @@ fn words_of_a_chat_not_known_whole_reach_their_chat_from_every_list_and_leave_ea
     // Of a list there comes to be after it, nothing was in them.
     marks.is_told(3, Some(3), true);
 
-    assert_eq!(marks.lets_go(&[], &[3]), 0);
+    marks.lets_go(&[], &[3]);
     assert!(!marks.has(&id(9)));
-    assert_eq!(marks.lets_go(&[], &[1]), 0);
+    marks.lets_go(&[], &[1]);
     assert!(marks.has(&id(9)));
 }
 
 #[test]
-fn what_is_not_known_of_one_list_is_of_no_other_and_ends_with_it() {
+fn a_list_of_which_some_chat_is_not_known_marks_every_chat_there_is_and_none_that_begins_after() {
     let dir = tempfile::tempdir().unwrap();
     let marks = started(dir.path());
-    // Read by a chat with no id, and by one more such after one that has one.
-    marks.is_told(1, None, true);
-    marks.is_told(2, Some(2), true);
-    marks.is_told(2, None, false);
-    // It stays so, whoever reads it after.
-    marks.is_told(1, Some(7), false);
+    // One read by a chat with no id after one that has one, and another by such a chat alone.
+    marks.is_told(1, Some(1), true);
+    marks.is_told(1, None, false);
+    marks.is_told(2, None, true);
     marks.is_told(3, Some(3), true);
 
-    // Nor is one of an app that kept none known.
-    assert_eq!(marks.lets_go(&[], &[1, 2, 3, 99]), 3);
-    assert!(marks.has(&id(3)));
-    marks.is_told(4, Some(4), true);
-    assert_eq!(marks.lets_go(&[], &[4]), 0);
+    marks.lets_go(&[], &[3]);
+    assert!(marks.has(&id(3)) && !marks.has(&id(1)) && !marks.has(&id(9)));
+    marks.lets_go(&[], &[1]);
 
-    // By a file that could not be read.
-    std::fs::write(dir.path().join(FILE), "{").unwrap();
-    assert_eq!(started(dir.path()).lets_go(&[], &[5]), 1);
+    marks.begins(&id(20));
+    let marks = started(dir.path());
+    for one in [1, 2, 9] {
+        assert!(marks.has(&id(one)), "{one}");
+    }
+    assert!(!marks.has(&id(20)));
+}
+
+/// Whoever read one of them was there then, and is marked by now.
+#[test]
+fn what_is_not_known_of_the_lists_is_settled_once_for_all_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    for list in [1, 2, 3] {
+        marks.is_told(list, None, true);
+    }
+    // Two of an app that kept no chats of them.
+    marks.keeps_only(&[1, 2, 3, 98, 99]);
+    marks.lets_go(&[], &[1]);
+    marks.begins(&id(20));
+    marks.begins(&id(21));
+
+    // One of them passes on what it was given by a chat from before.
+    assert!(marks.gives(&[9], 21));
+    marks.lets_go(&[], &[2, 98]);
+    marks.lets_go(&[], &[3, 99]);
+
+    let marks = started(dir.path());
+    assert!(!marks.has(&id(20)), "it is asked about no more");
+    assert!(marks.has(&id(21)));
+}
+
+#[test]
+fn another_process_than_the_app_marks_no_chat_by_a_list_it_does_not_know() {
+    let marks = Kept::default();
+    marks.is_told(1, None, true);
+    marks.lets_go(&[], &[1, 2]);
+    assert!(!marks.has_any());
+}
+
+/// 1 reached a chat that is open, 2 one that closed, and of 3 not every chat is known.
+#[test]
+fn a_list_goes_after_those_that_reached_no_open_chat_and_before_those_not_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.is_told(1, Some(1), true);
+    marks.is_told(2, Some(2), true);
+    marks.is_told(3, Some(3), true);
+    marks.is_told(3, None, false);
+    let goes = || [1, 2, 3, 4].map(|list| marks.held().goes(&id(list)));
+    marks.held().open.extend(ids(&[1, 2, 3]));
+    assert_eq!(
+        goes(),
+        [Goes::AfterThose, Goes::AfterThose, Goes::Last, Goes::Last]
+    );
+
+    marks.held().open.remove(&id(2));
+
+    assert_eq!(
+        goes(),
+        [Goes::AfterThose, Goes::First, Goes::Last, Goes::Last]
+    );
+    assert!(Goes::First < Goes::AfterThose && Goes::AfterThose < Goes::Last);
+}
+
+/// Nothing brings such a chat back.
+#[test]
+fn a_mark_goes_with_the_last_record_of_its_chat_and_one_that_cannot_be_told_who_it_is_still_counts()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.marks(&id(1));
+    marks.marks(&id(2));
+    marks.is_told(5, Some(3), true);
+    marks.gives(&[3], 4);
+    marks.held().open.insert(id(2));
+
+    marks.with(|marks| marks.have_no_record(&ids(&[1, 2, 3, 9])));
+
+    let marks = started(dir.path());
+    assert!(!marks.has(&id(1)));
+    assert!(marks.has(&id(2)), "it is open");
+    assert_eq!(marks.reached_by(5), Some((ids(&[4]), true)));
+    // One that goes on from the first can't be told what it goes on from.
+    marks.with(|marks| marks.have_no_record(&ids(&[2])));
+    let marks = started(dir.path());
+    assert!(!marks.has(&id(2)) && marks.has_any());
+    assert!(marks.with(|marks| marks.gives(&[id(1)], false, &id(7))));
+}
+
+/// So no month of closed chats has every chat count as marked.
+#[test]
+fn marks_that_go_with_their_chats_never_fill_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    {
+        let mut held = marks.held();
+        for round in 0..4 {
+            let some: Vec<usize> = (round * 3000..(round + 1) * 3000).collect();
+            some.iter().for_each(|one| held.adds(id(*one)));
+            held.have_no_record(&ids(&some));
+        }
+    }
+    assert!(!marks.has(&id(99_999)));
 }
 
 #[test]
@@ -355,69 +472,105 @@ fn a_list_kept_as_another_has_reached_the_chats_of_both() {
     }
     marks.gives(&[1], 11);
     // 1 is kept as 2, and that one as 3.
-    assert_eq!(marks.lets_go(&[(1, 2), (2, 3)], &[]), 0);
-    assert_eq!(
-        marks.held().file.reached,
-        BTreeMap::from([(id(3), ids(&[1, 2, 3, 11]))])
-    );
+    marks.lets_go(&[(1, 2), (2, 3)], &[]);
+    assert_eq!(marks.lists(), ids(&[3]));
+    assert_eq!(marks.reached_by(3), Some((ids(&[1, 2, 3, 11]), true)));
 
-    // One that is not known makes the other so.
+    // One of which some chat is not known makes the other so, and one nothing is known of does too.
     marks.is_told(4, None, true);
-    assert_eq!(marks.lets_go(&[(4, 3)], &[]), 0);
-    assert_eq!(marks.lets_go(&[], &[3]), 1);
+    marks.lets_go(&[(4, 3)], &[]);
+    assert_eq!(marks.reached_by(3), Some((ids(&[1, 2, 3, 11]), false)));
+    marks.is_told(5, Some(5), true);
+    marks.lets_go(&[(77, 5)], &[]);
+    assert_eq!(marks.reached_by(5), Some((ids(&[5]), false)));
+    marks.is_told(6, Some(6), true);
+    marks.lets_go(&[(6, 78)], &[]);
+    assert_eq!(marks.reached_by(78), Some((ids(&[6]), false)));
 }
 
+/// What the last run alone had is masked no more.
 #[test]
-fn only_the_lists_there_are_stay_once_it_is_known_which_those_are() {
+fn a_list_that_is_not_there_at_a_start_marks_the_chats_it_reached() {
     let dir = tempfile::tempdir().unwrap();
     let marks = started(dir.path());
     marks.is_told(1, Some(1), true);
+    marks.gives(&[1], 11);
     marks.is_told(2, Some(2), true);
 
-    marks.with(|marks| marks.keeps_only(&ids(&[2, 5])));
+    marks.keeps_only(&[2, 5]);
 
     let marks = started(dir.path());
-    let reached = marks.held().file.reached.clone();
-    assert_eq!(reached, BTreeMap::from([(id(2), ids(&[2]))]));
-    assert!(!marks.has(&id(1)));
+    assert_eq!(marks.held().file.chats, ids(&[1, 11]));
+    assert_eq!(marks.reached_by(2), Some((ids(&[2]), true)));
+    assert_eq!(marks.reached_by(5), Some((ids(&[]), false)));
+
+    // Of one that goes so and is not known whole, neither is who may repeat it.
+    marks.is_told(2, None, false);
+    marks.keeps_only(&[5]);
+    assert!(marks.has(&id(2)) && marks.has(&id(9)));
 }
 
+/// A month of one chat's tasks: each list reached that chat, and by it each task after.
 #[test]
-fn past_the_most_of_one_list_that_one_is_not_known_and_every_other_is() {
+fn past_the_most_lists_that_reached_the_same_chats_share_them_and_none_is_marked() {
     let dir = tempfile::tempdir().unwrap();
     let marks = started(dir.path());
-    marks.is_told(1, Some(1), true);
-    marks.is_told(2, Some(2), true);
-    marks.with(|marks| marks.reaches(&id(1), (100..99 + A_LIST_REACHES).map(id)));
-    assert_eq!(marks.held().file.reached[&id(1)].len(), A_LIST_REACHES);
-
-    marks.gives(&[1], 7);
-
-    let lists: Vec<String> = marks.held().file.reached.keys().cloned().collect();
-    assert_eq!(lists, [id(2)]);
-}
-
-#[test]
-fn past_the_most_of_all_the_one_that_reached_the_most_is_not_known_and_a_full_file_is_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let marks = started(dir.path());
+    let reached = |from: usize| (from..from + 200).map(id).collect::<BTreeSet<String>>();
     {
         let mut held = marks.held();
-        let some =
-            |from: usize, many: usize| (from..from + many).map(id).collect::<BTreeSet<String>>();
-        held.file.chats = some(100_000, MOST);
+        for list in 0..50 {
+            held.is_told(&id(list), Some(&id(1_000)), true);
+            held.of_list(&id(list), false).chats.extend(reached(1_000));
+            held.keeps_within_the_most();
+        }
+        // One that reached others.
+        held.is_told(&id(60), Some(&id(5_000)), true);
+    }
+
+    let of_all = |marks: &Marks| {
+        let every = marks.file.reached.iter();
+        every.map(|one| one.chats.len()).sum::<usize>()
+    };
+    assert!(of_all(&marks.held()) <= MOST_REACHED);
+    assert!(!marks.has_any());
+    for list in 0..50 {
+        assert_eq!(marks.reached_by(list), Some((reached(1_000), true)));
+    }
+    assert_eq!(marks.reached_by(60), Some((ids(&[5_000]), true)));
+
+    // What one of them reaches, each that shares with it counts as having reached, and one goes by itself.
+    marks.lets_go(&[], &[0]);
+    assert_eq!(marks.held().file.chats, reached(1_000));
+    assert!(!marks.has(&id(5_000)));
+    assert_eq!(marks.lists().len(), 50);
+}
+
+#[test]
+fn past_the_most_with_none_in_common_those_of_the_one_with_the_most_are_marked_and_a_full_file_is_read()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    let some = |from: usize, many: usize| (from..from + many).map(id).collect::<BTreeSet<String>>();
+    {
+        let mut held = marks.held();
+        held.file.chats = some(100_000, MOST - 1_020);
         held.file.begun_since = some(200_000, MOST);
         held.file.waiting = some(300_000, MOST);
         held.from_the_next = some(400_000, MOST);
         // Of as many as there are of all: one of 1,020, and each other of 1,000 or less.
-        held.file.reached = BTreeMap::from([(id(1), some(1_000, 1_020))]);
-        for at in 2..=8 {
-            held.file.reached.insert(id(at), some(at * 1_000, 1_000));
+        for (list, many) in [1_020, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 172]
+            .into_iter()
+            .enumerate()
+        {
+            held.of_list(&id(list), false).chats = some(list * 2_000 + 1_000, many);
         }
-        held.file.reached.insert(id(9), some(9_000, 172));
-        held.changes(true);
     }
-    let of_all = |file: &File| file.reached.values().map(BTreeSet::len).sum::<usize>();
+    let of_all = |file: &File| {
+        file.reached
+            .iter()
+            .map(|one| one.chats.len())
+            .sum::<usize>()
+    };
     assert_eq!(of_all(&marks.held().file), MOST_REACHED);
     marks.write();
     let full = read(dir.path()).expect("it is read").expect("it is there");
@@ -427,7 +580,11 @@ fn past_the_most_of_all_the_one_that_reached_the_most_is_not_known_and_a_full_fi
 
     let file = read(dir.path()).expect("it is read").expect("it is there");
     assert_eq!(of_all(&file), MOST_REACHED + 1 - 1_020);
-    assert!(!file.reached.contains_key(&id(1)));
+    assert!(!file.some_missing);
+    assert!(some(1_000, 1_020).is_subset(&file.chats));
+    // The list is still known: whoever its words reach after is marked by theirs.
+    assert_eq!(marks.reached_by(0), Some((ids(&[]), true)));
+    assert!(marks.gives(&[1_005], 7));
 }
 
 /// Each window and each project changes the same marks, at any moment.
@@ -454,16 +611,17 @@ fn many_that_change_the_lists_at_once_bring_back_nothing_another_took_off() {
 
     // The disk has what each of them did, and the last one wrote.
     let marks = started(dir.path());
-    let lists: Vec<String> = marks.held().file.reached.keys().cloned().collect();
-    assert_eq!(lists, [0, 1, 2, 3].map(id));
+    assert_eq!(marks.lists(), ids(&[0, 1, 2, 3]));
     for at in 0..4 {
-        assert_eq!(marks.held().file.reached[&id(at)].len(), 6, "{at}");
+        let (reached, is_all) = marks.reached_by(at).expect("it is there");
+        assert_eq!((reached.len(), is_all), (6, true), "{at}");
         assert!(marks.has(&id(at + 10)));
     }
 }
 
 #[test]
-fn where_the_file_cannot_be_written_no_list_is_known_and_every_chat_counts_as_marked() {
+fn where_the_file_cannot_be_written_every_chat_counts_as_marked_and_what_a_list_reaches_after_is_kept()
+ {
     let dir = tempfile::tempdir().unwrap();
     let place = dir.path().join("remembered");
     let marks = started(&place);
@@ -474,9 +632,17 @@ fn where_the_file_cannot_be_written_no_list_is_known_and_every_chat_counts_as_ma
 
     marks.gives(&[1], 2);
 
-    assert!(marks.held().file.reached.is_empty());
     assert!(marks.has(&id(2)) && marks.has(&id(9)));
-    assert_eq!(marks.lets_go(&[], &[1]), 1);
+    // It can be written again.
+    std::fs::remove_file(&place).unwrap();
+    marks.begins(&id(20));
+    marks.begins(&id(21));
+    marks.begins(&id(22));
+    marks.is_told(1, Some(20), false);
+    marks.gives(&[20], 21);
+    marks.lets_go(&[], &[1]);
+    let marks = started(&place);
+    assert!(marks.has(&id(20)) && marks.has(&id(21)) && !marks.has(&id(22)));
 }
 
 /// A stop leaves what one write left, whichever of the two files was written last.
@@ -487,7 +653,7 @@ fn a_list_goes_from_the_file_in_the_write_that_marks_the_chats_it_reached() {
     marks.is_told(1, Some(1), true);
     marks.gives(&[1], 2);
     let on_disk = || read(dir.path()).unwrap().expect("it is there");
-    assert_eq!(on_disk().reached[&id(1)], ids(&[1, 2]));
+    assert_eq!(on_disk().reached[0].chats, ids(&[1, 2]));
 
     marks.lets_go(&[], &[1]);
 
@@ -495,7 +661,9 @@ fn a_list_goes_from_the_file_in_the_write_that_marks_the_chats_it_reached() {
     assert!(file.reached.is_empty());
     assert_eq!(file.chats, ids(&[1, 2]));
     // The list is in its own file still, where that was not written since: it is not known, never whole.
-    assert_eq!(started(dir.path()).lets_go(&[], &[1]), 1);
+    let marks = started(dir.path());
+    marks.keeps_only(&[1]);
+    assert_eq!(marks.reached_by(1), Some((ids(&[]), false)));
 }
 
 /// An app of before this keeps every mark and writes no list.
@@ -514,7 +682,10 @@ fn a_file_an_older_app_wrote_after_this_one_has_every_mark_and_knows_no_list() {
     let marks = started(dir.path());
 
     assert!(marks.has(&id(5)) && !marks.has(&id(1)));
-    assert_eq!(marks.lets_go(&[], &[1]), 1);
+    marks.keeps_only(&[1]);
+    assert!(!marks.has(&id(1)), "it is still masked");
+    marks.lets_go(&[], &[1]);
+    assert!(marks.has(&id(1)));
 }
 
 /// Words that are readied may be given to none.

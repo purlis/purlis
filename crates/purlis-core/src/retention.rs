@@ -55,6 +55,7 @@
 //! markers in `sessions/` by the same live rule, and the per-terminal pointers in
 //! `terminals/`, which no reopen record names, by their age alone.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -311,7 +312,43 @@ fn ephemeral_of(session: &held::Dir, now: SystemTime) -> Option<Vec<Held>> {
 /// resumes after that starts without its pointers. So does a chat brought back later from a
 /// record (Resume) rather than reopened at this launch. And a `.charter/` copied or synced
 /// from another device carries that device's ages and that device's chats.
+///
+/// **What is kept of a chat by its id goes with its last record** ([`crate::secrets::seen::have_no_record`]),
+/// where the record of open chats says that it does not come back.
 pub fn on_open(plane: &Path, now: SystemTime) -> Swept {
+    if !crate::secrets::seen::names_any() {
+        return sweeps(plane, now);
+    }
+    let before = chats_with_a_record(plane);
+    let swept = sweeps(plane, now);
+    if let Some(record) = returning(plane) {
+        let after = chats_with_a_record(plane);
+        let mut gone: BTreeSet<String> = before.difference(&after).cloned().collect();
+        for id in record
+            .chats
+            .iter()
+            .filter_map(|chat| chat.identity.id.as_ref())
+        {
+            gone.remove(id);
+        }
+        crate::secrets::seen::have_no_record(&gone);
+    }
+    swept
+}
+
+/// The chats of `plane` that a record names, by their ids: the closed ones, and those that worked a task.
+fn chats_with_a_record(plane: &Path) -> BTreeSet<String> {
+    let closed = crate::chatrecords::every(plane)
+        .into_iter()
+        .map(|one| one.id);
+    let worked = crate::dispatchrecord::list(plane).into_iter();
+    closed
+        .chain(worked.filter_map(|one| one.worker.chat.id))
+        .collect()
+}
+
+/// [`on_open`], of the plane's own files.
+fn sweeps(plane: &Path, now: SystemTime) -> Swept {
     // A task's kept screen goes with its record and at the record's age (#6214), whatever the
     // record of open chats says: no screen outlives what it was kept for.
     crate::chatscreens::on_open(plane, now);

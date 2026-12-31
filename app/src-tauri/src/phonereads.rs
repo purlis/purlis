@@ -2230,10 +2230,7 @@ mod tests {
         assert!(!seen::is_marked(&id_of(lead)), "it is still masked");
         assert!(!is_kept_from_a_phone(&held, task));
 
-        for at in 0..64 {
-            let told = seen::Teller::default().tell(&format!("told-by-closed-chat-{at}"));
-            assert_eq!(told, Ok(()));
-        }
+        takes_all_the_room();
 
         for one in [&id_of(lead), &id_of(task), &begun] {
             assert!(seen::is_marked(one));
@@ -2243,6 +2240,71 @@ mod tests {
         }
         assert!(is_kept_from_a_phone(&held, task));
         assert!(!is_kept_from_a_phone(&held, brought));
+    }
+
+    /// #10619: a list of which not every chat is known goes last and marks every chat, so the steps a chat takes
+    /// make none: it reads a value, gives its words to others, is resumed and closes.
+    #[test]
+    fn a_value_read_in_a_chat_leaves_no_list_of_which_not_every_chat_is_known() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let (_dir, held, lead, task) = two_chats();
+        for (chat, value) in [
+            (lead, "Hn4told-by-the-lead-9w"),
+            (task, "Jc7told-by-the-task-2p"),
+            (task, "Hn4told-by-the-lead-9w"),
+        ] {
+            assert!(tells(&held, chat, value, None));
+        }
+        held.chats().hands_words_to(lead, task, None);
+        held.chats().hands_words_to(task, 999, None);
+        held.chats().is_known_by(999, &purlis_core::reopen::mint());
+        held.chats().hands_words_to(task, lead, None);
+        let _ = held.close_chat(task);
+        assert_eq!(seen::lists_not_known_for_tests(), 0);
+
+        // One whose reader has no id does make one.
+        let told = seen::Teller::default().tell("told-by-no-known-chat-Rk3");
+        assert_eq!(told, Ok(()));
+        assert_eq!(seen::lists_not_known_for_tests(), 1);
+    }
+
+    /// Closed chats tell so much that what any other closed one told is let go of.
+    fn takes_all_the_room() {
+        use purlis_core::secrets::seen;
+        for at in 0..seen::TOLD_AT_MOST / seen::A_CHAT_TELLS_AT_MOST {
+            // One byte over and over, so there is no part of it to look for.
+            let much = "z".repeat(seen::A_CHAT_TELLS_AT_MOST - at);
+            assert_eq!(seen::Teller::default().tell(&much), Ok(()));
+        }
+    }
+
+    /// #10619: where it is not known which chats had a value's words, a phone reads nothing of any chat there
+    /// is, and all of one that begins after.
+    #[test]
+    fn a_value_let_go_of_that_reached_no_known_chat_keeps_each_chat_there_is_from_a_phone() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let remembered = tempfile::tempdir().expect("a folder");
+        seen::starts_again_for_tests(Some(remembered.path().to_path_buf()));
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let told = seen::Teller::default().tell("told-by-no-known-chat-Rk3");
+        assert_eq!(told, Ok(()));
+        assert!(!is_kept_from_a_phone(&held, lead) && !is_kept_from_a_phone(&held, task));
+
+        takes_all_the_room();
+
+        assert!(is_kept_from_a_phone(&held, lead) && is_kept_from_a_phone(&held, task));
+        let after = two_chats_in(&held);
+        answered(&held, after, "The build is fixed.");
+        assert!(!is_kept_from_a_phone(&held, after));
     }
 
     /// Whether a phone reads nothing that chat `chat` may repeat: no read of it is answered, its line

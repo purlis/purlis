@@ -48,6 +48,7 @@
 //!
 //! **Tier:** Clone state (ADR 0069), never committed; not rebuildable.
 
+use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -531,9 +532,13 @@ pub fn of_id<'c>(chats: &'c [ChatRecord], id: &str) -> Option<&'c ChatRecord> {
 
 /// Writes `chats`, newest first, whole, under the folder's lock already held: at most
 /// [`MOST_KEPT`] of them and [`MOST_FILE_BYTES`] in all, the oldest close going first, so the
-/// file is never larger than it is read.
-fn write_all(root: &Path, chats: impl Iterator<Item = serde_json::Value>) -> std::io::Result<()> {
-    let chats: Vec<serde_json::Value> = chats.take(MOST_KEPT).collect();
+/// file is never larger than it is read. Answers the ids of those that went.
+fn write_all(
+    root: &Path,
+    chats: impl Iterator<Item = serde_json::Value>,
+) -> std::io::Result<BTreeSet<String>> {
+    let mut chats: Vec<serde_json::Value> = chats.collect();
+    let mut gone = chats.split_off(chats.len().min(MOST_KEPT));
     let empty = serde_json::to_string(&File {
         v: VERSION,
         chats: Vec::new(),
@@ -553,9 +558,11 @@ fn write_all(root: &Path, chats: impl Iterator<Item = serde_json::Value>) -> std
         bytes += this;
         fit += 1;
     }
-    let chats = chats.into_iter().take(fit).collect();
+    gone.extend(chats.split_off(fit));
     let text = serde_json::to_string(&File { v: VERSION, chats }).map_err(std::io::Error::other)?;
-    crate::plane::write_private(&dir(root), &path(root), text.as_bytes())
+    crate::plane::write_private(&dir(root), &path(root), text.as_bytes())?;
+    let id = |one: &serde_json::Value| Some(one.get("id")?.as_str()?.to_owned());
+    Ok(gone.iter().filter_map(id).collect())
 }
 
 /// The folder made, the person's alone, and locked while the caller changes the file.
@@ -635,7 +642,15 @@ pub fn keep_all(root: &Path, chats: &[ChatRecord]) -> std::io::Result<()> {
             .iter()
             .any(|chat| id == Some(chat.id.as_str()) || number == Some(u64::from(chat.number)))
     });
-    write_all(root, entries.into_iter().chain(others))
+    let mut gone = write_all(root, entries.into_iter().chain(others))?;
+    if !gone.is_empty() && crate::secrets::seen::names_any() {
+        // A task's chat has the record of its dispatch still.
+        for one in crate::dispatchrecord::list(root) {
+            gone.retain(|id| one.worker.chat.id.as_ref() != Some(id));
+        }
+        crate::secrets::seen::have_no_record(&gone);
+    }
+    Ok(())
 }
 
 /// **Takes away every chat that ended [`crate::retention::KEEP_FOR`] or more before `now`**,
@@ -669,7 +684,7 @@ pub fn sweep(root: &Path, now: SystemTime) -> usize {
         return 0;
     }
     match write_all(root, kept.into_iter()) {
-        Ok(()) => gone,
+        Ok(_) => gone,
         Err(why) => {
             tracing::warn!(error = %why, "the closed chats' records were not swept");
             0

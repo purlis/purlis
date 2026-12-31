@@ -80,8 +80,7 @@ const DIGESTS_AT_MOST: usize = 128 * 1024;
 /// How many digests one entry counts as beside its own, for what else is written of it.
 const AN_ENTRY: usize = 4;
 
-/// The most chats of before this start kept of those that were open: past it the one that began
-/// to tell first goes first, and what came before is then unknown.
+/// The most lists of before this start kept of the chats that were open: past it two are kept as one.
 const FROM_BEFORE_KEPT: usize = 256;
 
 /// The most chats kept by their ids as begun since something became unknown ([`Kept::begun_since`]).
@@ -601,12 +600,9 @@ impl Kept {
             told.chats.insert(at, Arc::new(chat.chat()?));
         }
         told.keeps_each_from_before_once();
-        while told.before.len() > FROM_BEFORE_KEPT {
-            told.lets_go_of_one_from_before();
-        }
+        while told.before.len() > FROM_BEFORE_KEPT && told.keeps_two_as_one(&told.before.clone()) {}
         // It says nothing of any other list, so what is told meanwhile is as it was.
         told.settles();
-        let unknown_now = (told.lost > 0).then(now_ms);
         let mut seen = Seen {
             told: Arc::new(told),
             generation: 1,
@@ -622,9 +618,6 @@ impl Kept {
         self.shown_whole = file.shown_whole;
         self.on_disk = vec![file.epoch];
         self.behind = false;
-        if let Some(now) = unknown_now {
-            self.is_unknown_before(now);
-        }
         Ok(file.more_known)
     }
 
@@ -839,12 +832,8 @@ impl Kept {
     }
 
     /// What chats told is `next` from now on, with a value more in it where one was `learned`.
-    /// `next` is settled ([`Told::settles`]). Where some was let go of and it is not known which chats may
-    /// repeat it, what came before is unknown.
-    fn now_told(&mut self, next: Told, learned: bool, now: u64) {
-        if next.lost != self.seen.told.lost {
-            self.is_unknown_before(now);
-        }
+    /// `next` is settled ([`Told::settles`]).
+    fn now_told(&mut self, next: Told, learned: bool) {
         let seen = Arc::make_mut(&mut self.seen);
         seen.generation = seen.generation.wrapping_add(1);
         seen.told = Arc::new(next);
@@ -950,8 +939,6 @@ struct State {
     unknown_until_open: Option<u64>,
     /// Whether a value was learned that only the process's own key knows.
     missed: bool,
-    /// When one of those was last let go of before the file was open ([`one_was_let_go_of`]).
-    let_go: Option<u64>,
     /// The file's folder, where this process keeps one.
     dir: Option<PathBuf>,
     /// Whether the last run ended with something learned and not written.
@@ -967,7 +954,6 @@ impl State {
         kept: None,
         unknown_until_open: None,
         missed: false,
-        let_go: None,
         dir: None,
         unwritten: false,
         began_here: BTreeSet::new(),
@@ -1096,9 +1082,6 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         if held.missed {
             kept.more_known = true;
             kept.is_learned();
-        }
-        if let Some(at) = held.let_go {
-            kept.is_unknown_before(at);
         }
         for id in std::mem::take(&mut held.began_here) {
             kept.begins(id);
@@ -1317,22 +1300,6 @@ pub(super) fn missed() {
     }
 }
 
-/// What a chat told, which only this process's own key knows, is let go of, and it is not known which
-/// chats may repeat it: what came before is unknown from now on. Nothing in a process that is not the
-/// app, which says nothing of any chat by it.
-pub(super) fn one_was_let_go_of() {
-    let now = now_ms();
-    let mut held = state();
-    if let Some(kept) = held.kept.as_mut() {
-        kept.is_unknown_before(now);
-        BEHIND.notify_all();
-    } else if held.unknown_until_open.is_some() {
-        held.unknown_until_open = held.unknown_until_open.max(Some(now));
-        held.let_go = held.unknown_until_open;
-        held.began_here.clear();
-    }
-}
-
 /// The app starts, and keeps no file.
 #[cfg(test)]
 pub(super) fn starts_with_no_file_for_tests() {
@@ -1359,7 +1326,7 @@ pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::Ra
 pub(super) fn now_told(mut next: Told, learned: bool) {
     // With nothing of this held, as the disk is waited for.
     next.settles();
-    changed(|kept| kept.now_told(next, learned, now_ms()));
+    changed(|kept| kept.now_told(next, learned));
 }
 
 /// **Keeps what this process remembers in `dir`**, as an app does that starts with no file there: for
