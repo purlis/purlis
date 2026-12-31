@@ -14,9 +14,11 @@ await step("short", async () => {
   check("nothing that is asked has a second scroll", await run(() => { const body = document.querySelector('[role="dialog"] .dp-body, [role="dialog"] .ds-dialog'); return body.scrollHeight <= body.clientHeight + 1; }));
   await form.getByRole("button", { name: /^More:/ }).click(); await wait(400); await shot("2-more");
   check("a runner with no answer can't be chosen", await form.getByRole("radio", { name: "runner-2" }).isDisabled());
-  await form.getByText("runner-1", { exact: true }).click(); await form.getByText("Start without the sandbox").first().click(); await wait(200); check("the form says the sandbox comes back", (await form.getByText("After a relaunch or a resume, the sandbox is back.").count()) === 1);
+  await form.getByText("Start without the sandbox").first().click(); await wait(200); check("the form says the sandbox comes back", (await form.getByText("After a relaunch or a resume, the sandbox is back.").count()) === 1);
   await form.getByRole("button", { name: /^More:/ }).click(); await wait(300);
-  const says = await form.getByRole("button", { name: /^More:/ }).innerText(); check("the closed line says what differs", /on runner-1, without the sandbox/.test(says), says); await shot("3-differs");
+  const says = await form.getByRole("button", { name: /^More:/ }).innerText(); check("the closed line says what differs", /More: without the sandbox/.test(says), says); await shot("3-differs");
+  await form.getByRole("button", { name: /^More:/ }).click(); await wait(300); await form.getByText("runner-1", { exact: true }).click(); await wait(200);
+  check("on a runner the sandbox stays on, and the line says so", await form.getByRole("checkbox", { name: /without the sandbox/ }).isDisabled() && (await form.getByRole("button", { name: /^More:/ }).innerText()) === "More: on runner-1");
   await page.keyboard.press("Escape"); await wait(400); await page.keyboard.press("Meta+n"); await wait(500);
   check("without the sandbox is not carried over", (await form.getByRole("button", { name: /^More:/ }).innerText()) === "More: model, name, where it runs, sandbox");
 });
