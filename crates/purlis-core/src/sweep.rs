@@ -561,6 +561,10 @@ pub enum ClearedBecause {
 /// why, and the bytes that went.
 pub const CLEARED_KIND: &str = "build_outputs.cleared";
 
+/// The kind of the event log's line for an idle project's caches cleared while the disk stayed low
+/// (#10751): the project, when a chat of it last started, and the bytes that went.
+pub const CACHES_CLEARED_KIND: &str = "caches.cleared";
+
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2639,6 +2643,8 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+#[cfg(unix)]
+pub mod caches;
 #[cfg(unix)]
 pub mod child;
 #[cfg(unix)]

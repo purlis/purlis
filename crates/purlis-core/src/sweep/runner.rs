@@ -10,6 +10,11 @@
 //! [`super::may_clear`] first. The first look of a host also settles the clearings the last one
 //! left half done. Every number is [`Limits`]', worked out for the runner's own disk.
 //!
+//! **Where the disk is still low then**, the caches of its idle projects go ([`super::caches`],
+//! #10751), with no chat starting in one while its own go. An age of a month is told only by a
+//! clock this host has seen steady for a while ([`super::clocks`]), so the one look over a stopped
+//! home clears none.
+//!
 //! **Only the project copies purlis keeps here are read**: each is a real folder named by a
 //! project's id in the host's own projects folder ([`purlis_host::ChatsHere::projects`]). Nothing
 //! else of the machine is listed, measured or cleared, which on an SSH host is the person's.
@@ -29,12 +34,14 @@ use jiff::Timestamp;
 use purlis_host::{ChatsHere, OpenHere};
 
 use super::clearing::{self, Clearing, OpenChat, OpenNow};
+use super::clocks::Steady;
 use super::ended::{self, folder_at};
 use super::intent::{MarkFile, StateRecords, last_step};
 use super::order::{Candidate, Due, Room, order};
 use super::removed::Clocks;
 use super::{
-    CLEARED_KIND, Cleared, ClearedBecause, Folder, LastCommit, Limits, Step, Trigger, here,
+    CACHES_CLEARED_KIND, CLEARED_KIND, Cleared, ClearedBecause, Folder, LastCommit, Limits, Step,
+    Trigger, caches, here,
 };
 use crate::background::Background;
 use crate::dispatchplace::OpenChats;
@@ -67,6 +74,8 @@ pub struct OnARunner {
     seen: Mutex<Seen>,
     /// Where the chats' turns stand, as the event log said it last.
     turns: Mutex<Turns>,
+    /// Whether an age can be told, from the first look on.
+    steady: Mutex<Option<Steady>>,
     /// Whether what goes is deleted before the look ends, and not after it by the deleting child.
     deletes_here: bool,
 }
@@ -90,6 +99,8 @@ pub struct Looked {
 pub struct With {
     /// Where every version of the session host keeps its own folder.
     pub config: PathBuf,
+    /// purlis's data home, which holds its projects' caches; none are cleared where there is none.
+    pub data: Option<PathBuf>,
     /// Each clearing is written here, and the chats' turns are read from here.
     pub log: EventLog,
     pub time: Arc<dyn Time>,
@@ -160,6 +171,7 @@ impl OnARunner {
     pub fn here(config: PathBuf, log: EventLog) -> Self {
         Self::with(With {
             config,
+            data: crate::datahome::root(),
             log,
             time: Arc::new(SystemClock::new()),
             volume: Box::new(measure::volume::ThisMachine),
@@ -180,6 +192,7 @@ impl OnARunner {
                 left: false,
             }),
             turns: Mutex::default(),
+            steady: Mutex::default(),
             deletes_here: false,
         }
     }
@@ -232,6 +245,13 @@ impl OnARunner {
 
     /// One look at every project copy in `root`.
     fn look_in(&self, host: &dyn ChatsHere, root: &Path, now: Timestamp) {
+        // At every look, so one that jumps between two is seen.
+        let clocks_agree = self
+            .steady
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| Steady::begun(&*self.with.time, &self.limits))
+            .agree(&*self.with.time, &self.limits);
         let planes = project_copies(root);
         if planes.is_empty() {
             return;
@@ -330,13 +350,84 @@ impl OnARunner {
             );
             project.measured.remove(&read.folder);
         }
+        if clocks_agree {
+            *gone += self.clear_caches(host, (root, &planes), projects, pressure, now);
+        }
+    }
+
+    /// **The caches of the idle projects here, cleared** where the disk is still low once the build
+    /// outputs that may go went. The bytes that went.
+    fn clear_caches(
+        &self,
+        host: &dyn ChatsHere,
+        (root, planes): (&Path, &BTreeSet<PathBuf>),
+        projects: &HashMap<PathBuf, Project>,
+        pressure: &Pressure,
+        now: Timestamp,
+    ) -> u64 {
+        let Some(data) = &self.with.data else {
+            return 0;
+        };
+        let nobody = |project: &Path| -> Result<caches::Closed, String> {
+            if !planes.contains(project) {
+                return Err("this host does not keep the project".to_owned());
+            }
+            // No chat starts there from here until its caches went.
+            let held = host
+                .hold(project)
+                .ok_or("a chat of the project is starting")?;
+            let known = host.known();
+            let open = !host.open(project).is_empty()
+                || known
+                    .iter()
+                    .any(|chat| chat.project_path == project && !chat.ended);
+            if open || self.runs_elsewhere(project) {
+                return Err("chats of the project are open, or may be".to_owned());
+            }
+            Ok(held)
+        };
+        let went = caches::clear(
+            &caches::Clears {
+                data,
+                now,
+                limits: &self.limits,
+                nobody: &nobody,
+                stopped: &|| false,
+                heard: &|went| self.caches_written(went),
+            },
+            pressure,
+            &mut || self.room(root, projects, now),
+        );
+        went.iter().map(|one| one.bytes).sum()
+    }
+
+    /// The line of a project's caches that went, in this runner's event log.
+    fn caches_written(&self, went: &caches::Went) {
+        let written = self.with.log.write(Entry::Audited {
+            plane: went.project.clone(),
+            number: None,
+            kind: CACHES_CLEARED_KIND.to_owned(),
+            body: went.body(),
+        });
+        if let Err(why) = written {
+            tracing::warn!("purlis: a clearing of caches is not in the event log: {why}");
+        }
     }
 
     /// **Whether more must go**, asked before each clearing the disk alone asks for.
     fn is_short(&self, root: &Path, projects: &HashMap<PathBuf, Project>, now: Timestamp) -> bool {
-        let Ok((free, size)) = self.with.volume.free(root) else {
-            return false;
-        };
+        self.room(root, projects, now)
+            .is_ok_and(|room| room.is_short(&self.limits))
+    }
+
+    /// The room on the runner's disk, with what this host cleared and is not deleted yet.
+    fn room(
+        &self,
+        root: &Path,
+        projects: &HashMap<PathBuf, Project>,
+        now: Timestamp,
+    ) -> io::Result<Room> {
+        let (free, size) = self.with.volume.free(root)?;
         let coming = projects
             .iter()
             .map(|(plane, project)| {
@@ -350,7 +441,7 @@ impl OnARunner {
                 coming(&records(plane, &project.state), from)
             })
             .sum();
-        Room { free, coming, size }.is_short(&self.limits)
+        Ok(Room { free, coming, size })
     }
 
     /// **The project at `plane`, first seen by this host**: the clearings the last host left half

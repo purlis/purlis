@@ -41,6 +41,7 @@ mod a_stopped_home_is_cleared_in_one_look_that_says_what_it_left;
 mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
 mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
+mod an_idle_projects_caches_go_once_no_build_output_is_left;
 mod nothing_outside_the_runners_own_project_copies_is_read_or_cleared;
 
 pub const GB: u64 = 1_000_000_000;
@@ -179,6 +180,7 @@ impl Bench {
         let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
         let runner = OnARunner::with(With {
             config: config.clone(),
+            data: Some(data.clone()),
             log: {
                 let (config, data) = (config, data.clone());
                 EventLog::opening(move || Recorder::open_in(&config, &data))

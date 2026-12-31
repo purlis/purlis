@@ -35,6 +35,8 @@ mod a_timer_merged_with_the_open_sweep_is_not_timer_only;
 mod an_old_reader_reads_an_unknown_removed_variant_without_error;
 mod as_poll_secs_is_the_one_conversion_to_the_poller;
 #[cfg(unix)]
+mod caches;
+#[cfg(unix)]
 mod clearing;
 #[cfg(unix)]
 mod deleting;

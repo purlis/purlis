@@ -698,6 +698,8 @@ pub struct Clearer {
     /// Told of a folder cleared for low disk with a chat standing in it, which it tells the chat
     /// at its next turn (R-242).
     pub told: Arc<dyn Fn(&crate::outputscleared::OutputsCleared) + Send + Sync>,
+    /// Told of each idle project whose caches went (#10751), which it writes in the event log.
+    pub caches_went: Arc<dyn Fn(&super::caches::Went) + Send + Sync>,
 }
 
 /// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
@@ -827,7 +829,7 @@ impl Real {
         clocks_agree: bool,
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Vec<(Folder, Again)> {
-        use super::clearing::run::{Clears, run, standing_in, unread};
+        use super::clearing::run::{Clears, OfCaches, caches_after, run, standing_in, unread};
         let now = wall(&*self.time);
         // Read because a chat that stood there ended.
         let asked: &[Folder] = match &pending.scope {
@@ -862,52 +864,68 @@ impl Real {
             let Some(trash) = trash else {
                 return unread(&self.plane, asked, &[], &limits);
             };
-            run(
-                &Clears {
-                    plane: &self.plane,
-                    folders: &swept.clearable,
-                    asked,
-                    ignored: &swept.ignored,
-                    workspaces: &workspaces,
-                    elsewhere: &elsewhere,
-                    whole: &whole,
-                    was: &|device| worker.pressure_on(device),
-                    volume: worker.volume(),
-                    trigger: pending.trigger,
-                    who: &*with.who,
-                    events: &*with.events,
-                    clocks: if clocks_agree {
-                        super::removed::Clocks::Agree
-                    } else {
-                        super::removed::Clocks::Disagree
-                    },
-                    mounts: &*mounts,
-                    records: &records,
-                    limits: &limits,
-                    trash,
-                    stuck: &|mark| super::child::refuses(data.as_deref(), mark).is_some(),
-                    sizes: &sizes,
-                    isolation: &self.isolation,
-                    stopped: &stopped,
-                    heard: &|folder, because, bytes| {
-                        worker.cleared(folder.clone(), because, bytes, now);
-                    },
-                    told: &|folder, open, bytes| {
-                        let chat_ids = standing_in(&self.plane, folder, open);
-                        if !chat_ids.is_empty() {
-                            (with.told)(&crate::outputscleared::OutputsCleared {
-                                ws: folder.ws.clone(),
-                                repo: folder.repo.clone(),
-                                piece: folder.piece.clone(),
-                                bytes,
-                                chat_ids,
-                            });
-                        }
-                    },
+            let clears = Clears {
+                plane: &self.plane,
+                folders: &swept.clearable,
+                asked,
+                ignored: &swept.ignored,
+                workspaces: &workspaces,
+                elsewhere: &elsewhere,
+                whole: &whole,
+                was: &|device| worker.pressure_on(device),
+                volume: worker.volume(),
+                trigger: pending.trigger,
+                who: &*with.who,
+                events: &*with.events,
+                clocks: if clocks_agree {
+                    super::removed::Clocks::Agree
+                } else {
+                    super::removed::Clocks::Disagree
                 },
-                now,
-            )
-            .again
+                mounts: &*mounts,
+                records: &records,
+                limits: &limits,
+                trash,
+                stuck: &|mark| super::child::refuses(data.as_deref(), mark).is_some(),
+                sizes: &sizes,
+                isolation: &self.isolation,
+                stopped: &stopped,
+                heard: &|folder, because, bytes| {
+                    worker.cleared(folder.clone(), because, bytes, now);
+                },
+                told: &|folder, open, bytes| {
+                    let chat_ids = standing_in(&self.plane, folder, open);
+                    if !chat_ids.is_empty() {
+                        (with.told)(&crate::outputscleared::OutputsCleared {
+                            ws: folder.ws.clone(),
+                            repo: folder.repo.clone(),
+                            piece: folder.piece.clone(),
+                            bytes,
+                            chat_ids,
+                        });
+                    }
+                },
+            };
+            let again = run(&clears, now).again;
+            if let Some(data) = data.as_deref() {
+                let config = crate::machine::config_root();
+                // This project's chats are the app's to say; another's sweeper judges its own.
+                let nobody = |project: &Path| -> Result<super::caches::Closed, String> {
+                    if std::fs::canonicalize(&self.plane).is_ok_and(|own| own == project) {
+                        super::caches::nobody_is_open(&(with.who)())?;
+                    } else {
+                        super::caches::nobody_has_open(data, config.as_deref(), project)?;
+                    }
+                    Ok(Box::new(()))
+                };
+                let of = OfCaches {
+                    data,
+                    nobody: &nobody,
+                    heard: &*with.caches_went,
+                };
+                caches_after(&clears, &of, now);
+            }
+            again
         })
     }
 }

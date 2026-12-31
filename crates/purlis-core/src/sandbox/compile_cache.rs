@@ -38,6 +38,11 @@
 //! is made and pinned by purlis like the others, a `.git` at its top is denied, and a link planted
 //! for it is taken out. They give no write anywhere else.
 //!
+//! **One size limit for a project's compile caches together** ([`PROJECT_MB`], [`limit_mb`];
+//! D-DISK-12, #10751). sccache holds each cache folder to the limit its own server was started
+//! with, so each chat's is the project's limit shared out over the folders there are as it starts.
+//! No value of the person's reaches a chat: every `SCCACHE_*` variable it inherited is dropped.
+//!
 //! **A server of the chat's own, on a socket in the chat's own temp folder** ([`socket_in`]).
 //! sccache's client hands each compile to a server, which runs the compiler. The default server
 //! listens on loopback port 4226, where any program of this Mac may answer, the person's own
@@ -286,10 +291,44 @@ pub const WAITS: u32 = 50;
 /// compile. The cost is a server that idles on for that long after the chat's last compile.
 pub const IDLE_SECONDS: u32 = 2 * 60 * 60;
 
+/// **The most a project's compile caches hold together**, in sccache's megabytes (2^20 bytes).
+pub const PROJECT_MB: u64 = 10 * 1024;
+
+/// **The least one cache folder's share is**, in the same megabytes: below it a cache no longer
+/// holds what one build of a large project makes, and saves nothing. A project with more folders
+/// than [`PROJECT_MB`] holds of these may hold more than that together.
+pub const LEAST_MB: u64 = 1024;
+
+/// **The size limit of the cache folder `dir`** (`SCCACHE_CACHE_SIZE`, [`script`]), in the same
+/// megabytes: [`PROJECT_MB`] shared out evenly over the folders of the project's personas and
+/// levels ([`folder`]), `dir` always one of them, and never less than [`LEAST_MB`]. A folder made
+/// later takes its share from the others' as each one's next server starts, which then drops what
+/// it used least recently.
+pub fn limit_mb(dir: &Path) -> u64 {
+    let folders = |of: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(of)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    let others = dir
+        .ancestors()
+        .nth(2)
+        .into_iter()
+        .flat_map(folders)
+        .flat_map(|level| folders(&level))
+        .filter(|one| one != dir)
+        .count();
+    (PROJECT_MB / u64::try_from(others + 1).unwrap_or(u64::MAX)).max(LEAST_MB)
+}
+
 /// What the file Claude Code reads before each of the chat's commands says for the compile
 /// cache: every `SCCACHE_*` variable the command inherited dropped, then the wrapper `program`,
-/// the cache's folder, its config and the chat's own server's `socket` set. Read by the chat's
-/// sandboxed commands alone, never by its harness ([`self`]).
+/// the cache's folder and its size limit ([`limit_mb`]), its config and the chat's own server's
+/// `socket` set. Read by the chat's sandboxed commands alone, never by its harness ([`self`]).
 ///
 /// **Only inside the chat's sandbox** (#7935). Claude Code reads the file before a command the
 /// person runs with `!` too, and runs that one outside its sandbox. A server started there would
@@ -350,7 +389,8 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          SCCACHE_DIR={dir}\n\
          SCCACHE_CONF={conf}\n\
          SCCACHE_SERVER_UDS={socket}\n\
-         export RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CONF SCCACHE_SERVER_UDS\n\
+         SCCACHE_CACHE_SIZE={limit}M\n\
+         export RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CONF SCCACHE_SERVER_UDS SCCACHE_CACHE_SIZE\n\
          # Its server, started here where none answers (#7935): sccache's own start binds a\n\
          # socket the sandbox refuses. A stopped server leaves its socket, so ask the socket.\n\
          # Never through a link planted in the chat's temp folder.\n\
@@ -376,6 +416,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          fi\n\
          unset purlis_sccache_inside\n",
         dir = quoted(&declared.dir),
+        limit = limit_mb(&declared.dir),
         socket = quoted(socket),
     )
 }

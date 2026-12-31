@@ -251,12 +251,26 @@ impl Homes {
     /// Whether a program the host of another version started still runs in one of the projects at
     /// `roots`, by the host record each version keeps. One that cannot be read is an error.
     pub(crate) fn runs_elsewhere_in(config: &Path, roots: &[PathBuf]) -> Result<bool, String> {
-        use crate::runnerinstall::prune;
         if roots.is_empty() {
             return Ok(false);
         }
         let own = crate::machine::host_folder(config);
-        for host in host_folders(config)?.iter().filter(|host| **host != own) {
+        Self::one_runs_in(config, roots, |host| host != own)
+    }
+
+    /// Whether a program any version's host started still runs in the project at `root`, this
+    /// one's own among them. A record that cannot be read is an error.
+    pub(crate) fn runs_in(config: &Path, root: &Path) -> Result<bool, String> {
+        Self::one_runs_in(config, std::slice::from_ref(&root.to_path_buf()), |_| true)
+    }
+
+    fn one_runs_in(
+        config: &Path,
+        roots: &[PathBuf],
+        asked: impl Fn(&Path) -> bool,
+    ) -> Result<bool, String> {
+        use crate::runnerinstall::prune;
+        for host in host_folders(config)?.iter().filter(|host| asked(host)) {
             let record = host.join(prune::HOST_RECORD);
             let running = prune::still_running(&record)
                 .ok_or_else(|| untold(&record, "it is not a record a host wrote"))?;
