@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798754227751,
+  "lastUpdate": 1798756194388,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -68896,6 +68896,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 125, 138, 128, 126, 125, 136, 131, 121, 124 ms; worst 138 ms; commit b2ebced644f0410a9607e289a5bbc57cfffb2d51, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "922662b64363a8f7aef9e681cf4a845e3ddd60ef",
+          "message": "An ended chat's folder leaves the runner once its work is fetched (#10328) (#11067)\n\n* An ended chat's folder leaves the runner once its work is fetched (#10328)\n\nA desktop tells a pool's runner which commit of a branch it has fetched, as a\nchat ends, at each fetch that settles and before a task starts on the branch.\nThe runner's host decides on its own disk, and removes the folder through\nsweep's own removal only where nothing in it would be lost. In any doubt the\nfolder stays, and a start it is in the way of says what it still holds.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix what a review of the folder's removal found (#10328)\n\n- A start and a fetch's ask for one branch no longer meet: the folder a chat is\n  about to stand in is not let go of in between.\n- A file git was told not to look at keeps the folder, as does a folder the host\n  knows no ended chat of.\n- The desktop looks for all of a commit's history, whatever ref names it.\n- A login's own processes on an SSH host no longer keep every folder.\n- A start waits for no look where no folder has its branch, and an unrelated\n  folder that cannot be read refuses none.\n- A fetch is noted before folders are asked for, and holds up no other.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Log each folder's removal, and wait for the turn on the runner's clock (#10328)\n\n- The event log refused the removal's line: its kind was not on the list of those\n  that may be written.\n- A request waits for its turn through the shared clock, as the sweep's rule asks.\n- A start reads the pool from the link it asks over.\n- The new waiting time is sorted among the named limits.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The Docker test fetches through a window that can (#10328)\n\nThe first window of its bench has no fetch of its own, so nothing came home.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat's own runner is asked for no folder (#10328)\n\nA window's fetch covers a chat's own fresh runner too, so it asked that\nrunner for the chat's folder once its work was home. A chat started again\non that runner is sent no branch (#4569), so its start would have failed\nwith its folder and branch gone. That runner goes whole anyway.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A folder leaves beside a running chat and its browser: the Docker tests (#10328)\n\nWhether a runner's host can read where another sandboxed chat, or the\nbrowser engine it starts outside every sandbox, works. Unread, each would\nkeep every folder cut before it began.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The Docker tests ask for the project once a task has started there (#10328)\n\nThe runner holds no project before its first task, so both tests stopped\nbefore they reached what they are about.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The Docker test's browser shares its window's link (#10328)\n\nA second link takes the runner's name from the first, so the runner's host\nrefused the browser before the test reached the folder.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A program standing in /proc itself works in no branch folder (#10328)\n\nBeside an open browser an older folder stayed: the host could not tell\nwhether a program ran in it. A program whose working folder is that of an\nended one in /proc has no folder above it to be read, which counted as\ndoubt. The working folder is now opened once, asked what it is on, and\nwalked up from by the same handle. Everything else unread keeps the folder.\n\nThat a browser leaves its programs so is inferred until the Docker test\nis green, which now prints whose folders are not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What holds the disk is measured again once a folder left (#10328)\n\nA folder that leaves takes the turn a look and making room take (#10752),\nso none of them meets another: two tests say so. What was measured before\nit left is thrown away, as after a clearing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, each rule broken once to see its test red (#10328)\n\nCode only, no test is changed. The next commit takes all of it back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, second round: the rules the first left whole (#10328)\n\nThe first round's ten files are back as they were at f2d629f22. Code only,\nno test is changed. The next commit takes all of it back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take both mutation rounds back, and say what they showed of a browser (#10328)\n\nThe code is as it was at f2d629f22. Two texts differ from it: the ADR says\nwhat CI showed of an open Chrome, no longer inferred, and an over-long\nline of a test's module text is broken.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T20:35:10Z",
+          "tree_id": "b9a3e89fe4dacf15b0cd217e2020d39f74088684",
+          "url": "https://github.com/purlis/purlis/commit/922662b64363a8f7aef9e681cf4a845e3ddd60ef"
+        },
+        "date": 1798756175043,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 42, 39, 42, 43, 41, 46, 41, 40 ms; worst 46 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 57, 45, 47, 46, 45, 59, 45, 44, 46 ms; worst 59 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 51, 47, 53, 46, 52, 47, 51, 47, 51 ms; worst 53 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 49, 50, 49, 51, 47, 53, 50 ms; worst 53 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 41, 48, 47, 34, 51, 42, 42, 42 ms; worst 51 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 89.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 96, 113, 89, 84, 95, 88, 107, 87, 85, 90 ms; worst 113 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 47, 53, 47, 52, 39, 51, 36, 43 ms; worst 53 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 128, 137, 127, 129, 122, 127, 118, 121, 125 ms; worst 137 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 45, 58, 42, 41, 40, 42, 41, 38, 41 ms; worst 58 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 41, 40, 40, 39, 38, 40, 39, 41 ms; worst 41 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 41, 44, 43, 44, 43, 43, 41, 44 ms; worst 44 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 39, 40, 44, 42, 44, 38, 46, 40, 44 ms; worst 46 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 43, 41, 47, 45, 39, 47, 45, 49, 41 ms; worst 49 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 80,
+            "unit": "ms",
+            "extra": "median of 10 switches: 91, 103, 80, 79, 84, 78, 101, 80, 77, 80 ms; worst 103 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 53, 67, 37, 53, 44, 48, 50, 43 ms; worst 67 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 123,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 117, 123, 125, 115, 121, 123, 123, 124, 122 ms; worst 132 ms; commit 922662b64363a8f7aef9e681cf4a845e3ddd60ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
