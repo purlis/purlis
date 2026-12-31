@@ -476,6 +476,7 @@ const FACTS: MergeShown = {
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
   key_only: false,
   reason: null,
@@ -878,6 +879,41 @@ describe("a held merge in Asks (R-115)", () => {
     expect(rowOf(plain, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
       "purlis could not tell whether the repo's lock covers main.",
     );
+  });
+
+  it("says a press may not go through yet while the forge is slow to give the lock (#11125)", async () => {
+    const late = (queues: boolean, unconfirmed: string[] = []): Shown => ({
+      ...MERGE,
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "0123456789abcdef0123456789abcdef01234567",
+        facts: {
+          ...FACTS,
+          ruleset: "unknown",
+          ruleset_why: "the forge did not say in time",
+          lock_late: true,
+          by_required: true,
+          unconfirmed,
+        },
+        queues,
+        performing: null,
+      },
+    });
+    const { view } = await opened([late(false)]);
+    expect(rowOf(view, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main: the forge did not say in time. The forge is slow to answer, so Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+    );
+    cleanup();
+    // Nor does it promise that GitHub checks the app: that is the lock's to say.
+    const { view: queued } = await opened([late(true, ["gate"])]);
+    const row = rowOf(queued, "steward 3");
+    expect(row).toHaveTextContent("so Enqueue may not go through yet.");
+    expect(row).toHaveTextContent(
+      "Passed, app not confirmed: gate. purlis has not read yet whether GitHub confirms which app posted a status.",
+    );
+    expect(row).not.toHaveTextContent("when it merges");
   });
 
   it("holds a Don't merge pressed just after its answers were drawn to the settle guard", async () => {

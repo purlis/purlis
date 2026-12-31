@@ -23,6 +23,13 @@ const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => s
 };
 
 /**
+ * **Merge is offered while the lock is still to be read** (#11125): the press reads it itself, and
+ * does nothing where the forge doesn't give it in time, so the row says so before it is pressed.
+ */
+const lockLate = (queues: boolean) =>
+  `The forge is slow to answer, so ${queues ? "Enqueue" : "Merge"} may not go through yet. purlis asks again by itself. You can also merge the request on the forge.`;
+
+/**
  * **The repo's lock changed while the ask waited** (#9491): the base may be covered as before, so
  * the ruleset sentence reads the same, and this says why Merge is asked again and where to look.
  */
@@ -107,7 +114,7 @@ const checksSaid = (facts: MergeShown, queues: boolean) =>
       ? [
           facts.app_unchecked
             ? `Only a commit status passed ${namesOf(facts.unconfirmed)}, not the check of the app its rule names. The sign-in purlis uses can bypass that rule, so GitHub wouldn't check which app posted it. Merge it on GitHub, or wait for the app's own check.`
-            : `Passed, app not confirmed: ${namesOf(facts.unconfirmed)}. GitHub confirms which app posted a status when it merges.`,
+            : `Passed, app not confirmed: ${namesOf(facts.unconfirmed)}. ${facts.lock_late ? "purlis has not read yet whether GitHub confirms which app posted a status." : "GitHub confirms which app posted a status when it merges."}`,
         ]
       : []),
     ...(facts.other_red.length > 0
@@ -145,7 +152,7 @@ export function MergeFacts({ facts, queues }: { facts: MergeShown; queues: boole
         </>
       )}
       {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts, queues)} `}
-      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
+      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${facts.lock_late ? `${lockLate(queues)} ` : ""}${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
