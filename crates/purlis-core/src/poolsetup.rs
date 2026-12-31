@@ -1796,6 +1796,7 @@ pub fn read_pressed(
         kubectl_named.as_ref().map_err(|why| (*why).to_owned()),
         way.context,
         false,
+        cluster::RUN_WITHIN,
     );
     contexts.kubeconfig = kubeconfig.map(|path| path.display().to_string());
     let on_a_cluster = pool.as_ref().map(|pool| pool.cluster.is_some());
@@ -1830,6 +1831,9 @@ pub fn read_pressed(
                 .map_err(|why| (*why).to_owned()),
             way.context,
             held_back.is_none(),
+            reaching
+                .as_ref()
+                .map_or(cluster::RUN_WITHIN, cluster::Reaching::within),
         );
         deep.plugin = plugin;
         deep.held_back = held_back.map(|why| why.to_string());
@@ -2813,7 +2817,8 @@ pub fn install_part(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context)?;
+    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
     // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
     // in this cluster only. Kept before the key is made, and left there where making it fails: the
     // cluster may have taken it all the same, and one it didn't take confirms nothing.
@@ -2919,7 +2924,8 @@ pub fn create_cluster_pool(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context)?;
+    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
         config,

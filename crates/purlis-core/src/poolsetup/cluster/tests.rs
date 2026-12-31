@@ -323,7 +323,7 @@ esac
 fn doctor_through_kubectl_says_of_a_fresh_cluster_what_the_operators_doctor_says() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     let report = facts.doctor.clone().expect("doctor was asked");
     assert_eq!(
         report.to_string(),
@@ -351,7 +351,7 @@ fn doctor_through_kubectl_says_of_a_fresh_cluster_what_the_operators_doctor_says
 fn the_signing_keys_secret_is_only_looked_for_never_read() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let _ = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let _ = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let secrets: Vec<&str> = ran.lines().filter(|line| line.contains("secret")).collect();
     assert_eq!(secrets.len(), 1, "{ran}");
@@ -364,7 +364,7 @@ fn the_signing_keys_secret_is_only_looked_for_never_read() {
 fn a_setup_on_docker_asks_the_cluster_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), false);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), false, RUN_WITHIN);
     assert_eq!(facts.contexts, ["kind-team"]);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert_eq!(
@@ -776,7 +776,7 @@ esac
 fn a_teammate_with_the_guides_rights_alone_is_read_as_joining_and_doctor_isnt_asked() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = teammates_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     assert!(facts.joining, "{facts:?}");
     assert_eq!(facts.doctor, None);
     assert_eq!(facts.installed, None);
@@ -817,7 +817,7 @@ fn a_cluster_without_purlis_whose_install_cant_be_read_is_not_joining() {
         ),
     )
     .unwrap();
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     assert!(!facts.joining, "{facts:?}");
     assert!(facts.doctor.is_some(), "doctor says what is lacking");
 }
@@ -959,7 +959,7 @@ case "$*" in
   *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
   *"auth can-i"*) echo yes ;;
   *"get namespaces --selector"*) printf '%s' '{{"items":[]}}' ;;
-  *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e"}}}}' ;;
+  *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f"}}}}' ;;
   *" -f -"*) cat > /dev/null ;;
 esac
 exit 0
@@ -993,6 +993,18 @@ fn each_part_of_the_install_reads_the_kubeconfig_chosen_on_where() {
         choose_operator_image(config.path(), Some(&image)).unwrap();
         let kubectl = only_in(config.path(), &file);
         install_part(config.path(), &kubectl, part).unwrap_or_else(|why| panic!("{part:?}: {why}"));
+        // The key it made is kept with the cluster it was made in, asked of the same file.
+        assert_eq!(
+            read_choices(config.path())
+                .unwrap()
+                .made
+                .map(|made| (made.context, made.cluster)),
+            (part == PartId::SigningKey).then(|| (
+                "team".to_owned(),
+                "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
+            )),
+            "{part:?}"
+        );
     }
 }
 
@@ -1072,7 +1084,7 @@ fn a_kept_pools_setup_reads_the_kubeconfig_the_pool_keeps() {
         "purlis-ada",
         crate::clusterpool::PoolPin {
             key: crate::clusterpool::OperatorKey::of_public([7; 32]),
-            cluster: "5f0c1d2e".into(),
+            cluster: "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".into(),
         },
     )
     .unwrap();
@@ -1227,4 +1239,46 @@ exec sleep 60
             Some(ActionId::CheckAgain)
         );
     }
+}
+
+/// A run that signs in first has longer (#11087), and an answer that didn't come names the sign-in.
+#[test]
+fn a_run_that_signs_in_with_a_program_has_longer_and_no_answer_names_the_program() {
+    let plugin = PluginFacts {
+        command: "oci".into(),
+        env: Vec::new(),
+        found: Some("/opt/homebrew/bin".into()),
+    };
+    let through = |plugin| Reaching {
+        kubectl: Kubectl::at("kubectl"),
+        plugin,
+    };
+    assert_eq!(through(Ok(None)).within(), RUN_WITHIN);
+    assert_eq!(
+        through(Ok(Some(plugin.clone()))).within(),
+        SIGNING_IN_WITHIN
+    );
+    let facts = ClusterFacts {
+        no_answer: true,
+        plugin: Some(plugin),
+        ..contexts(&["team"], Some("team"))
+    };
+    let said = check_reading(&on_a_cluster(facts)).findings.join(" ");
+    assert!(said.contains("signs in with oci"), "{said}");
+}
+
+/// The kubectl used is named where an earlier one isn't used (#11088).
+#[test]
+fn check_the_cluster_says_which_kubectl_is_used_and_why_not_the_one_before() {
+    let facts = ClusterFacts {
+        kubectl_used: Some(("/usr/bin/kubectl".into(), vec!["/opt is open".into()])),
+        ..contexts(&["team"], Some("team"))
+    };
+    let checks = checks_of(&on_a_cluster(facts));
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(
+        checks[0].title,
+        "purlis uses the kubectl at /usr/bin/kubectl"
+    );
+    assert_eq!(checks[0].more.as_deref(), Some("/opt is open"));
 }

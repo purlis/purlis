@@ -864,6 +864,68 @@ pub struct Kubectl {
     trusted: std::sync::Arc<std::sync::OnceLock<Result<(), String>>>,
     /// Whether a run of this check was ended because its time was up ([`Kubectl::ran_out`]).
     ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Why each kubectl found before this one isn't used ([`Kubectl::passed_over`]).
+    passed_over: Vec<String>,
+    /// Whether it is a test's own: the temporary folder it is in isn't judged then. Only a test
+    /// build has the field, so in a build that ships there is nothing to set.
+    #[cfg(any(test, feature = "test-support"))]
+    stand_in: bool,
+}
+
+/// The kubectl used of those found on a machine ([`first_trusted`]).
+#[derive(Debug, PartialEq, Eq)]
+struct Found {
+    program: PathBuf,
+    /// Why each found before it isn't used.
+    passed_over: Vec<String>,
+    /// What was judged of it, where it was judged already.
+    judged: Option<Result<(), String>>,
+}
+
+/// `whys` on one line: numbered where there are several, so where each one's command ends is clear.
+pub(crate) fn each_of(whys: &[String]) -> String {
+    match whys {
+        [why] => why.clone(),
+        whys => whys
+            .iter()
+            .zip(1..)
+            .map(|(why, at)| format!("({at}) {why}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// **The first of `candidates` that `judge` trusts** (#11088), or the first of all, refused with
+/// what is wrong with each. One alone is left to be judged before its first run.
+fn first_trusted(
+    mut candidates: Vec<PathBuf>,
+    judge: impl Fn(&std::path::Path) -> Result<(), String>,
+) -> Option<Found> {
+    if candidates.len() < 2 {
+        return candidates.pop().map(|program| Found {
+            program,
+            passed_over: Vec::new(),
+            judged: None,
+        });
+    }
+    let mut passed_over = Vec::new();
+    for program in &candidates {
+        match judge(program) {
+            Ok(()) => {
+                return Some(Found {
+                    program: program.clone(),
+                    passed_over,
+                    judged: Some(Ok(())),
+                });
+            }
+            Err(why) => passed_over.push(why),
+        }
+    }
+    Some(Found {
+        program: candidates.swap_remove(0),
+        passed_over: Vec::new(),
+        judged: Some(Err(each_of(&passed_over))),
+    })
 }
 
 /// What a run of kubectl answered ([`Kubectl::answered`]).
@@ -905,7 +967,17 @@ const MOST_PRINTED: u64 = 1024 * 1024;
 const MOST_SAID: u64 = 16 * 1024;
 
 impl Kubectl {
+    /// A test's own kubectl, by its path. Only a test build has it: a build that ships runs the
+    /// kubectl found on this machine alone ([`Kubectl::on_this_machine`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn at(program: impl Into<PathBuf>) -> Kubectl {
+        Kubectl {
+            stand_in: true,
+            ..Kubectl::of(program)
+        }
+    }
+
+    fn of(program: impl Into<PathBuf>) -> Kubectl {
         Kubectl {
             program: program.into(),
             kubeconfig: None,
@@ -917,6 +989,9 @@ impl Kubectl {
             holds: Vec::new(),
             trusted: std::sync::Arc::default(),
             ran_out: std::sync::Arc::default(),
+            passed_over: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            stand_in: false,
         }
     }
 
@@ -931,8 +1006,7 @@ impl Kubectl {
 
     /// **Refused unless only the person and the system can change it, and each program it holds**
     /// (#11088, [`crate::programtrust`]). Asked of the disk once, and again for a kubectl found
-    /// or pointed at a pool anew. One held by its path alone (a test's) is judged below the
-    /// temporary folder it is in, and a bare name isn't.
+    /// or pointed at a pool anew.
     pub fn trusted(&self) -> Result<(), Refused> {
         self.trusted
             .get_or_init(|| self.judged_now())
@@ -941,13 +1015,26 @@ impl Kubectl {
     }
 
     fn judged_now(&self) -> Result<(), String> {
-        let stand_in = self.path.is_none();
         let programs: Vec<&std::path::Path> = std::iter::once(&self.program)
             .chain(&self.holds)
             .map(PathBuf::as_path)
-            .filter(|program| program.is_absolute() || !stand_in)
             .collect();
-        crate::programtrust::trusted(&programs, stand_in)
+        // A test's own is judged below the temporary folder it is in, and a bare name isn't.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.stand_in {
+            let programs: Vec<&std::path::Path> = programs
+                .into_iter()
+                .filter(|program| program.is_absolute())
+                .collect();
+            return crate::programtrust::trusted_in_a_test(&programs);
+        }
+        crate::programtrust::trusted(&programs)
+    }
+
+    /// **Why each kubectl found before this one isn't used** (#11088): others could change it, in
+    /// the words that put it right. Empty where this is the first one found.
+    pub fn passed_over(&self) -> &[String] {
+        &self.passed_over
     }
 
     /// This kubectl, each run ended and refused once `within` is up (#4071): what a check that
@@ -1027,6 +1114,10 @@ impl Kubectl {
     /// its absolute folders alone. A window started from the Finder has a `PATH` that names
     /// none. Its runs are given a `PATH` of its own folders and the machine's (above). Refused,
     /// saying how to get one, where there is none.
+    ///
+    /// Of several, the first that only the person and the system can change is used (#11088),
+    /// and says why it isn't an earlier one ([`Kubectl::passed_over`]). Where there is none, a
+    /// run of it is refused with what is wrong with each.
     pub fn on_this_machine(
         path: Option<&str>,
         home: Option<&std::path::Path>,
@@ -1051,17 +1142,26 @@ impl Kubectl {
             .flat_map(|path| path.split(':'))
             .filter(|dir| dir.starts_with('/'))
             .map(|dir| std::path::Path::new(dir).join("kubectl"));
-        let program = installed
-            .chain(in_home)
-            .chain(on_path)
-            .find(|candidate| crate::programs::runnable(candidate))
-            .ok_or_else(|| {
-                Refused::Other(
-                    "purlis found no kubectl on this machine; install kubectl, with Homebrew or \
-                     your cluster's own instructions, and try again"
-                        .into(),
-                )
-            })?;
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for candidate in installed.chain(in_home).chain(on_path) {
+            if !candidates.contains(&candidate) && crate::programs::runnable(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        let Found {
+            program,
+            passed_over,
+            judged,
+        } = first_trusted(candidates, |program| {
+            crate::programtrust::trusted(&[program])
+        })
+        .ok_or_else(|| {
+            Refused::Other(
+                "purlis found no kubectl on this machine; install kubectl, with Homebrew or \
+                 your cluster's own instructions, and try again"
+                    .into(),
+            )
+        })?;
         // Its own folder, the one its link leads to, then the machine's own: never a folder of
         // the home or of the window's `PATH`, so nothing put there is run as a credential
         // plugin by a run of this machine's own.
@@ -1084,7 +1184,9 @@ impl Kubectl {
         let path = std::env::join_paths(folders).ok();
         Ok(Kubectl {
             path,
-            ..Kubectl::at(program)
+            passed_over,
+            trusted: std::sync::Arc::new(judged.map(Into::into).unwrap_or_default()),
+            ..Kubectl::of(program)
         })
     }
 

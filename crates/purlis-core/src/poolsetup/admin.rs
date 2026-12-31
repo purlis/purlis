@@ -264,6 +264,9 @@ pub fn recheck(
         reaching
             .as_ref()
             .is_ok_and(|reaching| reaching.on(&asked.context).is_ok()),
+        reaching
+            .as_ref()
+            .map_or(super::cluster::RUN_WITHIN, super::cluster::Reaching::within),
     );
     // Ready is only what was read: the operator runs, the person joins their team's install, or
     // doctor finds nothing the install can't add. A context gone or a cluster that didn't answer

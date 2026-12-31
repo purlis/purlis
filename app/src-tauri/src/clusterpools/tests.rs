@@ -35,7 +35,7 @@ pub(crate) fn a_cluster_pool_kept(config: &Path) {
         "pools": [{
             "name": "team", "kind": "cluster", "kubeconfig": "/home/ada/.kube/config",
             "context": "team", "pool": "default", "namespace": "ada", "operatorKey": OPERATOR,
-            "cluster": CLUSTER, "holds": ["/opt/homebrew/bin/kubectl"],
+            "cluster": CLUSTER, "holds": ["/bin/sh"],
         }],
         "runners": [{
             "name": "team", "pool": "cluster", "namespace": "ada", "claim": "team-1",

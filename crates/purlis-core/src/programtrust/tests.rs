@@ -304,9 +304,9 @@ fn a_real_program_is_refused_once_everyone_can_write_its_folder() {
     let program = folder.join("kubectl");
     std::fs::write(&program, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(trusted(&[&program], true), Ok(()));
+    assert_eq!(trusted_in_a_test(&[&program]), Ok(()));
     mode(0o757).unwrap();
-    let why = trusted(&[&program], true).unwrap_err();
+    let why = trusted_in_a_test(&[&program]).unwrap_err();
     assert!(why.contains("everyone"), "{why}");
 }
 
@@ -327,9 +327,9 @@ fn a_real_access_list_that_lets_everyone_write_is_refused() {
     };
     allow("everyone deny delete");
     allow("everyone allow read");
-    assert_eq!(trusted(&[&program], true), Ok(()));
+    assert_eq!(trusted_in_a_test(&[&program]), Ok(()));
     allow("everyone allow write");
-    let why = trusted(&[&program], true).unwrap_err();
+    let why = trusted_in_a_test(&[&program]).unwrap_err();
     assert!(why.contains("lets group:everyone write it"), "{why}");
     assert!(why.contains("chmod -N "), "{why}");
 }
