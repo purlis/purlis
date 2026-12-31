@@ -985,7 +985,7 @@ impl Steps for Telling {
     fn outputs(
         &self,
         swept: &purlis_core::sweep::Swept,
-    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Outputs>
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Found>
     {
         self.inner.outputs(swept)
     }
