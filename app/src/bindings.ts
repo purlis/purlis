@@ -14598,6 +14598,11 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge is slow to
+	 *  answer, so the press may do nothing yet, and the row says so.
+	 */
+	lock_late: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
