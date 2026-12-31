@@ -32,7 +32,7 @@ jiff.workspace = true
 clap.workspace = true
 # `purlis signing setup --key` reads the passphrase of the person's own key without echoing it
 # (#5480). Already in this workspace's lockfile through `minisign`, so it adds no crate.
-rpassword = "7"
+rpassword = "8"
 # charter's MCP server (HP-7): the official Rust SDK, Apache-2.0, serving stdio only. No HTTP
 # transport and no auth features, so it pulls no HTTP client and no TLS. Its `build.rs` runs
 # `git config core.hooksPath .githooks` only when `$CARGO_MANIFEST_DIR/../../.githooks` and
@@ -81,7 +81,7 @@ sha2 = "0.11"
 # refuses them (#3440), and the wait and the group kill `purlis build-slot`'s tests end what they
 # started with (#10221). The version `purlis-linux-sandbox` pins.
 [target.'cfg(unix)'.dev-dependencies]
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
+rustix = { version = "=1.1.7", default-features = false, features = ["std", "process"] }
 
 # Every other integration test, as modules of one binary (#3613): each `tests/*.rs` was a binary
 # of its own that linked the whole graph, 91 of them. `tests/it/main.rs` fails on a `.rs` left
