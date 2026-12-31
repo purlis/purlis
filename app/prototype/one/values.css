@@ -3,6 +3,7 @@
    own centre, never a distance. What is measured from something else (a page's end, the traffic lights) is a size. */
 :root {
   /* Distances */ --d4: 4px; --d8: 8px; --d12: 12px; --d16: 16px; --d24: 24px;
+  /* Heights: a small button; a button and a field; a row that pops up; a row; a tab and a head; a row of two lines */ --h24: 24px; --h28: 28px; --h32: 32px; --h36: 36px; --h44: 44px; --h52: 52px;
   /* Letters */ --t12: 12px; --t13: 13px; --t15: 15px; --t18: 18px;
   /* Lines: 12 on 16, 13 on 18, 13 on 20 for prose; one line of 15 or 18 stands on 20 */ --l16: 16px; --l18: 18px; --l20: 20px;
   /* Weights */ --w4: 400; --w6: 600;

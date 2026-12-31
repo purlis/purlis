@@ -8,7 +8,7 @@ import { BACK } from "./data";
 import { SIGHT } from "../one/times";
 import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CircleAlert, CloudOff, Inbox } from "lucide-react";
+import { CircleAlert, CloudOff } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
 import { Shape } from "../calm/Shape";
 import { Working } from "../calm/Working";
@@ -269,7 +269,7 @@ export function Nothing({ of, bad }: { of: keyof typeof WORDS; bad: Bad }) {
   if (bad.how === "reading") return age < 300 ? null : (
     <div className="w-nothing" role="status" data-after={Date.now() - bad.at}><Working alone /><p>{age < 10_000 ? `Reading ${name}…` : `Still reading ${name}. It is slower than usual.`}</p>{age >= 10_000 && <Button size="sm" onPress={go}>Try again</Button>}</div>
   );
-  if (bad.how === "empty") return <div className="w-nothing"><Inbox aria-hidden="true" /><p>{empty}</p><Button size="sm" onPress={go}>{add}</Button></div>;
+  if (bad.how === "empty") return <div className="w-nothing"><p>{empty}</p><Button size="sm" onPress={go}>{add}</Button></div>;
   if (bad.how === "offline") return <div className="w-nothing" role="status"><CloudOff aria-hidden="true" /><p>No network. purlis tries again by itself.</p><Button size="sm" onPress={go}>Try now</Button></div>;
   return <div className="w-nothing" data-wrong="" role="alert"><CircleAlert aria-hidden="true" /><p>{`Could not read ${name}: a file is not valid.`}</p><Button size="sm" onPress={go}>Try again</Button></div>;
 }

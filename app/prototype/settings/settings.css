@@ -43,16 +43,16 @@
 
 /* ---- A setting -------------------------------------------------------------------------------------- */
 .sf-row { position: relative; display: grid; }
-.sf-words > :is(label, h3) { display: flex; align-items: center; gap: var(--d8); box-sizing: border-box; min-block-size: 28px; padding-block: var(--d4); }
+.sf-words > :is(label, h3) { display: flex; align-items: center; gap: var(--d8); box-sizing: border-box; min-block-size: var(--h28); padding-block: var(--d4); }
 .sf-words > label { cursor: default; }
 .sf-more-words { padding: 0 !important; border: 0; background: none; color: var(--text-secondary); font: inherit; text-decoration: underline; text-decoration-color: var(--text-faint); text-underline-offset: 2px; cursor: default; border-radius: 2px; position: relative; }
 .sf-more-words::before { content: ""; position: absolute; inset: -4px; }
 .sf-more-words:hover { color: var(--text-primary); text-decoration-color: currentColor; }
 .sf-more-words:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .sf-control { min-inline-size: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.sf-control > [data-scope="switch"] { min-block-size: 28px; }
+.sf-control > [data-scope="switch"] { min-block-size: var(--h28); }
 .sf-control [role="group"] { display: grid; gap: 2px; }
-.sf-said { min-block-size: 28px; display: flex; align-items: center; }
+.sf-said { min-block-size: var(--h28); display: flex; align-items: center; }
 .sf-why { display: flex; flex-direction: column; align-items: flex-start; gap: var(--d8); margin-block-start: var(--d4) !important; color: var(--danger-base); font-size: var(--t12); line-height: var(--l16); animation: sf-in var(--ms150) ease-out; }
 .sf-note { display: flex; gap: var(--d4); margin-block-start: var(--d4) !important; }
 .sf-note > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
@@ -65,7 +65,7 @@
 .sf-settings .sf-dots [data-scope="button"] { opacity: 0; transition: opacity var(--ms100) ease-out; }
 .sf-row:is(:hover, :focus-within) .sf-dots [data-scope="button"], .sf-settings .sf-dots [data-scope="button"]:is([data-open], [aria-expanded="true"]) { opacity: 1; }
 @media (hover: none) { .sf-settings .sf-dots [data-scope="button"] { opacity: 1; } }
-.sf-after { align-self: start; display: flex; align-items: center; gap: var(--d8); min-block-size: 28px; color: var(--calm-grey); font-size: var(--t12); white-space: nowrap; }
+.sf-after { align-self: start; display: flex; align-items: center; gap: var(--d8); min-block-size: var(--h28); color: var(--calm-grey); font-size: var(--t12); white-space: nowrap; }
 .sf-settings .sf-after [data-scope="button"] { margin-inline-start: calc(-1 * var(--d8)); font-size: var(--t12); color: var(--calm-grey); }
 .sf-settings .sf-after [data-scope="button"]:is([data-hovered], [data-focus-visible]) { color: var(--text-primary); }
 .sf-swap { display: grid; }
@@ -80,13 +80,13 @@
 
 /* ---- Lists, targets, answers ---------------------------------------------------------------------------- */
 .sf-settings code, .w-ask code { font: var(--t12)/var(--l16) var(--font-mono); overflow-wrap: anywhere; user-select: text; }
-.sf-target { min-block-size: 24px; color: var(--calm-grey); font-size: var(--t12); line-height: var(--l16); }
+.sf-target { min-block-size: var(--h24); color: var(--calm-grey); font-size: var(--t12); line-height: var(--l16); }
 .sf-target code { display: block; color: var(--text-primary); }
 .w-ask .sf-target code { display: block; padding: 0; background: none; }
 .sf-control > .sf-target:first-child { padding-block-start: var(--d4); }
 .sf-answers { display: flex; flex-wrap: wrap; gap: var(--d8); margin-block-start: var(--d8); }
 .sf-list { list-style: none; inline-size: 100%; }
-.sf-list > li { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); min-block-size: 28px; }
+.sf-list > li { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); min-block-size: var(--h28); }
 .sf-settings .sf-take { opacity: 0; transition: opacity var(--ms100) ease-out; }
 :is(li, tr):is(:hover, :focus-within) > .sf-take, tr:is(:hover, :focus-within) .sf-take { opacity: 1 !important; }
 @media (hover: none) { .sf-settings .sf-take { opacity: 1; } }
@@ -107,7 +107,7 @@
 /* Over the numbers, which stand in from their box by its edge and padding. */
 .sf-settings [data-scope="table"][data-part="head"][data-align="end"] { padding-inline-end: var(--d16); }
 .sf-settings [data-scope="table"][data-part="head"] [data-part="head-tip"] { text-decoration: none; }
-.sf-settings [data-scope="table"][data-part="cell"] { padding: var(--d4) var(--d8); block-size: 36px; }
+.sf-settings [data-scope="table"][data-part="cell"] { padding: var(--d4) var(--d8); block-size: var(--h36); }
 .sf-settings [data-scope="table"]:is([data-part="head"], [data-part="cell"]):first-child { padding-inline-start: 0; }
 .sf-settings [data-scope="table"][data-part="cell"][data-group] { block-size: 40px; vertical-align: bottom; font-weight: var(--w6); }
 .sf-settings .sf-table tbody tr { border-block-start: 1px solid var(--border-subtle); }
@@ -127,7 +127,7 @@
 .sf-control .sf-number { inline-size: 80px; }
 .sf-settings[data-cells="hover"] .sf-table .sf-number [data-scope="text-input"][data-part="root"]:not(:focus-within, [data-invalid]) { border-color: transparent; background: transparent; }
 .sf-settings[data-cells="hover"] .sf-table tr:hover .sf-number [data-scope="text-input"][data-part="root"]:not(:focus-within, [data-invalid]) { border-color: var(--border-input); }
-.sf-other { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); min-block-size: 32px; inline-size: 100%; color: var(--calm-grey); }
+.sf-other { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); min-block-size: var(--h32); inline-size: 100%; color: var(--calm-grey); }
 .sf-settings [data-scope="disclosure"][data-part="trigger"] [data-scope="button"] { color: var(--calm-grey); }
 .sf-settings [data-scope="disclosure"][data-part="trigger"] [data-scope="button"][data-hovered] { color: var(--text-primary); }
 .sf-block > .sf-help { margin-block-end: var(--d8) !important; }

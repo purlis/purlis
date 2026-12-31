@@ -345,8 +345,7 @@ export function screenOf(name: string, state: string, asks = ""): string {
     `${g}●${z} ${b}Bash${z}(npm test -- basket)`,
     `  ${d}└${z} ${g}✓${z} 38 passed  ${r}✗${z} 1 failed`,
     `     ${r}keeps a basket across a reload${z}: expected 3 items, got 0`, "",
-    `${g}●${z} It fails for the right reason: the reload reads the old key. Next I'll`,
-    `  move the read behind the version check and run the suite again.`, "",
+    `${g}●${z} It fails for the right reason: the reload reads the old key. Next I'll move the read behind the version check and run the suite again.`, "",
     asks ? `${c}? ${asks}${z}` : ENDS[state]?.(d, z, y, r, g) ?? `${g}●${z} Done. ${g}39 passed${z}, nothing else changed.`,
     "", `${d}────────────────────────────────────────────────${z}`, "> ",
   ].join("\r\n");

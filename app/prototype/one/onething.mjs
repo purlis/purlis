@@ -22,6 +22,11 @@ const CLEAR = /, 0\)$|\/ 0\)$/, one = (saw) => CLEAR.test(saw.down.row) && CLEAR
 for (const view of ["chats", "repos"]) { const saw = await held(view); ok(one(saw), `${view}: a held row has one plate, and is no hovered one`, saw); }
 ok(!one(await css('#root .w-window[data-new] .w-side [data-scope][data-part="root"][data-part]:active { background: rgb(90 90 90 / .5) !important; }', () => held("chats"))), "  planted: two plates are seen");
 
+// What is said of a branch stands whole or not at all: "merged" where it is "not merged" would be untrue.
+const facts = () => run(() => [...document.querySelectorAll('[data-view="repos"] .calm-fact')].map((one) => { const box = one.getBoundingClientRect(), text = document.createRange(); text.selectNodeContents(one); const is = text.getBoundingClientRect(); return [one.textContent, is.top >= box.bottom - 1 ? "away" : is.left >= box.left - 1 && is.right <= box.right + 1 ? "whole" : "cut"]; }));
+const now = await facts(); ok(now.length > 3 && now.every(([, how]) => how !== "cut") && now.some(([, how]) => how === "whole"), "a branch's word is whole or not there", now);
+ok((await css('.w-view[data-view="repos"] .calm-fact.calm-fact::before { block-size: 0 !important; }', facts)).some(([, how]) => how === "cut"), "  planted: half a word is seen");
+
 // 3: an act that gives a right looks as it waits, says why a press did not count, at the button, and counts after.
 await run(() => window.settings.put({ open: true, expects: "waits" })); await wait(400);
 await page.locator(".sf-pages").getByText("Sandbox", { exact: true }).first().click(); await wait(60);

@@ -27,7 +27,7 @@ html[data-own-theme] .sf-settings[data-v="c"] { --front: var(--surface-overlay);
 .sf-settings[data-v="c"] .sf-words > h3 { justify-self: start; margin-inline: calc(-1 * var(--d8)); padding-inline: var(--d8); }
 .sf-settings[data-v="c"] h3:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .r2-help { grid-area: 2 / 1 / 3 / 3; margin-block: -2px var(--d4); }
-.r2-state { grid-area: 1 / 2; display: flex; flex-direction: row-reverse; align-items: center; justify-self: end; align-self: start; min-block-size: 28px; }
+.r2-state { grid-area: 1 / 2; display: flex; flex-direction: row-reverse; align-items: center; justify-self: end; align-self: start; min-block-size: var(--h28); }
 .sf-settings[data-v="c"] .sf-control { grid-area: 1 / 3 / 3 / 4; }
 .sf-settings[data-v="c"] .sf-control :is([data-scope="select"][data-part="field"], .sf-select, .sf-field) { box-sizing: border-box; inline-size: 100%; }
 .r2-across { grid-area: 3 / 1 / 4 / 4; min-inline-size: 0; padding-block: var(--d4); }
@@ -53,14 +53,14 @@ html[data-own-theme] .sf-settings[data-v="c"] { --front: var(--surface-overlay);
 .r2-changed[data-focus-visible] { outline: none !important; }
 .r2-changed[data-focus-visible] > span:last-child { outline: 2px solid var(--focus-ring); outline-offset: 0; }
 /* ---- What stands in the column ---- */
-.r2-pair { display: flex; align-items: center; gap: var(--d8); min-block-size: 28px; white-space: nowrap; }
+.r2-pair { display: flex; align-items: center; gap: var(--d8); min-block-size: var(--h28); white-space: nowrap; }
 .r2-pair > .sf-said { flex: 0 1 auto; }
 .sf-said { gap: var(--d8); }
 .sf-said > svg, .r2-force > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--calm-grey); }
-.r2-counted { display: flex; align-items: center; gap: var(--d8); min-block-size: 28px; font-size: var(--t12); color: var(--calm-grey); }
+.r2-counted { display: flex; align-items: center; gap: var(--d8); min-block-size: var(--h28); font-size: var(--t12); color: var(--calm-grey); }
 .r2-whose { min-inline-size: 0; }
 .sf-settings[data-v="c"] .sf-control .sf-number { flex: none; inline-size: 80px; }
-.r2-force { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: 28px; }
+.r2-force { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: var(--h28); }
 /* Ten of them at rest say nothing: each comes with its row. */
 .r2-force > [data-scope="button"] { opacity: 0; transition: opacity var(--ms100) ease-out; }
 .sf-row:is(:hover, :focus-within) .r2-force > [data-scope="button"] { opacity: 1; }
@@ -100,7 +100,7 @@ html[data-own-theme] .sf-settings[data-v="c"] { --front: var(--surface-overlay);
 .sf-settings .r2-filter { position: absolute !important; inset: 2px 2px auto auto; color: var(--text-secondary); }
 .sf-settings .r2-filter[aria-pressed="true"] { background: var(--step-2) !important; color: var(--text-primary); }
 .r2-search:has(.r2-filter:focus-visible, .r2-token :focus-visible) { outline: none; border-color: var(--border-input); }
-.r2-token { display: flex; align-items: center; justify-content: space-between; gap: var(--d4); margin: 0 2px 2px; padding-inline-start: var(--d8); min-block-size: 24px; border-radius: calc(var(--radius-control) - 2px); background: var(--step-1); font-size: var(--t12); line-height: var(--l16); }
+.r2-token { display: flex; align-items: center; justify-content: space-between; gap: var(--d4); margin: 0 2px 2px; padding-inline-start: var(--d8); min-block-size: var(--h24); border-radius: calc(var(--radius-control) - 2px); background: var(--step-1); font-size: var(--t12); line-height: var(--l16); }
 .r2-token > span { min-inline-size: 0; padding-block: var(--d4); }
 /* ---- The Theme page: a choice by picture ---- */
 .sf-settings .r2-themes { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: var(--d12); }

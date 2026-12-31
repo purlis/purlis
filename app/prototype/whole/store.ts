@@ -438,9 +438,8 @@ export const stopSays = (chat: Chat) => {
   return `Stopped. ${branch?.changed ? `${branch.changed} ${branch.changed === 1 ? "file" : "files"} changed` : "No files changed"}.${branch?.pushed ? ` ${branch.pushed}.` : branch?.changed ? " Nothing pushed." : ""}`;
 };
 export function stopChat(id: string) {
-  const before = { chats: state.chats };
   set(change(id, { state: "idle", doing: "Stopped by you" }));
-  say(id === frontOf(state) ? "Stopped" : `Stopped: ${state.chats[id].name}`, before);
+  say(id === frontOf(state) ? stopSays(state.chats[id]) : `${state.chats[id].name}: ${stopSays(state.chats[id])}`);
   back();
 }
 /** Every chat under this one, however deep. */
@@ -448,13 +447,12 @@ export const under = (s: S, id: string): string[] => Object.values(s.chats).filt
 /** A chat and everything under it: those that work, and those that wait for an answer. */
 /** `only`: those that were shown, when they were asked about. */
 export function stopTree(id: string, only?: string[]) {
-  const before = { chats: state.chats, asks: state.asks };
   const ids = (only ?? [id, ...under(state, id)]).filter((one) => [...(only ? ["waiting"] : []), "working", "needs", "stuck"].includes(state.chats[one].state));
   const chats = { ...state.chats };
   for (const one of ids) chats[one] = { ...chats[one], state: "idle", doing: "Stopped by you" };
   set({ chats, asks: state.asks.filter((one) => !ids.includes(one.chat)) });
   if (ids.length === 0) say("None of them was at work");
-  else say(ids.length === 1 ? "Stopped 1 chat" : `Stopped ${ids.length} chats`, before);
+  else say(ids.length === 1 ? "Stopped 1 chat. What it changed stays" : `Stopped ${ids.length} chats. What they changed stays`);
   back();
 }
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));

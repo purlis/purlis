@@ -288,12 +288,12 @@
 [data-calm] [data-scope="button"][data-part="root"] svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 
 /* ---- Controls: pick from = a plain button, type in = an edge ---------------------------------- */
-[data-calm] [data-scope="select"][data-part="root"] { block-size: 28px; border-color: var(--calm-edge); background: var(--step-1); }
+[data-calm] [data-scope="select"][data-part="root"] { block-size: var(--h28); border-color: var(--calm-edge); background: var(--step-1); }
 [data-calm] [data-scope="select"][data-part="root"]:is([data-hovered], [aria-expanded="true"]) { background: var(--step-2); }
 [data-calm] [data-scope="select"][data-part="root"][data-pressed] { background: var(--step-3); }
 [data-calm] [data-scope="select"][data-part="root"][data-invalid] { border-color: var(--danger-base); }
 [data-calm] [data-scope="select"][data-part="placeholder"] { color: var(--text-muted); }
-[data-calm] :is([data-scope="text-input"], [data-scope="combobox"])[data-part="root"]:not([data-size="touch"]) { min-block-size: 28px; border: 1px solid var(--border-input); background: var(--surface-deep); }
+[data-calm] :is([data-scope="text-input"], [data-scope="combobox"])[data-part="root"]:not([data-size="touch"]) { min-block-size: var(--h28); border: 1px solid var(--border-input); background: var(--surface-deep); }
 [data-calm] [data-scope="segmented-control"] { border-color: transparent; background: var(--step-1); }
 [data-calm] [data-scope="segment"][data-part="root"] { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); font-weight: var(--w4); }
 [data-calm] [data-scope="segment"][data-part="root"][data-hovered]:not([data-selected]) { background: var(--step-1); }

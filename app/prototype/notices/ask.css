@@ -8,7 +8,7 @@
 .w-window .n-one .n-grave { display: flex; gap: var(--d8); color: var(--text-primary); font-size: var(--t12); }
 .n-one :is(.n-grave, .n-fold) > .n-warn { flex: none; inline-size: var(--i12) !important; block-size: var(--i12) !important; margin-block-start: var(--d4); }
 /* The one row everything else is behind. Its arrow follows its words, so it needs no column. */
-.w-window .n-fold { display: flex; align-items: flex-start; gap: var(--d4); min-block-size: 24px; margin-inline: calc(-1 * var(--d4)); padding: var(--d4) var(--d4) !important; border-radius: var(--radius-control); color: var(--text-muted) !important; font-size: var(--t12) !important; line-height: var(--l16) !important; text-align: start; }
+.w-window .n-fold { display: flex; align-items: flex-start; gap: var(--d4); min-block-size: var(--h24); margin-inline: calc(-1 * var(--d4)); padding: var(--d4) var(--d4) !important; border-radius: var(--radius-control); color: var(--text-muted) !important; font-size: var(--t12) !important; line-height: var(--l16) !important; text-align: start; }
 .w-window .n-fold:hover { background: var(--step-1); color: var(--text-primary) !important; }
 .w-window .n-fold:active { background: var(--step-3); }
 .n-fold > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); margin-block-start: var(--d4); stroke-width: var(--stroke); transition: rotate var(--ms100) ease-out; }

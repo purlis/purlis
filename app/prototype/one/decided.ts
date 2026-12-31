@@ -147,7 +147,7 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "A yes never covers something behind \"2 more\"; no file's or host's name is folded into a number where the yes stands." },
     { says: "A plan grants nothing and asks nothing.", not: "Not to be seen here: only the app can prove it." },
     { says: "On a first opening purlis's strict rules hold and no policy ask comes; the edit rule above holds there too. Loosening is offered later, its result first.", not: "Not to be seen here: only the app can prove it." },
-    { says: "What comes by itself stands in one queue, at most two before the first chat works.", not: "Not built: one at a time, nobody counts to two." },
+    { says: "What comes by itself stands in one queue, at most two before the first chat works." },
     { says: "Refused: a model's yes as the default; a model that ranks who needs you; the chat in front jumping to the top." },
   ] },
   { title: "Dialogs and Settings", lines: [
@@ -232,5 +232,24 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "Before a folder is opened, the page says what leaves this Mac and to whom. I found no such plain sentence in today's app by search; a ticket of its own." },
     { says: "Opening or making a project never closes another." },
     { says: "Finished work never says anything its chat did not do or say. One source for both." },
+  ] },
+  { title: "Ruled after leaders/drawing-cost.md", lines: [
+    { says: "The look moves into the app, the prototype's code does not. Each part is built on the app's own stores, handles and beats." },
+    { says: "Nothing runs at rest: three seconds of rest with Asks open ask the page nothing; hidden, nothing wakes." },
+    { says: "The five counting tests come before the new window, red ones with today's number written down." },
+  ] },
+  { title: "Ruled after attack 34", lines: [
+    { says: "What runs out is seen from everywhere: the hand shows the time in place of the number while the ask itself is out of sight." },
+    { says: "No ask is ever called safe. The list of commands that warn can not be whole; no warning means only \"nothing known\"." },
+  ] },
+  { title: "Ruled after attack 35", lines: [
+    { says: "Five shared parts carry the window: row, button, field, persona square, heading with its quiet line. Nothing is drawn by hand beside them, and a lint holds it. M in spirit, m in the numbers" },
+    { says: "Every act that gives a right waits the same way and is seen to wait, in Asks, Settings and dialogs." },
+  ] },
+  { title: "Ruled after leaders/the-road.md", lines: [
+    { says: "A way back stays: the old frame is kept 14 days after the turn, and the choice stands where people can reach it (Settings, You, Previews), not in development builds only. Replaces \"behind a development switch\" above. m, FOR THE MAINTAINER'S WORD" },
+    { says: "Nothing of the new look begins before one real page, built from the app's own parts, looks like the prototype." },
+    { says: "Who says \"turn\": the maintainer, after days of real work in it. No date is set by us." },
+    { says: "The hand is as wide as its number; time grows it into empty room. Replaces \"one width for both\"." },
   ] },
 ];

@@ -141,8 +141,8 @@ export function TheHand() {
   );
   const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} ${n === 1 ? "needs" : "need"} you${run.length ? `, ${run.length === 1 ? "one" : run.length} of them in ${PROJECTS[run[0].project]}` : ""}${out ? ", one runs out soon, open it" : ", open Asks"}${s.quiet ? ". Quiet is on" : ""}`;
   return (
-    <Tooltip tip={tip}>
+    <span className="w-hand-room"><Tooltip tip={tip}>
       <HandButton n={n} time={out?.time} mode={switches.hand} beat={q().hops} quiet={s.quiet} aria-label={says} onClick={() => (out ? openOne(out.id) : openAsks())} nine={choices.count === "nine" || switches.count === "nine"} />
-    </Tooltip>
+    </Tooltip></span>
   );
 }

@@ -37,7 +37,11 @@ export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: 
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
 let waits: Asked[] = [], own: Asked | null = null, keyAt = 0, pump = 0;
-addEventListener("keydown", () => { keyAt = performance.now(); }, true);
+let alone = 0;
+addEventListener("keydown", (event) => { keyAt = performance.now(); did(event); }, true);
+/** Work, not an answer to a dialog: after it two more may come by themselves. */
+const did = (event: Event) => { if (!(event.target as Element).closest?.('[role="dialog"], [role="alertdialog"], .one-bar')) alone = 0; };
+addEventListener("pointerdown", did, true);
 /** A project's changed policy is an ask in the hand, on its own project: it holds nothing up, and is answered when the person wants. */
 export function policyAsks(name: string) {
   const project = PROJECTS.indexOf(name);
@@ -61,7 +65,8 @@ export function comeByItself(dialog: Asked) {
     const s = get();
     if (s.dialog === null) own = null;
     if (waits.length === 0) { if (own === null) { clearInterval(pump); pump = 0; } return; }
-    if (s.dialog || s.way || s.palette || s.leaving || performance.now() - keyAt < 1000) return;
+    if (s.dialog || s.way || s.palette || s.leaving || performance.now() - keyAt < 1000 || alone >= 2) return;
+    alone += 1;
     own = waits.shift()!;
     set({ dialog: own });
   }, 300);

@@ -78,6 +78,23 @@ function clip(line: string, cols: number) {
 
 /** Written and drawn at once. xterm draws a frame later by itself, and that frame was empty (180). PROTOTYPE: through its inner parts;
  *  the app would keep the old text until `onRender`. `__late` is the planted fault of one/jumps.mjs. */
+/** Lines that are too long break between words, as a harness breaks its own; what follows stands under the first word. */
+function byWords(text: string, cols: number): string {
+  return text.split("\r\n").map((line) => {
+    if (line.includes("\b") || line.replace(/\x1b\[[\d;]*m/g, "").length <= cols) return line;
+    const plain = line.replace(/\x1b\[[\d;]*m/g, "");
+    // A rule across the page is as long as the page.
+    if (/^─+$/.test(plain)) return line.replace(plain, plain.slice(0, cols));
+    const under = /^ *(?:[●✻>⏺] )?/.exec(line.replace(/\x1b\[[\d;]*m/g, ""))![0].length;
+    let out = "", at = 0;
+    for (const word of line.match(/ +|[^ ]+/g) ?? []) {
+      const wide = word.replace(/\x1b\[[\d;]*m/g, "").length;
+      if (at > under && at + wide > cols) { out = `${out.replace(/ +$/, "")}\r\n${" ".repeat(under)}`; at = under; if (word.trim() === "") continue; }
+      out += word; at += wide;
+    }
+    return out;
+  }).join("\r\n");
+}
 function drawNow(pane: Terminal, text: string) {
   const core = (pane as unknown as { _core?: { writeSync?: (data: string) => void; _renderService?: { _renderRows?: (from: number, to: number) => void } } })._core;
   if ((window as { __late?: boolean }).__late || !core?.writeSync) return pane.write(text);
@@ -128,7 +145,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      drawNow(pane, `\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`);
+      drawNow(pane, `\x1bc${program === "talk" ? byWords(`${screenFor(get().chats[id], asksIn(id))}${told.get(id) ?? ""}`, pane.cols) : `${page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();

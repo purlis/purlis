@@ -64,11 +64,11 @@
 /* ---- What a tab holds ---------------------------------------------------------------------------------------- */
 .w-tab-words > .w-tab-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-window .w-tab > button > .w-tab-panes { display: flex; align-items: center; gap: var(--d8); overflow: visible; }
-.w-tab-panes > span { position: relative; display: block; block-size: 24px; }
+.w-tab-panes > span { position: relative; display: block; block-size: var(--h24); }
 .w-tab-panes > small { color: var(--text-muted); font-size: var(--t12); }
 /* The pane in front, among them: a short line under its mark. */
 .w-tab[data-on] .w-tab-panes > [data-on]::after { content: ""; position: absolute; inset: auto auto -2px 0; inline-size: 20px; block-size: 2px; border-radius: 1px; background: var(--text-secondary); }
-.w-page-icon { flex: none; display: grid; place-items: center; inline-size: 20px; block-size: 24px; color: var(--text-secondary); }
+.w-page-icon { flex: none; display: grid; place-items: center; inline-size: 20px; block-size: var(--h24); color: var(--text-secondary); }
 .w-page-icon > svg { inline-size: var(--i16); block-size: var(--i16); }
 .w-rest-tabs .calm-shape { inline-size: 12px; block-size: 12px; }
 
@@ -82,7 +82,7 @@
 /* ---- A pane whose tab says its name ----------------------------------------------------------------------------- */
 .w-window .w-pane[data-head="doing"] { --round-it: 60px; }
 .w-window .w-pane[data-head="none"] { --round-it: 36px; }
-.w-window .w-pane[data-head="doing"] .w-pane-head { block-size: 36px; }
+.w-window .w-pane[data-head="doing"] .w-pane-head { block-size: var(--h36); }
 .w-window .w-pane[data-head="none"] > .w-held, .w-window .w-pane[data-head="none"] > .w-peek { inset-block-start: 8px; }
 .w-page { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: var(--d8) var(--d16); font: var(--t13)/var(--l20) var(--terminal-font-family, var(--font-mono)); }
 .w-page code { font: inherit; }

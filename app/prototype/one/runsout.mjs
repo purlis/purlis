@@ -4,7 +4,7 @@ const { open } = await import(process.env.LOOK ?? "./look.mjs");
 const theme = process.argv[2] ?? "dark", shots = process.env.TMPDIR ?? "/tmp";
 let bad = 0;
 const ok = (is, says, saw = "") => { if (!is) bad++; console.log(is ? "ok " : "BAD", says, is ? "" : JSON.stringify(saw)?.slice(0, 400)); };
-const hand = () => { const on = document.querySelector(".w-hand"), at = on.getBoundingClientRect(); return { says: on.innerText.trim(), label: on.ariaLabel, wide: Math.round(at.width * 10) / 10, cut: on.scrollWidth > on.clientWidth + 1 }; };
+const hand = () => { const on = document.querySelector(".w-hand"), at = on.getBoundingClientRect(); return { says: on.innerText.trim(), label: on.ariaLabel, wide: Math.round(at.width * 10) / 10, right: Math.round(at.right), beside: Math.round([...document.querySelectorAll(".w-title button")].filter((one) => one.getBoundingClientRect().right <= at.left + 1).at(-1)?.getBoundingClientRect().right ?? 0), cut: on.scrollWidth > on.clientWidth + 1 }; };
 const TIME = /^(\d\d? s|\d min)$/;
 async function window_(query, width, height, does) {
   const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}${query}`, width, height });
@@ -25,7 +25,7 @@ await window_("", 1440, 900, async ({ page, wait, run, soon, opened }) => {
   const rest = await run(hand); ok(/^\d+\+?$/.test(rest.says), "at rest the hand has its number", rest);
   await run(() => window.settings.put({ open: true })); await wait(300);
   const id = await soon(); await wait(900); const now = await run(hand);
-  ok(TIME.test(now.says) && now.wide === rest.wide && !now.cut, "Settings in front: the hand shows the time, in the same width", [rest, now]);
+  ok(TIME.test(now.says) && now.right === rest.right && now.beside === rest.beside && now.wide > rest.wide && !now.cut, "Settings in front: the hand shows the time, grows to its left, and nothing beside it moves", [rest, now]);
   await page.screenshot({ path: `${shots}/runs-settings-${theme}.png` });
   await page.locator(".w-hand").click(); await wait(900); const at = await opened(id); ok(at?.open && at.whole && at.on, "a press opens that ask, wholly in view", at);
   ok(!TIME.test((await run(hand)).says), "in sight the number is back", await run(hand));
@@ -47,7 +47,7 @@ await window_("", 1440, 900, async ({ page, wait, run, soon, opened }) => {
   ok(/Back, waits for you/.test(row.row ?? "") && row.hand && row.tab, "back after a stop: row and tab say it, with the hand", row); ok(/Back, waits for you/.test(row.asks ?? ""), "and Asks has it", row); void before;
 });
 await window_("", 554, 379, async ({ page, wait, run, soon, opened }) => {
-  const rest = await run(hand), id = await soon(); await wait(1000); const now = await run(hand); ok((TIME.test(now.says) || (await opened(id))?.open) && (!TIME.test(now.says) || now.wide === rest.wide || rest.says === "") && !now.cut, "1024 by 700 at text 24, which is 554 by 379: the time or the ask is in sight", [rest, now, await opened(id)]);
+  const rest = await run(hand), id = await soon(); await wait(1000); const now = await run(hand); ok((TIME.test(now.says) || (await opened(id))?.open) && (!TIME.test(now.says) || now.right === rest.right || rest.says === "") && !now.cut, "1024 by 700 at text 24, which is 554 by 379: the time or the ask is in sight", [rest, now, await opened(id)]);
   await page.screenshot({ path: `${shots}/runs-small-${theme}.png` });
 });
 console.log(bad ? `${bad} not as it should be` : "PASS");

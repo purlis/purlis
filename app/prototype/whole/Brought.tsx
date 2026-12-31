@@ -169,7 +169,7 @@ export function FinishedWork({ id }: { id: string }) {
           {fin.shown && piece.output && <pre className="fw-out" aria-label="What npm test wrote">{piece.output.map((line, n) => <span key={n} data-bad={/^✗|failed$|expected/.test(line.trim()) && !/ 0 failed/.test(line) || undefined}>{line}{"\n"}</span>)}</pre>}
           <dl className="fw-facts">
             {(back || piece.asked) && <><dt>You asked</dt><dd>{back ? fin.asked : piece.asked}</dd></>}
-            {(fin.says ?? piece.says) && <><dt>It says</dt><dd><Says text={fin.says ?? piece.says} whole={whole} turn={() => setWhole(!whole)} /></dd></>}
+            {(fin.says ?? piece.says) && <><dt>{t.undone ? "It said" : "It says"}</dt><dd><Says text={`${t.undone ? "Before you went back: " : ""}${fin.says ?? piece.says}`} whole={whole} turn={() => setWhole(!whole)} /></dd></>}
           </dl>
           <p className="fw-where">
             {[piece.bare ? "In the project's folder" : branch, !piece.bare && !t.gone && !t.discarded && piece.files.length > 0 && (t.merged === "all" ? "merged into main" : t.merged === "some" ? `${some(t.later.length, "change")} not in main` : "not merged"), t.behind > 0 && t.merged !== "all" && `main has ${some(t.behind, "newer commit")}`, t.loose.length > 0 && `${some(t.loose.length, "file")} not committed`, back && same > 0 && `${same} of ${some(fin.sent.length, "commented line")} not changed`].filter(Boolean).join(" · ")}

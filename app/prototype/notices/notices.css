@@ -74,7 +74,7 @@ body textarea { overscroll-behavior-y: none; }
 .w-window .n-ask .n-reads { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .n-warn { color: var(--state-unreadable) !important; inline-size: var(--i12) !important; block-size: var(--i12) !important; }
 /* Room for what comes: the words after the forge was read are no longer than this. */
-.n-stopped { min-block-size: 36px; margin-block-start: var(--d4); color: var(--text-primary); font-size: var(--t13); line-height: var(--l18); }
+.n-stopped { min-block-size: var(--h36); margin-block-start: var(--d4); color: var(--text-primary); font-size: var(--t13); line-height: var(--l18); }
 .w-window .n-stopped > p { margin: 0; color: var(--text-primary); }
 [data-rest]:focus { outline: none; }
 [data-rest]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -94,21 +94,21 @@ body textarea { overscroll-behavior-y: none; }
 .n-row-mark { flex: none; inline-size: 24px; display: grid; place-items: center; color: var(--text-muted); }
 .n-row-mark > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 /* Closed: what it asks is whole, on as many rows as it takes. */
-.w-window .n-row { block-size: auto; min-block-size: 44px; padding-block: var(--d4) !important; }
+.w-window .n-row { block-size: auto; min-block-size: var(--h44); padding-block: var(--d4) !important; }
 .n-row .w-first { white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .n-row .w-second > b { font-weight: var(--w4); color: var(--text-primary); }
 .n-row .n-left { display: inline-block; }
 /* Where an ask stood: its room, held while somebody is in the list, with a word in it. */
 /* Its word stands at the top under a hairline: done, not a hole. */
-.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: var(--d8); min-block-size: 44px; margin-block-end: var(--d8); padding: var(--d8) var(--d12) var(--d4); border-block-start: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: var(--d8); min-block-size: var(--h44); margin-block-end: var(--d8); padding: var(--d8) var(--d12) var(--d4); border-block-start: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
 .n-ghost > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
 .n-ghost > span { flex: 1 1 0; min-inline-size: 0; }
 .n-ghost b { display: block; font-weight: var(--w4); color: var(--text-secondary); }
 .n-ghost span > span { display: block; }
 .n-area { display: contents; }
-.n-below { flex: none; block-size: 36px; box-sizing: border-box; padding: var(--d4) var(--d8); }
+.n-below { flex: none; block-size: var(--h36); box-sizing: border-box; padding: var(--d4) var(--d8); }
 .n-below:empty { visibility: hidden; }
-.w-window .n-below > button { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: 28px; padding-inline: var(--d8); border-radius: var(--radius-control); background: var(--step-1); color: var(--text-secondary); font-size: var(--t12); }
+.w-window .n-below > button { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: var(--h28); padding-inline: var(--d8); border-radius: var(--radius-control); background: var(--step-1); color: var(--text-secondary); font-size: var(--t12); }
 .w-window .n-below > button:hover { background: var(--step-2); color: var(--text-primary); }
 .w-window .n-below > button:active { background: var(--step-3); }
 .n-below svg { inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
@@ -118,7 +118,7 @@ body textarea { overscroll-behavior-y: none; }
 /* How far a slow yes is, in the place of the answers that are off. */
 .w-window .w-answers { position: relative; }
 .w-answers[data-far] > :not([data-work], .n-far) { visibility: hidden; }
-.n-far { position: absolute; display: flex; align-items: center; min-block-size: 28px; color: var(--text-secondary); font-size: var(--t12); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n-far { position: absolute; display: flex; align-items: center; min-block-size: var(--h28); color: var(--text-secondary); font-size: var(--t12); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ---- Every changed line, in the main area ------------------------------------------------------ */
 .n-lines { padding-block: var(--d4); border-radius: min(var(--r6), var(--radius-md)); background: var(--terminal-background); color: var(--terminal-foreground); font: var(--t12)/var(--l16) var(--font-mono); user-select: text; }
@@ -132,7 +132,7 @@ body textarea { overscroll-behavior-y: none; }
 .n-lines > [data-fresh] > b { flex: none; padding-inline-start: var(--d8); font: var(--w6) var(--t12)/var(--l16) var(--font-ui); }
 .n-small { display: grid; gap: var(--d4); }
 .n-view { position: relative; flex: 1 1 0; min-block-size: 0; display: flex; flex-direction: column; border-radius: var(--round); background: var(--front); box-shadow: inset 0 0 0 1px var(--edge-front); overflow: hidden; }
-.n-view > header { flex: none; display: flex; align-items: center; gap: var(--d8); block-size: 44px; padding-inline: var(--d8) var(--d16); }
+.n-view > header { flex: none; display: flex; align-items: center; gap: var(--d8); block-size: var(--h44); padding-inline: var(--d8) var(--d16); }
 .w-window .n-view h2 { font-size: var(--t15); font-weight: var(--w6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .n-view h2 code { font-size: var(--t13); }
 .n-view-scroll { flex: 1 1 0; min-block-size: 0; overflow: auto; outline-offset: -2px; }
@@ -140,7 +140,7 @@ body textarea { overscroll-behavior-y: none; }
 .w-window .n-view-in > h3 { padding-block: var(--d12) var(--d4); color: var(--text-muted); font-size: var(--t12); }
 .n-change { display: grid; gap: var(--d4); margin-block-end: var(--d12); }
 .n-change[data-folded] { margin: 0; }
-.w-window .n-change > button { display: flex; align-items: center; gap: var(--d4); min-block-size: 28px; padding-inline: var(--d8); margin-inline: calc(-1 * var(--d8)); border-radius: var(--radius-control); }
+.w-window .n-change > button { display: flex; align-items: center; gap: var(--d4); min-block-size: var(--h28); padding-inline: var(--d8); margin-inline: calc(-1 * var(--d8)); border-radius: var(--radius-control); }
 .n-change > button:hover { background: var(--step-1) !important; }
 .n-change > button:active { background: var(--step-3) !important; }
 .n-change > button > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); transition: rotate var(--ms100) ease-out; }
@@ -184,7 +184,7 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-term .xterm { cursor: text; }
 .n-term .xterm-viewport { background: transparent !important; }
 .w-window[data-says="doing"] .w-pane { --head-high: 45px; }
-.n-line { position: absolute; z-index: 2; inset: var(--head-high, 37px) 8px auto auto; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--d8); inline-size: max-content; max-inline-size: min(320px, calc(100% - 16px)); min-block-size: 32px; padding: var(--d4) var(--d4) var(--d4) var(--d12); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-drop var(--ms150) ease-out; }
+.n-line { position: absolute; z-index: 2; inset: var(--head-high, 37px) 8px auto auto; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--d8); inline-size: max-content; max-inline-size: min(320px, calc(100% - 16px)); min-block-size: var(--h32); padding: var(--d4) var(--d4) var(--d4) var(--d12); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-drop var(--ms150) ease-out; }
 /* Low, at the pane's end. */
 .n-line[data-at="low"] { inset-block: auto 4px; animation-name: w-rise; }
 .n-line-what { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: flex-start; gap: var(--d8); }
@@ -218,9 +218,9 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-settings > nav { flex: none; inline-size: 144px; }
 .n-settings > div { flex: 1 1 0; max-inline-size: 560px; }
 .w-window .n-settings .calm-title { font-size: var(--t18); font-weight: var(--w6); }
-.n-nav { inline-size: 100%; block-size: 28px !important; color: var(--text-muted) !important; }
+.n-nav { inline-size: 100%; block-size: var(--h28) !important; color: var(--text-muted) !important; }
 .n-nav[aria-current] { background: var(--step-1) !important; color: var(--text-primary) !important; }
-.n-setting { display: flex; align-items: center; justify-content: space-between; min-block-size: 52px; margin-inline: calc(-1 * var(--d12)); padding-inline: var(--d12); border-radius: var(--radius-lg); }
+.n-setting { display: flex; align-items: center; justify-content: space-between; min-block-size: var(--h52); margin-inline: calc(-1 * var(--d12)); padding-inline: var(--d12); border-radius: var(--radius-lg); }
 .n-setting > span { display: grid; }
 .n-setting b { font-weight: var(--w4); }
 .n-setting .n-by { display: flex; align-items: center; gap: var(--d4); }
