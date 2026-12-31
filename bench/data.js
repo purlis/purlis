@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798742830254,
+  "lastUpdate": 1798747169125,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94878,6 +94878,48 @@ window.BENCHMARK_DATA = {
             "value": 101.14648500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.516, 100.820, 101.146, 102.293, 102.760 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "964ba83fe717e9e1861b269b9314d2848899b1a6",
+          "message": "C3-02: a chat's merge of a task's head waits where a GitLab project may have a merge train (#11185)\n\nA merge by a chat above the one that pushed the head is held for the person when the GitLab project has a merge train, or when GitLab does not say. The project is read first, and the instance only where the project leaves the field out: a Community Edition has no trains. Neither answer is kept. A chat's merge of its own head is exempt and reads nothing.\n\nPart of #10500, #10669.\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6DSNE0ABY5EG40ANM7PW7N\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T18:56:10Z",
+          "tree_id": "3ad91a3e52865cee115666830bccacf425ab9ace",
+          "url": "https://github.com/purlis/purlis/commit/964ba83fe717e9e1861b269b9314d2848899b1a6"
+        },
+        "date": 1798747139320,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5741725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.564, 0.574, 0.576, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2855925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.186, 16.203, 16.286, 16.307, 16.313 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1034925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 98.820, 100.256, 102.103, 102.217, 102.845 ms"
           }
         ]
       }
