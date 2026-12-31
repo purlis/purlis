@@ -1869,7 +1869,7 @@ fn a_project_heard_of_after_it_is_open_again_takes_no_number_from_the_chats_mark
 /// Chat `session`'s harness, or one in its shell, says that it is in conversation `said`, as the board has the
 /// chat in `now`.
 #[cfg(unix)]
-fn hears(held: &Held, session: u32, said: &str, now: &str) {
+fn says_it_is_in(held: &Held, session: u32, said: &str, now: &str) {
     use purlis_core::hookwire::{Conversation, Report};
     let report = Report {
         chat: session,
@@ -1922,12 +1922,12 @@ fn a_chat_moved_to_the_conversation_of_another_is_given_its_words_and_by_any_oth
     let is_reached = || !seen::would_give_words(std::slice::from_ref(&teller), true, &id);
 
     for now in ["its-first", "a-branch", "its-first", "not-known"] {
-        hears(&held, session, now, now);
+        says_it_is_in(&held, session, now, now);
     }
-    hears(&held, session, "of-the-teller", "not-known");
+    says_it_is_in(&held, session, "of-the-teller", "not-known");
     assert!(!is_reached() && !seen::is_marked(&id));
 
-    hears(&held, session, "of-the-teller", "of-the-teller");
+    says_it_is_in(&held, session, "of-the-teller", "of-the-teller");
 
     assert!(is_reached());
     assert!(!seen::is_marked(&id), "it is still masked");
@@ -1947,22 +1947,22 @@ fn a_chat_that_comes_back_to_anothers_conversation_is_given_what_was_said_there_
     let (other, comes) = another_chat_of(&held);
     let is_given =
         |from: &String, to: &str| !seen::would_give_words(std::slice::from_ref(from), true, to);
-    hears(&held, session, "of-the-owner", "of-the-owner");
+    says_it_is_in(&held, session, "of-the-owner", "of-the-owner");
     for now in ["its-own", "of-the-owner", "its-own"] {
-        hears(&held, other, now, now);
+        says_it_is_in(&held, other, now, now);
     }
 
     a_closed_chat_told(&owner);
     assert!(!is_given(&owner, &comes));
-    hears(&held, other, "of-the-owner", "of-the-owner");
+    says_it_is_in(&held, other, "of-the-owner", "of-the-owner");
     assert!(is_given(&owner, &comes));
 
     a_closed_chat_told(&comes);
     assert!(!is_given(&comes, &owner));
-    hears(&held, other, "its-own", "its-own");
+    says_it_is_in(&held, other, "its-own", "its-own");
     assert!(is_given(&comes, &owner));
 
-    hears(&held, other, "of-the-owner", "of-the-owner");
+    says_it_is_in(&held, other, "of-the-owner", "of-the-owner");
     let told = seen::Teller::default().tell_read_by("told-before-it-closed-Wq6", Some(&comes));
     assert_eq!(told, Ok(()));
     assert!(!is_given(&comes, &owner));
