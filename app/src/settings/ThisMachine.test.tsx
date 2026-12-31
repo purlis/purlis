@@ -375,6 +375,21 @@ describe("You › This machine", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
+  it("keeps the keyboard on the list whose Undo was pressed, so Tab goes on from there (#10942)", async () => {
+    await thisMachine();
+    await userEvent.click(await screen.findByRole("button", { name: "Forget renamed in plane" }));
+
+    (await screen.findByRole("button", { name: "Undo" })).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement, "the focus fell to the page's body").not.toBe(document.body);
+    // The list, and none of its buttons: a second Enter must not unpin a project.
+    expect(listOf("Pins")).toHaveFocus();
+  });
+
   it("puts a pin back where it was when it was unpinned, after another unpin settled", async () => {
     await thisMachine();
     await screen.findByRole("button", { name: "Unpin ide in plane" });

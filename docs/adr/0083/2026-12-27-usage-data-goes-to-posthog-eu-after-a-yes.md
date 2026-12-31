@@ -37,7 +37,8 @@ It answers three questions, and an event that serves none of them is not collect
 
 - **Nothing is kept or sent before the yes.** At the yes, and each time purlis starts under
   it, a milestone that may have happened unrecorded is noted on the device as passed, and is never
-  sent.
+  sent. (Since #10957 only at the yes and after a time purlis was not recording:
+  [2026-12-31](2026-12-31-a-milestone-is-told-whenever-it-first-happens.md).)
 - **It is asked once, as a choice of its own.** Someone new answers it beside the choices about
   reports. Someone who already answered those gets one Inbox Notice, and their earlier answers are
   never read as a yes to this.
@@ -120,7 +121,9 @@ setup steps and their reasons are fixed in the code, in the same one place as th
   standing yes, it notes as passed what may have happened while it was not recording, such as under
   `DO_NOT_TRACK`. It cannot always tell, and then takes it that it had. So someone who said yes on
   their first day, and reached their first answer only after opening purlis again on a later day, is
-  not counted (#10806).
+  not counted (#10806). (Replaced: since #10957 that
+  person is counted, and this is judged only after a time purlis was not recording:
+  [2026-12-31](2026-12-31-a-milestone-is-told-whenever-it-first-happens.md).)
 - **A new question needs a new event**, and so a change to this record and a release. That is the
   price of a list a person can read.
 

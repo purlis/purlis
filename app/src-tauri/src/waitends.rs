@@ -22,9 +22,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use purlis_core::dispatched::Landed;
 use purlis_core::dispatchrecord::{
-    self, ABOVE_MAX_HOPS, Asked, ChatRef, Lineage, WaitsFor, lineage_of,
+    self, ABOVE_MAX_HOPS, Asked, ChatRef, Dispatches, Lineage, Link, WaitsFor, lineage_of,
 };
 use purlis_core::reopen::Mode;
+use purlis_core::requestended::{self, How};
 use purlis_core::waitingwords::{self, Became, StillMerges, WaitWord};
 
 use crate::planes::Held;
@@ -339,14 +340,19 @@ fn close_one(held: &Held, one: &Waiting, gone: &HashSet<&str>, ended: &[Ended]) 
     })
 }
 
-/// **How many waiting tasks would end were the chats of `closing` to end** (#10654), as [`look`]
-/// would end them: those below one of them, or below a waiting task that ends so, with no chat left
-/// that may wake them. What a close says before it is answered. Nothing is read where none waits.
-pub(crate) fn ending_with(held: &Held, closing: &[u32]) -> u32 {
+/// **How many waiting tasks would end were the chats of each of `closings` to end** (#10654), as
+/// [`look`] would end them: those below one of them, or below a waiting task that ends so, with no
+/// chat left that may wake them. What a close says before it is answered. The waiting tasks are read
+/// once.
+pub(crate) fn ending_with_each<const N: usize>(held: &Held, closings: [&[u32]; N]) -> [u32; N] {
     let waiting: Vec<Waiting> = waiting_now(held)
         .into_iter()
         .filter_map(|one| read(held, one))
         .collect();
+    closings.map(|closing| ending_among(held, &waiting, closing))
+}
+
+fn ending_among(held: &Held, waiting: &[Waiting], closing: &[u32]) -> u32 {
     if waiting.is_empty() {
         return 0;
     }
@@ -358,7 +364,7 @@ pub(crate) fn ending_with(held: &Held, closing: &[u32]) -> u32 {
     let closed = gone.len();
     loop {
         let before = gone.len();
-        for one in &waiting {
+        for one in waiting {
             if one.chain.iter().any(|up| gone.contains(up.id.as_str())) && ends(held, one, &gone) {
                 gone.insert(&one.id);
             }
@@ -458,6 +464,8 @@ pub(crate) struct Closing {
     request: u64,
     /// The limit of the person's purlis stopped it at, where they did not close it themselves.
     limit: Option<purlis_core::dispatchlimits::Reached>,
+    /// How its request ended while a stop or a cancel had it, and in which repo (#10659).
+    request_ended: Option<(String, How)>,
 }
 
 impl Closing {
@@ -470,11 +478,16 @@ impl Closing {
         if let Some(id) = me.id.as_deref() {
             crate::waitback::said_after(held, id);
         }
+        let request_ended = me
+            .id
+            .as_deref()
+            .and_then(|id| held.tasks().ended_in_a_stop(id));
         Some(Self {
             chat: task,
             me,
             request,
             limit: None,
+            request_ended,
         })
     }
 
@@ -498,6 +511,7 @@ impl Closing {
             },
             request,
             limit: None,
+            request_ended: None,
         })
     }
 
@@ -519,8 +533,11 @@ impl Closing {
     }
 
     /// What the asking chat, whose id is `asker`, is answered as it closes the task: that the
-    /// request is still open, and who can still merge it.
+    /// request is still open, and who can still merge it, or how it ended.
     pub(crate) fn left(&self, held: &Held, asker: Option<&str>) -> String {
+        if let Some((path, how)) = &self.request_ended {
+            return requestended::in_place_of_a_report(self.request, path, *how);
+        }
         let repo = repo_of(held, &self.me);
         waitingwords::still_open(self.request, repo.as_deref(), &self.merges(held, asker))
     }
@@ -549,6 +566,22 @@ pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
     };
     // With nobody above it, the person closed it, or set the limit, and sees it.
     if let Some(told) = chain.iter().find(stays) {
+        if let Some((repo, how)) = closed.request_ended.clone() {
+            let word = requestended::Word {
+                chat: closed.chat,
+                id: Some(id.to_owned()),
+                task: closed.me.name.clone(),
+                request: closed.request,
+                repo,
+                how,
+            };
+            if let Some(to) = held.chats().session_of_id(&told.id) {
+                crate::dispatched::request_ended_said(held, to, word);
+                crate::dispatched::told_or_settled(held, to);
+            }
+            closed.told(held);
+            return;
+        }
         let merges = closed.merges(held, Some(&told.id));
         let word = WaitWord {
             chat: closed.chat,
@@ -570,26 +603,30 @@ pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
 }
 
 /// **The open chat that can still merge the request of the task whose id is `task`** once that task
-/// has ended, by the name it is shown under. By the merge rule's own link ([`Lineage::task_on`]):
-/// its asking chat, one step up, on the branch purlis cut for it. `None` is only the person.
+/// has ended, by the name it is shown under: the nearest above it that the merge rule itself lets
+/// merge the branch purlis cut for it ([`Dispatches::link_on`]), which is its asking chat alone
+/// unless `[merge_lineage]` is in force. `None` is only the person.
 pub(crate) fn can_merge(held: &Held, task: &str) -> Option<Asked> {
     let root = held.root();
-    if !purlis_core::enforcement::lineage_in_force(root) {
-        return None;
-    }
     let me = ChatRef {
         id: Some(task.to_owned()),
         ..ChatRef::default()
     };
-    let cut = dispatchrecord::latest_for(root, &me)?.place.worktree?;
-    let lineage = lineage_of(root, task, 1);
-    let asker = lineage.asked_by().into_iter().next()?;
-    if !held.chats().id_is_open(&asker.id) {
-        return None;
-    }
-    lineage.task_on(&asker.id, &cut.branch?)?;
+    let cut = dispatchrecord::latest_for(root, &me)?
+        .place
+        .worktree?
+        .branch?;
+    let dispatches = Dispatches::of(root);
+    let above = dispatches.lineage(task, ABOVE_MAX_HOPS).asked_by();
+    // One reading of the policy for every chat asked about.
+    let can = purlis_core::enforcement::resolved_once(|| {
+        above.into_iter().find(|one| {
+            held.chats().id_is_open(&one.id)
+                && matches!(dispatches.link_on(&one.id, task, &cut), Link::Task(_))
+        })
+    })?;
     Some(Asked {
-        name: held.chats().shown_name_of(&asker.id).unwrap_or(asker.name),
-        id: asker.id,
+        name: held.chats().shown_name_of(&can.id).unwrap_or(can.name),
+        id: can.id,
     })
 }

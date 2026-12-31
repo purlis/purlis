@@ -17,11 +17,17 @@
 //! - **Without a yes nothing is kept and nothing leaves.** No answer, an answer that cannot be
 //!   read, a no, `DO_NOT_TRACK`, a yes to other [`Terms`] and a build with no recipient are all
 //!   the same to [`UsageData::record`] and [`UsageData::send_due`]: [`Sends`] says which.
-//! - **Once per device means once.** What was recorded, or had happened at the yes or when purlis
-//!   next followed under it, is noted and never told again: not after a no and another yes, and not under a new ID.
+//! - **Once per device means once.** What was recorded, or may have happened before it was, is noted
+//!   and never told again: not after a no and another yes, and not under a new ID.
+//! - **What may have happened unrecorded is judged at the yes, and again only after a time purlis was
+//!   not recording** ([`UsageData::keep_watch`], #10957). Any other milestone is told whenever it
+//!   first happens, on any later day. One that is not watched is noted as passed as it happens.
 //! - **A blocked setup step is told only while the person sets up**: until this device's first chat
 //!   is answered, or is noted as passed. So someone who has used purlis for months does not look
 //!   like someone who is stuck in setting it up (#10710).
+//! - **A day the person used purlis leaves as one summary**, once it is over ([`counted`]): in
+//!   ranges, and never twice, whatever restarts come between (#10711). Only days that a clock made
+//!   up, ahead by days and then put right, may come again as themselves.
 //! - **The ID is random, made on the yes, and replaced after 13 months.** The one replaced is kept
 //!   for as long as what was sent under it can exist, so the person can ask for that to be
 //!   deleted; it is never sent. **No send holds two IDs, and no event is sent under one and then
@@ -34,19 +40,21 @@
 //! - **What has waited 7 days is dropped.** An answer that refuses is the end of what was sent; no
 //!   answer is tried again on another day, with the same event IDs.
 //! - **A no deletes everything of Usage data**: every ID, what waits and the sent list (ruled
-//!   2026-12-28, #10806). Only what stops a repeat stays: the no, what was told or passed, and the
-//!   day of the last send. The deleted IDs are handed back once, and kept nowhere.
+//!   2026-12-28, #10806). Only what stops a repeat stays: the no, what was told or passed, the day
+//!   of the last send, and the last day counted (#10711). The deleted IDs are handed back once, and kept nowhere.
 //! - **A clock that is wrong for a while loses nothing that was sent.** The sent list and the
 //!   previous IDs are deleted by age only once they have been too old for a day. A clock that is
 //!   behind the day the ID was made records and sends nothing.
 //! - **What a newer build wrote is kept**, and is sent by none that would lose some of it.
 
+mod counted;
 pub mod fact;
 mod kept;
 pub mod recipient;
 #[cfg(feature = "test-support")]
 pub mod recording;
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -60,14 +68,15 @@ use serde_json::Map;
 use uuid::Uuid;
 
 pub use fact::{
-    About, AgentReason, Blocked, Channel, CreateProjectReason, Device, Event, Fact,
-    GetProjectReason, GitReason, LocalProjectReason, Milestone, Os, SignInReason, StartChatReason,
-    Version,
+    About, Agent, AgentReason, Blocked, Channel, CreateProjectReason, DailySummary, Device, Event,
+    Fact, Feature, GetProjectReason, GitReason, Happened, LocalProjectReason, Milestone, Os, Range,
+    SignInReason, StartChatReason, Thing, Used, Version,
 };
-pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent};
+pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent, WATCH_FILE};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};
 
-use kept::{DeviceId, Entry, Kept, Previous, SentList};
+use counted::Counts;
+use kept::{DeviceId, Entry, Kept, Previous, SentList, Watch};
 
 /// How long an ID is used.
 const ID_MONTHS: i32 = 13;
@@ -124,6 +133,17 @@ pub struct UsageData {
     /// When purlis was last known to be awake: by a look for a due send, or by the fact that ended
     /// a sleep. None before either: purlis has just opened.
     awake_at: Mutex<Option<Timestamp>>,
+}
+
+/// **What any purlis leaves on this device as it is used**, a build that knows nothing of Usage data
+/// too: the caller finds them, and they are numbers here. One that was neither seen while recording
+/// nor made by this process is another purlis's, which did not record (#10957).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// Every one that is there, or was when this process looked before.
+    pub there: BTreeSet<u64>,
+    /// Those this process made.
+    pub ours: BTreeSet<u64>,
 }
 
 /// Whether facts are kept and sent, and why not.
@@ -208,17 +228,30 @@ impl UsageData {
     ///
     /// A yes that stands is left as it is. Any other yes is a new one, with an ID of its own.
     pub fn say_yes(&self, passed: &[Milestone], now: Timestamp) -> Result<(), NotKept> {
+        self.say_yes_after(passed, &BTreeSet::new(), now)
+    }
+
+    /// [`UsageData::say_yes`] on a device that keeps [`Marks`]: `there` are the ones found before
+    /// `passed` was judged, so that a later one is known to be later.
+    pub fn say_yes_after(
+        &self,
+        passed: &[Milestone],
+        there: &BTreeSet<u64>,
+        now: Timestamp,
+    ) -> Result<(), NotKept> {
         let Some(build) = &self.host.build else {
             return Err(NotKept::NoRecipient);
         };
-        self.change(|kept| {
+        let asked = |kept: &mut Kept| {
             if kept
                 .answer
                 .as_ref()
                 .is_some_and(|said| said.yes && said.agreed_to(build.recipient.terms()))
             {
-                return Ok(());
+                return Ok(false);
             }
+            // One from before this yes is not to outlive a crash between the two writes.
+            kept::delete_watch(&self.dir)?;
             if matches!(kept.answer, Some(Answer { yes: false, .. })) {
                 // What the no could not delete is not to come back with this yes.
                 kept::delete_sent(&self.dir)?;
@@ -231,7 +264,14 @@ impl UsageData {
                 other: Map::new(),
             });
             note(kept, passed);
-            self.tidy(kept, now)
+            self.tidy(kept, now)?;
+            Ok(true)
+        };
+        self.change_then(asked, |kept, new| {
+            if *new && self.sends(kept) == Sends::Yes {
+                // Nothing is watched where it fails: the one before was deleted above.
+                let _ = self.watch(&Milestone::ALL, there.clone());
+            }
         })?;
         Ok(())
     }
@@ -259,9 +299,12 @@ impl UsageData {
                 }),
                 once: was.once,
                 last_send: was.last_send,
+                counted: was.counted,
                 ..Kept::default()
             },
         )?;
+        // One that will not go stops the next yes, which deletes it first.
+        let _ = kept::delete_watch(&self.dir);
         let sent_list_left = kept::delete_sent(&self.dir).err();
         let previous = was.previous.into_iter().map(|held| held.id);
         Ok(Deleted {
@@ -270,24 +313,141 @@ impl UsageData {
         })
     }
 
-    /// **Notes `passed` as already happened**, where facts are kept: none is told from now on. To
-    /// be called as purlis starts to follow, for what happened while it did not, such as under
-    /// `DO_NOT_TRACK`. What already waits is still sent.
+    /// **Notes `passed` as already happened**, where facts are kept, gap or none: for what leaves
+    /// evidence that stays. What already waits is still sent.
     pub fn note_passed(&self, passed: &[Milestone], now: Timestamp) -> io::Result<()> {
-        self.change_if_it_sends(
-            |kept, _| {
-                note(kept, passed);
-                Ok(())
-            },
-            now,
-        )
-        .map(|_| ())
+        let noting = |kept: &mut Kept, _: &Build| {
+            note(kept, passed);
+            Ok(())
+        };
+        self.change_if_it_sends(noting, now).map(|_| ())
+    }
+
+    /// **Judges what may have happened unrecorded, and only that** (#10957). To be called as purlis
+    /// starts and at every look, before facts are recorded.
+    ///
+    /// Where every milestone is watched, and each of `marks` was seen or is this process's own, there
+    /// was no gap: nothing is judged. Else `passed` is asked which may have happened. Those not
+    /// watched are noted by it, and are watched from now on where they had not. What already waits is
+    /// still sent.
+    ///
+    /// `marks` are none where they could not be read, which is a gap. Where facts are not kept, there
+    /// is one from now on.
+    pub fn keep_watch(
+        &self,
+        marks: Option<&Marks>,
+        passed: impl FnOnce() -> Vec<Milestone>,
+        now: Timestamp,
+    ) -> io::Result<()> {
+        let kept = kept::read(&self.dir);
+        if !kept
+            .as_ref()
+            .is_ok_and(|kept| self.sends(kept) == Sends::Yes)
+        {
+            if kept::may_watch(&self.dir) {
+                let _held = kept::lock(&self.dir);
+                // Asked again: a yes given meanwhile watches from its own moment on.
+                if !kept::read(&self.dir).is_ok_and(|kept| self.sends(&kept) == Sends::Yes) {
+                    kept::delete_watch(&self.dir)?;
+                }
+            }
+            return kept.map(|_| ());
+        }
+        let unwatched = |watch: &Watch| -> Vec<Milestone> {
+            let no_gap = marks.is_some_and(|marks| {
+                marks
+                    .there
+                    .iter()
+                    .all(|mark| watch.seen.contains(mark) || marks.ours.contains(mark))
+            });
+            let mut all = Milestone::ALL.to_vec();
+            all.retain(|one| !(no_gap && watch.milestones.contains(one.word())));
+            all
+        };
+        let there = marks.map(|marks| marks.there.clone()).unwrap_or_default();
+        let mut judged = Vec::new();
+        self.under_a_yes(|| {
+            judged = unwatched(&kept::read_watch(&self.dir).unwrap_or_default());
+            let mut watched = Milestone::ALL.to_vec();
+            watched.retain(|one| !judged.contains(one));
+            // Written though it may watch nothing yet: it is gone below if anything ends it meanwhile.
+            self.watch(&watched, there)
+        })?;
+        if judged.is_empty() {
+            return Ok(());
+        }
+        // With nothing held: a project that is slow to answer holds up no one.
+        let mut passed = passed();
+        passed.retain(|one| judged.contains(one));
+        self.note_passed(&passed, now)?;
+        self.under_a_yes(|| {
+            // One that is gone was ended after this was judged: the next look judges again.
+            let Some(mut watch) = kept::read_watch(&self.dir) else {
+                return Ok(());
+            };
+            let judged = judged.iter().map(|one| one.word().to_owned());
+            watch.milestones.extend(judged);
+            self.write_watch(&watch)
+        })
+    }
+
+    /// **purlis runs and does not record**: what happens from now on is judged before any milestone
+    /// is told ([`UsageData::keep_watch`]).
+    pub fn stop_watching(&self) -> io::Result<()> {
+        if !kept::may_watch(&self.dir) {
+            return Ok(());
+        }
+        // Held so that a purlis that is judging now does not watch again by what it found before. It
+        // goes also where the lock cannot be had.
+        let _held = kept::lock(&self.dir);
+        kept::delete_watch(&self.dir)
+    }
+
+    /// Watches `milestones`. Where that cannot be kept nothing is watched, which is only cautious. It
+    /// fails where what was watched before can be neither replaced nor ended.
+    fn watch(&self, milestones: &[Milestone], seen: BTreeSet<u64>) -> io::Result<()> {
+        self.write_watch(&Watch {
+            milestones: milestones.iter().map(|one| one.word().into()).collect(),
+            seen,
+        })
+    }
+
+    fn write_watch(&self, watch: &Watch) -> io::Result<()> {
+        if kept::read_watch(&self.dir).as_ref() == Some(watch) {
+            return Ok(());
+        }
+        kept::write_watch(&self.dir, watch).or_else(|_| kept::delete_watch(&self.dir))
+    }
+
+    /// Runs `act` with the lock held, where a yes still stands.
+    fn under_a_yes(&self, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let _held = kept::lock(&self.dir)?;
+        if self.sends(&kept::read(&self.dir)?) == Sends::Yes {
+            act()?;
+        }
+        Ok(())
     }
 
     /// **`fact` happened.** Answers whether it was kept to be sent: it is not without a yes that
     /// stands, nor a second time where it is told once, nor where it is of setting up and that is
-    /// over.
+    /// over, nor where it may not be the first ([`UsageData::keep_watch`]).
     pub fn record(&self, fact: Fact, now: Timestamp) -> io::Result<bool> {
+        let recorded = self.record_if_it_sends(fact, now);
+        if matches!(fact, Fact::Milestone { .. }) && !matches!(recorded, Ok(Some(_))) {
+            // It happened, and nothing says so.
+            self.stop_watching()?;
+        }
+        recorded.map(|kept| kept.unwrap_or(false))
+    }
+
+    /// [`UsageData::record`], and none where facts are not kept.
+    fn record_if_it_sends(&self, fact: Fact, now: Timestamp) -> io::Result<Option<bool>> {
+        let happened = match fact {
+            Fact::PersonActed => return self.count(Counts::Active, now),
+            Fact::Used(used) => return self.count(Counts::Used(used), now),
+            Fact::Milestone { milestone } => Happened::Milestone { milestone },
+            Fact::SetupBlocked(blocked) => Happened::SetupBlocked(blocked),
+        };
         let was_awake = self.was_awake(now);
         let kept = self.change_if_it_sends(
             |kept, build| {
@@ -307,24 +467,23 @@ impl UsageData {
                 if fact.is_of_setting_up() && kept.once.contains(fact::FIRST_CHAT_ANSWERED) {
                     return Ok(false);
                 }
+                let watch = kept::read_watch(&self.dir).unwrap_or_default();
+                let watched = |word: &str| watch.milestones.contains(word);
+                if fact.is_of_setting_up() && !watched(fact::FIRST_CHAT_ANSWERED) {
+                    return Ok(false);
+                }
                 if let Some(once) = fact.once()
                     && !kept.once.insert(once.to_owned())
                 {
                     return Ok(false);
                 }
-                kept.waiting.push(Entry::Whole(Event {
-                    event_id: self.random_id()?,
-                    fact,
-                    day: day(now),
-                    id,
-                    format: fact::FORMAT,
-                    about: build.about,
-                }));
-                if none_of_ours && kept.send_at.is_some_and(|due| due <= now) {
-                    // Came due with nothing to send, so it is not this fact's time.
-                    kept.send_at = None;
+                if let Fact::Milestone { milestone } = fact
+                    && !watched(milestone.word())
+                {
+                    // Noted, by the line above, as passed: it may have happened before.
+                    return Ok(false);
                 }
-                self.schedule(kept, now)?;
+                self.wait(kept, build, id, happened, day(now), now)?;
                 Ok(true)
             },
             now,
@@ -334,7 +493,59 @@ impl UsageData {
         if !was_awake {
             self.note_awake(now);
         }
-        Ok(kept.unwrap_or(false))
+        Ok(kept)
+    }
+
+    /// Counts one use on its day. A fact that is only counted leaves what [`UsageData::record`] keeps
+    /// of sleep as it is: the next look finds it out for itself.
+    fn count(&self, counts: Counts, now: Timestamp) -> io::Result<Option<bool>> {
+        self.change_if_it_sends(
+            |kept, build| {
+                if is_behind(kept, day(now)) {
+                    return Ok(false);
+                }
+                self.end_the_day(kept, build, now)?;
+                Ok(counted::count(kept, counts, day(now)))
+            },
+            now,
+        )
+    }
+
+    /// Has the summary of the day being counted wait to be sent, where that day is over and was
+    /// active. Its counts are gone from the device either way.
+    fn end_the_day(&self, kept: &mut Kept, build: &Build, now: Timestamp) -> io::Result<()> {
+        let Some(DeviceId { id, .. }) = kept.id else {
+            return Ok(());
+        };
+        if let Some((day, summary)) = counted::take_ended_day(kept, day(now)) {
+            self.wait(kept, build, id, Happened::DailySummary(summary), day, now)?;
+        }
+        Ok(())
+    }
+
+    /// Has what `happened` on `day` wait for the next send.
+    fn wait(
+        &self,
+        kept: &mut Kept,
+        build: &Build,
+        id: Uuid,
+        happened: Happened,
+        day: Date,
+        now: Timestamp,
+    ) -> io::Result<()> {
+        if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
+            // Came due with nothing to send, so it is not this one's time.
+            kept.send_at = None;
+        }
+        kept.waiting.push(Entry::Whole(Event {
+            event_id: self.random_id()?,
+            happened,
+            day,
+            id,
+            format: fact::FORMAT,
+            about: build.about,
+        }));
+        self.schedule(kept, now)
     }
 
     /// **Sends what waits, if a send is due**, by `carrier`, and answers what came of it. To be
@@ -346,6 +557,9 @@ impl UsageData {
         self.forget_old(now)?;
         let due = self.change_if_it_sends(
             |kept, build| {
+                if !is_behind(kept, day(now)) {
+                    self.end_the_day(kept, build, now)?;
+                }
                 if !self.is_due(kept, was_awake, now)? {
                     return Ok(None);
                 }
@@ -633,6 +847,7 @@ impl UsageData {
                     held.ahead_since = None;
                 }
             }
+            counted::believe_the_clock(kept, today, now);
             // Again, now that it is known which days are to come.
             drop_waited(kept, today);
             if kept
@@ -682,6 +897,15 @@ impl UsageData {
     /// One read-modify-write of what is kept. Nothing is written where `change` fails or changes
     /// nothing.
     fn change<R>(&self, change: impl FnOnce(&mut Kept) -> io::Result<R>) -> io::Result<R> {
+        self.change_then(change, |_, _| ())
+    }
+
+    /// [`UsageData::change`], and then `after` it is on the disk, with the lock still held.
+    fn change_then<R>(
+        &self,
+        change: impl FnOnce(&mut Kept) -> io::Result<R>,
+        after: impl FnOnce(&Kept, &R),
+    ) -> io::Result<R> {
         let _held = kept::lock(&self.dir)?;
         let was = kept::read(&self.dir)?;
         let mut kept = was.clone();
@@ -689,6 +913,7 @@ impl UsageData {
         if kept != was {
             kept::write(&self.dir, &kept)?;
         }
+        after(&kept, &said);
         Ok(said)
     }
 
@@ -725,6 +950,7 @@ fn retire(kept: &mut Kept) {
         });
     }
     kept.waiting.clear();
+    kept.counting = None;
     kept.send_at = None;
 }
 
@@ -753,7 +979,8 @@ fn is_behind(kept: &Kept, today: Date) -> bool {
 }
 
 /// Drops each event that has waited its days, or that a wrong clock put on a day to come, unless it
-/// is this clock that is wrong. One that says no day has none it could be kept until.
+/// is this clock that is wrong. One that says no day has none it could be kept until. The counts of
+/// a day go as its summary would.
 fn drop_waited(kept: &mut Kept, today: Date) {
     let behind = is_behind(kept, today);
     let oldest = today.saturating_sub(DAYS_WAITING.days());
@@ -761,6 +988,8 @@ fn drop_waited(kept: &mut Kept, today: Date) {
         one.day()
             .is_some_and(|happened| oldest < happened && (behind || happened <= today))
     });
+    kept.counting
+        .take_if(|counting| counting.day().is_none_or(|day| day <= oldest));
 }
 
 /// Whether nothing sent under it can be left at the service.

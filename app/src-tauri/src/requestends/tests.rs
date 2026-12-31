@@ -27,6 +27,8 @@ const PLANE: &str = "/plane";
 struct Tasks {
     waiting: Mutex<Vec<Waits>>,
     ended: Mutex<Vec<(u32, How)>>,
+    /// Those told that their request is open.
+    open: Mutex<Vec<u32>>,
     /// Whether they waited before the app started.
     restored: std::sync::atomic::AtomicBool,
 }
@@ -66,6 +68,10 @@ impl Waiting for Tasks {
         assert_eq!(path, "acme/app");
         lock(&self.waiting).retain(|it| it != one);
         lock(&self.ended).push((one.task, how));
+    }
+
+    fn still_open(&self, one: &Waits) {
+        lock(&self.open).push(one.task);
     }
 
     fn waited_before(&self, _one: &Waits) -> bool {
@@ -172,6 +178,21 @@ fn a_request_the_forge_says_is_open_keeps_its_task_waiting() {
     let (left, asked) = hears(&reader, &tasks, &naming(&[7]), |_| Ok(State::Open));
     assert_eq!((left, asked), (0, vec![7]));
     assert_eq!(tasks.ended(), []);
+}
+
+/// #11059: what was heard of it before is not so any more.
+#[test]
+fn every_task_on_a_request_the_forge_says_is_open_is_told_so() {
+    let (reader, tasks) = (Reader::default(), Tasks::on(&[7, 8, 7]));
+    hears(&reader, &tasks, &naming(&[7, 8]), |number| {
+        Ok(if number == 7 {
+            State::Open
+        } else {
+            State::Closed
+        })
+    });
+    assert_eq!(*lock(&tasks.open), [1, 3]);
+    assert_eq!(tasks.ended(), [(2, How::Closed)]);
 }
 
 /// A stale "open", or an end the task could not take yet (#10653): a later list has moved past

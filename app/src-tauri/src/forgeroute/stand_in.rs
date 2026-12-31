@@ -37,6 +37,47 @@ pub(crate) const ACCOUNT: &str = "01STANDINACCOUNT";
 /// The forge's id of `acme/app`.
 pub(crate) const REPO_ID: u64 = 41;
 
+/// **Which of the fake's repositories the project records**: `acme/app` on its GitHub, or
+/// `group/proj` on its GitLab, both read from the one bare repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OnTheFake {
+    pub(crate) kind: purlis_core::forge::Kind,
+    pub(crate) host: &'static str,
+    pub(crate) path: &'static str,
+    /// The forge's id of it.
+    pub(crate) repo_id: u64,
+}
+
+impl OnTheFake {
+    pub(crate) const GITHUB: Self = Self {
+        kind: purlis_core::forge::Kind::GitHub,
+        host: "github.com",
+        path: "acme/app",
+        repo_id: REPO_ID,
+    };
+    pub(crate) const GITLAB: Self = Self {
+        kind: purlis_core::forge::Kind::GitLab,
+        host: "gitlab.com",
+        path: "group/proj",
+        repo_id: 42,
+    };
+
+    /// It as the run's proxy is given it.
+    fn allowed(self) -> AllowedRepo {
+        let kind = match self.kind {
+            purlis_core::forge::Kind::GitHub => Kind::GitHub,
+            purlis_core::forge::Kind::GitLab => Kind::GitLab,
+        };
+        let repo = AllowedRepo::new(kind, self.host, 443, self.path, "main")
+            .expect("the fake's repository is a repo")
+            .with_forge_id(ForgeRepoId::for_a_test(self.repo_id));
+        match kind {
+            Kind::GitHub => repo.with_node_id("R_acme_app"),
+            Kind::GitLab => repo,
+        }
+    }
+}
+
 /// What the stand-in forge refuses, where it refuses anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusing {
@@ -63,6 +104,7 @@ pub(crate) fn seams(
         }))),
         credentials: Arc::new(SignedIn),
         recorded: Arc::new(OneRepo {
+            at: OnTheFake::GITHUB,
             clone: clone.to_path_buf(),
             owned_under: None,
         }),
@@ -81,6 +123,7 @@ pub(crate) fn seams_that_push(
 ) -> Seams {
     Seams {
         recorded: Arc::new(OneRepo {
+            at: OnTheFake::GITHUB,
             clone: clone.to_path_buf(),
             owned_under: Some(config.to_path_buf()),
         }),
@@ -90,14 +133,14 @@ pub(crate) fn seams_that_push(
 }
 
 /// **[`seams`], of a project the window holds** (#10642): `listener` in front of `fake`, `held` as
-/// the project's held acts and push gate, `merges` as how its merges run, the administrator's pin
-/// as the app reads it, the record of its chats' branches the app's own under `config`, and what
-/// a request names asked of `fake`, as the run's sign-in. The forge fails to take as many of the
-/// comments purlis posts as `comments` says.
+/// the project's held acts and push gate, `merges` as how its merges run, its one repository `at`
+/// served from the clone beside it, the administrator's pin as the app reads it, the record of its
+/// chats' branches the app's own under `config`, and what a request names asked of `fake`, as the
+/// run's sign-in. The forge fails to take as many of the comments purlis posts as `comments` says.
 pub(crate) fn seams_of_a_project(
     fake: &Arc<fake_forge::FakeForge>,
     listener: Arc<super::prod::CoreListenerKeeping>,
-    clone: &Path,
+    (clone, at): (&Path, OnTheFake),
     config: &Path,
     held: Arc<dyn super::HeldSinks>,
     merges: super::MergesOf,
@@ -111,6 +154,7 @@ pub(crate) fn seams_of_a_project(
         listener,
         recorded: Arc::new(ItsRecord {
             served: OneRepo {
+                at,
                 clone: clone.to_path_buf(),
                 owned_under: None,
             },
@@ -289,6 +333,7 @@ pub(crate) fn seams_nothing_is_sent_through(clone: &Path) -> Seams {
         listener: Arc::new(BindsNothing),
         credentials: Arc::new(SignedIn),
         recorded: Arc::new(OneRepo {
+            at: OnTheFake::GITHUB,
             clone: clone.to_path_buf(),
             owned_under: None,
         }),
@@ -372,9 +417,10 @@ impl Credentials for SignedIn {
     }
 }
 
-/// **The project's record of its repositories**: the stand-in's `acme/app`, served from the
+/// **The project's record of its repositories**: the stand-in's one, served from the
 /// workspace's clone, where the app reads its confirmed clones.
 struct OneRepo {
+    at: OnTheFake,
     clone: PathBuf,
     /// The machine store whose record says which branches a chat owns: none, and no chat owns any.
     owned_under: Option<PathBuf>,
@@ -383,19 +429,14 @@ struct OneRepo {
 impl Recorded for OneRepo {
     fn repos(&self, _: &Path) -> Repos {
         Repos {
-            allowed: vec![
-                AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
-                    .expect("acme/app is a repo")
-                    .with_node_id("R_acme_app")
-                    .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
-            ],
+            allowed: vec![self.at.allowed()],
             left_out: Vec::new(),
         }
     }
     fn serving_clones(&self, _: &Path) -> Vec<(String, String, PathBuf)> {
         vec![(
-            "github.com".to_owned(),
-            "acme/app".to_owned(),
+            self.at.host.to_owned(),
+            self.at.path.to_owned(),
             self.clone.clone(),
         )]
     }
@@ -418,6 +459,6 @@ impl Recorded for OneRepo {
         )
     }
     fn account(&self, _: &Path, host: &str) -> Option<String> {
-        (host == "github.com").then(|| ACCOUNT.to_owned())
+        (host == self.at.host).then(|| ACCOUNT.to_owned())
     }
 }

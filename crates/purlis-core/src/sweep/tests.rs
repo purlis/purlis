@@ -46,6 +46,7 @@ fn every_trigger_round_trips_through_the_removed_line() {
         (Trigger::Prune, "prune"),
         (Trigger::FirstSweep, "first_sweep"),
         (Trigger::SettingChanged, "setting_changed"),
+        (Trigger::DiskWait, "disk_wait"),
     ];
     for (trigger, spelled) in every {
         let written = serde_json::to_value(a_line(trigger)).expect("a line writes");
@@ -435,6 +436,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             mergeability_retry: minute,
             mergeability_retry_cap: minute * 15,
             free_space_every: minute,
+            clocks_apart: minute,
             git_timeout: 2 * minute,
             measure_at_most_every: 2 * minute,
             measure_closed_every: 10 * minute,
@@ -703,6 +705,7 @@ fn no_limit_literal_outside_limits() {
         "mergeability_retry",
         "mergeability_retry_cap",
         "free_space_every",
+        "clocks_apart",
         "git_timeout",
         "measure_at_most_every",
         "measure_closed_every",

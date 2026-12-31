@@ -47,6 +47,9 @@ use super::{
     Records, RemovedLine, RemovedWhy, Step, StepKind, TrashPath, Trigger, said, trash,
 };
 
+pub mod disk;
+pub mod run;
+
 /// **An open chat, as a clearing asks who works in a folder** (R-237): which chat stands where,
 /// which [`OpenChats::stand_at`] does not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,17 +72,13 @@ pub struct OpenNow {
     pub chats: Vec<OpenChat>,
 }
 
-/// **The yes to purlis clearing by itself.** On a person's computer it is the yes B1.2 (#8194)
-/// will write, which nothing makes yet, so there [`may_clear`] is given none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Consent {}
-
-impl Consent {
-    /// **A runner needs no yes** (D-DISK-5): clearing build outputs loses no work, and a runner has
-    /// no list to say yes on.
-    pub fn of_a_runner() -> Self {
-        Self {}
+impl OpenNow {
+    /// Who is open is not known: every folder is kept.
+    pub(super) fn not_known() -> Self {
+        Self {
+            open: super::sweeper::not_known(),
+            chats: Vec::new(),
+        }
     }
 }
 
@@ -90,6 +89,8 @@ pub struct Clearing<'a> {
     pub because: ClearedBecause,
     /// Whether its commits reached its base: under pressure, what decides [`takes`].
     pub reached_base: bool,
+    /// Whether its disk is low as it goes: for an ended chat, what decides [`takes`].
+    pub low: bool,
     /// The folder's branch, `""` where it is on none.
     pub branch: &'a str,
     pub base: &'a str,
@@ -141,7 +142,7 @@ pub enum NotCleared {
     Harness,
     #[error("it is not a build output now")]
     NotAnOutput,
-    #[error("low disk space clears only target/ in a folder whose commits are not on its base")]
+    #[error("only target/ of this folder may go now")]
     NotThisKind,
     #[error("another folder links into it")]
     LinkedInto,
@@ -188,24 +189,25 @@ pub struct Unused {
     pub since: Option<Timestamp>,
 }
 
-/// **Whether purlis may clear by itself** (R-006, D17.5): the only door to [`clear`] from the
-/// sweeper. Before the first yes, only at [`Pressure::Floor`]. The person's own clearing is the
-/// person's act.
-pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: ClearedBecause) -> bool {
-    match (because, consent) {
-        (ClearedBecause::You, _) => true,
-        (_, None) => *pressure == Pressure::Floor,
-        (ClearedBecause::Pressure, Some(_)) => pressure.is_on(),
-        (ClearedBecause::ReachedBase | ClearedBecause::ChatEnded, Some(_)) => true,
+/// **Whether purlis may clear by itself** (R-006, D17.5 as D-DISK-5 changes it): the only door to
+/// [`clear`] from the sweeper and from a runner's look. No yes is asked: what goes can be made
+/// again, so no work is lost. What goes for the disk's sake goes only while the disk is low.
+pub fn may_clear(pressure: &Pressure, because: ClearedBecause) -> bool {
+    match because {
+        ClearedBecause::Pressure => pressure.is_on(),
+        ClearedBecause::You | ClearedBecause::ReachedBase | ClearedBecause::ChatEnded => true,
     }
 }
 
 /// **Which kinds a clearing may take** (R-009, D3.3): under pressure, a folder whose commits have
 /// not reached its base loses `target/` only; every other clearing takes every kind but the
-/// harness's.
-pub fn takes(because: ClearedBecause, reached_base: bool, kind: Kind) -> bool {
+/// harness's. **What an ended chat left goes whole only while the disk is `low`** (D-DISK-4 as
+/// #10749 narrows it): with room, `target/` only. What still uses a `node_modules/`, as a dev
+/// server in the person's own terminal, writes nothing in it and holds no lock, so it is not seen.
+pub fn takes(because: ClearedBecause, reached_base: bool, low: bool, kind: Kind) -> bool {
     match because {
         ClearedBecause::Pressure if !reached_base => kind == Kind::Target,
+        ClearedBecause::ChatEnded if !low => kind == Kind::Target,
         ClearedBecause::Pressure
         | ClearedBecause::ReachedBase
         | ClearedBecause::ChatEnded
@@ -301,6 +303,36 @@ pub fn unused(
         folder: folder.clone(),
         since,
     })
+}
+
+/// **Whether a commit was made on `branch` of `folder` here**, as its reflog says. A branch just
+/// cut is in its base whole too, but its work is all uncommitted: it did not reach the base. One
+/// git keeps no reflog of, or that could not be read, says none.
+pub(super) fn committed_on(
+    plane: &Path,
+    folder: &Folder,
+    branch: &str,
+    isolation: &git::Isolated,
+) -> bool {
+    let Ok(clone) = worktree::clone_folder(plane, &folder.ws, &folder.repo) else {
+        return false;
+    };
+    let named = format!("refs/heads/{branch}");
+    crate::gitbroker::in_a_checked_folder_for(
+        plane,
+        (&folder.ws, &folder.repo, &folder.piece),
+        isolation,
+        crate::gitbroker::Reaches::Local,
+        || {
+            git::run(
+                &clone,
+                &["log", "--walk-reflogs", "--format=%gs", &named, "--"],
+                git::READ,
+            )
+            .is_ok_and(|said| said.out.lines().any(|line| line.starts_with("commit")))
+        },
+    )
+    .unwrap_or(false)
 }
 
 /// `after` before `now`, in nanoseconds since the epoch: what changed later than this is used.
@@ -562,7 +594,7 @@ fn output(
         .find(|(listed, _)| listed == path)
         .map(|(_, kind)| *kind)
         .ok_or(NotCleared::NotAnOutput)?;
-    if !takes(asked.because, asked.reached_base, kind) {
+    if !takes(asked.because, asked.reached_base, asked.low, kind) {
         return Err(NotCleared::NotThisKind);
     }
     if reached.stat.dev != reached.root_dev {
@@ -660,46 +692,68 @@ fn again(plane: &Path, folder: &Folder, output: &Output) -> Result<Reached, NotC
 }
 
 /// **When the output `at` was last used** (R-010; nanoseconds since the epoch): the latest change
-/// of it or of anything directly in it, one `stat` an entry.
-fn used_at(at: &Reached) -> io::Result<i128> {
-    let changed = |stat: &Stat| stat.ctime_ns.max(stat.mtime_ns);
-    let mut latest = changed(&at.stat);
+/// of it or of anything in it, as far below as [`changes_within`] says, one `stat` an entry. The
+/// one look a computer's clearing, a runner's and [`clear`] itself judge by.
+fn used_at(at: &Reached, kind: Kind) -> io::Result<i128> {
     let output = at.above.open_dir(&at.name)?;
-    for name in output.names()? {
-        latest = latest.max(changed(&output.stat(&name)?));
+    Ok(changed(&at.stat).max(latest_below(&output, changes_within(kind))?))
+}
+
+fn changed(stat: &Stat) -> i128 {
+    stat.ctime_ns.max(stat.mtime_ns)
+}
+
+/// The latest change of anything at most `within` folders below `dir`.
+fn latest_below(dir: &HeldDirectory, within: usize) -> io::Result<i128> {
+    let mut latest = i128::MIN;
+    for name in dir.names()? {
+        let stat = dir.stat(&name)?;
+        latest = latest.max(changed(&stat));
+        if within > 1 && stat.kind == EntryKind::Folder {
+            latest = latest.max(latest_below(&dir.open_dir(&name)?, within - 1)?);
+        }
     }
     Ok(latest)
 }
 
-/// [`used_at`], of the output at `path` in `folder`, which is at `root`.
+/// [`used_at`], of the output of `kind` at `path` in `folder`, which is at `root`.
 pub(super) fn last_used(
     plane: &Path,
     folder: &Folder,
     root: &Path,
-    path: &Path,
+    (path, kind): (&Path, Kind),
 ) -> Result<i128, NotCleared> {
     let below = path
         .strip_prefix(root)
         .ok()
         .and_then(Path::to_str)
         .ok_or(NotCleared::Outside)?;
-    used_at(&reach(plane, folder, below)?).map_err(|why| NotCleared::Unread(why.to_string()))
+    used_at(&reach(plane, folder, below)?, kind).map_err(|why| NotCleared::Unread(why.to_string()))
 }
 
-/// **Whether nobody uses the output `at`**: neither it nor anything directly in it changed later
-/// than `changed_after` (R-010; nanoseconds since the epoch), one `stat` an entry, and, for a
-/// `target/`, no build holds Cargo's locks in it, which are answered, held. What cannot be read
-/// is in use.
+/// **Whether nobody uses the output `at`**: it was not used ([`used_at`]) later than
+/// `changed_after` (R-010; nanoseconds since the epoch), and, for a `target/`, no build holds
+/// Cargo's locks in it, which are answered, held. What cannot be read is in use.
 fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, NotCleared> {
     let used = |why: InUse| NotCleared::InUse(why);
     let unread = |why: io::Error| used(InUse::NotKnown(format!("it could not be read: {why}")));
-    if used_at(at).map_err(unread)? > changed_after {
+    if used_at(at, kind).map_err(unread)? > changed_after {
         return Err(used(InUse::Changed));
     }
     let output = at.above.open_dir(&at.name).map_err(unread)?;
     match kind {
         Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
+    }
+}
+
+/// **How many folders below an output what a build of its writes is looked for.** A build that
+/// has built before writes in `target/debug/deps`, `.fingerprint` and `incremental`, and touches
+/// neither `target/` nor `target/debug/`. Of another output only what is directly in it is read.
+fn changes_within(kind: Kind) -> usize {
+    match kind {
+        Kind::Target => LOCKS_WITHIN,
+        Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => 1,
     }
 }
 

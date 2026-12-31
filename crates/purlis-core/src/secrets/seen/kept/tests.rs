@@ -565,6 +565,96 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
     assert_eq!(next.unknown_before, None);
 }
 
+/// #10619: what chats tell has only so much room, and what was told first makes it.
+#[test]
+fn what_a_window_takes_from_a_home_is_known_however_much_its_chats_tell_after() {
+    use seen::given::{Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-7p");
+    starts(dir.path());
+    let value = "told-to-a-home-alone-7q in words";
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+    assert!(take_from_a_home(&masks));
+    assert!(!seen::found_for_a_phone(value).is_empty());
+
+    let mut open = Vec::new();
+    for chat in 0..=seen::TOLD_AT_MOST / seen::A_CHATS_OWN {
+        let teller = seen::Teller::default();
+        let much = format!("{chat:03} ").repeat(seen::A_CHATS_OWN / 4);
+        for (at, part) in much.as_bytes().chunks(30_000).enumerate() {
+            let part = format!("{at:02}{}", std::str::from_utf8(part).unwrap());
+            if teller.tell(&part).is_err() {
+                break;
+            }
+        }
+        open.push(teller);
+    }
+
+    assert!(!seen::found_for_a_phone(value).is_empty());
+}
+
+/// #10619: so its chats are marked for the next start, whatever the file has room for.
+#[test]
+fn what_a_window_takes_from_a_home_is_in_no_file() {
+    use seen::given::{Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-6p");
+    starts(dir.path());
+    let value = "told-to-a-home-alone-6q in words";
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+    assert!(take_from_a_home(&masks));
+    assert!(!seen::found_for_a_phone(value).is_empty());
+
+    // It is let go of as the process ends.
+    quits();
+
+    assert!(!std::fs::exists(dir.path().join(UNWRITTEN)).unwrap());
+    starts(dir.path());
+    let (now, keyed) = searched().expect("it is open");
+    assert!(now.told.found_in(&keyed, value).is_empty());
+    assert_eq!(unknown_before(), None);
+}
+
+/// #10619: the chat that told the same here may close, and what it told goes with it.
+#[test]
+fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same_is_closed() {
+    use seen::given::{Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-8p");
+    starts(dir.path());
+    let value = "told-here-and-to-a-home-alone-8q in words";
+    let here = seen::Teller::default();
+    here.tell(value).expect("it is kept");
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(value, Some(key)).expect("it is made");
+
+    assert!(take_from_a_home(&masks));
+
+    drop(here);
+    // No two have a part in common, as a part of one is looked for too: "070 071 072 …" is the seventh's.
+    let of_another = |at: usize| {
+        let parts: Vec<String> = (0..8).map(|part| format!("{at:02}{part}")).collect();
+        parts.join(" ")
+    };
+    for at in 0..=seen::CLOSED_KEPT {
+        let another = seen::Teller::default();
+        another.tell(&of_another(at)).expect("it is kept");
+    }
+    assert!(seen::found_for_a_phone(&of_another(0)).is_empty());
+    assert!(!seen::found_for_a_phone(value).is_empty());
+}
+
 #[test]
 fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     let dir = tempfile::tempdir().unwrap();
@@ -1082,6 +1172,92 @@ fn a_chat_is_from_before_unless_the_app_saw_it_begin_whatever_time_its_id_has() 
     assert_eq!(began(&new), Some(started + 60_001));
     assert_eq!(began(&behind), Some(started));
     assert_eq!(began(&ahead), Some(0));
+}
+
+#[test]
+fn a_chat_the_person_lets_phones_be_shown_whole_is_so_after_a_restart_until_more_is_unknown() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // There is no file, so what came before this start is unknown.
+    let started = starts(dir.path());
+    let (said, not_said) = (crate::reopen::mint(), crate::reopen::mint());
+
+    show_whole(&said);
+
+    assert!(is_shown_whole(&said));
+    assert!(!is_shown_whole(&not_said));
+    // When it began is as it was: it is from before all the same.
+    assert_eq!(began(&said), Some(0));
+    quits();
+    starts(dir.path());
+    assert_eq!(unknown_before(), Some(started), "the file is whole");
+    assert!(is_shown_whole(&said));
+
+    // The file is gone, so the next start knows less than the person said it of.
+    quits();
+    std::fs::remove_file(dir.path().join(FILE)).unwrap();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+}
+
+#[test]
+fn a_chat_the_person_takes_back_is_shown_whole_no_more_also_where_the_app_is_stopped_at_once() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    starts(dir.path());
+    let said = crate::reopen::mint();
+    show_whole(&said);
+    quits();
+    starts(dir.path());
+    assert!(is_shown_whole(&said), "the file has it");
+    let before = times_said();
+
+    show_whole_no_more(&said);
+
+    assert!(!is_shown_whole(&said));
+    assert!(times_said() > before);
+    // Nothing is written after it, so the file has it still.
+    is_stopped();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+
+    // And where it is written.
+    show_whole(&said);
+    show_whole_no_more(&said);
+    quits();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+}
+
+#[test]
+fn what_the_person_said_of_a_chat_goes_as_more_becomes_unknown_and_needs_no_new_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = read(dir.path());
+    writes(&mut kept);
+    kept.shows_whole("a chat".to_owned());
+    assert!(
+        kept.owed && !kept.behind,
+        "the file only says less without it"
+    );
+    writes(&mut kept);
+    assert!(read(dir.path()).shown_whole.contains("a chat"));
+
+    kept.is_unknown_before(STARTED + 5);
+
+    assert!(kept.shown_whole.is_empty());
+    writes(&mut kept);
+    assert!(read(dir.path()).shown_whole.is_empty());
+    // Where nothing is unknown there is nothing to say it of.
+    let mut whole = Kept {
+        unknown_before: None,
+        ..read(dir.path())
+    };
+    whole.shows_whole("a chat".to_owned());
+    assert!(whole.shown_whole.is_empty());
 }
 
 #[test]

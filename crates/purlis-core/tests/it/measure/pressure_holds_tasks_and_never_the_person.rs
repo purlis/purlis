@@ -3,14 +3,17 @@
 
 //! **`pressure_holds_tasks_and_never_the_person`** (R-542, design §12), with the cases phase 2
 //! holds (D3, #8163): 50 GB / 10% on two filesystems, the 5 GB hysteresis, the floor reading,
-//! and, before the first yes, no build output cleared at all (nothing clears in phase 2).
-//! Phase 4's D5 adds the task hold, Start anyway and the one-per-reading resume at 20 GB, and
-//! D4 the clearing above and at the floor.
+//! and no build output cleared by the reading itself: clearing is the sweeper's.
+//! D5 (#8208) adds the task hold and the resume, by the disk's own numbers: 15 and 20 GB on 1 TB, 2
+//! and 3 GB on 20 GB. Start anyway, the one start per reading and the person's New branch are the
+//! app's (`handoff/tests/waits_for_disk.rs`). D4 adds the clearing above and at the floor.
 
 use std::sync::Arc;
 
+use purlis_core::diskwait;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::reposmodel::Pressure;
+use purlis_core::sweep::Limits;
 
 use super::{GB, MINUTE, advance_to_its_due, both_lanes, then_idle, two_disks, worker_on};
 
@@ -76,7 +79,7 @@ fn pressure_holds_tasks_and_never_the_person() {
         assert_eq!(pressure(&worker), is, "{why}");
     }
 
-    // At the floor, before the first yes: no build output was cleared.
+    // At the floor, the reading by itself clears nothing: that is the sweeper's to do.
     disks.volumes.set_free(&disks.alpha, GB);
     advance_to_its_due(&clock, MINUTE);
     assert_eq!(pressure(&worker)[0], Pressure::Floor);
@@ -86,5 +89,42 @@ fn pressure_holds_tasks_and_never_the_person() {
             "{} keeps its build output",
             root.display()
         );
+    }
+
+    // D5: (free, whether a new task waits, whether a waiting one starts), on each disk by itself.
+    const TENTH: u64 = GB / 10;
+    let on_1_tb = [
+        (150 * TENTH - 1, true, false),
+        (150 * TENTH, false, false),
+        (200 * TENTH - 1, false, false),
+        (200 * TENTH, false, true),
+    ];
+    let on_20_gb = [
+        (20 * TENTH - 1, true, false),
+        (20 * TENTH, false, false),
+        (30 * TENTH - 1, false, false),
+        (30 * TENTH, false, true),
+    ];
+    let limits = Limits::default();
+    for (size, rows) in [(1_000 * GB, on_1_tb), (20 * GB, on_20_gb)] {
+        for (free, holds, resumes) in rows {
+            // The other disk has 400 GB free, and lets nothing through.
+            let disks = two_disks(free, size, 400 * GB, 1_000 * GB);
+            let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+            let worker = worker_on(&disks, &clock);
+            let room = worker.room(&disks.alpha).expect("its disk");
+            assert_eq!(
+                (
+                    diskwait::holds(Some(room), false, &limits),
+                    diskwait::resumes(room, &limits)
+                ),
+                (holds, resumes),
+                "{free} free of {size}"
+            );
+            // Above the floor, one still waits where others do.
+            assert!(diskwait::holds(Some(room), true, &limits), "{free}");
+            let other = worker.room(&disks.beta).expect("its disk");
+            assert!(!diskwait::holds(Some(other), false, &limits));
+        }
     }
 }

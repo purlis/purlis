@@ -15,13 +15,15 @@ use std::time::Duration;
 
 use purlis_host::standin::StandIns;
 use purlis_host::{
-    Asking, Channel, Compose, Decide, Decided, Decider, HandOn, Hear, Hosting, ToCompose,
+    Asking, Channel, Compose, Decide, Decided, Decider, HandOn, Hands, Hear, Hosting, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, GivenMasks, Peer, Refusal, Reporting,
+    self, Answer, Client, Command, GivenMasks, Peer, ProgramKind, Pushed, Refusal, Reporting,
+    Since, StartProgram, Told,
 };
+use purlis_session_protocol::version::{Speaks, Version};
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
 use tokio::io::duplex;
@@ -102,6 +104,11 @@ impl Channel for AskingChannel {
     fn decides_with(&self, decider: Arc<dyn Decider>) {
         *self.decider.lock().unwrap() = Some(decider);
     }
+    fn home_notes(&self, link: u64, facts: &Value) {
+        if let Some(decider) = &*self.decider.lock().unwrap() {
+            decider.notes_presses(link, facts);
+        }
+    }
     fn home_told(&self, link: u64, facts: Value) -> Result<Value, String> {
         match &*self.decider.lock().unwrap() {
             Some(decider) => decider.told(link, facts),
@@ -111,6 +118,10 @@ impl Channel for AskingChannel {
     fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
         let decider = self.decider.lock().unwrap();
         decider.as_ref().unwrap().takes_masks(link, part)
+    }
+    fn home_gives_masks(&self, link: u64, list: &str, at: usize) -> Result<String, String> {
+        let decider = self.decider.lock().unwrap();
+        decider.as_ref().unwrap().gives_masks(link, list, at)
     }
 }
 
@@ -172,6 +183,12 @@ impl Decider for SaysBack {
         match part {
             "a part" => Ok(()),
             _ => Err("it is no part of a list".to_owned()),
+        }
+    }
+    fn gives_masks(&self, _: u64, list: &str, at: usize) -> Result<String, String> {
+        match (list, at) {
+            ("a list", 1) => Ok("its second part".to_owned()),
+            _ => Err("there is no such list".to_owned()),
         }
     }
     fn heard(&self, _: u32, _: &Value) {}
@@ -285,18 +302,19 @@ async fn holds_as_it_goes(hosting: &Hosting, path: &Path, before: bool, gate: &A
 }
 
 async fn linked(hosting: &Hosting) -> Client {
+    linked_as(hosting, session::speaks()).await.0
+}
+
+/// A window that speaks `speaks`, and what it is told.
+async fn linked_as(hosting: &Hosting, speaks: Speaks) -> (Client, session::Events) {
     let (a, b) = duplex(256 * 1024);
     let (client, served) = tokio::join!(
-        link::connect(
-            a,
-            session::speaks(),
-            Scope::LocalUi,
-            HELD.of(Scope::LocalUi)
-        ),
+        link::connect(a, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
         link::serve_any(b, session::speaks(), &HELD)
     );
     tokio::spawn(session::serve(served.unwrap(), hosting.clone(), None));
-    Client::new(client.unwrap()).0
+    let (client, _views, events) = Client::new(client.unwrap());
+    (client, events)
 }
 
 async fn tells(client: &Client, facts: Value) -> Result<Answer, String> {
@@ -331,6 +349,35 @@ async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
     );
     let refused = tells(&window, json!("nonsense")).await.unwrap_err();
     assert!(refused.contains("no facts of a chat"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_window_that_holds_a_project_is_given_what_its_home_masks_and_it_is_not_printed() {
+    let project = tempfile::tempdir().unwrap();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(SaysBack(String::new()));
+    let window = linked(&hosting).await;
+    let part = |at: usize| Command::HomeMasks {
+        project: PROJECT.into(),
+        list: "a list".to_owned(),
+        at,
+    };
+    assert!(window.call(part(1)).await.is_err(), "it does not hold it");
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+
+    let answered = window.call(part(1)).await.unwrap();
+
+    let expected = GivenMasks::new("its second part".to_owned());
+    assert_eq!(answered, Answer::HomeMasks(expected));
+    assert!(!format!("{answered:?}").contains("its second part"));
+    let asked = format!("{:?}", part(1));
+    assert!(asked.contains("HomeMasks"), "{asked}");
+    assert!(!asked.contains("its second part"), "{asked}");
+    let refused = window.call(part(2)).await.unwrap_err().to_string();
+    assert!(refused.contains("there is no such list"), "{refused}");
 }
 
 #[tokio::test]
@@ -501,4 +548,229 @@ async fn a_hold_carried_out_after_its_link_ended_holds_nothing() {
         })
         .await
         .expect_err("nothing holds the project");
+}
+
+/// The hands each project's decider was given, by the project.
+#[derive(Clone, Default)]
+struct HandsOut(Arc<Mutex<std::collections::HashMap<String, Arc<dyn Hands>>>>);
+
+impl HandsOut {
+    fn of(&self, project: &str) -> Arc<dyn Hands> {
+        Arc::clone(&self.0.lock().unwrap()[project])
+    }
+}
+
+impl Decide for HandsOut {
+    fn open(&self, project: &str, _: &Path) -> Option<Arc<dyn Decider>> {
+        Some(Arc::new(HasHands(project.to_owned(), self.clone())))
+    }
+}
+
+struct HasHands(String, HandsOut);
+
+impl Decider for HasHands {
+    fn given_hands(&self, hands: Arc<dyn Hands>) {
+        self.1.0.lock().unwrap().insert(self.0.clone(), hands);
+    }
+    fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
+        Decided::NotMine
+    }
+    fn told(&self, _: u64, _: Value) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn held_by(&self, _: u64) {}
+    fn let_go_by(&self, _: u64) {}
+    fn heard(&self, _: u32, _: &Value) {}
+    fn moved(&self, _: u32) {}
+    fn ended(&self, _: u32) {}
+    fn closed(&self, _: u32) {}
+    fn no_window(&self) {}
+}
+
+const OTHER: &str = "01J9PRJCT00000000000000001";
+
+/// Starts chat `number` of `project`, and answers its program's id.
+async fn starts(window: &Client, project: &str, number: u32) -> String {
+    window
+        .start_program(StartProgram {
+            number: Some(number),
+            ..StartProgram::of(project, ProgramKind::Harness)
+        })
+        .await
+        .expect("it starts")
+}
+
+/// `acts`, off the test's runtime, as a decider calls the host.
+async fn off<T: Send + 'static>(acts: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(acts).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_decider_types_into_its_projects_chat_and_ends_it_with_no_window_there() {
+    let project = tempfile::tempdir().unwrap();
+    let (runs, out) = (StandIns::default(), HandsOut::default());
+    let hosting = Hosting::hearing_with(NothingRuns, runs.clone(), Hears::default())
+        .deciding_with(out.clone());
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let program = starts(&window, PROJECT, 7).await;
+    let chat = runs.last();
+    drop(window);
+    let hands = out.of(PROJECT);
+    assert_eq!(hands.program_of(7), Some(program.clone()));
+    assert_eq!(hands.program_of(8), None);
+    let (typing, named) = (Arc::clone(&hands), program.clone());
+    off(move || typing.types(&named, b"report\r"))
+        .await
+        .unwrap();
+    assert_eq!(chat.seen().typed, b"report\r");
+    assert!(!chat.seen().stopped);
+    off(move || hands.ends(&program, true)).await.unwrap();
+    assert!(chat.seen().stopped);
+}
+
+#[tokio::test]
+async fn a_decider_reaches_no_chat_of_another_project_and_no_run_started_since() {
+    let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (runs, out) = (StandIns::default(), HandsOut::default());
+    let hosting = Hosting::hearing_with(NothingRuns, runs.clone(), Hears::default())
+        .deciding_with(out.clone());
+    let window = linked(&hosting).await;
+    for (id, at) in [(PROJECT, &project), (OTHER, &other)] {
+        window
+            .hold_project(id, at.path().to_str().unwrap())
+            .await
+            .unwrap();
+    }
+    let another_s = starts(&window, OTHER, 7).await;
+    let its_chat = runs.last();
+    let first = starts(&window, PROJECT, 7).await;
+    window
+        .call(Command::Close {
+            program: first.clone(),
+        })
+        .await
+        .unwrap();
+    let second = starts(&window, PROJECT, 7).await;
+    let since = runs.last();
+    let hands = out.of(PROJECT);
+    assert_eq!(hands.program_of(7), Some(second));
+    off(move || {
+        for program in [another_s, first] {
+            assert!(hands.types(&program, b"x").is_err());
+            assert!(hands.ends(&program, true).is_err());
+        }
+    })
+    .await;
+    for chat in [its_chat, since] {
+        assert!(chat.seen().typed.is_empty());
+        assert!(!chat.seen().stopped);
+    }
+}
+
+/// How often `events` says that a home moved, until it has said nothing for a while.
+async fn moves_told(events: &mut session::Events) -> Vec<String> {
+    let mut told = Vec::new();
+    while let Ok(Some(one)) = tokio::time::timeout(Duration::from_millis(600), events.recv()).await
+    {
+        if let Told::Pushed(Pushed::HomeMoved { project }) = one {
+            told.push(project);
+        }
+    }
+    told
+}
+
+#[tokio::test]
+async fn a_window_is_told_that_its_home_moved_and_not_once_for_each_move() {
+    let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let out = HandsOut::default();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(out.clone());
+    let before = Speaks::new([Version {
+        minor: session::HOME_STOPS.minor - 1,
+        ..session::HOME_STOPS
+    }]);
+    let (window, mut told) = linked_as(&hosting, session::speaks()).await;
+    let (of_another, mut another_told) = linked_as(&hosting, session::speaks()).await;
+    let (older, mut older_told) = linked_as(&hosting, before).await;
+    for (client, id, at) in [
+        (&window, PROJECT, &project),
+        (&of_another, OTHER, &other),
+        (&older, PROJECT, &project),
+    ] {
+        client.subscribe(Since::default()).await.unwrap();
+        let at = at.path().to_str().unwrap();
+        client.hold_project(id, at).await.unwrap();
+    }
+
+    let hands = out.of(PROJECT);
+    for _ in 0..20 {
+        hands.home_moved();
+    }
+    let (told, another, older) = tokio::join!(
+        moves_told(&mut told),
+        moves_told(&mut another_told),
+        moves_told(&mut older_told)
+    );
+    assert_eq!(told, vec![PROJECT.to_owned()]);
+    assert_eq!((another, older), (vec![], vec![]));
+}
+
+/// A home that takes what it is told only once its gate opens, as one that writes meanwhile.
+/// It keeps what it was noted meanwhile.
+struct TakesItsTime(Arc<Gate>, Arc<Mutex<Vec<Value>>>);
+
+impl Decide for TakesItsTime {
+    fn open(&self, _: &str, _: &Path) -> Option<Arc<dyn Decider>> {
+        let (gate, noted) = (Arc::clone(&self.0), Arc::clone(&self.1));
+        Some(Arc::new(TakesItsTime(gate, noted)))
+    }
+}
+
+impl Decider for TakesItsTime {
+    fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
+        Decided::NotMine
+    }
+    fn notes_presses(&self, _: u64, facts: &Value) {
+        self.1.lock().unwrap().push(facts.clone());
+    }
+    fn told(&self, _: u64, _: Value) -> Result<Value, String> {
+        self.0.passes();
+        Ok(Value::Null)
+    }
+    fn held_by(&self, _: u64) {}
+    fn let_go_by(&self, _: u64) {}
+    fn heard(&self, _: u32, _: &Value) {}
+    fn moved(&self, _: u32) {}
+    fn ended(&self, _: u32) {}
+    fn closed(&self, _: u32) {}
+    fn no_window(&self) {}
+}
+
+/// On one runtime thread, as the host has.
+#[tokio::test]
+async fn a_home_that_takes_its_time_over_what_it_is_told_holds_up_no_other_command() {
+    let project = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let noted = Arc::default();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(TakesItsTime(Arc::clone(&gate), Arc::clone(&noted)));
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+
+    let opens = async {
+        gate.has_someone().await;
+        // Noted before the slow part, so an end that comes behind it finds it.
+        assert_eq!(*noted.lock().unwrap(), vec![json!({"presses": []})]);
+        starts(&window, PROJECT, 7).await;
+        gate.opens();
+    };
+    let (told, ()) = tokio::join!(tells(&window, json!({"presses": []})), opens);
+    told.expect("it is taken");
 }

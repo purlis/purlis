@@ -3888,6 +3888,61 @@ fn a_port_withdrawn_while_a_chat_runs_is_withdrawn_from_a_browser_it_opens_after
     assert_eq!(*narrowed.lock().unwrap(), [1, 1]);
 }
 
+/// Chat `session` of `chats`, open as a start in `plane` with `grants` records it on
+/// [`a_machine`], with no program started.
+fn open_as_started(
+    chats: &Chats,
+    plane: &std::path::Path,
+    session: u32,
+    grants: purlis_core::sandbox::grant::Grants,
+) {
+    let decided = purlis_core::sandbox::decide_granted(
+        Harness::ClaudeCode,
+        plane,
+        &a_machine(),
+        &|_| true,
+        &purlis_core::sandbox::Person {
+            opt_out: None,
+            level_as: None,
+            made: &purlis_core::sandbox::Made::Relaunch,
+        },
+        None,
+        &grants,
+    )
+    .expect("compiles");
+    let Some(purlis_core::sandbox::Decided::Sandboxed(applied)) = decided else {
+        panic!("not sandboxed: {decided:?}");
+    };
+    lock(&chats.open).insert(
+        session,
+        Running {
+            chat: a_resumable_chat_in(plane),
+            how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
+            harness: Some(Harness::ClaudeCode),
+            declared: None,
+            workspace: None,
+            confinement: None,
+            confines: Some(applied.confines().clone()),
+            started_with: StartedWith { held: None, grants },
+            ran: Some(purlis_session_protocol::session::RunSandbox::By(
+                "seatbelt".to_owned(),
+            )),
+            composed_by_its_host: false,
+            pools_unknown: false,
+            grants_as: None,
+            skills: None,
+            plane_skills: true,
+            skills_read: Default::default(),
+            last_prompt: None,
+            runs_as: None,
+            runners_word: None,
+            reports_verified: false,
+            clones_at_start: None,
+            prompt_key: None,
+        },
+    );
+}
+
 #[test]
 fn chats_started_with_different_grants_are_compiled_apart_and_listed_apart() {
     let plane = a_sandboxed_plane();
@@ -3896,59 +3951,8 @@ fn chats_started_with_different_grants_are_compiled_apart_and_listed_apart() {
         hosts: vec![purlis_core::sandbox::hosts::Host::parse("granted.example").expect("a host")],
         ..Default::default()
     };
-    let compiled_with = |grants: &purlis_core::sandbox::grant::Grants| {
-        let decided = purlis_core::sandbox::decide_granted(
-            Harness::ClaudeCode,
-            plane.path(),
-            &a_machine(),
-            &|_| true,
-            &purlis_core::sandbox::Person {
-                opt_out: None,
-                level_as: None,
-                made: &purlis_core::sandbox::Made::Relaunch,
-            },
-            None,
-            grants,
-        )
-        .expect("compiles");
-        match decided {
-            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => applied.confines().clone(),
-            other => panic!("not sandboxed: {other:?}"),
-        }
-    };
-    // Each chat as its start recorded it, with the grants it started with.
-    let open_as = |session: u32, grants: purlis_core::sandbox::grant::Grants| {
-        lock(&chats.open).insert(
-            session,
-            Running {
-                chat: a_resumable_chat_in(plane.path()),
-                how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
-                harness: Some(Harness::ClaudeCode),
-                declared: None,
-                workspace: None,
-                confinement: None,
-                confines: Some(compiled_with(&grants)),
-                started_with: StartedWith { held: None, grants },
-                ran: Some(purlis_session_protocol::session::RunSandbox::By(
-                    "seatbelt".to_owned(),
-                )),
-                composed_by_its_host: false,
-                pools_unknown: false,
-                grants_as: None,
-                skills: None,
-                plane_skills: true,
-                skills_read: Default::default(),
-                last_prompt: None,
-                runs_as: None,
-                runners_word: None,
-                reports_verified: false,
-                clones_at_start: None,
-                prompt_key: None,
-            },
-        );
-    };
-    open_as(1, Default::default());
-    open_as(2, granted.clone());
+    open_as_started(&chats, plane.path(), 1, Default::default());
+    open_as_started(&chats, plane.path(), 2, granted.clone());
     assert!(reaches(
         &chats.confines_of(2).expect("sandboxed"),
         "granted.example"
@@ -5011,6 +5015,7 @@ fn putting_a_record_back_writes_it_once_when_every_chat_is_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5292,6 +5297,7 @@ fn the_chat_that_was_in_front_comes_back_in_front() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5325,6 +5331,7 @@ fn a_record_is_put_back_as_one_session_for_each_chat_it_holds() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5350,6 +5357,7 @@ fn a_chat_put_back_with_a_conversation_is_resumed_by_it() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5389,6 +5397,7 @@ fn the_chat_that_was_in_front_is_the_one_the_window_is_told_to_show() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5416,6 +5425,7 @@ fn a_chat_put_back_with_no_conversation_says_so_and_starts_a_new_one() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5443,6 +5453,7 @@ fn the_record_names_the_process_each_chat_runs_as_now_and_not_the_one_it_was_put
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5509,6 +5520,7 @@ fn a_claude_chat_reopened_after_its_workspace_was_renamed_starts_fresh_and_says_
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     };
     // What `charter workspace rename alpha beta` does to the record.
     assert!(purlis_core::wscmd::rename::Move::in_plane(&root, "alpha", "beta").record(&mut record));
@@ -5553,6 +5565,7 @@ fn a_chat_that_could_not_be_started_stays_in_the_record_for_the_next_launch() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5596,6 +5609,7 @@ fn a_record_cannot_ask_a_launch_to_start_an_unbounded_number_of_programs() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5630,6 +5644,7 @@ fn a_chat_that_could_not_be_started_is_named_with_the_reason() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5657,6 +5672,7 @@ fn a_chat_that_could_not_be_started_is_still_recorded_after_a_later_change() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5679,6 +5695,7 @@ fn one_recorded(program: &str) -> Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     }
 }
 
@@ -6124,6 +6141,7 @@ fn of_two_waiting_chats_with_one_name_forget_drops_only_the_one_named_by_its_id(
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6177,6 +6195,7 @@ fn a_record_holding_one_id_twice_puts_back_two_chats_with_their_own_ids_and_keep
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6376,6 +6395,7 @@ fn a_chat_whose_program_has_gone_is_left_out_and_the_others_still_come_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6602,6 +6622,7 @@ fn a_record_written_before_chats_kept_their_numbers_is_put_back_as_it_always_was
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6626,6 +6647,7 @@ fn a_chat_put_back_is_one_the_next_quit_records_again() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -9483,6 +9505,7 @@ fn a_chat_put_back_keeps_the_name_it_was_given() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -9676,13 +9699,8 @@ fn a_cloud_profiles_chat_is_handed_its_values_at_start_and_purlis_records_them_n
     let opening = host.openings().pop().expect("opened");
     assert_eq!(opening.handed.names(), ["AWS_ACCESS_KEY_ID"]);
     assert_eq!(
-        purlis_core::secrets::handedto::masked_for(
-            &root,
-            session,
-            &chats.id_of(session).expect("an id"),
-            "id the-aws-id-for-this-test"
-        )
-        .as_deref(),
+        purlis_core::secrets::handedto::masked_for(&root, session, "id the-aws-id-for-this-test")
+            .as_deref(),
         Some("id ‹secret: id›"),
         "its kept screen masks it, under its entry's name (#6309)"
     );
@@ -15729,7 +15747,7 @@ fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_i
                 prompt_key: None,
             },
         );
-        lock(&chats.started_here).insert(session, std::time::Instant::now());
+        lock(&chats.started_here).insert(session, StartedHere::now());
     }
     let began = |session| chats.began_its_conversation_here(session);
     assert!(!began(1), "a resume");
@@ -15737,4 +15755,97 @@ fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_i
     assert!(began(3), "a new conversation");
     lock(&chats.started_here).remove(&3);
     assert!(!began(3), "one taken back from the session host");
+}
+
+/// A repository at `folder` as a search for them finds one: its git folder, with no commit.
+fn a_bare_bones_repository(folder: &std::path::Path) {
+    std::fs::create_dir_all(folder.join(".git/objects")).expect("a git folder");
+    std::fs::create_dir_all(folder.join(".git/refs")).expect("its refs");
+    std::fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    std::fs::write(folder.join(".git/config"), "").expect("config");
+}
+
+/// #11020: **a look that finds no chat behind searches the project for no repository**. What that
+/// search finds is not compared, and in a project of many branch folders it took most of the look,
+/// half a minute on a busy machine. A chat found behind is still held to the whole start once.
+#[test]
+fn asking_about_older_sandboxes_searches_for_repositories_only_for_a_chat_found_behind() {
+    use purlis_core::forklock::counting::counted;
+    let plane = a_sandboxed_plane();
+    a_bare_bones_repository(&plane.path().join("clone"));
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let ((), start) = counted(|| open_as_started(&chats, plane.path(), 1, Default::default()));
+    assert!(
+        start.repository_searches > 0,
+        "a start searches: the control"
+    );
+
+    let (none, look) = counted(|| older(&chats));
+    assert_eq!(none, None);
+    assert_eq!(look.repository_searches, 0, "nothing is behind");
+
+    the_sandbox_becomes(plane.path(), "hosts = [\"added.example\"]\n");
+    let (behind, look) = counted(|| older(&chats));
+    assert_eq!(behind.expect("one behind").sessions(), [1]);
+    assert_eq!(look.repository_searches, 1, "the whole start, checked once");
+    let (behind, look) = counted(|| older(&chats));
+    assert_eq!(behind.expect("still behind").sessions(), [1]);
+    assert_eq!(look.repository_searches, 0, "and not again for the same");
+}
+
+/// #11020: a chat behind whose restart would be refused by the search for repositories is still
+/// not said to be behind, as one whose sandbox could not be compiled now never was.
+#[test]
+fn a_chat_behind_whose_new_start_the_search_for_repositories_refuses_is_not_counted() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    open_as_started(&chats, plane.path(), 1, Default::default());
+    // Claude Code reads its path as a pattern, so no chat starts beside it.
+    let unheld = plane.path().join("wt[1]");
+    a_bare_bones_repository(&unheld);
+    the_sandbox_becomes(plane.path(), "hosts = [\"added.example\"]\n");
+    assert_eq!(older(&chats), None);
+
+    std::fs::remove_dir_all(&unheld).expect("removed");
+    assert_eq!(older(&chats).expect("one behind").sessions(), [1]);
+}
+
+/// **The measurement behind #11020**, by hand: `cargo test --lib chats::tests::measure_the_older \
+/// -- --ignored --nocapture`. 40 chats in a project of 8,000 folders: the search every look made
+/// before, and the look now.
+#[test]
+#[ignore = "a measurement, printed: run by hand"]
+// The numbers are the measurement's whole point, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn measure_the_older_sandbox_look() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    for session in 1..=40 {
+        open_as_started(&chats, plane.path(), session, Default::default());
+    }
+    for branch in 0..40 {
+        let folder = plane.path().join(format!(
+            "workspaces/alpha/.worktrees/api/branch-{branch:02}"
+        ));
+        a_bare_bones_repository(&folder);
+        for at in 0..200 {
+            let below = folder.join(format!("part-{at:03}"));
+            std::fs::create_dir_all(&below).expect("a folder");
+            for file in 0..8 {
+                std::fs::write(below.join(format!("{file}.rs")), "").expect("a file");
+            }
+        }
+    }
+    for _ in 0..3 {
+        let began = std::time::Instant::now();
+        let _ = purlis_core::sandbox::git_folder_pins_whole_of(plane.path());
+        let before = began.elapsed().as_millis();
+        let began = std::time::Instant::now();
+        let look = purlis_core::sandbox::planted::read_once(|| older(&chats));
+        assert_eq!(look, None);
+        println!(
+            "the search each look made before, {before} ms; the whole look now, {} ms",
+            began.elapsed().as_millis()
+        );
+    }
 }

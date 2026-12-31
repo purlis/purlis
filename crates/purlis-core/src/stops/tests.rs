@@ -1413,3 +1413,201 @@ fn the_person_s_stop_lets_go_of_a_cancel_and_begins_its_own() {
         Vec::new()
     );
 }
+
+/// A waiting Claude Code task that owes `report`, as a side knows it.
+fn known(from: &crate::reopen::HandedFrom) -> Known<'_> {
+    Known {
+        state: State::Waiting,
+        asking: false,
+        ask_open: false,
+        turns: 2,
+        shell: false,
+        harness: Some(crate::harness::Harness::ClaudeCode),
+        from: Some(from),
+        keyed: false,
+        cancelling: false,
+    }
+}
+
+fn dispatched_owing(report: crate::reopen::Owed) -> crate::reopen::HandedFrom {
+    crate::reopen::HandedFrom {
+        chat: 3,
+        id: Some("id-3".to_owned()),
+        name: "chat 3".to_owned(),
+        workspace: crate::active::Place::PlaneRoot,
+        report,
+        mode: crate::dispatchdecision::Mode::Task,
+        depth: 1,
+        root: None,
+        above: None,
+        by_person: false,
+        long: false,
+        policy: None,
+    }
+}
+
+#[test]
+fn a_task_that_owes_its_report_is_typed_into_unless_the_person_has_typed() {
+    let from = dispatched_owing(crate::reopen::Owed::Due);
+    assert_eq!(Facts::of(known(&from)), a_task(State::Waiting));
+    let keyed = Facts::of(Known {
+        keyed: true,
+        ..known(&from)
+    });
+    assert!(keyed.measured && !keyed.types);
+    assert_eq!(last_turn(&keyed), LastTurn::None);
+}
+
+#[test]
+fn a_task_that_reported_is_asked_again_only_by_a_cancel_while_it_runs() {
+    let from = dispatched_owing(crate::reopen::Owed::Again);
+    assert!(!Facts::of(known(&from)).dispatched);
+    let cancelled = Known {
+        cancelling: true,
+        ..known(&from)
+    };
+    assert!(Facts::of(cancelled).dispatched);
+    let ended = Known {
+        state: State::Done,
+        ..cancelled
+    };
+    assert!(!Facts::of(ended).dispatched);
+}
+
+#[test]
+fn a_stop_taken_over_after_its_report_takes_no_second_one() {
+    let mut stops = Stops::default();
+    stops.take_over(7, None, true, true);
+    assert_eq!(stops.how_far(7), Some(HowFar::Wrote));
+    assert!(!stops.take_last_report(7));
+    stops.take_over(7, None, true, false);
+    assert_eq!(stops.how_far(7), Some(HowFar::Asked));
+    assert!(stops.take_last_report(7));
+}
+
+/// What this window does of the stop of chat 4 and of 5 below it, which it left to the home.
+fn left_to_the_home() -> Stops {
+    let mut stops = Stops::default();
+    stops.leaves_to_the_home(&[5, 4], started, |_| a_task(State::Waiting));
+    stops
+}
+
+#[test]
+fn a_chat_left_to_the_home_is_stopping_and_nothing_here_moves_it() {
+    let mut stops = left_to_the_home();
+    assert_eq!(stops.now(), vec![4, 5]);
+    assert!(stops.holds(5, started));
+    assert_eq!(stops.moved(5, |_| a_task(State::Waiting)), vec![]);
+    assert_eq!(stops.give_up(5, |_| a_task(State::Done)), vec![]);
+    let number = stops.number(5).expect("in its stop");
+    assert_eq!(
+        stops.timed_out(5, number, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    // Nor does a press that takes in another: the home ends it.
+    assert_eq!(
+        stops.press(&[5, 4], Way::Now, started, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    assert!(stops.is_at_home(5));
+}
+
+#[test]
+fn a_chat_the_home_says_is_over_is_ended_here_and_frees_the_one_above_it() {
+    let mut stops = Stops::default();
+    stops.leaves_to_the_home(&[5], started, |_| a_task(State::Waiting));
+    // 4 is this window's, and waits for the one below it that the home is stopping.
+    assert_eq!(
+        stops.press(&[5, 4], Way::Report, started, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    let acts = stops.over_at_home(5, |_| a_task(State::Waiting));
+    assert_eq!(
+        acts[0],
+        Act::End {
+            session: 5,
+            wrote: false,
+            tell: false
+        }
+    );
+    assert!(matches!(acts[1], Act::Begun { session: 4, .. }));
+    assert_eq!(stops.over_at_home(5, |_| waiting()), vec![]);
+}
+
+#[test]
+fn what_the_home_leaves_begins_here_as_a_press_would_have_begun_it() {
+    let facts = |_| a_task(State::Waiting);
+    let mut left = left_to_the_home();
+    let begun = left.takes_back(&[5, 4], Way::Report, started, facts);
+    // Deepest first, and 4 once 5 has ended.
+    assert!(
+        matches!(
+            begun[..],
+            [Act::Begun {
+                session: 5,
+                send: true,
+                ..
+            }]
+        ),
+        "{begun:?}"
+    );
+    assert!(matches!(
+        left.give_up(5, facts)[..],
+        [Act::End { session: 5, .. }, Act::Begun { session: 4, .. }]
+    ));
+
+    let ended = left_to_the_home().takes_back(&[5, 4], Way::Now, started, facts);
+    assert!(
+        matches!(
+            ended[..],
+            [
+                Act::End {
+                    session: 5,
+                    tell: false,
+                    ..
+                },
+                Act::End {
+                    session: 4,
+                    tell: true,
+                    ..
+                }
+            ]
+        ),
+        "{ended:?}"
+    );
+    // One that is not the home's is left as it is.
+    assert_eq!(left.takes_back(&[4], Way::Now, started, facts), vec![]);
+}
+
+#[test]
+fn a_chat_that_may_have_been_typed_its_line_is_typed_none_here() {
+    let mut stops = left_to_the_home();
+    let number = stops.goes_on_here(5).expect("it was the home's");
+    assert_eq!(stops.number(5), Some(number));
+    assert_eq!(stops.moved(5, |_| a_task(State::Running)), vec![]);
+    let ended = stops.moved(5, |_| a_task(State::Waiting));
+    assert!(
+        matches!(ended[..], [Act::End { session: 5, .. }]),
+        "{ended:?}"
+    );
+    assert_eq!(stops.goes_on_here(5), None);
+}
+
+#[test]
+fn a_stop_begun_here_gives_way_to_the_home_that_is_stopping_the_chat_too() {
+    let mut stops = Stops::default();
+    assert!(!stops.gives_way_to_the_home(7), "it is not being stopped");
+    let _ = stops.press(&[7], Way::Report, |_| None, |_| waiting());
+    let number = stops.number(7).expect("its stop");
+
+    assert!(stops.gives_way_to_the_home(7));
+
+    assert!(stops.is_at_home(7));
+    assert!(stops.stopping(7));
+    // Neither its board nor the clock of the stop that began here ends it.
+    assert_eq!(stops.moved(7, |_| waiting()), vec![]);
+    assert_eq!(stops.timed_out(7, number, |_| waiting()), vec![]);
+    assert_eq!(stops.over_at_home(7, |_| waiting()).len(), 1);
+    // Its end is decided: that is the window's to carry out.
+    assert!(!stops.gives_way_to_the_home(7));
+}

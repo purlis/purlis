@@ -38,6 +38,8 @@ mod about;
 mod activity;
 mod agentidentity;
 mod alerts;
+#[cfg(test)]
+mod anystep;
 mod arrived;
 mod artifact_links;
 mod artifact_places;
@@ -96,6 +98,7 @@ mod chatlog;
 mod clusterpools;
 mod devices;
 mod diagnostics;
+mod diskwait;
 mod dispatchaway;
 mod dispatched;
 mod dispatches;
@@ -316,6 +319,7 @@ mod slowstart;
 mod smartclose;
 mod specimen;
 mod staleclones;
+mod startanyway;
 mod startkept;
 mod startnotes;
 mod startstep;
@@ -351,6 +355,7 @@ mod vaultswaiting;
 mod views;
 mod waitback;
 mod waitends;
+mod waitstarts;
 mod watchset;
 mod windowevents;
 mod windowprefs;
@@ -4224,6 +4229,8 @@ fn commands() -> Builder<tauri::Wry> {
         )
         // The event a pool's pin found changed, or holding again, raises its Notice on (#6270).
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
+        // The event a pool's runner found with no room moves its Notice on (#10752).
+        .constant("POOL_NO_ROOM", dockerpools::POOL_NO_ROOM)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
         // The event something of the paired phones changed on.
@@ -5168,6 +5175,14 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::poolsetup::pinchange::telling(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_PIN_CHANGED, ());
+                }));
+            }
+            // A pool's runner found with no room, or with room again, raises or puts away its
+            // Notice (#10752).
+            {
+                let window = app.handle().clone();
+                purlis_core::poolroom::telling(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_NO_ROOM, ());
                 }));
             }
             // A runner that took another's place names the profiles to sign in again, and a sign-in

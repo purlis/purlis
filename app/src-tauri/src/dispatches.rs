@@ -112,11 +112,11 @@ pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
         .chats()
         .recorded_chat(started)
         .is_some_and(|chat| chat.from_a_phone);
-    // A task was dispatched, for Usage data (#10710): a handoff moves work, and gives none.
-    if opening.mode == dispatchrecord::Mode::Task {
-        held.tell_usage_data(purlis_core::usagedata::Milestone::FirstTaskDispatched);
-    }
     let id = id.unwrap_or_else(dispatchrecord::mint);
+    // A task was given, for Usage data (#10710): a handoff moves work, and gives none.
+    if opening.mode == dispatchrecord::Mode::Task {
+        held.a_task_was_given(&id);
+    }
     let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the
@@ -158,12 +158,16 @@ pub(crate) fn moved(held: &Held, session: u32) {
 /// the chat starts ([`opened`]), or a record of a start that did not happen where it is
 /// refused. A record that could not be written is said in the app's log, as [`opened`] says
 /// one, and the cut goes on as it did before.
-pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) {
-    if let Err(why) =
-        dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
-    {
-        tracing::warn!("purlis: a worktree task's record was not opened before its cut ({why})");
-    }
+///
+/// Whether it was written.
+pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) -> bool {
+    dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: a worktree task's record was not opened before its cut ({why})"
+            );
+        })
+        .is_ok()
 }
 
 /// **Takes back dispatch `id`'s record opened before its cut** ([`before_the_cut`]) where the

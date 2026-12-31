@@ -130,7 +130,12 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     // held aside as a chat that did not start, under the chat that asked, and starts only on
     // their Try to start again. Registered once the rest are, so a record written meanwhile
     // holds every chat.
-    let (starting, waiting) = held_for_the_person(held, &launch);
+    let (mut starting, waiting) = held_for_the_person(held, &launch);
+    // A task that waited for disk and whose dispatch has a record was being cut as the app ended
+    // (#8208): the record is its end, and it does not wait again.
+    starting
+        .waiting_for_disk
+        .retain(|task| records.iter().all(|record| record.id != task.id));
     let ended_with_their_runners =
         held.chats()
             .begin_put_back(&starting, &|chat| launch.told(chat), &|chat| {
@@ -259,7 +264,7 @@ fn held_for_the_person(held: &Held, launch: &AtLaunch) -> (Record, Vec<crate::ch
 /// **The pool chat `asker` ran on**, by its record: the pool its start chose, else the pool this
 /// machine kept it on (`chatsOnPools`), else the pool its workspace or project runs its chats
 /// on now, which is where it starts again. `None` for a chat of this machine.
-fn ran_on_a_pool(held: &Held, asker: &Chat) -> Option<String> {
+pub(crate) fn ran_on_a_pool(held: &Held, asker: &Chat) -> Option<String> {
     use purlis_core::machine::StartChoice;
     match &asker.runs_on {
         Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
@@ -319,6 +324,12 @@ pub(crate) fn finish(
         crate::dispatched::brought_back(held, open.session, &records, Some(ran_on));
     }
     crate::waitback::back(held, &launch, &records, &aside);
+    // The chats of the project's home that this window did not take back are not gone either
+    // (#10618): where which they are cannot be told, nothing is ended for not having come back.
+    let read = settles;
+    let at_home = purlis_core::homechats::open_at_home(held.root());
+    let settles = read && at_home.is_ok();
+    let at_home = at_home.unwrap_or_default();
     // A question of a task that did not come back ended with it (#4553), where this launch
     // knows that. And each chat asked one it never saw is told.
     if settles {
@@ -327,6 +338,7 @@ pub(crate) fn finish(
             .chats
             .iter()
             .filter_map(|chat| chat.identity.id.clone())
+            .chain(at_home.iter().map(|chat| chat.id.clone()))
             .collect();
         crate::dispatched::only_these_came_back(held, &back);
         // And an earlier chat's branch names the forge no longer lists are freed (#9196).
@@ -349,16 +361,17 @@ pub(crate) fn finish(
             .chats
             .iter()
             .filter_map(|chat| chat.number)
+            .chain(at_home.iter().map(|chat| chat.number))
             .collect();
         held.secret_asks().only_these_came_back(&numbers);
-    } else {
+    } else if !read {
         // With no record read, this launch deals chat numbers afresh: a kept ask's numbers would
         // name chats that are not the ones that asked, so none of them waits on it (#5079). An
         // ask only they waited on goes, and is asked again by a chat that misses its key.
         held.secret_asks().only_these_came_back(&[]);
     }
     crate::dispatched::askers_told_again(held);
-    after_put_back(held, &launch, coming, settles);
+    after_put_back(held, &launch, coming, settles, &at_home);
     if settles {
         let unsaid = crate::waitback::ended_unsaid(&launch, &records);
         crate::waitback::tell_what_ended(held, unsaid);
@@ -409,9 +422,15 @@ impl Known {
 }
 
 /// **After the launch's put-back** (#1513): what could not be told to carry on has ended by
-/// itself and its asking chat is told; where `settles`, what neither came back nor waits has
-/// ended; the reports kept for chats that came back are handed to them.
-fn after_put_back(held: &Held, launch: &AtLaunch, coming: AskerComing, settles: bool) {
+/// itself and its asking chat is told; where `settles`, what neither came back nor waits, nor is
+/// one of `at_home`, has ended; the reports kept for chats that came back are handed to them.
+fn after_put_back(
+    held: &Held,
+    launch: &AtLaunch,
+    coming: AskerComing,
+    settles: bool,
+    at_home: &[purlis_core::homechats::HomeChat],
+) {
     let root = held.root();
     let now = jiff::Timestamp::now();
     let deciding = held.chats().deciding();
@@ -427,10 +446,11 @@ fn after_put_back(held: &Held, launch: &AtLaunch, coming: AskerComing, settles: 
             .map(|one| one.id)
             .collect();
         let live = |worker: &ChatRef| {
-            worker
-                .id
-                .as_ref()
-                .is_some_and(|id| waiting.contains(id) || held.chats().id_is_open(id))
+            worker.id.as_ref().is_some_and(|id| {
+                waiting.contains(id)
+                    || held.chats().id_is_open(id)
+                    || at_home.iter().any(|chat| &chat.id == id)
+            })
         };
         // A task's asking chat is back where it is, or where an open chat or one waiting to
         // start resumed it: that chat is handed the report below (#1556).
@@ -535,6 +555,7 @@ pub(crate) fn forgetting(
         std::iter::once(&chat),
         "forgotten after it did not start",
     );
+    held.chat_left(chat.cwd.as_deref());
     if !crate::waitback::let_go_unopened(held, &chat) {
         let told = {
             let _deciding = held.chats().deciding();

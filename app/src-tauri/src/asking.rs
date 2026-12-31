@@ -302,8 +302,12 @@ pub struct MergeShown {
     /// The required checks still running or not reported, by name, written out inertly: while
     /// there is one, the row offers no press.
     pub waiting: Vec<String>,
-    /// The required checks that failed, by name, written out inertly.
+    /// The required checks that failed, by name, written out inertly: while there is one, the row
+    /// offers no press.
     pub failed: Vec<String>,
+    /// The required checks whose state is not known (#10798), by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub unknown: Vec<String>,
     /// The required checks passed by a status that does not say which app posted it, where the
     /// rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
     /// `app_unchecked`.
@@ -349,12 +353,18 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// nothing else holds it, and the row says the Accept is what is missing.
+    pub key_only: bool,
     /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
     /// first. None where `guards.merge` alone holds it.
     pub reason: Option<String>,
     /// **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
     /// sentence names it.
     pub owner: Option<String>,
+    /// The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+    /// pushed the head is not known then.
+    pub pushes_unread: Option<String>,
     /// **What the chats said of the head** (#10656). None until purlis's record of it was read.
     pub vouch: Option<VouchShown>,
 }
@@ -470,6 +480,7 @@ impl MergeShown {
             required_refused: facts.required.stands().as_deref().map(said_in_full),
             waiting: named(&judged.waiting),
             failed: named(&judged.failed),
+            unknown: named(&judged.unknown),
             unconfirmed: named(&judged.unconfirmed),
             app_unchecked: !facts.status_alone().is_empty(),
             other_red: named(&judged.other_red),
@@ -488,8 +499,10 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            key_only: false,
             reason: None,
             owner: None,
+            pushes_unread: None,
             vouch: None,
         }
     }
@@ -501,8 +514,14 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
+            key_only: waits.key_only,
             reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
+            pushes_unread: waits
+                .recorded
+                .pushes_unread
+                .as_ref()
+                .map(|path| path.display().to_string()),
             vouch: waits
                 .recorded
                 .vouch

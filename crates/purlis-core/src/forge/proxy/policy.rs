@@ -1508,7 +1508,8 @@ impl ChatPolicy {
     /// anybody else's head is the person's. Deleting it only adds to why: a deleted branch ends
     /// its owner's record, so the merging chat could take the name over (#7848).
     ///
-    /// **Then only with a *ready* vouch at that commit** (#10660), the chat's own head included.
+    /// **Then only into a base no other chat's record holds** (#10663, [`Self::held_by_its_base`]),
+    /// and last only with a *ready* vouch at that commit (#10660), the chat's own head included.
     ///
     /// **Fail closed**: a merge whose pull request or head cannot be read, or whose read does not
     /// say the request's number and the branch it merges into (#10647), is held.
@@ -1545,7 +1546,7 @@ impl ChatPolicy {
                 pin,
             } => (repo, head, asks_delete, pin),
         };
-        let (Some(request), Some(_)) = (head.number, &head.base_ref) else {
+        let (Some(request), Some(base)) = (head.number, head.base_ref.clone()) else {
             return Merging::Held(MergeHeldBy::HeadUnread);
         };
         let Some(pin) = pin else {
@@ -1555,10 +1556,13 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        let at = match self.held_by_its_head(repo, &head, request, deletes) {
+        let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
             Ok(at) => at,
             Err(why) => return Merging::Held(why),
         };
+        if let Some(why) = self.held_by_its_base(repo, &base, &at) {
+            return Merging::Held(why);
+        }
         let pin = pin.to_ascii_lowercase();
         match merging::by_its_vouch(at, request, &repo.path, &pin) {
             Ok(voucher) => Merging::Carried {
@@ -1570,6 +1574,7 @@ impl ChatPolicy {
                     .as_ref()
                     .zip(head_to_merge(repo, &head))
                     .and_then(|(pusher, head)| pusher(&head)),
+                base,
             },
             Err(stopped) => stopped,
         }
@@ -1578,7 +1583,8 @@ impl ChatPolicy {
     /// **What holds a merge of `head`**, or what the app's records say of it where it is the chat's
     /// to merge: a branch of `repo` itself, that neither purlis nor the forge's own rules protect,
     /// at the tip the record holds for this chat's own push, or for that of a task it gave, ended
-    /// or still running (#9745, the person's ruling of 2026-12-25). Every other write to a running
+    /// or still running (#9745, the person's ruling of 2026-12-25), and with `[merge_lineage]` in
+    /// force a task further below it (#10500). Every other write to a running
     /// task's head, and every push, stays the task's. A head the chat holds by the person's Allow
     /// is held: somebody else made it, and a delete would drop its fast-forward-only marker.
     /// `deletes`, whether the forge may delete it once merged, changes only the words.
@@ -1586,6 +1592,7 @@ impl ChatPolicy {
         &self,
         repo: &AllowedRepo,
         head: &PullHead,
+        base: &str,
         request: u64,
         deletes: bool,
     ) -> Result<AtMerge, MergeHeldBy> {
@@ -1609,9 +1616,38 @@ impl ChatPolicy {
             Standing::RunningTask(tip) if !at_the_tip(tip) => {
                 Err(not_owned(Some(NotOwned::MovedSince)))
             }
+            // Beyond one step, what else would hold it is asked now, so the person is not told
+            // that the key alone is missing where it is not.
+            Standing::Not(Some(NotOwned::MoreThanOneStep {
+                owner,
+                the_key_alone: true,
+            })) => Err(not_owned(Some(NotOwned::MoreThanOneStep {
+                owner: owner.clone(),
+                the_key_alone: matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
+                    && self.held_by_its_base(repo, base, &at).is_none(),
+            }))),
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
         }
+    }
+
+    /// **What holds a merge into `base`** (#10663): another chat's record of it, as `at` says. A
+    /// base purlis or the forge's own rules protect, an integration branch among them, keeps the
+    /// rule it had: no chat's to push to, so what a record says of it holds nothing. The forge is
+    /// asked only of a base a record holds, and one whose protection can't be read stays held.
+    fn held_by_its_base(
+        &self,
+        repo: &AllowedRepo,
+        base: &str,
+        at: &AtMerge,
+    ) -> Option<MergeHeldBy> {
+        let by = at.base.clone()?;
+        let protected = repo.protects(base)
+            || self.check_forge_rules(repo, base) == Err(Refusal::ForgeProtected);
+        (!protected).then(|| MergeHeldBy::BaseHeld {
+            base: base.to_owned(),
+            by,
+        })
     }
 
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,

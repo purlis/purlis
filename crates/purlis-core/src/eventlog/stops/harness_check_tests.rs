@@ -280,6 +280,7 @@ fn a_drained_harness_denial_of_a_known_chat_writes_its_event_and_its_block_both_
                 chat: 7,
                 seq: 5,
                 line: Spooled::Tool(line(7, crate::hookreg::HARNESS_DENIED, CLAUDE_CODE_DENIED)),
+                heard: false,
             },
         )
         .unwrap();
@@ -308,6 +309,7 @@ fn a_drained_harness_denial_of_a_chat_not_known_writes_one_block_under_its_numbe
                 chat: 9,
                 seq: 3,
                 line: Spooled::Tool(line(9, crate::hookreg::HARNESS_DENIED, CLAUDE_CODE_DENIED)),
+                heard: false,
             },
         )
         .unwrap();

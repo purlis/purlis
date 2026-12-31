@@ -1977,6 +1977,11 @@ impl SessionHost for RoutedSessions {
         self.here.build_slot_place(number)
     }
 
+    /// This machine's slots too: a pool's chat builds in its runner's folder, never in one here.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        self.here.building_in_a_slot()
+    }
+
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         let pools = self.pools();
         let one = joined(pools.len() + 1, said);
@@ -2088,6 +2093,25 @@ impl SessionHost for RoutedSessions {
         match self.host_of(id) {
             Some(host) => host.input_of(id, whose, bytes),
             None => self.here.input_of(id, whose, bytes),
+        }
+    }
+
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        match self.host_of(id) {
+            Some(host) => host.prompt_is_empty(id),
+            None => self.here.prompt_is_empty(id),
+        }
+    }
+
+    fn input_if_empty(
+        &self,
+        id: u32,
+        bytes: &[u8],
+        known_empty: bool,
+    ) -> Result<crate::host::IfEmpty, String> {
+        match self.host_of(id) {
+            Some(host) => host.input_if_empty(id, bytes, known_empty),
+            None => self.here.input_if_empty(id, bytes, known_empty),
         }
     }
 
@@ -2650,6 +2674,11 @@ impl SessionHost for RoutedSessions {
             Some(_) => None,
             None => self.here.program_of(id),
         }
+    }
+
+    fn ends_program(&self, program: &str) {
+        // Only this machine's host names a chat's program ([`Self::program_of`]).
+        self.here.ends_program(program);
     }
 
     fn undo_turn_on(

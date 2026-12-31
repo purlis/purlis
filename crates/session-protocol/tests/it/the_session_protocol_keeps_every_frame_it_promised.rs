@@ -109,6 +109,16 @@
 //! (#10617, id 300).
 //! 1.132's word of whose bytes are typed into a chat (#10601, id 305).
 //! 1.133's part of what a window masks, given to its home with the facts (#10619, id 306).
+//! 1.135's word of which host this is and of what a start came to (#10845, ids 307 to 311).
+//! 1.136's stop pressed in a window and what its home makes of it, and the word that the home moved
+//! (#2226, id 312).
+//! 1.137's screen and read of a chat that began before what the window knows of its secrets (#10585,
+//! ids 313 and 314).
+//! 1.138's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 315
+//! to 319).
+//! 1.139's part of what the home alone masks, asked by its window (#10619, id 320).
+//! 1.140's refusal for want of room that names what holds the disk, by kind and size, and the word
+//! that a runner is making room (#10752).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back
@@ -314,6 +324,16 @@ fn the_ui_rpc_is_not_part_of_the_promise() {
 fn the_version_negotiated_is_the_session_protocols() {
     assert_eq!(session::speaks().majors(), vec![session::VERSION.major]);
     assert_eq!(session::VERSION.major, 1);
+}
+
+/// A word this build does not know says nothing of the prompt, so no line is typed or kept out by
+/// it (1.138).
+#[test]
+fn what_a_prompt_holds_in_a_word_of_a_later_minor_reads_as_not_known() {
+    let later = json!({"reply": {"re": 1, "ok": {"prompt": {"holds": "a_later_word"}}}});
+    let read: Frame = serde_json::from_value(later).expect("it reads");
+    let known = json!({"reply": {"re": 1, "ok": {"prompt": {"holds": "not_known"}}}});
+    assert_eq!(serde_json::to_value(&read).unwrap(), known);
 }
 
 /// A host that answers a stop with what it heard, and everything else with done.

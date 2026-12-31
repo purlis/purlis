@@ -37,6 +37,8 @@ mod brokered;
 mod browsing;
 mod change;
 mod check;
+#[cfg(unix)]
+mod clearhome;
 mod clierror;
 mod curation;
 mod dispatch;
@@ -141,6 +143,10 @@ enum Command {
     /// a container that holds the two homes and nothing else, as a pool's old runner drains.
     #[command(name = "seed-code", hide = true)]
     SeedCode(Box<SeedCodeCommand>),
+    /// Clear the build outputs in a stopped runner's home (#10754). The app runs it in a container
+    /// that holds that home and nothing else.
+    #[command(name = "clear-stopped-home", hide = true)]
+    ClearStoppedHome,
 
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
@@ -1647,7 +1653,7 @@ impl purlis_host::Compose for Composes {
                 start: starting.start,
                 reporting: starting.reporting,
                 prompt_key: starting.prompt_key,
-                started_by: starting.started_by.word(),
+                started_by: starting.started_by,
             },
             starting.size,
             &self.kit,
@@ -1663,6 +1669,21 @@ impl purlis_host::Compose for Composes {
                 ),
             },
         )
+    }
+
+    /// What its start was handed is known to the masks no more (#10618).
+    fn did_not_start(
+        &self,
+        path: &std::path::Path,
+        number: u32,
+        start: &purlis_host::protocol::session::StartProgram,
+    ) {
+        purlis_core::hoststart::did_not_start(path, number, start);
+    }
+
+    /// What that run of chat `number` was handed is known to the masks no more (#10618).
+    fn is_over(&self, path: &std::path::Path, number: u32, chat: &str, run: Option<&str>) {
+        purlis_core::secrets::handedto::forget_run(path, number, chat, run);
     }
 
     /// How the run of `spec` is sandboxed, read by the core from what is started (#2636).
@@ -1769,6 +1790,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// This machine, whose mise installs what a chat's project declares (#10270).
     fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
         self.native.then(purlis_core::sandbox::Machine::this)
+    }
+
+    /// Whether `purlis serve` is the home of the chat's project now (#10618).
+    fn is_its_home(&self) -> bool {
+        self.host.is_at_home()
     }
 
     /// Its doors, held with its confinement (#8734).
@@ -4333,6 +4359,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         | Command::Listen { .. }
         | Command::BuildSlot { .. }
         | Command::SeedCode(_)
+        | Command::ClearStoppedHome
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5389,7 +5416,7 @@ fn pool_sign_in(
     });
     sign_in::terminal::follow_while(&driving, &lines, &mut ThisTerminal, name, pool, &|| {
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         Ok(())
     })
@@ -5406,7 +5433,7 @@ fn pool_profile(
 ) -> Result<purlis_core::profilestore::MachineProfile, String> {
     use purlis_core::profilestore::{self, sign_in};
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     let record = profilestore::list(config)?
         .into_iter()
@@ -5507,7 +5534,7 @@ fn pool_sign_in_in_terminal(
                 .map_err(|why| not_asked(pool, name, &why))
         })?;
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
         if let Some(running) = &running {
@@ -6235,6 +6262,11 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if let Command::SeedCode(seed) = &cli.command {
         return seedcode::run(&seed.from, &seed.into, &seed.named);
+    }
+    // Needs no project: it looks at each one the home holds (#10754).
+    #[cfg(unix)]
+    if let Command::ClearStoppedHome = &cli.command {
+        return clearhome::run();
     }
     // Needs no project: a runner's bridge to its own host, or its pairing (ADR 0078 §2, §3).
     if let Command::Bridge {

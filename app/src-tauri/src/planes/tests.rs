@@ -1114,6 +1114,7 @@ fn one_chat_on(program: &str) -> reopen::Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     }
 }
 
@@ -7912,6 +7913,46 @@ fn the_run_of(dir: &Path, number_of_starts: usize) -> Vec<String> {
         .collect()
 }
 
+/// A chat has ended only where its closed record says so (#10749): then its folder's build outputs
+/// go by themselves. Neither a hibernation nor the project let go of, as at a quit, writes one.
+#[test]
+fn only_a_close_for_good_writes_a_closed_record_and_no_hibernation_or_quit_does() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (planes, _logs, held) = hibernating_on(&host, dir.path());
+    let root = held.root().to_path_buf();
+    let with_id = |id: &str| {
+        let id = id.to_owned();
+        a_codex_chat_that(&held, dir.path(), |chat| chat.identity.id = Some(id))
+    };
+    let closed = || -> Vec<String> {
+        purlis_core::chatrecords::every_strictly(&root)
+            .expect("the closed chats are read")
+            .into_iter()
+            .map(|record| record.id)
+            .collect()
+    };
+    let asleep = with_id("01K6CHATS0000000000000000A");
+    comes_to_rest(&held, asleep);
+    with_id("01K6CHATS0000000000000000B");
+    let ends = with_id("01K6CHATS0000000000000000C");
+
+    held.hibernate_chat(asleep).expect("it hibernates");
+    assert_eq!(closed(), [""; 0], "hibernated");
+
+    held.close_chat(ends).expect("it closes");
+    assert_eq!(closed(), ["01K6CHATS0000000000000000C"]);
+
+    drop(held);
+    let plane = PlaneId::of(&root);
+    planes.close(&plane).expect("the project is let go of");
+    assert_eq!(
+        closed(),
+        ["01K6CHATS0000000000000000C"],
+        "the one asleep and the one running come back"
+    );
+}
+
 #[test]
 fn hibernate_then_resume_ends_the_hibernated_run_superseded_and_begins_one_wake_run() {
     // HIGH 1 of #7659's review (ADR 0076 as amended 2026-11-25): the run becomes `hibernated`
@@ -8156,7 +8197,14 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
         }))
     });
     let session = a_codex_chat(&held, dir.path());
-    let facts = || told.lock().expect("told").clone();
+    // The milestones alone: what a chat's use is told as has tests of its own.
+    let facts = || -> Vec<Fact> {
+        let told = told.lock().expect("told");
+        let milestones = told
+            .iter()
+            .filter(|fact| matches!(fact, Fact::Milestone { .. }));
+        milestones.copied().collect()
+    };
     // Opening the project and starting the chat were told as they happened (#10710).
     assert_eq!(
         facts(),
@@ -10053,12 +10101,15 @@ fn heard(
         .board()
         .conversation(session)
         .unwrap_or_else(|| format!("conversation-{session}"));
+    // Claude Code names its process, and a report of its that names none is not heard. The number
+    // is the one [`a_claude_chat_resting`] reports.
+    let claude = held.chats().harness(session) == Some(purlis_core::harness::Harness::ClaudeCode);
     held.hooks()
         .hear_as_the_socket_does(&purlis_core::hookwire::Report {
             chat: session,
             event,
             conversation: purlis_core::hookwire::Conversation::Named(conversation),
-            pid: None,
+            pid: claude.then_some(5000 + session),
             agent: None,
             detail,
         });
@@ -10779,6 +10830,54 @@ fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_
     // Once they are there, it is typed.
     held.type_at_an_empty_prompt(session, b"a line\r")
         .expect("the prompt is empty");
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_kept_out_where_the_host_knows_of_something_there() {
+    // #10601: keys from a terminal, or over another link, are none the window follows.
+    use crate::smartclose::{NotEmpty, Unsure};
+    use purlis_core::dispatched::InPrompt;
+    use purlis_session_protocol::session::PromptHolds;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    host.prompts_hold(Some(PromptHolds::Something));
+
+    let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::Holds(
+                InPrompt::NotKnown,
+                Unsure::NotFollowed
+            )))
+        ),
+        "{typed:?}"
+    );
+    assert!(host.typed(session).is_empty());
+    // Nothing was sent, so no turn is waited for and the window knows what it knew.
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Nothing);
+    assert!(!crate::hibernation::facts_of(&held, session, false).line_coming);
+    // A line typed before it is still waited for.
+    held.lines_typed().typed(session, held.looked_now());
+    let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+    assert!(typed.is_err(), "{typed:?}");
+    assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_by_the_window_s_own_word_where_the_host_can_t_say() {
+    use purlis_session_protocol::session::PromptHolds;
+    for holds in [None, Some(PromptHolds::NotKnown)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.prompts_hold(holds);
+
+        let typed = held.type_at_an_empty_prompt(session, b"a line\r");
+
+        assert!(typed.is_ok(), "{holds:?}: {typed:?}");
+        assert_eq!(host.typed(session), [b"a line\r".to_vec()], "{holds:?}");
+    }
 }
 
 #[test]
@@ -12665,7 +12764,14 @@ fn a_task_heard_at_rest(
     // Started as a chat and then given its task's record, as the gate's tests do: a dispatched
     // start runs sandboxed whatever the project says (the dispatch floor), and these tests are
     // about its hibernation, not its sandbox.
-    let task = a_chat_heard_at_rest(held, dir, purlis_core::ownwork::Said::default(), false);
+    //
+    // One that waits on its request is on Claude Code: no other harness says what work of its own
+    // it leaves running, so a task on one never waits (R-203, #11136).
+    let task = if report.request().is_some() {
+        a_claude_chat_resting(held, dir, "one")
+    } else {
+        a_chat_heard_at_rest(held, dir, purlis_core::ownwork::Said::default(), false)
+    };
     held.chats().handed_from_for_tests(
         task,
         purlis_core::reopen::HandedFrom {
@@ -13568,6 +13674,9 @@ fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
 #[cfg(unix)]
 mod browser_answers;
 
+/// What Usage data is told was used today, and what of it the person did (#10711).
+mod what_was_used_today;
+
 // ----- a task waiting on its request ----------------------------------------------------
 
 /// A chat and a task it dispatched, waiting on its request: both heard at rest, their programs
@@ -14280,3 +14389,7 @@ mod wait_ends;
 /// What the end of its request does to a task that waits on it (#10650).
 #[cfg(unix)]
 mod request_ends;
+
+/// What a task's `done` report starts: a wait on the open request of its branch (#10659).
+#[cfg(unix)]
+mod wait_starts;

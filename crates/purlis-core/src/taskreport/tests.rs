@@ -132,6 +132,7 @@ fn cancelled() -> Known {
         cancelled: true,
         record: Some("workspaces/alpha/sessions/1.md".to_owned()),
         stepped_in: true,
+        came_out_blocked: false,
         branch: Some(Branch {
             name: "check-prod".to_owned(),
             repo: "app".to_owned(),

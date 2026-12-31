@@ -9,7 +9,9 @@
 //!
 //! **It holds only what never changes once a dispatch has ended**, so it needs no keeping in
 //! step with the records' later writes. A dispatch ends once and never runs again
-//! ([`super::close`]), and what an entry says (its id, the chat that worked it, the chat that
+//! ([`super::close`]), but for one that ended as its task reported blocked and goes on as that task
+//! starts to wait on its request ([`goes_on`]), whose own file is read whatever the summary says.
+//! What an entry says (its id, the chat that worked it, the chat that
 //! asked for it, and whether that was never a chat, [`super::never_a_chat`]) is written before
 //! or at its end and never after. Everything else, its report included, is read from the record itself where a
 //! caller needs it ([`Ledger::latest_for`]). Nothing a chat wrote is in it: no brief, no
@@ -32,6 +34,9 @@ use super::{ChatRef, Record};
 
 /// The summary's file name in the store's folder: not a ULID, so never read as a record.
 pub const SUMMARY_NAME: &str = "ended.json";
+
+/// The folder that names each dispatch that had ended and goes on ([`goes_on`]).
+pub const GOING_ON: &str = "going-on";
 
 /// The summary's version: one of another is read as no summary, and rebuilt.
 /// Version 2 added [`Entry::asker_id`]: one of version 1 is rebuilt once.
@@ -107,13 +112,16 @@ pub struct Ledger {
 pub fn ledger(root: &Path) -> Ledger {
     let (ids, whole) = super::listed_ids(root);
     let mut kept = held(root);
+    let going_on = going_on(root);
     let mut ledger = Ledger {
         partly_listed: !whole,
         ..Ledger::default()
     };
     let mut found = false;
     for id in &ids {
-        if let Some(entry) = kept.remove(id) {
+        let entry = kept.remove(id);
+        let summarised = entry.is_some();
+        if let Some(entry) = entry.filter(|_| !going_on.contains(id)) {
             ledger.ended.push(entry);
             continue;
         }
@@ -125,7 +133,7 @@ pub fn ledger(root: &Path) -> Ledger {
             ledger.running.push(record);
         } else {
             ledger.ended.push(Entry::of(&record));
-            found = true;
+            found |= !summarised;
         }
     }
     // What is left in `kept` names a record that is no longer there.
@@ -327,9 +335,39 @@ impl Ledger {
     }
 }
 
-/// The ids the summary of the project at `root` holds, where it reads.
+/// The ids the summary of the project at `root` holds, where it reads, but for those that go on
+/// ([`goes_on`]).
 pub(super) fn ended_ids(root: &Path) -> impl Iterator<Item = String> {
-    held(root).into_keys()
+    let going_on = going_on(root);
+    held(root)
+        .into_keys()
+        .filter(move |id| !going_on.contains(id))
+}
+
+/// **Dispatch `id`, which had ended, goes on** (#11059): said by an empty file of its name, written
+/// before its record runs again, under the store's lock. Not by taking it out of the summary: a
+/// reader that read the record just before could write it back there, and it would be ended for
+/// good.
+pub(super) fn goes_on(root: &Path, id: &str) -> std::io::Result<()> {
+    let dir = super::dir(root).join(GOING_ON);
+    crate::rewrite::create_dir_all(&dir)?;
+    crate::rewrite::replace(root, &dir.join(id), b"", crate::rewrite::Mode::Private)
+}
+
+/// Dispatch `id` has ended again, for good, so the summary's word is true of it. One left there
+/// costs a read of its record and no more.
+pub(super) fn goes_on_no_more(root: &Path, id: &str) {
+    let _ = std::fs::remove_file(super::dir(root).join(GOING_ON).join(id));
+}
+
+/// The dispatches that had ended and go on, by id.
+pub(super) fn going_on(root: &Path) -> std::collections::HashSet<String> {
+    std::fs::read_dir(super::dir(root).join(GOING_ON))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|id| super::an_id(id))
+        .collect()
 }
 
 /// **Keeps the summary of the project at `root` in step with its records** after

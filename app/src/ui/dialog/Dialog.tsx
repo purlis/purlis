@@ -355,6 +355,8 @@ function useTabbing(
     // key itself (a box that clears on Esc, the tooltip's first Esc) keeps it.
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // Held, it closes the one layer it was pressed on, never what that layer uncovers.
+      if (event.repeat) return;
       const dialog = root.current;
       if (!dialog) return;
       const now = document.activeElement;

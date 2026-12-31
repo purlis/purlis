@@ -916,9 +916,69 @@ use crate::view::{Limits, Views};
 /// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
 /// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
 /// written for it, and a host before it does neither.
+///
+/// 1.135 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
+/// asks where the start's answer was lost. A host names itself anew each time it starts
+/// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
+/// answers is the one it asked before the start. A host before 1.135 refuses both
+/// `unknown_command`.
+///
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
+/// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
+/// window carries each stop out itself, as before; a window before it presses none here.
+///
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
+/// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
+/// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
+/// and types nothing.
+///
+/// 1.139 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// was there. The home's answer names the list, and the window takes it part by part
+/// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
+/// repeat what it does not know, as it did.
+///
+/// 1.140 has a runner's host make room before it takes a send of code or starts a chat (#10752,
+/// D-DISK-8): it says so to the link that asked while it does ([`Pushed::MakingRoom`],
+/// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
+/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.140 reads
+/// that refusal as before and is pushed no word of it.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 134,
+    minor: 140,
+};
+
+/// The version that first says whether a chat's prompt is empty (#10601).
+pub const KNOWS_PROMPTS: Version = Version {
+    major: 1,
+    minor: 138,
+};
+
+/// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
+pub const HOME_STOPS: Version = Version {
+    major: 1,
+    minor: 136,
+};
+
+/// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
+pub const GIVES_MASKS: Version = Version {
+    major: 1,
+    minor: 139,
+};
+
+/// The version that first hears that a runner is making room ([`Pushed::MakingRoom`], #10752): a
+/// link before is pushed no word of it.
+pub const MAKES_ROOM: Version = Version {
+    major: 1,
+    minor: 140,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -928,8 +988,9 @@ pub const KNOWS_MASKS: Version = Version {
     minor: 133,
 };
 
-/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
-/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+/// **One part of what a window masks, for its project's home, or of what that home alone masks, for the
+/// window** (#10619), as the core says it. Kept in memory alone: no `Debug` prints it, and it is wiped
+/// as it is let go of.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct GivenMasks(String);
@@ -961,6 +1022,12 @@ impl Drop for GivenMasks {
 pub const KNOWS_STAND_DOWN: Version = Version {
     major: 1,
     minor: 128,
+};
+
+/// The version that first says what a start came to (#10845).
+pub const SAYS_WHAT_STARTED: Version = Version {
+    major: 1,
+    minor: 135,
 };
 
 /// The version whose host may be the home of a project (#10618).
@@ -1542,6 +1609,10 @@ pub const NOT_ANSWERED: &str = "not_answered";
 /// more than its disk has free. Its data says how many bytes the send needs and how many are
 /// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
 /// taken, and sending it again finds no more room.
+///
+/// From 1.140 a chat's start may be refused it too, with nothing started, and the runner has made
+/// what room it could first (#10752): its data then names what holds the disk
+/// ([`RefusalData::holders`]).
 pub const NO_ROOM: &str = "no_room";
 
 /// A send of code ended short of the length its client named (1.109, #9345,
@@ -1665,6 +1736,20 @@ pub enum Whose {
     Unknown,
 }
 
+/// **What a chat's prompt holds, as the host that types into it knows** (1.138, #10601): never the
+/// words, nor who typed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptHolds {
+    /// Nothing: the host followed every key since the chat's program started.
+    Nothing,
+    /// Something that was not sent, for certain.
+    Something,
+    /// The host can't say. So is a word of a later minor.
+    #[serde(other)]
+    NotKnown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1686,6 +1771,23 @@ pub enum Command {
         /// Whose they are, where the client says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whose: Option<Whose>,
+    },
+    /// **Whether chat `chat`'s prompt is empty** (1.138, #10601), as the host followed the keys
+    /// typed into it. Answered [`Answer::Prompt`]. The window's alone, of a chat in a project its
+    /// link holds ([`crate::grants::Power::Board`]), and never relayed.
+    PromptOf { project: String, chat: String },
+    /// **`bytes`, a line of purlis's, typed into chat `chat` only where its prompt is empty**
+    /// (1.138, #10601): asked and typed in one step, so no other link's key comes between.
+    /// `known_empty` says the window followed the chat's keys from its start and knows of nothing
+    /// there: the line is then kept out only where the host knows that something is
+    /// ([`PromptHolds::Something`]). Without it, it is typed only where the host knows that nothing
+    /// is. Answered [`Answer::TypedIfEmpty`]. The window's alone, as [`Command::PromptOf`] is.
+    TypeIfEmpty {
+        project: String,
+        chat: String,
+        #[serde(with = "base64_bytes")]
+        bytes: Vec<u8>,
+        known_empty: bool,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1929,6 +2031,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         masks: Option<GivenMasks>,
     },
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.139, #10619), which
+    /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
+    /// alone, and refused to one that has not given the home its own.
+    HomeMasks {
+        project: String,
+        list: String,
+        at: usize,
+    },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
     /// **Open the project at `path` on the host's machine with this host as its home** (1.131,
@@ -2003,6 +2113,18 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Which host this is** (1.135, #10845): the name it gave itself as it started, another one
+    /// each time and kept in its memory alone, so a window can tell the host it is about to send a
+    /// start to from one that took its place. Answered [`Answer::ThisHost`]. The window's, as
+    /// `programs_of` is ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
+    WhichHost,
+    /// **What the start that was to begin `run` came to** (1.135, #10845), asked by the window that
+    /// sent it and had no answer. The answer names the host that gives it, for the window to hold
+    /// against the one it asked [`Command::WhichHost`] before the start; the question does not say
+    /// which that was. A host that says nothing started refuses that start if it comes after.
+    /// Answered [`Answer::StartCameTo`]. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]), and answered only of the window's own starts.
+    StartCameTo { project: String, run: String },
     /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
     /// that no client has closed, ended or not, with its chat's own id where its start named it,
     /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
@@ -3805,12 +3927,23 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.139).
+    HomeMasks(GivenMasks),
     /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
     AtHome(AtHome),
     /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// What a chat's prompt holds: [`Command::PromptOf`] (1.138).
+    Prompt { holds: PromptHolds },
+    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.138).
+    TypedIfEmpty { typed: bool },
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
+    ThisHost { host: String },
+    /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
+    /// answers it: [`Command::StartCameTo`] (1.135).
+    StartCameTo { host: String, came_to: StartCameTo },
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
@@ -4021,6 +4154,20 @@ pub struct OpenChat {
     /// Whether its program has ended: its tab is still open, and it holds no claim any more.
     #[serde(default)]
     pub ended: bool,
+}
+
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.135).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartCameTo {
+    /// It is still being started: ask again.
+    Starting {},
+    /// Its program ran, whether or not it still does, sandboxed so, as the host applied it.
+    Ran { sandbox: RunSandbox },
+    /// Nothing started, and nothing will: the host refuses that start if it comes now.
+    Nothing {},
+    /// This host cannot say: the start is not the asking window's, or it no longer knows.
+    NotKnown {},
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -4381,6 +4528,38 @@ pub struct RefusalData {
     /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_held: Option<u64>,
+    /// **What holds the disk** ([`NO_ROOM`], 1.140, #10752): the largest first, at most
+    /// [`MOST_HOLDERS`], by kind and size alone. One that was not measured is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<Holder>,
+}
+
+/// How many holders of a disk a refusal names ([`RefusalData::holders`]).
+pub const MOST_HOLDERS: usize = 3;
+
+/// **One kind of what holds a runner's disk, and how much** (1.140, #10752): never a path, a
+/// folder, a branch or a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub kind: HolderKind,
+    pub bytes: u64,
+}
+
+/// What holds a runner's disk, as a word ([`Holder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HolderKind {
+    /// The branch folders of its projects, with the build outputs in them.
+    BranchFolders,
+    /// The package and compile caches of its projects.
+    Caches,
+    /// The rest of its projects: their clones, and what they keep.
+    Repositories,
+    /// Its profiles: their sign-ins and conversations.
+    Profiles,
+    /// A kind of a later minor this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl RefusalData {
@@ -4519,6 +4698,14 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
+    /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
+    HomeMoved {
+        project: String,
+    },
     /// The link a relaying host reaches the other host over is down, and why (1.17, #2496):
     /// what the client has there, its chats and browsers among them, is on that other host,
     /// which this host is linking to again. Until [`Pushed::LinkBack`] every command it would
@@ -4580,6 +4767,12 @@ pub enum Pushed {
         send_id: u64,
         bytes: u64,
         phase: FetchPhase,
+    },
+    /// **The runner is making room** for what this link asked, a send of code or a start, or has
+    /// stopped (1.140, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
+    /// by a relaying host to the window alone.
+    MakingRoom {
+        going: bool,
     },
     /// **A terminal asks this window for a grade** (1.63, SK-61, #3241): pushed to one `local-ui`
     /// link that holds `project` on this host, which answers with [`Command::AnswerGrade`].
@@ -4787,6 +4980,8 @@ wire_words!(Command {
     Attach => "attach",
     Detach => "detach",
     Write => "write",
+    PromptOf => "prompt_of",
+    TypeIfEmpty => "type_if_empty",
     Resize => "resize",
     Answer => "answer",
     HoldAsks => "hold_asks",
@@ -4823,6 +5018,7 @@ wire_words!(Command {
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
     TellHome => "tell_home",
+    HomeMasks => "home_masks",
     OpenAtHome => "open_at_home",
     LeaveHome => "leave_home",
     HomeProjects => "home_projects",
@@ -4841,6 +5037,8 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    WhichHost => "which_host",
+    StartCameTo => "start_came_to",
     OpenChatsOf => "open_chats_of",
     BuildSlots => "build_slots",
     Quit => "quit",
@@ -4935,9 +5133,12 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
-                Power::Board
-            }
+            Command::BoardMoved { .. }
+            | Command::Board { .. }
+            | Command::PromptOf { .. }
+            | Command::TypeIfEmpty { .. }
+            | Command::TellHome { .. }
+            | Command::HomeMasks { .. } => Power::Board,
             Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
                 Power::Home
             }
@@ -4955,9 +5156,11 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } | Command::BuildSlots => {
-                Power::ProgramsOf
-            }
+            Command::ProgramsOf { .. }
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
+            | Command::OpenChatsOf { .. }
+            | Command::BuildSlots => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -5030,6 +5233,7 @@ impl Pushed {
             Pushed::Heard { .. } => Some(Power::Heard),
             Pushed::NotHeld { .. } => Some(Power::Hold),
             Pushed::Saving { .. } | Pushed::WhoIsMidTurn { .. } => Some(Power::Save),
+            Pushed::HomeMoved { .. } => Some(Power::Board),
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
@@ -5044,7 +5248,7 @@ impl Pushed {
             | Pushed::MarkForAPhone(_)
             | Pushed::StartForAPhone(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
-            Pushed::CodeFetchProgress { .. } => Some(Power::Code),
+            Pushed::CodeFetchProgress { .. } | Pushed::MakingRoom { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
             | Pushed::Missed { .. }
@@ -5065,9 +5269,14 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     HomeHolds => "home_holds",
+    HomeMasks => "home_masks",
     AtHome => "at_home",
     HomeProjects => "home_projects",
     Programs => "programs",
+    Prompt => "prompt",
+    TypedIfEmpty => "typed_if_empty",
+    ThisHost => "this_host",
+    StartCameTo => "start_came_to",
     OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
@@ -5123,11 +5332,13 @@ wire_words!(Pushed {
     Sandbox => "sandbox",
     Saving => "saving",
     WhoIsMidTurn => "who_is_mid_turn",
+    HomeMoved => "home_moved",
     LinkDown => "link_down",
     LinkBack => "link_back",
     NotHeld => "not_held",
     EngineDownload => "engine_download",
     CodeFetchProgress => "code_fetch_progress",
+    MakingRoom => "making_room",
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
@@ -5572,6 +5783,9 @@ impl Lane {
             | Command::MidTurn { .. }
             // A read of what the host already holds, which waits for no move (H1.1).
             | Command::OpenChatsOf { .. }
+            // Nor a start still on its way: it is closed off as the host says it never came.
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
             // Each reads the project's folder, and the host's list keeps their order (1.131).
@@ -5640,6 +5854,9 @@ impl Lane {
             | Command::AttachView { program, .. }
             | Command::DetachView { program, .. }
             | Command::Write { chat: program, .. }
+            // In the order it was asked among what is typed.
+            | Command::PromptOf { chat: program, .. }
+            | Command::TypeIfEmpty { chat: program, .. }
             | Command::Resize { chat: program, .. }
             | Command::Answer { chat: program, .. }
             | Command::Stop { chat: program }
@@ -5683,6 +5900,7 @@ impl Lane {
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
             | Command::TellHome { project, .. }
+            | Command::HomeMasks { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.
@@ -7525,11 +7743,13 @@ impl Subscribed {
                 | Pushed::Sandbox { .. }
                 | Pushed::Saving { .. }
                 | Pushed::WhoIsMidTurn { .. }
+                | Pushed::HomeMoved { .. }
                 | Pushed::LinkDown { .. }
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }
                 | Pushed::EngineDownload { .. }
                 | Pushed::CodeFetchProgress { .. }
+                | Pushed::MakingRoom { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
                 | Pushed::GradeStep { .. }

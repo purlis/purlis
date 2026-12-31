@@ -72,6 +72,9 @@ import { ForgeTokenSignIn } from "../ForgeTokenSignIn";
 import { UseApplication } from "../settings/oneLogin";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
+import { PrivacyNoticeDialog } from "../PrivacyNotice";
+import { AskingDialog, UsageDataRow } from "../UsageDataQuestion";
+import { TERMS, USAGE_SAMPLE } from "../usageData.testkit";
 import { SentReports } from "../settings/SentReports";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
@@ -88,6 +91,7 @@ import { RemoveProfile } from "../settings/profiles";
 import { StopKeepingTaskScreens } from "../settings/taskScreens";
 import { SpecimenDialog } from "../specimen/Specimen";
 import { LinkWorkItem } from "../LinkWorkItem";
+import { DialogEdge } from "../DialogEdges";
 import { LiveDialog } from "../LiveDialog";
 import { NewBranch } from "../NewBranch";
 import { NewPersona } from "../NewPersona";
@@ -2045,6 +2049,23 @@ const DIALOGS: Opened[] = [
     open: async () => render(<MidTurn chats={[ENDING]} onWait={nothing} onRestart={nothing} />),
   },
   {
+    name: "what stands in for a dialog that could not be drawn",
+    file: "DialogEdges.tsx",
+    open: async () => {
+      // React says the error it caught on the console, by design.
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const Broken = () => {
+        throw new Error("the dialog broke");
+      };
+      render(
+        <DialogEdge onClose={nothing}>
+          <Broken />
+        </DialogEdge>,
+      );
+      said.mockRestore();
+    },
+  },
+  {
     name: "the question a relaunch asks",
     file: "RelaunchAsk.tsx",
     open: async () =>
@@ -2730,7 +2751,43 @@ const DIALOGS: Opened[] = [
       await userEvent.click(screen.getByRole("button", { name: "Undo turn 3…" }));
     },
   },
+  {
+    name: "the question about Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => askAboutUsageData(),
+  },
+  {
+    name: "the sample of Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => {
+      askAboutUsageData();
+      await userEvent.click(screen.getByRole("button", { name: "See exactly what's sent…" }));
+      await screen.findByRole("dialog", { name: "What usage data sends" });
+    },
+  },
+  {
+    name: "the privacy notice (#10707)",
+    file: "PrivacyNotice.tsx",
+    open: async () => render(<PrivacyNoticeDialog onClose={nothing} />),
+  },
 ];
+
+/** The question about Usage data, of a build that has a recipient, with nothing answered. */
+function askAboutUsageData() {
+  const question = { asks: true, terms: TERMS, sample: USAGE_SAMPLE };
+  render(
+    <AskingDialog
+      title="Usage data"
+      question={question}
+      answered={false}
+      unanswered="Choose first"
+      onSave={nothing}
+      onNotNow={nothing}
+    >
+      <UsageDataRow terms={TERMS} value={null} onChange={nothing} />
+    </AskingDialog>,
+  );
+}
 
 /** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
 async function hostForge(press: string) {

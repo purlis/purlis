@@ -10,6 +10,8 @@
  * - **Each screen takes the place of the one before it.** One the home could not mask is not
  *   shown, and nor is the one before it: the page says to open it on the computer, or to try
  *   again, since the home may have stopped following it.
+ * - **A chat from before what the home knows of its secrets** is not tried again, as that says the
+ *   same. The page says how the person lets phones be shown it, and the screen then comes by itself.
  * - **It is followed only while it is open here.** Leaving the tab ends it, and so does a link
  *   that went or the app leaving the front. It never starts again by itself: the person asks.
  * - **What scrolled off is read when it is asked for**, a page at a time, and stands above the
@@ -22,6 +24,7 @@ import { DEFAULT_TEXT } from "../textDefaults";
 import { Button } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import type { Home, ScreenSaid } from "./home";
+import { FROM_BEFORE } from "./Reading";
 
 /** What the screen and the lines above it say of themselves. */
 const NOTE = "Read-only. The secrets purlis gave this chat are masked.";
@@ -188,11 +191,13 @@ function Said({
           role="status"
           variant="panel"
           headline="This screen can't be shown here"
-          body="Open it on your computer."
+          body={said.fromBefore ? FROM_BEFORE : "Open it on your computer."}
           action={
-            <Button size="touch" onPress={onAgain}>
-              Try again
-            </Button>
+            said.fromBefore ? undefined : (
+              <Button size="touch" onPress={onAgain}>
+                Try again
+              </Button>
+            )
           }
         />
       );

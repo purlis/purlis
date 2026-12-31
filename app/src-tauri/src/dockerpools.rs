@@ -198,21 +198,22 @@ pub struct NativeHostKey {
     pub algorithm: String,
 }
 
-/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
+/// pool named `name`: a name no new pool may have is refused before the machine is met. The
 /// window's alone, as a pool's add is.
 #[tauri::command]
 #[specta::specta]
-pub async fn native_host_key(on: String) -> Result<NativeHostKey, String> {
+pub async fn native_host_key(name: String, on: String) -> Result<NativeHostKey, String> {
     #[cfg(unix)]
     {
         crate::answer("native_host_key", "reading a machine's key", move || {
-            crate::nativehosts::key_shown(&on)
+            crate::nativehosts::key_shown(&config_root()?, &name, &on)
         })
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = on;
+        let _ = (name, on);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -394,6 +395,43 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
         .into_iter()
         .map(PoolPinChanged::from)
         .collect())
+}
+
+/// The event a pool's runner found with no room, or with room again, moves its Notice on (#10752).
+pub const POOL_NO_ROOM: &str = "pool-no-room";
+
+/// **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+/// window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolNoRoom {
+    pub pool: String,
+    pub said: String,
+    /// Which refusal it was: one put away is drawn again only for a later one.
+    pub refusal: u32,
+}
+
+/// **The pools that had no room at the last send or start there** (#10752), each as its Notice
+/// says it. No runner is asked. The window's alone (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_no_room() -> Result<Vec<PoolNoRoom>, String> {
+    crate::answer("pools_no_room", "reading the pools with no room", || {
+        Ok(purlis_core::poolroom::found_now()
+            .into_iter()
+            .map(
+                |purlis_core::poolroom::NoRoom {
+                     pool,
+                     said,
+                     refusal,
+                 }| PoolNoRoom {
+                    pool,
+                    said,
+                    refusal,
+                },
+            )
+            .collect())
+    })
+    .await
 }
 
 /// The event [`pools_sign_in_again`] may answer otherwise on (#10174).

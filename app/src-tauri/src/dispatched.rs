@@ -122,7 +122,9 @@ use purlis_core::dispatched::{
 use purlis_core::dispatchtalk::{self, Kind, Message};
 use purlis_core::hookwire::{Answer, Report};
 use purlis_core::reopen::{HandedFrom, Mode, Owed};
+use purlis_core::rested::NotRested;
 use purlis_core::state::{Event, State};
+use purlis_core::waitingwords;
 
 use crate::planes::{Held, NotTyped};
 use crate::smartclose::NotEmpty;
@@ -182,6 +184,12 @@ pub struct Tasks {
     /// The reports of earlier runs handed to a chat that came back (`crate::restored`), by their
     /// dispatch record's id: the chat, and the file each was left in for its next turn (#2226).
     handed_over: Mutex<HashMap<String, (u32, std::path::PathBuf)>>,
+    /// How the requests ended of the waiting tasks a stop or a cancel had just then, by the task's
+    /// id: what ends each says it (#10659).
+    ended_in_a_stop: Mutex<HashMap<String, (String, purlis_core::requestended::How)>>,
+    /// How long a report's read of its request has in a test ([`crate::waitstarts`]).
+    #[cfg(test)]
+    start_read_within: Mutex<Option<Duration>>,
 }
 
 /// One sleeping task told while it waits on its request, until it is awake (#10646).
@@ -295,6 +303,59 @@ impl Tasks {
         self.waits_over
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The request, in the repo at `path`, of the waiting task whose id is `id` ended as `how` while
+    /// a stop or a cancel had the task.
+    pub(crate) fn request_ended_in_a_stop(
+        &self,
+        id: String,
+        path: &str,
+        how: purlis_core::requestended::How,
+    ) {
+        self.ended_in_a_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (path.to_owned(), how));
+    }
+
+    /// The request of the waiting task whose id is `id` is open: what was kept of an end of it
+    /// before is not so any more (#11059).
+    pub(crate) fn request_open_again(&self, id: &str) {
+        self.ended_in_a_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+
+    /// What [`Self::request_ended_in_a_stop`] kept of the task whose id is `id`.
+    pub(crate) fn ended_in_a_stop(
+        &self,
+        id: &str,
+    ) -> Option<(String, purlis_core::requestended::How)> {
+        self.ended_in_a_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    /// How long a report's read of its request has, where a test said.
+    #[cfg(test)]
+    pub(crate) fn start_read_within(&self) -> Option<Duration> {
+        *self
+            .start_read_within
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A report's read of its request has `within`.
+    #[cfg(test)]
+    pub(crate) fn start_read_has(&self, within: Duration) {
+        *self
+            .start_read_within
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(within);
     }
 
     /// The waits of `later` ended with nothing said of it, which is left for later.
@@ -913,8 +974,12 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             timed.close = Some(steps);
             answer
         }
-        What::Tell { to, text } => tell(held, asker, *to, text).unwrap_or_else(no),
-        What::TellAll { text } => tell_all(held, asker, text).unwrap_or_else(no),
+        What::Tell { to, text } => {
+            tell(held, asker, *to, text, &held.chats().deciding()).unwrap_or_else(no)
+        }
+        What::TellAll { text } => {
+            tell_all(held, asker, text, &held.chats().deciding()).unwrap_or_else(no)
+        }
         What::Note { text, ack, waiting } => {
             note(held, asker, text, *ack, waiting.as_ref()).unwrap_or_else(no)
         }
@@ -952,18 +1017,11 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names }
+        | What::LateHandbacks { folder, names }
+        | What::TookHandbacks { folder, names } => {
             let take = matches!(asked.what, What::TookHandbacks { .. });
-            let place = held
-                .chats()
-                .chat_at(asker)
-                .and_then(|at| at.cwd)
-                .map(
-                    |cwd| match purlis_core::active::workspace_of_tree(held.root(), &cwd) {
-                        Some(ws) => purlis_core::active::Place::Workspace(ws),
-                        None => purlis_core::active::Place::PlaneRoot,
-                    },
-                );
+            let (id, place) = where_it_is(held, asker);
             let its_own = [
                 purlis_core::handback::folder_of(purlis_core::handback::For::Chat(asker)),
                 place.as_ref().and_then(|place| {
@@ -971,8 +1029,19 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 }),
             ];
             if !its_own.iter().flatten().any(|own| own == folder) {
-                return no("those reports are not this chat's to take".to_owned());
+                return no(purlis_core::handback::NOT_ITS_PLACE.to_owned());
             }
+            let is_for_any = its_own[0].as_ref() != Some(folder);
+            let waited: Vec<String>;
+            let names: &[String] = if matches!(asked.what, What::LateHandbacks { .. }) {
+                waited = waited_as_it_began(held, asker, names).unwrap_or_default();
+                if is_for_any { &waited } else { &[] }
+            } else {
+                names
+            };
+            // Before it is told that it may read them.
+            let whose = purlis_core::handback::whose_words(held.root(), folder, names);
+            is_judged_by(held, asker, id.as_deref(), &whose, is_for_any);
             if !take {
                 return task(Answered::Took {
                     taken: purlis_core::handback::own_waiting(held.root(), folder, names),
@@ -984,6 +1053,57 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 purlis_core::handback::waiting(held.root(), own).is_empty()
             });
             task(Answered::Took { taken })
+        }
+        // The reports themselves, for a hook that reads no folder (#10619): of this chat's own, or of
+        // its place's, as the app's own record says where it is.
+        What::WaitingReports {
+            of_its_place,
+            taken_to_be_at,
+        } => {
+            use purlis_core::handback::{
+                For, HandedOver, folder_of, is_kept_for_a_place, waiting_in_one_answer,
+            };
+            let none = |kept_elsewhere: bool| {
+                task(Answered::WaitingReports {
+                    waiting: HandedOver {
+                        kept_elsewhere,
+                        ..HandedOver::default()
+                    },
+                })
+            };
+            if crate::hooks::heard_from_a_pool().is_some() {
+                // Its disk has none of them, so its hook is handed none, as ever.
+                return none(false);
+            }
+            let (id, place) = where_it_is(held, asker);
+            let of_place = place.as_ref().map(For::Place);
+            // What the hook takes for its place is no reason to hand it anything: only that some wait there
+            // is said, and only where the chat is not there.
+            let its_own = of_place.and_then(folder_of);
+            let kept_elsewhere = *of_its_place
+                && taken_to_be_at.as_ref().is_some_and(|folder| {
+                    its_own.as_ref() != Some(folder) && is_kept_for_a_place(held.root(), folder)
+                });
+            let whose = if *of_its_place {
+                of_place
+            } else {
+                Some(For::Chat(asker))
+            };
+            let Some(whose) = whose else {
+                return none(kept_elsewhere);
+            };
+            // Of its place's, what waited as it began. None until it is listed as open, as nothing says
+            // before whether it was resumed: its next turn asks again.
+            let began = began_here_at(held, asker);
+            let is_its = |name: &str| {
+                !*of_its_place
+                    || began.is_some_and(|began| purlis_core::handback::left_by(name, began))
+            };
+            let (mut waiting, whose) = waiting_in_one_answer(held.root(), whose, is_its);
+            waiting.kept_elsewhere = kept_elsewhere;
+            // Before their words leave, and of the very words that do.
+            is_judged_by(held, asker, id.as_deref(), &whose, *of_its_place);
+            task(Answered::WaitingReports { waiting })
         }
         // The messages waiting for this chat, and no other's (#9718): read, and kept until it
         // says it has them. What a chat on a pool's runner cannot read on its own disk.
@@ -1011,6 +1131,62 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             task(Answered::TookMessages { taken })
         }
     }
+}
+
+/// The lasting id of chat `chat` and the place it is at, as this app recorded both at its start: no place
+/// for one that was started outside the project. Its harness may ask before the chat is listed as open.
+fn where_it_is(held: &Held, chat: u32) -> (Option<String>, Option<purlis_core::active::Place>) {
+    use purlis_core::active::{Place, inside_plane, workspace_of_tree};
+    let chats = held.chats();
+    let Some(at) = chats.chat_at_or_starting(chat) else {
+        return (None, None);
+    };
+    let place = at.cwd.and_then(|cwd| {
+        let workspace = chats
+            .workspace_of(chat)
+            .unwrap_or_else(|| workspace_of_tree(held.root(), &cwd));
+        match workspace {
+            Some(workspace) => Some(Place::Workspace(workspace)),
+            None => inside_plane(held.root(), &cwd).then_some(Place::PlaneRoot),
+        }
+    });
+    (at.id, place)
+}
+
+/// Chat `chat`, of id `id`, is about to be handed reports that hold the words of `whose`, kept for its
+/// place where `is_for_any`. What waits for a chat alone was noted as it was left, so one of those that
+/// the app wrote with no name in it changes nothing.
+fn is_judged_by(
+    held: &Held,
+    chat: u32,
+    id: Option<&str>,
+    whose: &[purlis_core::handback::Whose],
+    is_for_any: bool,
+) {
+    for whose in whose {
+        if is_for_any || *whose != purlis_core::handback::Whose::NotNamed {
+            held.chats().is_handed_a_kept_report(whose, chat, id);
+        }
+    }
+}
+
+/// When chat `chat` began here: none for a chat that was resumed, or that another run of this app
+/// started.
+fn began_here_at(held: &Held, chat: u32) -> Option<SystemTime> {
+    if !held.chats().began_its_conversation_here(chat) {
+        return None;
+    }
+    held.chats().clock_as_it_started_here(chat)
+}
+
+/// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it
+/// [began here](began_here_at).
+fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<String>> {
+    let began = began_here_at(held, chat)?;
+    let waited = names
+        .iter()
+        .filter(|name| purlis_core::handback::left_by(name, began));
+    Some(waited.cloned().collect())
 }
 
 /// The name the person sees chat `chat` under, as a message says it is from.
@@ -1243,14 +1419,22 @@ fn record_with(
 }
 
 /// A follow-up from chat `asker` to task `to`: refused unless `asker` dispatched it and it is
-/// still working and not being cancelled, then left for its next turn.
-fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> {
+/// still working and not being cancelled, then left for its next turn. Checked, left and recorded
+/// under one hold of `deciding`, which its request's end is taken under too (#11059): that end
+/// finds all of it or none.
+fn tell(
+    held: &Held,
+    asker: u32,
+    to: u32,
+    said: &str,
+    deciding: &crate::handoff::Deciding<'_>,
+) -> Result<Answer, String> {
     let Told {
         name,
         number,
         file,
         sleeps,
-    } = tell_numbered(held, asker, to, said, None)?;
+    } = tell_numbered(held, asker, to, said, None, deciding)?;
     // A hibernated task the tell could not wake: the parent is told why, not left to wait on
     // a task that sends nothing (SC-4j, #7639).
     let not_woken = held
@@ -1334,8 +1518,13 @@ pub(crate) fn tasks_working_here(held: &Held, asker: u32) -> usize {
 /// **One follow-up from chat `asker` to every task of its that is still working** (#3904):
 /// one instruction, numbered once, delivered to each as [`tell`] delivers it. A task it cannot
 /// reach (finished, being cancelled, at the pair's limit) is said with why, beside those it
-/// reached. Refused only where it reached none.
-fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
+/// reached. Refused only where it reached none. Under one hold of `deciding`, as [`tell`] is.
+fn tell_all(
+    held: &Held,
+    asker: u32,
+    said: &str,
+    deciding: &crate::handoff::Deciding<'_>,
+) -> Result<Answer, String> {
     let text = dispatchtalk::text(said)?;
     let tasks = live_tasks(held, asker);
     if tasks.is_empty() {
@@ -1346,7 +1535,7 @@ fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
     let to: Vec<SentOne> = tasks
         .into_iter()
         .map(
-            |(chat, name)| match tell_numbered(held, asker, chat, &text, Some(number)) {
+            |(chat, name)| match tell_numbered(held, asker, chat, &text, Some(number), deciding) {
                 Ok(told) => (chat, name, left(told.sleeps), Some(told.file)),
                 Err(why) => (
                     chat,
@@ -1434,6 +1623,8 @@ fn noted_or_acknowledged(
 ///
 /// **Lock order**: a drain's lock is taken before the ledger's and never while the ledger is
 /// held, and a drain never takes another chat's drain lock (nothing a delivery runs drains).
+/// `Chats::deciding()` is taken before it (#11059): a close holds that as it drains, and a tell is
+/// delivered under it.
 fn draining(chat: u32) -> Arc<Mutex<()>> {
     static DRAINS: Mutex<std::collections::BTreeMap<u32, Arc<Mutex<()>>>> =
         Mutex::new(std::collections::BTreeMap::new());
@@ -1466,15 +1657,17 @@ enum Drain {
 /// Answers `fresh`'s fate where this drain found it: `None` where it did not (another drain
 /// took it first), for [`what_became_of`] to answer.
 fn deliver_queued(held: &Held, sender: u32, fresh: Option<&str>) -> Option<Answer> {
-    drain(held, sender, fresh, Drain::Waits)
+    let socket = queue_of(held, sender)?;
+    waking_after(held, || {
+        let deciding = held.chats().deciding();
+        drain_locked(held, &socket, sender, fresh, Drain::Waits, &deciding)
+    })
 }
 
-fn drain(held: &Held, sender: u32, fresh: Option<&str>, how: Drain) -> Option<Answer> {
-    let socket = held.hooks().socket()?.to_path_buf();
-    if !purlis_core::dispatchqueue::holds(&socket, sender) {
-        return None;
-    }
-    waking_after(held, || drain_locked(held, &socket, sender, fresh, how))
+/// Where chat `sender`'s queue is, where it holds anything: no lock is taken for one that does not.
+fn queue_of(held: &Held, sender: u32) -> Option<std::path::PathBuf> {
+    let socket = held.hooks().socket()?;
+    purlis_core::dispatchqueue::holds(socket, sender).then(|| socket.to_path_buf())
 }
 
 /// **`deliver`, with the chats it wakes woken once it returns** (the rule at the top of this
@@ -1503,13 +1696,14 @@ fn waking_after<T>(held: &Held, deliver: impl FnOnce() -> T) -> T {
     answered
 }
 
-/// [`drain`], under chat `sender`'s drain lock ([`draining`]), which is let go as it returns.
+/// Drains chat `sender`'s queue under its drain lock ([`draining`]), which is let go as it returns.
 fn drain_locked(
     held: &Held,
     socket: &std::path::Path,
     sender: u32,
     fresh: Option<&str>,
     how: Drain,
+    deciding: &crate::handoff::Deciding<'_>,
 ) -> Option<Answer> {
     use purlis_core::dispatchqueue::{self, Found};
     let socket = socket.to_path_buf();
@@ -1566,7 +1760,7 @@ fn drain_locked(
         // **At most once**: the floor is raised and the file removed before the message is
         // delivered, so an app that stops in between never delivers it a second time.
         dispatchqueue::delivered(&socket, sender, &message);
-        let outcome = delivered_now(held, sender, &message.what);
+        let outcome = delivered_now(held, sender, &message.what, deciding);
         match outcome {
             Ok(answer) => {
                 let mut ledger = ledger(held);
@@ -1597,11 +1791,12 @@ fn delivered_now(
     held: &Held,
     sender: u32,
     what: &purlis_core::dispatchqueue::Queued,
+    deciding: &crate::handoff::Deciding<'_>,
 ) -> Result<Answer, String> {
     use purlis_core::dispatchqueue::Queued;
     match what {
-        Queued::Tell { to, text } => tell(held, sender, *to, text),
-        Queued::TellAll { text } => tell_all(held, sender, text),
+        Queued::Tell { to, text } => tell(held, sender, *to, text, deciding),
+        Queued::TellAll { text } => tell_all(held, sender, text, deciding),
         Queued::Note { text, ack, waiting } => note(
             held,
             sender,
@@ -1629,6 +1824,7 @@ fn carried(
     message: &purlis_core::dispatchqueue::Queued,
 ) -> Answer {
     waking_after(held, || {
+        let deciding = held.chats().deciding();
         let lock = draining(sender);
         let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let sender_key = key(held, sender);
@@ -1647,7 +1843,7 @@ fn carried(
             });
         }
         let before = ledger(held).talk.recorded(&sender_key);
-        match delivered_now(held, sender, message) {
+        match delivered_now(held, sender, message, &deciding) {
             Ok(answer) => {
                 let mut ledger = ledger(held);
                 // Only where this delivery kept a record: an acknowledgement alone keeps none.
@@ -2020,9 +2216,11 @@ fn kept_on_its_dispatch(
 ///
 /// **Nothing is typed into a pane here**: a close runs under `Chats::deciding()`. Each chat a
 /// delivery would wake ([`woken`]) is woken by a thread of its own once that hold is let go.
-pub(crate) fn sender_ending(held: &Held, chat: u32) {
+pub(crate) fn sender_ending(held: &Held, chat: u32, deciding: &crate::handoff::Deciding<'_>) {
     WAKES.with(|wakes| *wakes.borrow_mut() = Some(Vec::new()));
-    drain(held, chat, None, Drain::Closing);
+    if let Some(socket) = queue_of(held, chat) {
+        drain_locked(held, &socket, chat, None, Drain::Closing, deciding);
+    }
     let wakes = WAKES
         .with(|wakes| wakes.borrow_mut().take())
         .unwrap_or_default();
@@ -2184,12 +2382,12 @@ enum Wake {
 
 thread_local! {
     /// Where a drain on this thread collects the chats it would wake, so none is typed into
-    /// under its drain lock ([`drain`]) or a close's `Chats::deciding()` ([`sender_ending`]);
+    /// under its drain lock ([`drain_locked`]) or a close's `Chats::deciding()` ([`sender_ending`]);
     /// `None` everywhere else.
     static WAKES: std::cell::RefCell<Option<Vec<Wake>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// **`wake`, now, or once the drain or the close it is under has let go** ([`drain`],
+/// **`wake`, now, or once the drain or the close it is under has let go** ([`drain_locked`],
 /// [`sender_ending`]): what every delivery wakes its reader by.
 fn woken(held: &Held, wake: Wake) {
     let wake = WAKES.with(|wakes| match wakes.borrow_mut().as_mut() {
@@ -2375,6 +2573,11 @@ fn let_through(held: &Held, _deciding: &crate::handoff::Deciding<'_>) -> Vec<u32
     let default = purlis_core::start::persona_for_a_new_chat(held.root());
     let mut granted = Vec::new();
     for one in waiting {
+        // Its request ended since it was told: it is not woken to end.
+        if held.tasks().ledger().wait_is_over(one.task) {
+            told_no_more(held, one.task);
+            continue;
+        }
         // One awake already counts as it is.
         let why = if hibernated_or_in_flight(held, one.task) {
             let at_work = at_work(held);
@@ -2418,7 +2621,8 @@ fn let_through(held: &Held, _deciding: &crate::handoff::Deciding<'_>) -> Vec<u32
 }
 
 /// **`answer`, once it is known whether there is room to wake the sleeping tasks it told**
-/// (#10646): sent, or queued with the limit that holds it. Asked here, after the sender's queue
+/// (#10646): sent, queued with the limit that holds it, or refused where a task's request ended
+/// since it was left (#11059). Asked here, after the sender's queue
 /// has let go of its lock, since a close takes that lock under [`crate::chats::Chats::deciding`].
 fn room_said(held: &Held, answer: Answer) -> Answer {
     let Answer::Task(answered) = answer else {
@@ -2434,15 +2638,31 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
     if !asks {
         return Answer::Task(answered);
     }
-    let granted = {
+    #[cfg(test)]
+    crate::planes::tests_pause::before_a_tell_is_let_through(held.root());
+    let told: Vec<u32> = match &*answered {
+        Answered::WaitsForRoom { of, .. } => vec![*of],
+        Answered::SentAll { to, .. } => to.iter().map(|to| to.chat).collect(),
+        _ => Vec::new(),
+    };
+    let (granted, over) = {
         let deciding = held.chats().deciding();
-        let_through(held, &deciding)
+        let granted = let_through(held, &deciding);
+        let ledger = held.tasks().ledger();
+        let over: Vec<u32> = told
+            .into_iter()
+            .filter(|task| ledger.wait_is_over(*task))
+            .collect();
+        (granted, over)
     };
     for task in granted {
         woken(held, Wake::Tell(task));
     }
     let waits = |task: u32| held.tasks().waits_with(task);
     task(match *answered {
+        Answered::WaitsForRoom { of, name, .. } if over.contains(&of) => {
+            return no(ending_with_its_request(&name, of));
+        }
         Answered::WaitsForRoom {
             of,
             name,
@@ -2468,7 +2688,10 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
             mut to,
         } => {
             for to in &mut to {
-                if to.state == dispatchtalk::Delivered::Queued {
+                if to.state == dispatchtalk::Delivered::Queued && over.contains(&to.chat) {
+                    let why = ending_with_its_request(&to.name, to.chat);
+                    to.state = dispatchtalk::Delivered::Undeliverable { why };
+                } else if to.state == dispatchtalk::Delivered::Queued {
                     to.waits_for = waits(to.chat);
                     if to.waits_for.is_none() {
                         to.state = dispatchtalk::Delivered::Delivered;
@@ -2645,8 +2868,10 @@ fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
 /// a person's Hibernate does ([`Held::hibernate_chat`]): its program ends, its conversation is
 /// kept, and a tell wakes it as the same chat. Refused for a passing reason (work of its own out,
 /// a task of its own open, a line about to start a turn of it), it waits awake, and is looked at
-/// again at its next rest. Once it sleeps, the chat that asked, which may be waiting on a request
-/// too with this task open, is looked at in turn.
+/// again at its next rest. **One whose harness does not say what work it leaves running is never
+/// put to sleep** (#11136): it ends with its report ([`crate::waitstarts::could_not_sleep`]). Once
+/// it sleeps, the chat that asked, which may be waiting on a request too with this task open, is
+/// looked at in turn.
 fn rests(held: &Held, task: u32) {
     let mut at = Some(task);
     while let Some(one) = at.take() {
@@ -2673,6 +2898,14 @@ fn hibernates_at_rest(held: &Held, task: u32) -> bool {
     {
         return false;
     }
+    // The act by hand allows this, as the person is warned of it; nobody is here. Every reason
+    // that may pass is said before it, so it is at rest.
+    let facts = crate::hibernation::facts_of(held, task, false);
+    if let Err(why @ NotRested::CannotSeeItsOwnWork) = purlis_core::rested::rested(&facts) {
+        let why = waitingwords::never_sleeps(why).to_owned();
+        crate::waitstarts::could_not_sleep(held, task, why);
+        return false;
+    }
     match held.hibernate_chat(task) {
         Ok(()) => {
             held.tell_hibernated(task);
@@ -2683,6 +2916,7 @@ fn hibernates_at_rest(held: &Held, task: u32) -> bool {
         Err(crate::hibernation::Refused::Not(_)) => false,
         Err(crate::hibernation::Refused::Said(why)) => {
             tracing::info!("purlis: waiting task {task} was not hibernated ({why})");
+            crate::waitstarts::could_not_sleep(held, task, waitingwords::not_put_to_sleep(&why));
             false
         }
     }
@@ -2777,15 +3011,33 @@ pub(crate) fn request_ended_word(
     from: &HandedFrom,
     word: purlis_core::requestended::Word,
 ) {
-    let task = word.chat;
     if held.chats().recorded_chat(from.chat).is_some() {
-        {
-            let mut ledger = held.tasks().ledger();
-            ledger.talk.request_ended_word(from.chat, word);
-            ledger.landed(from.chat, dispatched::Landed::RequestEnded(task));
-        }
-        words_kept(held, from.chat);
+        request_ended_said(held, from.chat, word);
     }
+}
+
+/// Open chat `to` is left `word`, purlis's note that a request ended, for its next turn.
+pub(crate) fn request_ended_said(held: &Held, to: u32, word: purlis_core::requestended::Word) {
+    let task = word.chat;
+    {
+        let mut ledger = held.tasks().ledger();
+        ledger.talk.request_ended_word(to, word);
+        ledger.landed(to, dispatched::Landed::RequestEnded(task));
+    }
+    words_kept(held, to);
+}
+
+/// **Task `task`, whose wait is over, is told nothing more** (#10659): what waits for room to wake
+/// it is let go of, and what was queued for it is said to be undeliverable. Under the caller's hold
+/// of the lock a report is taken under.
+pub(crate) fn told_no_more(held: &Held, task: u32) {
+    held.tasks().for_room().retain(|one| one.task != task);
+    never_woken(held, &key(held, task));
+}
+
+/// [`told_or_settled`] of chat `chat`, on a thread of its own, for a caller that holds a lock.
+pub(crate) fn told_or_settled_later(held: &Held, chat: u32) {
+    woken_later(held, Wake::ToldOrSettled(chat));
 }
 
 /// **The request task `task` waited on ended** (#10650): the chat that asked is typed its line for
@@ -2833,6 +3085,14 @@ fn told_from_above(held: &Held, asker: u32, to: u32) -> Option<(HandedFrom, Stri
     Some((from, held.chats().shown_name(to)?))
 }
 
+/// What the sender of a follow-up to task `to`, called `name`, is told where its request ended.
+fn ending_with_its_request(name: &str, to: u32) -> String {
+    format!(
+        "'{name}' (chat {to}) is ending: the request it waited on merged or closed. A message \
+         would reach no turn of its work. Dispatch a new task for more."
+    )
+}
+
 /// [`tell`], as instruction `number`, or one numbered here once every check has let it through.
 /// One from a chat above the asking chat has no number: a task acknowledges only what its asking
 /// chat sent it.
@@ -2842,6 +3102,7 @@ fn tell_numbered(
     to: u32,
     said: &str,
     number: Option<u32>,
+    _deciding: &crate::handoff::Deciding<'_>,
 ) -> Result<Told, String> {
     let mut kind = Kind::FollowUp;
     let (from, name) = owned(held, asker, to).or_else(|why| {
@@ -2858,9 +3119,15 @@ fn tell_numbered(
             state.say()
         ));
     }
+    // One whose request ended is ending with it, though its turn may still report (#10659).
+    if held.tasks().ledger().wait_is_over(to) {
+        return Err(ending_with_its_request(&name, to));
+    }
     // A task that reported while its program still runs is told too (#3899).
     dispatchtalk::still_working(&name, to, &from, seen, &state.say())?;
     let text = dispatchtalk::text(said)?;
+    #[cfg(test)]
+    crate::planes::tests_pause::a_tell_is_checked(held.root());
     let from_name = shown_from(held, asker)?;
     let limits = limits_between(held, asker, to);
     let asker_key = key(held, asker);
@@ -2946,6 +3213,8 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
     let limits = limits_between(held, asker, sender);
     let sender_key = key(held, sender);
     let words = held.chats().words_of(sender, asker, from.id.as_deref());
+    // Before the hold, which waits for no disk: that is written, or undone, once it is let go of.
+    let readied = (!asker_gone).then(|| held.chats().readies(&words));
     {
         // One hold from "has it a question open" to "this is its question", so of two
         // questions sent at once one is asked and the other refused with nothing left behind.
@@ -2965,7 +3234,9 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             );
         } else {
             ledger.talk.count(asker, sender, &limits, Instant::now())?;
-            held.chats().is_handed_words(&words);
+            if let Some(readied) = &readied {
+                readied.are_given();
+            }
             let file = dispatchtalk::leave(held.root(), asker, &message).map_err(kept)?;
             if kind == Kind::Question {
                 ledger.talk.known_as(sender, &sender_key, asker);
@@ -2978,6 +3249,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             ledger.noted(sender, &text, SystemTime::now());
         }
     }
+    drop(readied);
     written_trail(held);
     // Kept, so it counts on this task's dispatch record (#1452): a note as a question does.
     crate::dispatches::message(held, sender, &message);
@@ -3055,6 +3327,8 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     // A reply to a command on a runner goes over its link: with that down, none reaches it.
     let link_down = held.chats().sessions().reconnecting().contains(&to);
     let words = held.chats().words_of(asker, to, None);
+    // Before the hold, which waits for no disk: that is written, or undone, once it is let go of.
+    let readied = held.chats().readies(&words);
     let (number, waits_in) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.
@@ -3062,7 +3336,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         // Asked again under the hold, before anything is counted or left.
         ledger.talk.may_answer(to, asker, &name)?;
         ledger.talk.count(asker, to, &limits, Instant::now())?;
-        held.chats().is_handed_words(&words);
+        readied.are_given();
         let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
         // Under the hold the wait looks under: one parked now finds this answer.
         let waited_for = !link_down && held.tasks().awaits_an_answer(to);
@@ -3077,6 +3351,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         ledger.landed(to, Landed::Answer);
         (number, waits_in)
     };
+    drop(readied);
     written_trail(held);
     crate::dispatches::answered(held, to, &message, number);
     // Answered: its row stops saying it is asking (#1484), as the asks registry says (#4564).
@@ -3460,8 +3735,7 @@ pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Up
 
 /// Whether this machine's Inbox takes an Update of the project at `root` now.
 pub fn can_keep_update(root: &std::path::Path) -> bool {
-    purlis_core::inboxupdates::Store::here()
-        .is_some_and(|store| store.can_note(root, now_secs(SystemTime::now())).is_ok())
+    purlis_core::inboxupdates::Store::here().is_some_and(|store| store.can_note(root).is_ok())
 }
 
 /// **Every task question waiting on the person**, oldest first (ADR 0107): each one the task
@@ -3791,6 +4065,14 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         deliver_queued(&held, asked.chat, None);
         deliver_queued(&held, of, None);
         let tasks = Arc::clone(held.tasks_shared());
+        // **It waits for disk** (#8208): answered at once with what it needs, never waited out.
+        if let Some((name, needs)) = crate::diskwait::standing(&held, asked.chat, of) {
+            return task(Answered::Waited {
+                of,
+                name,
+                what: Waited::ForDisk { needs },
+            });
+        }
         // Read before the task is looked for: one that starts in between is found there.
         if let Some(starting) = its_starting_task(&held, asked.chat, of) {
             was_starting = Some((Instant::now(), starting.name));
@@ -4055,6 +4337,8 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
     // **And the ones whose start is under way** (#8371): what a dispatch of the same name
     // is refused for, so listed by the number a cancel takes, never hidden.
     rows.extend(starting_rows(held, asker));
+    // And the ones waiting for disk (#8208), each under its number.
+    rows.extend(crate::diskwait::rows(held, asker));
     // **And the ones waiting on the person's answer about the sandbox** (#9842): no chat yet,
     // so no number, but never hidden from the chat that asked for them.
     rows.extend(waiting_on_the_sandbox_rows(held, asker));
@@ -4346,6 +4630,7 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
 /// - **its start is under way**: the cancel is kept, and carried out as soon as its chat has
 ///   started ([`started`]); its report reaches the asking chat as `cancelled`, as any
 ///   cancel's does;
+/// - **it waits for disk** (#8208): it leaves the queue, and never starts;
 /// - **its chat never started** (its record was written before its folder was cut, and
 ///   nothing started on it): its dispatch ends now, as one that did not start, which frees its
 ///   folder for removal.
@@ -4353,6 +4638,15 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
 /// **One the person asked for from `asker`'s tab is refused** as an open one is (#1438,
 /// #8564 round 2): it is theirs, and `asker` cancels nothing of it.
 fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, String>> {
+    if let Some(name) =
+        crate::diskwait::cancel(held, asker, of, crate::diskwait::CANCELLED_WHILE_IT_WAITED)
+    {
+        return Some(Ok(task(Answered::Closed {
+            of,
+            name,
+            left: None,
+        })));
+    }
     if let Some(starting) = held
         .chats()
         .starting_tasks_of(asker)
@@ -4828,7 +5122,8 @@ fn handed_or_out_of_time(
 /// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
 ///
 /// Only a prompt known to be empty takes the line ([`InPrompt`], ADR 0139 as amended
-/// 2026-12-26). Read from the keys followed on this computer, never from what the terminal shows.
+/// 2026-12-26). Read from the keys followed on this computer, by the window or, where it did not
+/// follow them from the chat's start, by the session host; never from what the terminal shows.
 /// The chat itself takes the person's own line there all the same, which is what each refusal says
 /// to send.
 fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
@@ -4849,7 +5144,7 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
                 .to_owned(),
         );
     }
-    match held.closing().left_in_prompt_and_why(chat) {
+    match held.left_in_prompt_for_a_phone(chat) {
         (InPrompt::Nothing, _) => None,
         (left, cause) => Some(refused_by_its_prompt(NotEmpty::Holds(left, cause))),
     }
@@ -5142,7 +5437,12 @@ pub(crate) fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
     }
     let seen = seen(held, chat);
     // And as the line is typed, for a phone's message ([`Held::type_at_an_empty_prompt`]).
-    let (prompt, cause) = held.closing().left_in_prompt_and_why(chat);
+    let for_a_phone = held.tasks().ledger().holds_a_line_for_a_phone(chat);
+    let (prompt, cause) = if for_a_phone {
+        held.left_in_prompt_for_a_phone(chat)
+    } else {
+        held.closing().left_in_prompt_and_why(chat)
+    };
     let (landed, begun) = {
         let mut ledger = held.tasks().ledger();
         let landed = ledger.nudge_step_at(chat, seen, prompt);

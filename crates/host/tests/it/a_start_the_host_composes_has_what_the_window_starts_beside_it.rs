@@ -66,7 +66,7 @@ impl Compose for ComposesItself {
         spec.env.push(("CHAT".into(), ids(&starting.start.program)));
         spec.env.push(("RUN".into(), ids(&starting.start.run)));
         spec.env
-            .push(("STARTED_BY".into(), starting.started_by.word().into()));
+            .push(("STARTED_BY".into(), starting.started_by.into()));
         Ok(spec)
     }
 }

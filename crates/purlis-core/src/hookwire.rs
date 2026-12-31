@@ -324,6 +324,12 @@ impl Report {
                         .unwrap_or_default(),
                     _ => crate::skillspan::PromptMarks::default(),
                 },
+                // Whether the line the host typed is all the prompt held (#10601).
+                whole_prompt: (event == Event::UserPromptSubmit)
+                    .then(|| field("prompt"))
+                    .flatten()
+                    .and_then(|prompt| crate::promptline::WholePrompt::reported(&prompt, env))
+                    .map(Box::new),
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
@@ -348,13 +354,23 @@ impl Report {
     }
 
     /// The report as it may be kept on disk: the same report without its prompt's marks, which
-    /// are digests of what the person typed and matter only to a host that hears it live, and
+    /// are digests of what the person typed and matter only to a host that hears it live, without
+    /// the digest of the whole prompt (#10601), which is another, and
     /// without the folder the chat works in (#6367), which matters only live too.
     pub(crate) fn at_rest(&self) -> Report {
-        let mut kept = self.clone();
+        let mut kept = self.without_its_digest();
         kept.detail.prompt_marks = crate::skillspan::PromptMarks::default();
         // Where the chat is now matters only live, and a folder's name is the person's.
         kept.detail.folder = None;
+        kept
+    }
+
+    /// The report without the digest of the whole prompt (#10601): what a board is told and what
+    /// waits for a window's reply. Only the host that follows the keys reads the digest, off the
+    /// line it hears.
+    pub(crate) fn without_its_digest(&self) -> Report {
+        let mut kept = self.clone();
+        kept.detail.whole_prompt = None;
         kept
     }
 }
@@ -1039,6 +1055,12 @@ impl ChatTokens {
         Ok(token)
     }
 
+    /// The key chat `chat`'s hooks sign what they spool with, where its token is held.
+    #[cfg(unix)]
+    pub(crate) fn spool_key(&self, chat: u32) -> Option<spool::SpoolKey> {
+        self.held().get(&chat).map(spool::SpoolKey::of)
+    }
+
     /// Forgets `chat`'s token: a line for it is dropped from now on.
     /// **Whether chat `chat`'s token is held**: it has started and not been forgotten (#2050).
     pub fn holds(&self, chat: u32) -> bool {
@@ -1440,6 +1462,7 @@ pub(crate) const A_LIVE_LINE_IS_WAITED_FOR_AT_MOST: std::time::Duration =
 /// host that starts again remembers nothing: a line it recorded before it stopped, and whose
 /// copy its next start drains, is recorded twice, as before #952.
 #[cfg(unix)]
+#[derive(Default)]
 pub(crate) struct Deliveries {
     remembered: std::sync::Mutex<Remembered>,
     settled: std::sync::Condvar,
@@ -1448,9 +1471,20 @@ pub(crate) struct Deliveries {
 #[cfg(unix)]
 #[derive(Default)]
 struct Remembered {
-    lines: std::collections::HashMap<(u32, Delivery), (Recording, Vec<u8>)>,
+    lines: std::collections::HashMap<(u32, Delivery), Known>,
     /// The keys of `lines`, oldest first: the order they are let go in.
     order: std::collections::VecDeque<(u32, Delivery)>,
+}
+
+/// What [`Deliveries`] knows of one line.
+#[cfg(unix)]
+struct Known {
+    recording: Recording,
+    /// What it says ([`content_of`]).
+    content: Vec<u8>,
+    /// Whether this host heard it live, and has taken in what it says of its chat's prompt
+    /// ([`Deliveries::heard`]). Never by a drain: what that finds may be of a line no host heard.
+    heard: bool,
 }
 
 /// Where a line is, as [`Deliveries`] remembers it.
@@ -1469,10 +1503,7 @@ enum Recording {
 #[cfg(unix)]
 pub(crate) fn deliveries() -> &'static Deliveries {
     static ONE: std::sync::OnceLock<Deliveries> = std::sync::OnceLock::new();
-    ONE.get_or_init(|| Deliveries {
-        remembered: std::sync::Mutex::default(),
-        settled: std::sync::Condvar::new(),
-    })
+    ONE.get_or_init(Deliveries::default)
 }
 
 /// What [`Deliveries`] keeps of a line to tell a copy of it: the line itself, as JSON, without
@@ -1509,15 +1540,19 @@ impl Deliveries {
         let (mut held, _) = self
             .settled
             .wait_timeout_while(held, within, |held| {
-                held.lines
-                    .get(&at)
-                    .is_some_and(|(now, kept)| *now == Recording::Now && kept == content)
+                held.lines.get(&at).is_some_and(|known| {
+                    known.recording == Recording::Now && known.content == content
+                })
             })
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match held.lines.get_mut(&at) {
             None => {
-                held.lines
-                    .insert(at.clone(), (Recording::Now, content.to_vec()));
+                let known = Known {
+                    recording: Recording::Now,
+                    content: content.to_vec(),
+                    heard: false,
+                };
+                held.lines.insert(at.clone(), known);
                 held.order.push_back(at);
                 while held.order.len() > A_HOST_REMEMBERS_AT_MOST {
                     if let Some(oldest) = held.order.pop_front() {
@@ -1527,10 +1562,10 @@ impl Deliveries {
                 true
             }
             // Another line under this id: its own, recorded as such.
-            Some((_, kept)) if kept.as_slice() != content => true,
-            Some((Recording::Done, _)) => false,
-            Some((state, _)) => {
-                *state = Recording::Now;
+            Some(known) if known.content != content => true,
+            Some(known) if known.recording == Recording::Done => false,
+            Some(known) => {
+                known.recording = Recording::Now;
                 true
             }
         }
@@ -1541,17 +1576,37 @@ impl Deliveries {
     /// recorded once stays so.
     pub(crate) fn finish(&self, chat: u32, delivery: &Delivery, content: &[u8], recorded: bool) {
         let mut held = self.held();
-        if let Some((state, kept)) = held.lines.get_mut(&(chat, delivery.clone()))
-            && kept.as_slice() == content
+        if let Some(known) = held.lines.get_mut(&(chat, delivery.clone()))
+            && known.content == content
         {
             if recorded {
-                *state = Recording::Done;
-            } else if *state != Recording::Done {
-                *state = Recording::Failed;
+                known.recording = Recording::Done;
+            } else if known.recording != Recording::Done {
+                known.recording = Recording::Failed;
             }
         }
         drop(held);
         self.settled.notify_all();
+    }
+
+    /// **This host heard chat `chat`'s line `delivery`, saying `content`, live**, and has taken in
+    /// what it says of the chat's prompt (#11121). Whether it was recorded is another matter: with
+    /// no window it is not, and its hook keeps a copy.
+    pub(crate) fn heard(&self, chat: u32, delivery: &Delivery, content: &[u8]) {
+        if let Some(known) = self.held().lines.get_mut(&(chat, delivery.clone()))
+            && known.content == content
+        {
+            known.heard = true;
+        }
+    }
+
+    /// Whether this host heard chat `chat`'s line `delivery`, saying `content` ([`Self::heard`]). Not
+    /// while it is being heard, and not once it is let go of ([`A_HOST_REMEMBERS_AT_MOST`]).
+    pub(crate) fn has_heard(&self, chat: u32, delivery: &Delivery, content: &[u8]) -> bool {
+        self.held()
+            .lines
+            .get(&(chat, delivery.clone()))
+            .is_some_and(|known| known.heard && known.content == content)
     }
 }
 
@@ -1573,6 +1628,44 @@ pub fn recorded_already() -> bool {
     #[cfg(not(unix))]
     {
         false
+    }
+}
+
+#[cfg(unix)]
+std::thread_local! {
+    /// The delivery of the line this thread's hearer is given ([`this_line_is_heard`]).
+    static BEING_HEARD: std::cell::RefCell<Option<(u32, Delivery, Vec<u8>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **The line this thread's hearer is given was heard**, and what it says of its chat's prompt is
+/// taken in: a copy its hook keeps of it is then known for one ([`Deliveries::heard`]). Says nothing
+/// of a line with no id.
+#[cfg(unix)]
+pub(crate) fn this_line_is_heard() {
+    BEING_HEARD.with_borrow(|line| {
+        if let Some((chat, delivery, content)) = line {
+            deliveries().heard(*chat, delivery, content);
+        }
+    });
+}
+
+/// The line a hearer is given on this thread, for as long as this is held.
+#[cfg(unix)]
+pub(crate) struct BeingHeard;
+
+#[cfg(unix)]
+impl BeingHeard {
+    pub(crate) fn held(chat: u32, delivery: &Delivery, content: &[u8]) -> Self {
+        BEING_HEARD.set(Some((chat, delivery.clone(), content.to_vec())));
+        Self
+    }
+}
+
+#[cfg(unix)]
+impl Drop for BeingHeard {
+    fn drop(&mut self) {
+        BEING_HEARD.set(None);
     }
 }
 
@@ -3012,6 +3105,16 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
+    /// Nothing has started **yet**: the dispatch was let through, and the disk its folder would be
+    /// cut on is below its floor, or a task waits for that disk already (#8208). It starts by
+    /// itself, as `chat`, the number a wait, a list and a cancel take. The chat is sent nothing
+    /// more until its task reports.
+    WaitingForDisk {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
+    },
     /// What became of an ask after a dispatched task (#1441).
     Task(Box<crate::dispatched::Answered>),
     /// **Held for the person's Approve because it moves work** (#4536, the person's ruling of
@@ -3359,6 +3462,14 @@ pub type Refused = Box<dyn Fn(CommitRefused) -> std::io::Result<()> + Send + Syn
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommitMade {
     /// The app's number for the chat it was made for.
+    pub chat: u32,
+}
+
+/// **A chat read a value its window did not say it took** (#10619), said by its host before the chat
+/// is answered: the chat alone, and nothing of the value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ValueUntaken {
+    /// The app's number for the chat that read it.
     pub chat: u32,
 }
 
@@ -5597,6 +5708,10 @@ fn serve(
             _ => None,
         };
         let already = (begun == Some(false)).then(RecordedAlready::held);
+        let being_heard = match (&delivery, &content) {
+            (Some(delivery), Some(content)) => Some(BeingHeard::held(chat, delivery, content)),
+            _ => None,
+        };
         match line {
             Line::Report(mut report) => {
                 // A mode is believed only from the chat's armed hook (#3822): one any other
@@ -5726,6 +5841,7 @@ fn serve(
         // gets no answer, so its hook spools it (FD-30). An older hook has closed its end
         // already, and what it was not waiting for is lost with nothing to say.
         drop(already);
+        drop(being_heard);
         if let (Some(true), Some(delivery), Some(content), Some(recorded)) =
             (begun, &delivery, &content, &recorded)
         {

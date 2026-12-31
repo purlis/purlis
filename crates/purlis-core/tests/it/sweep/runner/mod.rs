@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,11 +20,10 @@ use purlis_core::eventlog::{self, Log, Recorder};
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::hookchannel::EventLog;
 use purlis_core::measure::{Measure, Mount, Volume};
-use purlis_core::sweep::clearing::Consent;
 use purlis_core::sweep::removed::Removed;
-use purlis_core::sweep::runner::{OnARunner, With};
+use purlis_core::sweep::runner::{Looked, OnARunner, With};
 use purlis_core::sweep::{CLEARED_KIND, Limits, RemovedWhy};
-use purlis_host::{ChatsHere, Clears, KnownChat, OpenHere};
+use purlis_host::{ChatsHere, Clears, KnownChat, NobodyHere, OpenHere};
 
 use super::cut;
 use crate::support::git;
@@ -35,10 +35,16 @@ mod a_clearing_says_the_size_of_all_that_went;
 mod a_clearing_the_last_host_left_half_done_is_settled_at_the_first_look;
 mod a_folder_claimed_by_a_chat_this_host_never_knew_keeps_its_build_outputs;
 mod a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_threshold;
+mod a_runner_clears_a_low_disk_with_no_yes_given;
+mod a_runner_clears_an_ended_chats_outputs_at_any_free_space;
 mod a_runner_still_building_in_the_background_keeps_the_outputs;
+mod a_stopped_home_is_cleared_in_one_look_that_says_what_it_left;
+mod a_stopped_home_with_something_it_cannot_read_keeps_its_build_outputs;
+mod a_target_whose_last_build_wrote_only_deep_in_it_is_not_offered;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;
-mod nothing_is_cleared_without_asking_whether_it_may_be;
 mod nothing_outside_the_runners_own_project_copies_is_read_or_cleared;
+mod room_is_made_for_a_send_or_a_start_by_the_looks_own_rule;
+mod what_holds_the_disk_is_measured_by_kind_and_what_was_not_is_left_out;
 
 pub const GB: u64 = 1_000_000_000;
 pub const PROJECT: &str = "01J9PRJCT00000000000000000";
@@ -54,6 +60,8 @@ const IGNORED: &str = "target/\nnode_modules/\nresults/\n";
 pub struct Disk {
     size: u64,
     free: u64,
+    /// Whether how much is free cannot be read.
+    pub unreadable: AtomicBool,
     outputs: Mutex<Vec<(PathBuf, u64)>>,
     pub measured: Mutex<Vec<PathBuf>>,
 }
@@ -63,6 +71,9 @@ struct Seen(Arc<Disk>);
 
 impl Volume for Seen {
     fn free(&self, _: &Path) -> io::Result<(u64, u64)> {
+        if self.0.unreadable.load(Ordering::Relaxed) {
+            return Err(io::Error::other("the mount does not answer"));
+        }
         let gone: u64 = self
             .0
             .outputs
@@ -160,11 +171,6 @@ pub struct Bench {
 impl Bench {
     /// A runner with a disk of `size` GB, `free` of them free.
     pub fn new(free: u64, size: u64) -> Self {
-        Self::allowed(free, size, Some(Consent::of_a_runner()))
-    }
-
-    /// [`Bench::new`], which may clear by itself as `consent` says.
-    pub fn allowed(free: u64, size: u64, consent: Option<Consent>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (data, config) = (root.join("data"), root.join("config"));
@@ -175,6 +181,7 @@ impl Bench {
         let disk = Arc::new(Disk {
             size: size * GB,
             free: free * GB,
+            unreadable: AtomicBool::new(false),
             outputs: Mutex::default(),
             measured: Mutex::default(),
         });
@@ -185,10 +192,9 @@ impl Bench {
                 let (config, data) = (config, data.clone());
                 EventLog::opening(move || Recorder::open_in(&config, &data))
             },
-            consent,
             time: Arc::clone(&clock) as _,
-            volume: Box::new(Seen(Arc::clone(&disk))),
-            measure: Box::new(Seen(Arc::clone(&disk))),
+            volume: Arc::new(Seen(Arc::clone(&disk))),
+            measure: Arc::new(Seen(Arc::clone(&disk))),
             state_of: Box::new(move |plane| purlis_core::appstate::made_in_for_tests(&data, plane)),
         });
         Self {
@@ -263,6 +269,51 @@ impl Bench {
 
     /// A look `minutes` after the last of the outputs was used, and after every turn there was.
     pub fn look(&self, minutes: u64) -> Duration {
+        self.look_at(self.used() + minutes * 60_000)
+    }
+
+    /// Room made for `needs` GB, `minutes` after the last of the outputs was used.
+    pub fn makes_room(&self, needs: u64, minutes: u64) {
+        self.clock.set_wall(self.used() + minutes * 60_000);
+        self.runner
+            .make_room(&self.host, needs * GB, Duration::from_secs(20));
+        assert_eq!(self.host.held.lock().unwrap().0, 0, "every hold is let go");
+    }
+
+    /// The disk short of room for `needs` GB: what is free, in GB, and whether that is below its
+    /// floor.
+    pub fn short(&self, needs: u64) -> Option<(u64, bool)> {
+        self.runner
+            .short(&self.host.projects, needs * GB)
+            .map(|short| (short.free / GB, short.below_floor))
+    }
+
+    /// The one look of a home whose host is stopped, `minutes` after the last of the outputs was
+    /// used, of what that home's own records say: its chats as its host kept them in `chats`.
+    pub fn look_once(&self, minutes: u64, chats: &str) -> Looked {
+        self.clock.set_wall(self.used() + minutes * 60_000);
+        let host = self.root.join("config").join("purlisd");
+        std::fs::create_dir_all(&host).unwrap();
+        purlis_same_user::PrivateDirectory::open(&host)
+            .unwrap()
+            .replace_file("chats.jsonl", chats.as_bytes())
+            .unwrap();
+        let nobody = NobodyHere::in_a_home(Some(self.host.projects.clone()), Some(&[host]));
+        self.runner.look_once(&nobody)
+    }
+
+    /// The chats a test says this runner knew, as its host keeps them.
+    pub fn chats_kept(&self) -> String {
+        self.host
+            .known
+            .borrow()
+            .iter()
+            .map(|chat| format!("{}\n", serde_json::to_string(chat).unwrap()))
+            .collect()
+    }
+
+    /// When the last of the outputs still there was used, in milliseconds since the epoch.
+    pub fn used(&self) -> u64 {
         let latest = self
             .disk
             .outputs
@@ -284,7 +335,7 @@ impl Bench {
             })
             .max()
             .expect("an output is there");
-        self.look_at(u64::try_from(latest).unwrap() + minutes * 60_000)
+        u64::try_from(latest).unwrap()
     }
 
     /// A look at `wall`, in milliseconds since the epoch.

@@ -1435,7 +1435,9 @@ pub struct PoolSetupTrustedAndCreated {
 /// Pool in one press. The machine Connect read is trusted at `fingerprint`, which the person saw;
 /// every check of the pool's image is asked of its engine, so a full disk or a missing image is a
 /// finding before the machine is called connected; `owned` is who can sign in there; and the pool
-/// is made. A refused add keeps the pool, Refused, with its reason.
+/// is made. A refused add keeps the pool, Refused, with its reason. `start` is the id the window
+/// named as it was pressed, as [`pool_setup_create`]'s is: the window reads the step under way by
+/// it, the runner image's download among them.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_trust_and_create(
@@ -1445,6 +1447,7 @@ pub async fn pool_setup_trust_and_create(
     fingerprint: String,
     owned: bool,
     adding: PoolAdding,
+    start: Option<String>,
 ) -> Result<PoolSetupTrustedAndCreated, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
@@ -1455,6 +1458,12 @@ pub async fn pool_setup_trust_and_create(
             "checking the machine and making the pool",
             move || {
                 use purlis_core::poolsetup::{self, Pressed, asked::Created};
+                use purlis_session_protocol::steps;
+                // Held for the whole press, on the thread that does it.
+                let _starting = start
+                    .as_deref()
+                    .and_then(steps::StartId::parse)
+                    .map(steps::starting);
                 let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
                 let chosen = poolsetup::read_choices(&machine.config)
                     .map_err(|why| why.to_string())?
@@ -2286,14 +2295,26 @@ pub async fn pool_setup_skip(pool: String, step: String, skipped: bool) -> Resul
 
 /// **Starts pool `pool`'s runner again**, on the Sign-ins step's own button: one a day without a
 /// link stopped its own container, which is checked as it was made before it starts, as a link to
-/// it would start it. It goes back to sleep by itself.
+/// it would start it. A cluster's is asked for as a chat's start there asks. It goes back to
+/// sleep by itself.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_wake(pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_wake", "waking the runner", move || {
-            let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
+            let config = config_root()?;
+            if purlis_core::runners::cluster_pools(&config)
+                .map_err(|why| why.to_string())?
+                .iter()
+                .any(|one| one.name() == pool)
+            {
+                let kubectl = purlis_core::pools::kubectl_here(&config)?
+                    .within(purlis_core::poolsetup::cluster::READ_WITHIN);
+                return purlis_core::pools::wake_cluster_runner(&config, &kubectl, &pool)
+                    .map_err(|why| crate::devices::shown_safely(&why.to_string()));
+            }
+            let machine = crate::runnerlinks::Machine::here(&config)?;
             let kept = purlis_core::runners::runner_for(&machine.config, &pool)
                 .map_err(|why| why.to_string())?;
             let docker = machine.for_pool(&pool)?.docker;

@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use purlis_core::forge::checks::{Checks, Ci, EachCheck, Required, RequiredCheck};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::mergehold::{
-    At, Facts, Holds, LATE, LandAs, MergeForge, MergeKey, Merged, NotMerged, Reread, Ruleset, Seen,
-    Unread,
+    At, Facts, Holds, LATE, LandAs, MergeForge, MergeKey, Merged, NamedChecks, NotMerged, Reread,
+    Ruleset, Seen, Unread,
 };
 
 fn key() -> MergeKey {
@@ -288,9 +288,18 @@ fn a_decision_fact_that_changed_is_asked_of_again_in_one_line_that_says_which() 
                 !holds.shows(4, &key(), &before.facts.digest(LandAs::Merge)),
                 "{said}: the row drawn before is stale"
             );
+            // A required check that failed offers no press at all (#10798).
+            let refused = if said == "gate failed" {
+                NotMerged::ChecksFailed {
+                    checks: NamedChecks::of(&["gate".to_owned()]),
+                    act: LandAs::Merge,
+                }
+            } else {
+                NotMerged::NotAsked
+            };
             assert_eq!(
                 press(&holds, after.facts.ruleset.seen()),
-                (Err(NotMerged::NotAsked), 0),
+                (Err(refused), 0),
                 "{said}"
             );
         }
@@ -662,12 +671,116 @@ fn no_press_acts_while_a_required_check_runs_or_has_not_reported() {
             press(&holds, Seen::Protects),
             (
                 Err(NotMerged::WaitsForChecks {
-                    checks: "gate".to_owned(),
+                    checks: NamedChecks::of(&["gate".to_owned()]),
                     act: LandAs::Merge
                 }),
                 0
             )
         );
+    }
+}
+
+/// #10798: a required check that failed, or whose state purlis does not know, takes the press away
+/// and is named in the refusal. The press comes back once the check passes at the same head.
+#[test]
+fn no_press_acts_while_a_required_check_failed_or_its_state_is_not_known() {
+    purlis_core::unsteered!();
+    let cases = [
+        (
+            "failed",
+            checks(&[("gate", Ci::Failed), ("lint", Ci::Passed)]),
+        ),
+        ("a state not known", checks(&[("gate", Ci::Unknown)])),
+        ("checks not read", unread_checks()),
+    ];
+    for (what, checks) in cases {
+        let stopped = Facts { checks, ..shown() };
+        let holds = Holds::default();
+        holds.raise(4, key(), stopped.clone(), 1_000);
+        holds
+            .refresh(4, &key(), key(), stopped, Reread::AsksOnceMore)
+            .unwrap();
+
+        assert!(!holds.every()[0].asked, "{what}: nobody is asked");
+        let (pressed, merged) = press(&holds, Seen::Protects);
+        assert_eq!(merged, 0, "{what}");
+        let said = pressed.expect_err(what).to_string();
+        assert!(said.contains("gate"), "{what}: {said}");
+
+        let passed = Facts {
+            read_at: 1_060,
+            ..shown()
+        };
+        holds
+            .refresh(4, &key(), key(), passed.clone(), Reread::Watches)
+            .unwrap();
+        assert_eq!(holds.every()[0].held_back(), None, "{what}: offered again");
+        holds
+            .refresh(4, &key(), key(), passed, Reread::AsksOnceMore)
+            .unwrap();
+        assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "{what}");
+    }
+}
+
+/// #11058: a refusal over required checks speaks of one check as one, and says a way out that works
+/// where asking the forge again never would: it gave a state purlis does not know.
+#[test]
+fn a_refusal_over_required_checks_agrees_with_how_many_and_names_a_way_out() {
+    purlis_core::unsteered!();
+    let refusal = |names: &[&str], ci: Ci| {
+        let each: Vec<(&str, Ci)> = names.iter().map(|name| (*name, ci)).collect();
+        let facts = Facts {
+            checks: checks(&each),
+            required: requires(names),
+            ..shown()
+        };
+        let holds = Holds::default();
+        holds.raise(4, key(), facts, 1_000);
+        holds.every()[0].held_back().expect("no press").to_string()
+    };
+    let (one, two) = (&["gate"][..], &["gate", "web"][..]);
+    let cases = [
+        (
+            one,
+            Ci::Failed,
+            "a required check failed (gate), so nothing was done. Re-run it on the forge, or have \
+             the chat push a fix. Merge is offered once it passes",
+        ),
+        (
+            two,
+            Ci::Failed,
+            "required checks failed (gate, web), so nothing was done. Re-run them on the forge, or \
+             have the chat push a fix. Merge is offered once they pass",
+        ),
+        (
+            one,
+            Ci::Running,
+            "waiting for a required check (gate), so nothing was done. Merge is offered once it \
+             passes",
+        ),
+        (
+            two,
+            Ci::Running,
+            "waiting for required checks (gate, web), so nothing was done. Merge is offered once \
+             they pass",
+        ),
+        (
+            one,
+            Ci::Unknown,
+            "purlis can't tell whether this required check passed (gate), so nothing was done. It \
+             asks the forge again by itself, and offers Merge once it passes. You can also merge \
+             the request on the forge",
+        ),
+        (
+            two,
+            Ci::Unknown,
+            "purlis can't tell whether these required checks passed (gate, web), so nothing was \
+             done. It asks the forge again by itself, and offers Merge once they pass. You can also \
+             merge the request on the forge",
+        ),
+    ];
+    for (names, ci, said) in cases {
+        assert_eq!(refusal(names, ci), said);
     }
 }
 

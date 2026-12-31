@@ -69,6 +69,8 @@ pub enum CarriedEnding {
     Refused { reason: String },
     /// The forge did not answer. It may have merged.
     NoAnswer,
+    /// The forge queued it, and its merge queue let it go without merging it.
+    LeftQueue,
 }
 
 impl From<MergeEnding> for CarriedEnding {
@@ -78,6 +80,7 @@ impl From<MergeEnding> for CarriedEnding {
             MergeEnding::Queued => Self::Queued,
             MergeEnding::Refused(reason) => Self::Refused { reason },
             MergeEnding::NoAnswer => Self::NoAnswer,
+            MergeEnding::LeftQueue => Self::LeftQueue,
         }
     }
 }
@@ -99,7 +102,7 @@ pub struct PolicyLog {
 }
 
 /// Every chat's enforcement log at `root`, newest first, and how many lines were dropped.
-fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
+pub(crate) fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
     let Ok(files) = std::fs::read_dir(enforcement::log_dir(root)) else {
         return (Vec::new(), 0);
     };
@@ -123,7 +126,9 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
         // What became of a merge is no line of its own: it is on the merge's. A chat's log is
         // appended to, so its own lines are newest last: reversed, they keep their order through
         // the sort below wherever two share a second.
-        lines.extend(enforcement::with_endings(written).into_iter().rev());
+        let (written, astray) = enforcement::with_endings(written);
+        dropped += astray;
+        lines.extend(written.into_iter().rev());
     }
     // RFC 3339 at one precision, UTC (checked above): the text sorts as the time does. Stable,
     // so lines of one second keep the order above.
@@ -174,16 +179,16 @@ fn is_host_and_repo(named: &str) -> bool {
 /// only things it adds to the page.
 fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
     match (line.request, line.head.as_deref()) {
-        (None, None) => line.voucher.is_none() && line.ending.is_none(),
+        (None, None) => line.voucher.is_none() && line.pushed_by.is_none() && line.ending.is_none(),
         (Some(request), Some(head)) => {
             line.rule == enforcement::RULE_MERGE_HOLD
                 && u32::try_from(request).is_ok()
                 && purlis_core::forge::pr::whole_commit(head).is_some()
                 && line.host.as_deref().is_some_and(is_host_and_repo)
-                && line
-                    .voucher
-                    .as_deref()
-                    .is_none_or(|chat| purlis_core::contain::mintable(chat).is_ok())
+                && [&line.voucher, &line.pushed_by]
+                    .into_iter()
+                    .flatten()
+                    .all(|chat| purlis_core::contain::mintable(chat).is_ok())
                 && line
                     .ending
                     .as_deref()
@@ -448,7 +453,10 @@ pub async fn seal_unvouched_project_nevers(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     crate::answer("seal_unvouched_project_nevers", READING_POLICY, move || {
-        nevers_sealed(held.root(), &shown, held.dispatch_grants())
+        let sealed = nevers_sealed(held.root(), &shown, held.dispatch_grants());
+        // Refused or not: the grants go before the seal, which may then fail.
+        crate::diskwait::chat_grants_taken_back(&held);
+        sealed
     })
     .await
 }
@@ -1024,10 +1032,21 @@ mod tests {
             ("merged", "merged"),
             ("queued", "queued"),
             ("no answer", "no-answer"),
+            ("left the queue", "left-queue"),
         ] {
             let ended = of(&format!(",\"ending\":\"{written}\""));
             let is = serde_json::json!({ "is": is });
             assert_eq!(log(of("") + &ended), (1, 0, vec![is]), "{written}");
+        }
+        // A queued merge has two, and the last is on its row (#10664).
+        let queued = of(",\"ending\":\"queued\"");
+        for (last, is) in [("merged", "merged"), ("left the queue", "left-queue")] {
+            let last = of(&format!(",\"ending\":\"{last}\""));
+            let is = serde_json::json!({ "is": is });
+            let twice = of("") + &queued + &last;
+            assert_eq!(log(twice.clone()), (1, 0, vec![is.clone()]));
+            // One that ends nothing is counted.
+            assert_eq!(log(twice + &last), (1, 1, vec![is]));
         }
         // Not as purlis writes one: left out, counted, and the merge's own line stays open.
         for bad in ["done", "refused ", "refused a\\nb", "refused `rm`"] {
@@ -1051,6 +1070,8 @@ mod tests {
                 request,
                 head: &head,
                 voucher: Some(TWO),
+                pushed_by: Some(TWO),
+                base: "main",
             };
             enforcement::write_carried(dir.path(), ONE, &merge).expect("its line");
             let log = log_of(logged_at(dir.path()), |chat| (chat == TWO).then_some(9));

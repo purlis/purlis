@@ -31,7 +31,7 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 
 | Bytes | Where | Owner | Given back when |
 | --- | --- | --- | --- |
-| Build outputs (`target/`, `node_modules/`, `dist/`) | in each branch folder, Mac and runner | the host of that disk | the chat ended and they are unused for an hour; or the disk is low and they are the longest unused |
+| Build outputs (`target/`, `node_modules/`, `dist/`) | in each branch folder, Mac and runner | the host of that disk | the chat ended and `target/` is unused for an hour; or the disk is low and they are the longest unused |
 | Branch folder, Mac | `workspaces/<ws>/.worktrees/` | the app | it is a **finished folder** (ADR 0110) |
 | Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
 | Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
@@ -61,19 +61,52 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
+- A chat's new task with a branch folder of its own waits while its disk is below the floor, and
+  waiting tasks start one per reading once free space is a step past it (`diskwait.rs`, #8208). While
+  one waits, a new one joins behind it whatever the disk has, and so does another open project's on
+  the same disk. The person can start one anyway. Only a task a chat dispatches with a folder of its
+  own waits: a handoff opens a chat the person reads, so it never does, and nor do the person's own
+  New chat and New branch. What was taken back meanwhile holds at the start: a grant, a lock, a start
+  without the sandbox. One cancelled, or dropped by "Start fresh", reads as cancelled to the chat that
+  asked. The waiting tasks take at most half of the record a launch reads, some 40 with the longest
+  briefs: past that a dispatch that would wait is refused, and says so. One that begins to wait has
+  every folder swept at once, and the clearing below follows that sweep. **It is switched off**
+  (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
   `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
-  using, a build in progress, and anything outside the folder. A runner calls it (below); the Mac
-  does not yet (#8207).
-- Which folders' build outputs may go, and in what order, is one pure function (`sweep/order.rs`),
-  for the runner now and the Mac later (#10749).
+  using, a build in progress, and anything outside the folder. The sweeper calls it on the Mac, and
+  a runner's session host on a runner (below).
+- Which folders' build outputs may go, in what order, and until when, is one pure function
+  (`sweep/order.rs`), for the Mac and a runner. Both also read when an output was last used in one
+  way, as deep in a `target/` as a build writes.
+- **The sweeper clears build outputs by itself**, with no first yes (#8207, #10749,
+  `sweep/clearing/run.rs`). An ended chat's `target/` goes once it is unused for an hour, whatever the
+  free space, merged or not; its other build outputs go only while the disk is low. While the disk is low those of every folder no chat worked in for an hour go
+  too, and at the floor an ended chat's do not wait the hour. With room on the disk a folder no chat
+  ended in keeps its outputs, merged or not. One disk and one folder at a time: commits on their
+  base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
+  waits until this computer's clock has been steady for half an hour. A chat standing in a folder
+  cleared for low disk is told at its next turn.
+- **Whether a chat ended is read the same way on the Mac and a runner** (`sweep/ended.rs`). On the
+  Mac the chat's closed record says so. A folder whose records, claim or tasks cannot be read, or
+  that another chat or a working task may be using, keeps its outputs as an open chat's.
 
 **On a runner**
 
-- A send of code that names more bytes than are free is refused `no_room`, with both numbers
-  (`crates/host/src/code.rs`, `Room`). It makes no room, and does not say what holds the disk.
+- **Before it takes a send of code or starts a chat, a runner makes room** (#10752,
+  `crates/host/src/makingroom.rs`, `sweep/runner/room.rs`): below its floor, or where the send names
+  more bytes than are free, it clears by the same look as below, at most 20 seconds in all
+  (`MAKING_ROOM_WITHIN`), and one clearing serves every send and start that waits. Still short, it
+  refuses `no_room` before the send's first byte, or before anything of the start is made, and names
+  the three largest of branch folders, caches, repositories, and conversations with sign-ins, by
+  size (`sweep/runner/holders.rs`). One that could not be measured in time is left out. A shell is
+  never refused, a send that brings no bundle waits for no room, and free space that cannot be read
+  refuses nothing. The folder a chat is to stand in is not cleared for its own start. A send the
+  person cancels stops waiting at once, and the clearing runs to its end. The window says a refusal
+  in one Notice for the pool (`poolroom.rs`), and a start's wait for its answer leaves out the time
+  the runner says it makes room.
 - An older runner is removed with its home once no chat is on it, its work is fetched and its home
   holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
   home holds a conversation waits for the person.
@@ -81,11 +114,17 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).
 - A runner's session host clears its chats' build outputs by itself, with no desktop linked
-  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's once they are unused
-  for an hour, and while the disk is low the longest unused first. It looks as it starts and then
-  every minute, or every two while the disk is low. Only the project copies in purlis's data home
+  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's `target/`
+  once it is unused for an hour, and while the disk is low the longest unused first. It looks as it
+  starts and then every minute, or every two while the disk is low. Only the project copies in purlis's data home
   are read. After an update, chats that ended under the older version's host count as open and idle,
   so their outputs go only while the disk is low.
+- A stopped runner of a Docker pool has its build outputs cleared for it (`pools/clearing.rs`,
+  `dockerpool/clearing.rs`, #10754): a short-lived container of the pool's image runs that same
+  look over its home, once a stop, and again when an ended chat's hour is over or the engine's disk
+  is low. A start of the runner stops the clearing first. No look at the pools waits
+  for a clearing, and one pass over the stopped runners goes at a time. A runner whose container is
+  gone, and one of another kind of pool, is not cleared so.
 - **Nothing removes an ended chat's folder** (#10328).
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
@@ -119,11 +158,14 @@ nothing looked for it.
   they do not wait the hour. Opening the chat again costs one full build. This goes further than the
   Repos view's D3.3, which clears an unmerged folder only when the disk is low. *Confirmed by the
   person on 2026-12-27.*
+  *Narrowed 2026-12-30 as it was built (#10749):* with room on the disk only `target/` goes. An
+  output in use is never touched (rule 3), and for `node_modules/`, `dist/` and the other kinds
+  purlis cannot tell: a dev server in the person's own terminal writes nothing there and holds no
+  lock. Those go while the disk is low, in D-DISK-6's order.
 - **D-DISK-5. Clearing build outputs needs no first yes.** The Repos view asks for one yes before
   purlis removes folders by itself, and D17.5 put clearing behind the same yes. Clearing loses no
-  work, and a runner has no list to say yes on. The yes stays for removing folders. Until #10749
-  builds this, the Mac clears before that yes only below the floor, as D17.5 allows. *Confirmed by
-  the person on 2026-12-27.*
+  work, and a runner has no list to say yes on. The yes stays for removing folders. Built by #10749.
+  *Confirmed by the person on 2026-12-27.*
 - **D-DISK-6. When the disk is low, the longest unused go first.** The order is: folders whose
   commits reached their base, then ended chats, then open chats idle for an hour; within each, the
   longest unused, then the largest. Clearing stops once free space is one step past the threshold.
@@ -233,8 +275,8 @@ rules already ruled on.
 | 16 | The Pool page lists older runners and removes one by hand (#10184) | nothing | |
 | 17 | A pool's disk shows in the window, with a Notice (#10756) | #10752, #3856 | D-DISK-13, 14 |
 | 18 | Clear build outputs, when the person asks (#10750) | #8207, #8164 | |
-| 19 | A new task waits for disk below the floor (#8208) | #8200 | |
-| 20 | Free space and the notices in the Repos view (#8217) | #8208, #8189, #8206, #10747 | |
+| 19 | A new task waits for disk below the floor (#8208): built, switched off until row 20 | nothing | |
+| 20 | Free space and the notices in the Repos view (#8217), which also switches row 19 on | #8208, #8189, #8206, #10747 | |
 
 Removing finished folders by themselves on the Mac stays with the Repos view's phase 3 (#8190),
 which starts once #8171 is done.

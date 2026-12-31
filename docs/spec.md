@@ -627,7 +627,7 @@ confirm it (D-0082b). A row is added in the pull request that adds its job.
 | S   | search and index budgets                                                                                                                                                                                                               | as [ADR 0079](adr/0079-search-runs-on-derived-sqlite-indexes-one-per-project-clone-and-one-per-machine.md) §4 | as there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | KN-1, KN-2, KN-22, KN-32 | —                                                                                                                                                                                                                    |
 
 **Not a budget, a guard:** the disk guard (GL-15) goes by the size of the disk that holds the
-branch folders (ADR 0086, amended 2026-12-27; `sweep::Limits::on_disk`):
+branch folders (ADR 0086, amended 2026-12-27 and 2026-12-29; `sweep::Limits::on_disk`):
 
 - **Low**, when purlis says so (#10747): under the smaller of 50 GB and 25% of the disk, never under
   10% of it. It stops being low one step above that.
@@ -637,6 +637,17 @@ branch folders (ADR 0086, amended 2026-12-27; `sweep::Limits::on_disk`):
 
 A disk of 1 TB is low under 100 GB, one of 200 GB under 50 GB, and one of 20 GB under 5 GB, with
 its floor at 2 GB.
+
+Low disk turns on the clearing of unused build outputs, on that disk alone and one folder at a time
+(#8207): the `target/` of a folder whose commits have not reached its base, after an hour no chat has
+worked in it, and never an active chat's build. A folder whose commits reached its base goes first and
+loses every build output; one with no commit of its own has not reached it. Clearing stops one step
+above low, counting what already waits in the trash.
+
+An ended chat's `target/` goes once it is unused for an hour, whatever the free space and whether or
+not its branch merged; its other build outputs go only while the disk is low. At the floor neither
+waits the hour (#10749). Its folder and its branch stay.
+Clearing build outputs asks for no first yes: that yes is for removing finished folders (#8194).
 
 ## Milestones
 

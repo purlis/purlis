@@ -34,6 +34,7 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -42,8 +43,10 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
+  pushes_unread: null,
   vouch: null,
   look: "not-viewed",
   approved_by: null,
@@ -61,7 +64,10 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
   ask: `merge:3:o/r#12@${HEAD}`,
   says: "Merge request 12 of o/r at 0123456789ab? There is no undo.",
   options: [
-    { id: "merge", label: "Merge", allows: true },
+    // The core offers no press over a required check that failed or is not known (#10798).
+    ...(shown.failed?.length || shown.unknown?.length
+      ? []
+      : [{ id: "merge", label: "Merge", allows: true }]),
     { id: "dont-merge", label: "Don't merge", allows: false },
   ],
   source: "merge-hold",
@@ -230,6 +236,40 @@ const says =
     await expect(rowOf(canvasElement)).toHaveTextContent(sentence);
   };
 
+/** **A required check failed** (#10798): the row names it and says what brings Merge back, and
+ *  its answers are Don't merge alone. */
+export const ARequiredCheckFailed: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { checks: "FAILED", by_required: true, failed: ["gate"] },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "Failed: gate. Re-run it on the forge, or have the chat push a fix. You can merge once it passes.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
+};
+
+/** **The state of a required check isn't known** (#10798): the row names it and says the way out
+ *  (#11058), and its answers are Don't merge alone. */
+export const ARequiredCheckNotKnown: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { checks: "UNKNOWN", by_required: true, unknown: ["gate"] },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "purlis can't tell whether this required check passed: gate. It asks the forge again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
+};
+
 /** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
 export const VouchedReady: Story = {
   args: {
@@ -241,6 +281,25 @@ export const VouchedReady: Story = {
     },
   },
   play: says("Vouched ready by `Verify request 12`."),
+};
+
+/** Held only because the project's `[merge_lineage]` waits for its Accept: the rule that held it
+ *  comes first, and the row says what is missing (R-241). */
+export const OnlyTheAcceptForMergeLineageIsMissing: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      key_only: true,
+      reason:
+        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step.",
+      pushed_here: false,
+      owner: "`Fix the parser`",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says(
+    "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+  ),
 };
 
 /** A chat said not ready of the head (#10656). */

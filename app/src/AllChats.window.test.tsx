@@ -50,7 +50,7 @@ const CHATS: FleetChat[] = [
   chat(4, "stuck"),
 ];
 
-function draw(filter?: ChatState) {
+function draw(filter?: ChatState, chats: FleetChat[] = CHATS) {
   const does: FleetDoes = {
     go: vi.fn(),
     answer: vi.fn(),
@@ -61,7 +61,7 @@ function draw(filter?: ChatState) {
   const onLeave = vi.fn();
   render(
     <div style={{ height: 800 }}>
-      <AllChats chats={CHATS} filter={filter} onFilter={onFilter} onLeave={onLeave} does={does} />
+      <AllChats chats={chats} filter={filter} onFilter={onFilter} onLeave={onLeave} does={does} />
     </div>,
   );
   return { does, onFilter, onLeave };
@@ -130,6 +130,18 @@ describe("several chats at once (#6013)", () => {
 
     expect(does.stop).toHaveBeenCalledWith([expect.objectContaining({ session: 1 })]);
     await waitFor(() => expect(screen.queryByRole("group", { name: "Chosen chats" })).toBeNull());
+  });
+
+  it("says that a task whose stop nobody answered for ends now (#2226)", async () => {
+    const { does } = draw(undefined, [chat(5, "working", { task: true, unanswered: true })]);
+    await userEvent.click(within(row("chat 5")).getByRole("button", { name: /^Stop/ }));
+    const asked = screen.getByRole("group", { name: "Stop chats" });
+    expect(asked).toHaveTextContent(
+      "chat 5 was asked to stop, and purlis's session host has not answered. This ends it now.",
+    );
+    expect(asked).not.toHaveTextContent("one short turn");
+    await userEvent.click(within(asked).getByRole("button", { name: "Stop" }));
+    expect(does.stop).toHaveBeenCalledWith([expect.objectContaining({ session: 5 })]);
   });
 
   it("goes to a chat by Enter on its row while other chats are chosen, and keeps them chosen (D13.4)", async () => {

@@ -41,6 +41,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -49,8 +50,10 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
+  pushes_unread: null,
   vouch: null,
   look: "not-viewed",
   approved_by: null,
@@ -210,6 +213,20 @@ describe("who looked at a held merge's head (T1-41)", () => {
     );
   });
 
+  it("says a merge was held only because the Accept for [merge_lineage] is still waiting (R-241)", () => {
+    core();
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ key_only: false })]} />,
+    );
+    expect(notice().textContent).not.toContain("is still waiting in Settings");
+
+    rerender(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ key_only: true })]} />);
+    expect(notice().textContent).toContain(
+      "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+    );
+    expect(notice().textContent).not.toContain("this project's policy isn't accepted");
+  });
+
   it("a head that moves redraws the merge row: its SHA, what was looked at, and the settle guard (R-125)", async () => {
     const sent = core();
     const { rerender } = render(
@@ -346,6 +363,14 @@ describe("what purlis's records say of a held merge", () => {
     expect(said).not.toContain("This chat didn't push this head");
     cleanup();
     expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.");
+  });
+
+  it("says it can't read who pushed the head, never that this chat didn't", () => {
+    const said = drawn({ pushed_here: false, pushes_unread: "/cfg/branches.jsonl" }).textContent;
+    expect(said).toContain(
+      "purlis can't read `/cfg/branches.jsonl`, so it doesn't know which chat pushed this head.",
+    );
+    expect(said).not.toContain("This chat didn't push this head");
   });
 
   it.each([

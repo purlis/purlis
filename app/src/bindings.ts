@@ -461,6 +461,12 @@ export const commands = {
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
+	 *  **Starts task `number`, which waits for disk, now** (R-265): it alone, whatever its disk has free.
+	 *  Refused where it does not wait. Its cut and its start follow, and the chats' list says how it
+	 *  went, as it does of every task.
+	 */
+	taskStartAnyway: (plane: PlaneId, number: number) => typedError<Accepted, string>(__TAURI_INVOKE("task_start_anyway", { plane, number })),
+	/**
 	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
 	 *  shows, and every merge watch takes it at once.
 	 */
@@ -712,7 +718,7 @@ export const commands = {
 	reportsSent: () => typedError<SentReport[], string>(__TAURI_INVOKE("reports_sent")),
 	/**
 	 *  What this machine holds of Usage data: the answer, what waits, and every send with its exact
-	 *  bytes. The window's alone. On a blocking thread.
+	 *  bytes; and what there is to ask, with a sample. The window's alone. On a blocking thread.
 	 */
 	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
 	/**
@@ -722,6 +728,13 @@ export const commands = {
 	 *  answers them also where the sent list would not go, and says so. The window's alone.
 	 */
 	answerUsageData: (yes: boolean) => typedError<UsageDataDeleted, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	/**
+	 *  **The person looks at changes**: a comparison's tab came in front of them.
+	 *  `what` names the branch, for telling one from another today: a digest of it is all
+	 *  that is kept, on this machine alone. The window tells it, since the tab also reads again by
+	 *  itself as the branch moves. The window's alone.
+	 */
+	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -1616,6 +1629,19 @@ export const commands = {
 	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
 	 */
 	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
+	/**
+	 *  **The open chats from before what purlis knows of their secrets**, in every project open here
+	 *  (#10585, ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from
+	 *  the records of those it goes on from.
+	 */
+	chatsFromBefore: () => typedError<ChatFromBefore[], string>(__TAURI_INVOKE("chats_from_before")),
+	/**
+	 *  **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
+	 *  before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
+	 *  what is known now. Or, where not `whole`, the press that takes it back. It names the chat by its own
+	 *  id `chat`. The window's alone.
+	 */
+	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -4883,9 +4909,11 @@ export const commands = {
 	 *  Pool in one press. The machine Connect read is trusted at `fingerprint`, which the person saw;
 	 *  every check of the pool's image is asked of its engine, so a full disk or a missing image is a
 	 *  finding before the machine is called connected; `owned` is who can sign in there; and the pool
-	 *  is made. A refused add keeps the pool, Refused, with its reason.
+	 *  is made. A refused add keeps the pool, Refused, with its reason. `start` is the id the window
+	 *  named as it was pressed, as [`pool_setup_create`]'s is: the window reads the step under way by
+	 *  it, the runner image's download among them.
 	 */
-	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding })),
+	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding, start: string | null) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding, start })),
 	/**  **Keeps that the person chose Docker on Where.** Nothing else changes. */
 	poolSetupChooseDocker: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_choose_docker")),
 	/**
@@ -5111,7 +5139,8 @@ export const commands = {
 	/**
 	 *  **Starts pool `pool`'s runner again**, on the Sign-ins step's own button: one a day without a
 	 *  link stopped its own container, which is checked as it was made before it starts, as a link to
-	 *  it would start it. It goes back to sleep by itself.
+	 *  it would start it. A cluster's is asked for as a chat's start there asks. It goes back to
+	 *  sleep by itself.
 	 */
 	poolSetupWake: (pool: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_wake", { pool })),
 	/**
@@ -5145,10 +5174,11 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
-	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
+	 *  pool named `name`: a name no new pool may have is refused before the machine is met. The
 	 *  window's alone, as a pool's add is.
 	 */
-	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	nativeHostKey: (name: string, on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { name, on })),
 	/**
 	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
 	 *  installed there, paired with this desktop and kept by the machine's service manager.
@@ -5202,6 +5232,11 @@ export const commands = {
 	 *  (`ui::WINDOW_ONLY`).
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
+	/**
+	 *  **The pools that had no room at the last send or start there** (#10752), each as its Notice
+	 *  says it. No runner is asked. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	poolsNoRoom: () => typedError<PoolNoRoom[], string>(__TAURI_INVOKE("pools_no_room")),
 	/**
 	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
 	 *  (#10174), as this machine keeps them, or since a sign-in there ended
@@ -6567,9 +6602,10 @@ export const commands = {
 	 *  Land the landing the operator confirmed: `charter change land`, refused when the request, its
 	 *  head or how it lands is no longer `confirmed`.
 	 * 
-	 *  On a blocking thread: it asks the forge to merge.
+	 *  On a blocking thread: it asks the forge to merge. `waiting` is told what each step waits for
+	 *  (#11020), as [`change_push`]'s is.
 	 */
-	changeLand: (plane: PlaneId, workspace: string, change: string, confirmed: LandQuestion, squash: boolean) => typedError<string[], string>(__TAURI_INVOKE("change_land", { plane, workspace, change, confirmed, squash })),
+	changeLand: (plane: PlaneId, workspace: string, change: string, confirmed: LandQuestion, squash: boolean, waiting: Channel<PressWaits>) => typedError<string[], string>(__TAURI_INVOKE("change_land", { plane, workspace, change, confirmed, squash, waiting })),
 	/**  **Push N commits**: the folder's own branch pushed to its remote. Never a commit. */
 	repoFolderPush: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<string[], string>(__TAURI_INVOKE("repo_folder_push", { plane, workspace, repo, piece })),
 	/**  **Pull N commits**: the repo's clone brought up to the remote branch it follows. */
@@ -6993,6 +7029,8 @@ export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
+export const POOL_NO_ROOM = "pool-no-room" as const;
+
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
 export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
@@ -7031,7 +7069,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait","making_room"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -8941,7 +8979,9 @@ export type CarriedEnding =
 /**  The forge refused it, for this reason: its own words, as data. */
 { is: "refused"; reason: string } | 
 /**  The forge did not answer. It may have merged. */
-{ is: "no-answer" };
+{ is: "no-answer" } | 
+/**  The forge queued it, and its merge queue let it go without merging it. */
+{ is: "left-queue" };
 
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
@@ -9349,6 +9389,21 @@ export type ChatEvent =
 export type ChatEvents = {
 	plane: PlaneId,
 	events: ChatEvent[],
+};
+
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
 };
 
 /**  **What the window shows for a chat link opened.** */
@@ -10465,10 +10520,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
@@ -14502,8 +14554,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
@@ -14576,6 +14636,11 @@ export type MergeShown = {
 	 */
 	unaccepted: boolean,
 	/**
+	 *  **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+	 *  nothing else holds it, and the row says the Accept is what is missing.
+	 */
+	key_only: boolean,
+	/**
 	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
 	 *  first. None where `guards.merge` alone holds it.
 	 */
@@ -14585,6 +14650,11 @@ export type MergeShown = {
 	 *  sentence names it.
 	 */
 	owner: string | null,
+	/**
+	 *  The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+	 *  pushed the head is not known then.
+	 */
+	pushes_unread: string | null,
 	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
 	vouch: VouchShown | null,
 };
@@ -17375,9 +17445,10 @@ export type PoolLink =
 export type PoolMet = 
 /**
  *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
- *  machine: `None` where it knows none.
+ *  machine: `None` where it knows none. `known_by_another_type` where all it knows is a key of
+ *  another type, which is no mismatch. `revoked` where it marks this very key as revoked.
  */
-{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null; known_by_another_type: boolean; revoked: boolean } | 
 /**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
 { state: "ca"; fingerprint: string; subject: string | null; file: string } | 
 /**  It was not met, `why`. */
@@ -17396,6 +17467,17 @@ export type PoolNamedBy = {
 	project: boolean,
 	/**  The workspaces of it that name the pool, by name. */
 	workspaces: string[],
+};
+
+/**
+ *  **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+ *  window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+ */
+export type PoolNoRoom = {
+	pool: string,
+	said: string,
+	/**  Which refusal it was: one put away is drawn again only for a later one. */
+	refusal: number,
 };
 
 /**
@@ -23851,7 +23933,12 @@ export type StopPhase =
 /**  It has ended, and its tab goes. */
 "stopped" | 
 /**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
-"still_waiting";
+"still_waiting" | 
+/**
+ *  The session host has not answered for its stop for some time, so it may be running still: it
+ *  is drawn as stopping no more, until the host says so. Stopped again, it ends now.
+ */
+"unanswered";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -24454,6 +24541,11 @@ export type TaskEnding = {
 	below: string[],
 	/**  It is being stopped already. */
 	stopping: boolean,
+	/**
+	 *  The session host has not answered for that stop, as the person was told: ending it ends it now
+	 *  (#2226). Absent where it has, or where it is not being stopped.
+	 */
+	unanswered?: boolean | null,
 	/**
 	 *  Its report is settled: it reported, or purlis said in its place that it went without
 	 *  one. Ending it then tells the chat that asked nothing more.
@@ -25142,6 +25234,22 @@ export type UsageDataOutcome = "taken" |
 /**  No answer came: it may have arrived, and what it held is sent again on another day. */
 "no_answer";
 
+/**  What this build asks the person about Usage data, and what it would send. */
+export type UsageDataQuestion = {
+	/**
+	 *  Whether the person is to be asked now: not answered, or a yes to other terms. Never while
+	 *  `DO_NOT_TRACK` is set, which wins over any answer.
+	 */
+	asks: boolean,
+	/**  What a yes is a yes to. */
+	terms: UsageDataTerms,
+	/**
+	 *  What a send holds, byte for byte, with made-up values: made by the code that makes a real
+	 *  one, for every kind of fact there is.
+	 */
+	sample: string,
+};
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -25176,6 +25284,11 @@ export type UsageDataStanding = {
 	waiting: string | null,
 	/**  Every send, newest first. */
 	sent: UsageDataSent[],
+	/**
+	 *  What there is to ask, or none in a build with nobody to send to, or where no sample could
+	 *  be made to show with it.
+	 */
+	question: UsageDataQuestion | null,
 };
 
 export type UsageDataTerms = {

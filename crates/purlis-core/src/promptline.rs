@@ -6,7 +6,8 @@
 //! what a smart-close pass is issued on: a `UserPromptSubmit` report comes from inside the chat,
 //! where anything can send one, and the person's keys never do.
 //!
-//! **Known, or not.** Printable keys, a paste and Backspace are followed; Ctrl+C empties the
+//! **Known, or not.** Printable keys, a paste and Backspace are followed, and a paste that has begun
+//! counts as words until it has ended; Ctrl+C empties the
 //! line, as the harnesses' own prompts do. Anything else — an arrow, Tab, a history key, the
 //! harness's newline (`ESC CR`, Shift+Enter and Option+Enter), a backslash before Enter, a line
 //! longer than [`LONGEST`] — leaves the line unknown until the next Enter. An unknown line is
@@ -43,7 +44,14 @@
 //! where a hook stopped it from ending, and nothing says so as it does.
 //!
 //! **Ctrl+S may put the words in the prompt aside**, and they come back once the next line is sent:
-//! the prompt is known again once two later lines are taken.
+//! the prompt is known again once two later lines are taken. They may come back only as the turn of
+//! the first ends, and not into a prompt that holds others, so the second counts only where all of
+//! it was typed after that ([`Followed::the_first_is_over`]).
+//!
+//! **It is known by proof** where who follows the keys asks for that ([`Followed::proving`]): the
+//! harness reported the whole prompt it took, and it is the whole line sent
+//! (`promptline/proof.rs`). Then only lines matched so count after a Ctrl+S, and one key not seen
+//! leaves it not known for the rest of the chat's run.
 
 use std::time::{Duration, Instant};
 
@@ -51,7 +59,9 @@ use crate::dispatched::InPrompt;
 
 #[cfg(test)]
 mod orders;
+mod proof;
 mod unsure;
+pub use proof::{WholePrompt, is_measured, key_of};
 pub use unsure::Unsure;
 
 /// The longest line followed, as a bound on what is held per chat. Words after the command
@@ -91,6 +101,13 @@ pub struct Typed {
     words: Vec<u8>,
 }
 
+/// The words leave memory with the line.
+impl Drop for Typed {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.words);
+    }
+}
+
 /// Neither the words nor how many: a log or a failed test may print it.
 impl std::fmt::Debug for Typed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,6 +133,10 @@ impl Typed {
             self.characters += 1;
         }
         if keeps_words {
+            // Room for the longest from the first, so growing never leaves a copy behind.
+            if self.words.capacity() < LONGEST {
+                self.words.reserve_exact(LONGEST);
+            }
             self.words.push(byte);
         }
         true
@@ -188,8 +209,36 @@ pub struct Followed {
     keeps_no_words: bool,
     /// How many lines are to be taken before words put aside are back and sent.
     put_aside: usize,
+    /// Whether the line still to be taken was sent once the first since a Ctrl+S was over
+    /// ([`Self::the_first_is_over`]).
+    follows_the_first: bool,
+    /// Whether a key of the line was typed before that.
+    begun_too_soon: bool,
+    /// Whether the harness may show a question ([`Self::asks`]).
+    asked: bool,
+    /// Whether an Escape was typed at any time, by the person or by purlis, or may have been: the
+    /// prompt may then read letters as commands, which bring back other words.
+    may_read_commands: bool,
+    /// Whether its harness never says that it sits idle ([`Self::never_says_idle`]).
+    never_says_idle: bool,
+    /// Whether the turn heard to begin last can only be that of the last line sent, the one line that
+    /// waited for one ([`Self::reported`]).
+    took_the_only_line: bool,
     /// Whether a character was typed last on a line that is not known, so an Enter sends something.
     surely_holds_some: bool,
+    /// What proves the prompt empty, where that is asked for ([`Self::proving`]).
+    proof: Option<proof::Proof>,
+    /// Whether a key went in, or may have, that was not followed here: the keys were followed from
+    /// now only, never arrived, or nobody said whose they are.
+    missed_a_key: bool,
+    /// Whether the keys were followed from now only ([`Self::from_now`]).
+    from_now_only: bool,
+    /// Whether the line holds more than its words say: a paste, or characters whose words were not
+    /// kept.
+    not_whole: bool,
+    /// How many bytes of its end marker came last in a paste that has begun and not ended
+    /// ([`Self::pasted`]). None outside one.
+    pasting: Option<usize>,
 }
 
 /// **Which of a chat's own turns ended with no beginning heard**, which is what a prompt heard late
@@ -219,6 +268,8 @@ struct Turns {
     /// Whether the turn that ended last may go on: a hook may have stopped it from ending. Not once
     /// the chat was quiet for the time a line is taken within, or its harness said it sits idle.
     may_go_on: bool,
+    /// Whether its harness said that it sits idle, with nothing begun, ended or sent since.
+    sits_idle: bool,
     /// Whether a turn went on past an end at any time, as one may again.
     went_on: bool,
     last: Last,
@@ -242,8 +293,43 @@ impl Followed {
         Self {
             lost: Some(Unsure::NotFromItsStart),
             work_was_out: true,
+            missed_a_key: true,
+            from_now_only: true,
+            may_read_commands: true,
             ..Self::default()
         }
+    }
+
+    /// **The line in a chat taken over with its prompt known to be empty** (#10601), at its harness's
+    /// own prompt: every key before was seen by who handed it over, which said no more than that. So
+    /// an Escape may have been typed before, and work of its own may have been out.
+    pub fn taken_over() -> Self {
+        Self {
+            work_was_out: true,
+            may_read_commands: true,
+            ..Self::default()
+        }
+    }
+
+    /// **Whether who takes the chat over may be told what its prompt holds**, in a chat at rest at
+    /// `at`. That is all they are told, so nothing else may bear on it: every key was followed, no
+    /// words are put aside, no paste goes on, no turn runs or goes on, the next one is not one that no
+    /// line began, no line waits for one or for its report, and its harness is at its own
+    /// prompt.
+    pub fn may_be_handed_over(&self, at: Instant, within: Duration) -> bool {
+        let is_over = !self.turns.may_go_on || self.quiet(at, within);
+        is_over
+            && !self.missed_a_key
+            && self.lost.is_none()
+            && self.put_aside == 0
+            && self.sent == 0
+            && self.purlis_sent == 0
+            && !self.may_take_no_line
+            && self.pasting.is_none()
+            && !self.turns.running
+            && self.turns.let_go == 0
+            && !self.asked
+            && self.proof.as_ref().is_none_or(proof::Proof::is_settled)
     }
 
     /// **Follows the keys without keeping what they typed**, for who never asks which words were
@@ -252,6 +338,134 @@ impl Followed {
     pub fn without_words(mut self) -> Self {
         self.keeps_no_words = true;
         self
+    }
+
+    /// **Proves the prompt empty by what the harness reports of it**, under the chat's prompt key,
+    /// in a chat whose keys are followed from its start. The words of the line being
+    /// typed are then held until Enter, whatever [`Self::without_words`] said, and only at the
+    /// harness's own prompt, as far as that can be told ([`Self::asks`],
+    /// [`Self::session_started`]).
+    #[must_use]
+    pub fn proving(mut self, key: crate::skillspan::PromptSalt) -> Self {
+        self.proof = Some(proof::Proof::under(key));
+        self
+    }
+
+    /// **Never known again, for the rest of the chat's run**: keys may have gone in before who
+    /// follows them did, a Ctrl+S among them.
+    #[must_use]
+    pub fn never_proven(mut self) -> Self {
+        self.proof = Some(proof::Proof::of_keys_missed());
+        self
+    }
+
+    /// **The chat's harness never says that it sits idle** ([`crate::harness::Harness::says_when_idle`]):
+    /// a quiet minute at rest is then taken for it, as nothing better comes. No such harness was seen
+    /// to put words aside with Ctrl+S.
+    pub fn never_says_idle(&mut self) {
+        self.never_says_idle = true;
+    }
+
+    /// No turn runs, or goes on, and none of the lines sent is still to be reported.
+    fn is_idle(&mut self) {
+        self.turns.sits_idle = true;
+        if let Some(proof) = &mut self.proof {
+            proof.none_is_to_be_reported();
+        }
+    }
+
+    /// The harness may show a question from now on, whatever the board says yet.
+    pub fn asks(&mut self) {
+        self.forgets_words();
+        self.asked = true;
+    }
+
+    /// No question of the harness is open any more: the chat's own turn ended with no work of its own
+    /// out. **A prompt it took says no such thing**: a line sent before the question may be heard
+    /// while it is open.
+    pub fn asks_no_more(&mut self) {
+        self.asked = false;
+    }
+
+    /// Whether the harness may show a question.
+    pub fn may_be_asked(&self) -> bool {
+        self.asked
+    }
+
+    /// The chat's own run said that its session started, or was cleared, so its harness is at its own
+    /// prompt. Never told of one compacted, which happens within a turn.
+    pub fn session_started(&mut self) {
+        self.asked = false;
+        if let Some(proof) = &mut self.proof {
+            proof.session_started();
+        }
+    }
+
+    /// The words of the line being typed are let go of, where they are held for a proof: the
+    /// harness shows a prompt of its own, or what its prompt holds is no longer known.
+    pub fn forgets_words(&mut self) {
+        if self.proof.is_some()
+            && let Line::Typed(typed) = &mut self.line
+        {
+            self.not_whole |= !typed.is_empty();
+            zeroize::Zeroize::zeroize(&mut typed.words);
+        }
+    }
+
+    /// Something was written into the chat, so the report of a line sent before proves nothing.
+    fn touched(&mut self) {
+        if let Some(proof) = &mut self.proof {
+            proof.touched();
+        }
+    }
+
+    /// Whether a key typed now, while the chat is as `chat_is` says, comes after the turn of the
+    /// first line since a Ctrl+S: the words put aside come back as that turn ends. **Only its harness
+    /// says so**, where it ever does ([`Self::never_says_idle`]): a hook may hold a turn's end back
+    /// for longer than a minute, with nothing said.
+    fn the_first_is_over(&self, chat_is: ChatIs) -> bool {
+        self.put_aside == 1
+            && chat_is == ChatIs::AtRest
+            && self.sent == 0
+            && self.purlis_sent == 0
+            && self.turns.let_go == 0
+            && self.turns.sits_idle
+    }
+
+    /// The person sent `line`, or what was left in the prompt, `after_the_first` as
+    /// [`Self::the_first_is_over`] says of all of it.
+    fn sent_to_prove(&mut self, line: &Line, after_the_first: bool) {
+        let whole = !std::mem::take(&mut self.not_whole);
+        if let Some(proof) = &mut self.proof {
+            let words = match line {
+                Line::Typed(typed) if whole && !typed.is_empty() => Some(typed.words.as_slice()),
+                Line::Typed(_) | Line::Unknown => None,
+            };
+            proof.line_sent(words, after_the_first);
+        }
+    }
+
+    /// **The chat's own run reported it took the whole prompt `said`**, heard after
+    /// [`Self::own_turn_began`]. Says nothing where no proof is asked for.
+    pub fn reported(&mut self, said: &WholePrompt) {
+        let only_line = std::mem::take(&mut self.took_the_only_line);
+        let proof = self.proof.as_mut();
+        let Some(taken) = proof.and_then(|proof| proof.reported(said, only_line)) else {
+            return;
+        };
+        if taken.since_put_aside {
+            self.put_aside = match self.put_aside {
+                // Sent before the turn of the first was over, it may have gone before the words
+                // came back.
+                1 if !taken.after_the_first => 1,
+                waits_for => waits_for.saturating_sub(1),
+            };
+        }
+        if taken.empties {
+            self.lost = None;
+            self.sent = 0;
+            self.said_not_taken = false;
+        }
     }
 
     /// Whether any of the words typed are held.
@@ -283,14 +497,27 @@ impl Followed {
 
     /// Keys followed here never reached the prompt. The lines sent before them still count.
     pub fn no_longer_known(&mut self) {
+        if let Some(proof) = &mut self.proof {
+            proof.missed_a_key();
+        }
+        self.missed_a_key = true;
         self.lose(Unsure::NotDelivered);
         self.put_there = false;
+        self.pasting = None;
         self.line = Line::default();
     }
 
     /// `bytes` were typed, and nobody said whose they are: what they did to the prompt is not
     /// known, and a line among them may begin the next turn.
     pub fn typed_by_no_one_said(&mut self, bytes: &[u8]) {
+        if let Some(proof) = &mut self.proof {
+            proof.missed_a_key();
+        }
+        self.missed_a_key = true;
+        self.may_read_commands |= bytes.contains(&0x1b);
+        if find(bytes, PASTE_ENDS).is_some() {
+            self.pasting = None;
+        }
         if bytes.contains(&PUTS_ASIDE) {
             self.puts_aside();
         }
@@ -304,24 +531,91 @@ impl Followed {
     /// next: two lines sent after this are to be taken.
     fn puts_aside(&mut self) {
         self.lose(Unsure::PutAside);
-        self.line = Line::Unknown;
+        // Where a report says whether that is all it held, the next line is followed as if the
+        // prompt were empty: one that was not is reported otherwise.
+        self.line = if self.proof.is_some() {
+            Line::default()
+        } else {
+            Line::Unknown
+        };
+        self.not_whole = false;
         self.surely_holds_some = false;
-        self.put_aside = self.sent.saturating_add(2);
+        self.follows_the_first = false;
+        self.begun_too_soon = false;
+        // Where lines are matched, only those sent from now on count ([`Self::reported`]).
+        self.put_aside = if let Some(proof) = &mut self.proof {
+            proof.puts_aside();
+            2
+        } else {
+            self.sent.saturating_add(2)
+        };
     }
 
     /// **A turn was stopped, or may have been**: words may be left in the prompt, or the last line
-    /// sent put back there, so what it holds is not known, though it was empty before.
+    /// sent put back there, so what it holds is not known, though it was empty before. By purlis's own
+    /// interrupt, which is an Escape as the person's is ([`crate::dispatched::INTERRUPT`]).
     pub fn interrupted(&mut self) {
+        self.may_read_commands = true;
+        self.may_be_stopped();
+    }
+
+    /// [`Self::interrupted`], by a key of the person's.
+    fn may_be_stopped(&mut self) {
+        self.touched();
+        self.forgets_words();
         self.lose(Unsure::StoppedWithWords);
+        // What it left there keeps the words put aside from coming back.
+        self.begun_too_soon |= self.put_aside > 0;
     }
 
     /// purlis puts text in the prompt, for the person to send.
     pub fn put_there(&mut self) {
+        self.touched();
+        self.forgets_words();
+        self.not_whole = self.proof.is_some();
         self.put_there = true;
     }
 
     /// purlis types a line of its own, which begins a turn.
     pub fn purlis_sent(&mut self) {
+        self.purlis_sent_line(None);
+    }
+
+    /// [`Self::purlis_sent`], where the line may be kept out yet ([`Self::purlis_did_not_send`]).
+    /// Answers whether that alone made what the prompt holds not known.
+    pub fn purlis_sends(&mut self) -> bool {
+        let was_known = self.lost.is_none();
+        self.purlis_sent_line(None);
+        was_known && self.lost.is_some()
+    }
+
+    /// **The line [`Self::purlis_sends`] told of was not typed after all**, for certain: none of it
+    /// reached the prompt. `made_it_unknown` is what that answered.
+    pub fn purlis_did_not_send(&mut self, made_it_unknown: bool) {
+        self.purlis_sent = self.purlis_sent.saturating_sub(1);
+        if made_it_unknown && self.lost == Some(Unsure::SentBeforeAnotherWasTaken) {
+            self.lost = None;
+        }
+    }
+
+    /// [`Self::purlis_sent`], by the `bytes` it types: its report is then known for its own.
+    pub fn purlis_typed(&mut self, bytes: &[u8]) {
+        let line = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+        let line = line
+            .strip_prefix(PASTE_STARTS)
+            .and_then(|pasted| pasted.strip_suffix(PASTE_ENDS))
+            .unwrap_or(line);
+        let is_words = |byte: &u8| *byte == b'\n' || (*byte >= 0x20 && *byte != 0x7f);
+        let whole = !line.is_empty() && line.iter().all(is_words);
+        self.purlis_sent_line(whole.then_some(line));
+    }
+
+    fn purlis_sent_line(&mut self, words: Option<&[u8]>) {
+        self.forgets_words();
+        if let Some(proof) = &mut self.proof {
+            proof.line_sent(words, false);
+        }
+        self.touched();
         self.purlis_sent = self.purlis_sent.saturating_add(1);
         self.a_line_follows_the_end();
         if self.sent > 0 {
@@ -333,7 +627,10 @@ impl Followed {
     /// be its wake line's.
     pub fn handed(&mut self, bytes: &[u8]) {
         let sent = self.sent;
-        if self.follow_while(ChatIs::InATurn, bytes).is_some() {
+        let submitted = self.follow_while(ChatIs::InATurn, bytes);
+        // Its report proves nothing: the wake line goes in beside it.
+        self.touched();
+        if submitted.is_some() {
             self.may_take_no_line = true;
             // An Enter on an empty line sent nothing, and leaves the prompt as it was known.
             if self.sent > sent {
@@ -355,6 +652,7 @@ impl Followed {
 
     /// An end heard after a line was sent is not the one before it said twice.
     fn a_line_follows_the_end(&mut self) {
+        self.turns.sits_idle = false;
         if self.turns.last == Last::End {
             self.turns.last = Last::Other;
         }
@@ -384,6 +682,7 @@ impl Followed {
             self.turns.running = false;
             self.turns.next_begun = false;
             self.put_aside = self.put_aside.min(2);
+            self.follows_the_first = false;
             self.sent = 0;
             self.purlis_sent = 0;
             self.may_take_no_line = false;
@@ -395,6 +694,8 @@ impl Followed {
 
     /// A turn of the chat's own began, as its prompt said when it was sent.
     pub fn own_turn_began(&mut self) {
+        self.turns.sits_idle = false;
+        self.took_the_only_line = false;
         if std::mem::take(&mut self.turns.next_is_made_up) {
             return self.own_tool_began();
         }
@@ -412,6 +713,11 @@ impl Followed {
         self.turns.next_begun |= may_run;
         self.turns.running = true;
         self.turns.last = Last::Prompt;
+        self.took_the_only_line = self.sent == 1
+            && self.purlis_sent == 0
+            && self.lost.is_none()
+            && !self.may_take_no_line
+            && !self.work_was_out;
         self.takes_a_line();
     }
 
@@ -432,6 +738,7 @@ impl Followed {
     /// none where the turn may be that of a line let go of, one the chat's own work began, or the
     /// last one, gone on past its end.
     pub fn own_tool_began(&mut self) {
+        self.turns.sits_idle = false;
         self.turns.last = Last::Other;
         if self.turns.running {
             self.turns.next_begun = false;
@@ -471,7 +778,11 @@ impl Followed {
             self.purlis_sent -= 1;
         } else if self.sent > 0 {
             self.sent -= 1;
-            self.put_aside = self.put_aside.saturating_sub(1);
+            // Where lines are matched, only one that was counts ([`Self::reported`]).
+            let follows_the_first = std::mem::take(&mut self.follows_the_first);
+            if self.proof.is_none() && (self.put_aside != 1 || follows_the_first) {
+                self.put_aside = self.put_aside.saturating_sub(1);
+            }
         }
         // No more turns are owed a prompt than lines are still to be taken.
         let to_take = self.sent.saturating_add(self.purlis_sent);
@@ -496,12 +807,14 @@ impl Followed {
         self.turns.next_begun = false;
         self.turns.may_go_on = false;
         self.turns.let_go = 0;
+        self.is_idle();
         true
     }
 
     /// A turn of the chat's own ended. Answers [`Unsure::NotTakenYet`] the first time one ends
     /// with a line still to be taken and nothing else the matter: its turn was not heard to begin.
     pub fn own_turn_ended(&mut self) -> Option<Unsure> {
+        self.turns.sits_idle = false;
         let another = std::mem::take(&mut self.turns.next_is_another_end);
         let last = std::mem::replace(&mut self.turns.last, Last::End);
         if self.turns.running {
@@ -543,11 +856,19 @@ impl Followed {
         at: Instant,
         within: Duration,
     ) -> Option<Line> {
-        if chat_is == ChatIs::ShowingAPrompt && matches!(bytes, [b'0'..=b'9']) {
+        if chat_is == ChatIs::ShowingAPrompt
+            && self.pasting.is_none()
+            && matches!(bytes, [b'0'..=b'9'])
+        {
+            self.touched();
+            self.forgets_words();
             return None;
         }
         if self.quiet(at, within) {
             self.turns.may_go_on = false;
+            if self.never_says_idle && self.may_be(chat_is) == ChatIs::AtRest {
+                self.is_idle();
+            }
         }
         if chat_is.at_rest() && bytes.contains(&b'\r') {
             self.lapse(at, within);
@@ -576,21 +897,33 @@ impl Followed {
     pub fn follow_while(&mut self, chat_is: ChatIs, bytes: &[u8]) -> Option<Line> {
         self.work_was_out |= chat_is == ChatIs::AtRestWithWorkOut;
         let chat_is = self.may_be(chat_is);
+        let at_a_question = chat_is == ChatIs::ShowingAPrompt;
+        if at_a_question {
+            self.forgets_words();
+        }
         let mut submitted = None;
         let mut rest = bytes;
         while let Some(&byte) = rest.first() {
+            self.touched();
+            // Where a question is shown, only a character may be in the chat's own prompt.
+            let is_pasted = self.pasting.is_some() || rest.starts_with(PASTE_STARTS);
+            let is_text = is_pasted || (byte >= 0x20 && byte != 0x7f);
+            if self.put_aside > 0
+                && (is_pasted || byte != b'\r')
+                && (is_text || !at_a_question)
+                && !self.the_first_is_over(chat_is)
+            {
+                self.begun_too_soon = true;
+            }
+            if let Some(ends) = self.pasting {
+                self.not_whole = self.proof.is_some();
+                rest = self.pasted(ends, rest, at_a_question);
+                continue;
+            }
             if let Some(body) = rest.strip_prefix(PASTE_STARTS) {
-                let end = find(body, PASTE_ENDS).unwrap_or(body.len());
-                for &pasted in &body[..end] {
-                    // A newline in a paste is a newline in the prompt, never an Enter.
-                    if matches!(pasted, b'\r' | b'\n') || pasted < 0x20 {
-                        self.lose(Unsure::NotFollowed);
-                        self.line = Line::Unknown;
-                    } else {
-                        self.push(pasted);
-                    }
-                }
-                rest = body.get(end + PASTE_ENDS.len()..).unwrap_or_default();
+                self.not_whole = self.proof.is_some();
+                self.pasting = Some(0);
+                rest = body;
                 continue;
             }
             rest = &rest[1..];
@@ -609,6 +942,7 @@ impl Followed {
                         // be the answer, or still be in the chat's prompt.
                         if line.holds_some() {
                             self.lose(Unsure::AnsweredWithWords);
+                            self.sent_to_prove(&Line::Unknown, false);
                         }
                     } else if line != Line::default() || self.put_there {
                         // An Enter on an empty line sends nothing: what is shown may differ.
@@ -620,19 +954,30 @@ impl Followed {
                             ChatIs::AtRestWithWorkOut => Some(Unsure::SentWithWorkOut),
                             ChatIs::InATurn | ChatIs::ShowingAPrompt => Some(Unsure::SentInATurn),
                         };
+                        let follows_the_first = !std::mem::take(&mut self.begun_too_soon)
+                            && self.the_first_is_over(chat_is);
+                        self.sent_to_prove(&line, follows_the_first);
                         self.put_there = false;
                         self.said_not_taken = false;
                         self.a_line_follows_the_end();
                         self.sent = self.sent.saturating_add(1);
                         // Where it may have sent nothing, it is not one of the lines words put
                         // aside wait for.
-                        if self.put_aside > 0 && line == Line::Unknown && !surely_sends {
+                        if self.proof.is_none()
+                            && self.put_aside > 0
+                            && line == Line::Unknown
+                            && !surely_sends
+                        {
                             self.put_aside = self.put_aside.saturating_add(1);
+                        } else {
+                            self.follows_the_first |= follows_the_first;
                         }
                         self.may_take_no_line |= chat_is == ChatIs::AtRestWithWorkOut;
                     } else if self.lost.is_some() || self.put_aside > 0 {
                         // It sent what may have been left there, if anything was.
+                        self.sent_to_prove(&Line::Unknown, false);
                         self.may_take_no_line = true;
+                        self.turns.sits_idle = false;
                     }
                     if submitted.is_none() {
                         submitted = Some(line);
@@ -640,7 +985,12 @@ impl Followed {
                 }
                 0x7f | 0x08 => {
                     self.surely_holds_some = false;
+                    let held_some = self.line.holds_some();
                     self.line.backspace();
+                    if self.may_read_commands && held_some && !self.line.holds_some() {
+                        // What was counted may have been a command, and its words are there.
+                        self.lose(Unsure::NotFollowed);
+                    }
                 }
                 0x03 => {
                     // It is known to empty the prompt only in a chat at rest, with no line still to
@@ -654,30 +1004,73 @@ impl Followed {
                     if self.line == Line::Unknown {
                         self.lose(Unsure::NotFollowed);
                     } else if still_to_take || may_be_busy {
-                        self.interrupted();
+                        self.may_be_stopped();
                     }
                     self.put_there = false;
                     self.surely_holds_some = false;
                     self.line = Line::default();
+                    self.not_whole = false;
                 }
                 PUTS_ASIDE => self.puts_aside(),
                 0x1b => {
                     let after = past_escape(rest);
                     let key = &rest[..rest.len() - after.len()];
+                    self.may_read_commands |=
+                        !matches!(key, [b'[' | b'O', ..]) || may_interrupt(key);
                     if spells_ctrl_s(key) {
                         self.puts_aside();
                     } else if !chat_is.at_rest() && may_interrupt(key) {
                         // A question its harness asks is asked in a turn, which either key ends.
-                        self.interrupted();
+                        self.may_be_stopped();
                     }
                     self.not_followed(chat_is);
                     rest = after;
                 }
                 0x00..=0x1f => self.not_followed(chat_is),
-                _ => self.push(byte),
+                _ => self.push(byte, at_a_question),
             }
         }
         submitted
+    }
+
+    /// Follows `bytes`, which go on a paste, up to its end marker where that is among them, and
+    /// answers what comes after it. The marker may come over several writes: its first `ends` bytes
+    /// were the last ones before these.
+    fn pasted<'a>(&mut self, ends: usize, bytes: &'a [u8], at_a_question: bool) -> &'a [u8] {
+        if ends > 0 {
+            let marker = &PASTE_ENDS[ends..];
+            if let Some(after) = bytes.strip_prefix(marker) {
+                self.pasting = None;
+                return after;
+            }
+            if marker.starts_with(bytes) {
+                self.pasting = Some(ends + bytes.len());
+                return &[];
+            }
+            // They were no marker, so they were pasted, an escape first.
+            self.lose(Unsure::NotFollowed);
+            self.line = Line::Unknown;
+        }
+        let end = find(bytes, PASTE_ENDS);
+        let begun = (1..PASTE_ENDS.len())
+            .rev()
+            .find(|&long| bytes.ends_with(&PASTE_ENDS[..long]))
+            .filter(|_| end.is_none())
+            .unwrap_or(0);
+        for &byte in &bytes[..end.unwrap_or(bytes.len() - begun)] {
+            // A newline in a paste is a newline in the prompt, never an Enter.
+            if byte < 0x20 {
+                self.lose(Unsure::NotFollowed);
+                self.line = Line::Unknown;
+            } else {
+                self.push(byte, at_a_question);
+            }
+        }
+        self.pasting = end.is_none().then_some(begun);
+        match end {
+            Some(end) => &bytes[end + PASTE_ENDS.len()..],
+            None => &[],
+        }
     }
 
     /// A key that cannot be followed. Where the harness shows a prompt it goes to that prompt, so
@@ -692,9 +1085,15 @@ impl Followed {
 
     /// A character typed. **On a line that is not known it may be in the chat's prompt**, though the
     /// keys before it went to a prompt its harness showed.
-    fn push(&mut self, byte: u8) {
+    fn push(&mut self, byte: u8, at_a_question: bool) {
+        let keeps_words = if let Some(proof) = &self.proof {
+            self.not_whole |= at_a_question || self.asked || !proof.holds_words();
+            !self.not_whole
+        } else {
+            !self.keeps_no_words
+        };
         if let Line::Typed(typed) = &mut self.line
-            && typed.push(byte, !self.keeps_no_words)
+            && typed.push(byte, keeps_words)
         {
             return;
         }
@@ -703,9 +1102,32 @@ impl Followed {
         self.surely_holds_some = true;
     }
 
+    /// **Whether the prompt is empty for one who did not follow it**: every key since the chat's
+    /// program started was followed here, and nothing is left ([`Self::left`]).
+    pub fn is_empty_for_another(&self) -> bool {
+        !self.missed_a_key && self.left() == InPrompt::Nothing
+    }
+
+    /// Whether the keys were followed from the chat's start, not from now only.
+    pub fn followed_from_its_start(&self) -> bool {
+        !self.from_now_only
+    }
+
     /// What is left in the prompt, as far as it could be followed.
     pub fn left(&self) -> InPrompt {
+        if self.pasting.is_some() {
+            return InPrompt::Words;
+        }
+        let missed_a_key = |proof: &proof::Proof| !proof.saw_every_key();
         match &self.line {
+            // A key that was not seen may have put words aside.
+            Line::Typed(typed)
+                if typed.is_empty()
+                    && self.lost != Some(Unsure::NotFromItsStart)
+                    && self.proof.as_ref().is_some_and(missed_a_key) =>
+            {
+                InPrompt::NotKnown
+            }
             Line::Typed(_) if self.put_there => InPrompt::PutThere,
             Line::Typed(typed) if !typed.is_empty() => InPrompt::Words,
             Line::Typed(_) if self.lost.is_none() && self.sent == 0 && self.put_aside == 0 => {
@@ -875,6 +1297,51 @@ mod tests {
             &[b"\x1b[200~/purlis-smart-close\nx\x1b[201~\r"],
         ] {
             assert!(!is_smart_close(keys), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_paste_that_has_begun_counts_as_words_until_it_has_ended() {
+        let rows: [(&[&[u8]], InPrompt); 7] = [
+            // Its start marker in a write of its own, with nothing pasted yet.
+            (&[b"\x1b[200~"], InPrompt::Words),
+            (&[b"\x1b[200~", b"pasted"], InPrompt::Words),
+            // A newline or a Ctrl+C that is pasted sends nothing and clears nothing.
+            (&[b"\x1b[200~", b"one\r", b"\x03"], InPrompt::Words),
+            (&[b"\x1b[200~pasted\x1b[20"], InPrompt::Words),
+            // Once it has ended it is followed as one that came in one write.
+            (&[b"\x1b[200~", b"pasted", b"\x1b[201~"], InPrompt::Words),
+            (&[b"\x1b[200~", b"\x1b[201~"], InPrompt::Nothing),
+            (
+                &[b"\x1b[200~", b"one\r", b"two\x1b[201~"],
+                InPrompt::NotKnown,
+            ),
+        ];
+        for (keys, left) in rows {
+            let mut line = Followed::default();
+            for key in keys {
+                assert_eq!(line.follow(key), None, "{keys:?}: nothing was sent");
+            }
+            assert_eq!(line.left(), left, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_paste_is_followed_the_same_wherever_its_bytes_are_cut() {
+        for pasted in [
+            &b"\x1b[200~/purlis-smart-close\x1b[201~\r"[..],
+            b"\x1b[200~\x1b[20x\x1b[201~\r",
+            b"\x1b[200~one\rtwo\x1b[201~\r",
+        ] {
+            let mut whole = Followed::default();
+            let sent = whole.follow(pasted);
+            assert!(sent.is_some(), "{pasted:?}");
+            for cut in PASTE_STARTS.len()..pasted.len() {
+                let mut line = Followed::default();
+                assert_eq!(line.follow(&pasted[..cut]), None, "{pasted:?} at {cut}");
+                assert_eq!(line.follow(&pasted[cut..]), sent, "{pasted:?} at {cut}");
+                assert_eq!(line, whole, "{pasted:?} at {cut}");
+            }
         }
     }
 
@@ -1268,9 +1735,220 @@ mod tests {
             line.own_turn_ended();
             assert_eq!(line.left(), InPrompt::NotKnown, "{key:?}: it is back");
             assert_eq!(line.unsure(), Unsure::PutAside);
-            line.follow(b"two\r");
+            once_idle(&mut line, b"two\r");
             line.own_turn_began();
             assert_eq!(line.left(), InPrompt::Nothing, "{key:?}");
+        }
+    }
+
+    /// The person types `keys` in a chat at rest, once it said that it sits idle.
+    fn once_idle(line: &mut Followed, keys: &[u8]) {
+        let ended = Instant::now();
+        line.moved(ended);
+        let within = Duration::from_secs(60);
+        assert!(line.sits_idle(ended + within, within), "it counts");
+        line.person_typed(ChatIs::AtRest, keys, ended + within, within);
+    }
+
+    #[test]
+    fn the_second_line_since_ctrl_s_counts_only_where_all_of_it_was_typed_after_the_first() {
+        // Typed as the first's turn runs, and sent once the chat sits idle.
+        for typed_too_soon in [&b"two"[..], b"tw\x03", b"\x1b[200~two\x1b[201~"] {
+            let mut line = Followed::default();
+            line.follow(b"a draft\x13");
+            line.follow(b"one\r");
+            line.own_turn_began();
+            line.own_tool_began();
+            line.follow_while(ChatIs::InATurn, typed_too_soon);
+            line.own_turn_ended();
+            once_idle(&mut line, b"o\r");
+            line.own_turn_began();
+            line.own_turn_ended();
+            assert_eq!(line.left(), InPrompt::NotKnown, "{typed_too_soon:?}");
+            once_idle(&mut line, b"three\r");
+            line.own_turn_began();
+            assert_eq!(line.left(), InPrompt::Nothing, "{typed_too_soon:?}");
+        }
+        // purlis stopped the first's turn, which may have left words there.
+        let mut line = Followed::default();
+        line.follow(b"a draft\x13");
+        line.follow(b"one\r");
+        line.own_turn_began();
+        line.interrupted();
+        line.own_turn_ended();
+        once_idle(&mut line, b"two\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        assert_eq!(line.left(), InPrompt::NotKnown, "stopped");
+        once_idle(&mut line, b"three\r");
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::Nothing, "stopped");
+
+        // An option picked where the first's turn asks is no part of the second.
+        let mut line = Followed::default();
+        line.follow(b"a draft\x13");
+        line.follow(b"one\r");
+        line.own_turn_began();
+        line.follow_while(ChatIs::ShowingAPrompt, b"\x1b[B\r");
+        line.own_turn_ended();
+        once_idle(&mut line, b"two\r");
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_quiet_minute_does_not_say_that_the_first_line_s_turn_since_ctrl_s_is_over() {
+        let aside = [Keys(b"a draft\x13"), Keys(b"one\r"), Prompt, End, Quiet];
+        let two = [Keys(b"two\r"), Prompt];
+        let quiet = [&aside[..], &two].concat();
+        assert_eq!(after(&quiet).left(), InPrompt::NotKnown);
+        let idle = [&aside[..], &[Idle], &two].concat();
+        assert_eq!(after(&idle).left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_quiet_minute_says_it_where_the_harness_never_says_that_it_sits_idle() {
+        let within = Duration::from_secs(60);
+        for (typed_in_its_turn, left) in
+            [(&b""[..], InPrompt::Nothing), (b"tw", InPrompt::NotKnown)]
+        {
+            let mut line = Followed::default();
+            line.never_says_idle();
+            line.follow(b"a draft\x13");
+            line.follow(b"one\r");
+            line.own_turn_began();
+            line.follow_while(ChatIs::InATurn, typed_in_its_turn);
+            line.own_turn_ended();
+            let ended = Instant::now();
+            line.moved(ended);
+            line.person_typed(ChatIs::AtRest, b"o\r", ended + within, within);
+            line.own_turn_began();
+            assert_eq!(line.left(), left, "{typed_in_its_turn:?}");
+        }
+        // Before the minute is over, its turn may go on.
+        let mut line = Followed::default();
+        line.never_says_idle();
+        line.follow(b"a draft\x13");
+        line.follow(b"one\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        let ended = Instant::now();
+        line.moved(ended);
+        line.person_typed(ChatIs::AtRest, b"two\r", ended + within / 2, within);
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::NotKnown);
+    }
+
+    #[test]
+    fn a_letter_taken_back_after_an_escape_does_not_say_that_the_prompt_is_empty() {
+        for escape in [&b"\x1b"[..], b"\x1b[27u", b"\x1bk"] {
+            let mut line = Followed::default();
+            line.follow(escape);
+            line.follow(b"go on\r");
+            line.own_turn_began();
+            line.own_turn_ended();
+            assert_eq!(
+                line.left(),
+                InPrompt::Nothing,
+                "{escape:?}: a line was taken"
+            );
+            line.follow(b"\x7f");
+            assert_eq!(
+                line.left(),
+                InPrompt::Nothing,
+                "{escape:?}: none to take back"
+            );
+            line.follow(b"k\x7f");
+            assert_eq!(line.left(), InPrompt::NotKnown, "{escape:?}");
+        }
+        // purlis's own interrupt is one.
+        let mut line = Followed::default();
+        line.interrupted();
+        line.follow(b"go on\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        assert_eq!(line.left(), InPrompt::Nothing, "a line was taken");
+        line.follow(b"k\x7f");
+        assert_eq!(line.left(), InPrompt::NotKnown, "purlis's own");
+        // An arrow is none.
+        let mut line = Followed::default();
+        line.follow(b"\x1b[Ago on\r");
+        line.own_turn_began();
+        line.follow(b"k\x7f");
+        assert_eq!(line.left(), InPrompt::Nothing);
+        // Keys from before it was followed may have held one.
+        let mut line = Followed::from_now();
+        line.follow(b"go on\r");
+        line.own_turn_began();
+        line.follow(b"k\x7f");
+        assert_eq!(line.left(), InPrompt::NotKnown);
+    }
+
+    #[test]
+    fn a_line_sent_before_the_turn_of_the_first_since_ctrl_s_is_over_is_not_the_second() {
+        // Where its end was heard, a hook may have stopped it from ending.
+        for its_end_is_heard in [true, false] {
+            let mut line = Followed::default();
+            line.follow(b"a draft\x13");
+            line.follow(b"one\r");
+            line.own_turn_began();
+            if its_end_is_heard {
+                line.own_turn_ended();
+            }
+            line.follow(b"two\r");
+            line.own_turn_began();
+            line.own_turn_ended();
+            assert_eq!(line.left(), InPrompt::NotKnown, "{its_end_is_heard}");
+            once_idle(&mut line, b"three\r");
+            line.own_turn_began();
+            assert_eq!(line.left(), InPrompt::Nothing, "{its_end_is_heard}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_purlis_s_that_was_not_typed_after_all_leaves_the_prompt_as_it_was_known() {
+        let mut empty = Followed::default();
+        let made_it_unknown = empty.purlis_sends();
+        empty.purlis_did_not_send(made_it_unknown);
+        assert_eq!(empty.purlis_sent, 0);
+        assert_eq!(empty.left(), InPrompt::Nothing);
+
+        // With one of the person's still to be taken.
+        let mut waits = Followed::default();
+        waits.follow(b"go on\r");
+        let made_it_unknown = waits.purlis_sends();
+        assert!(made_it_unknown);
+        waits.purlis_did_not_send(made_it_unknown);
+        waits.own_turn_began();
+        assert_eq!(waits.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn one_who_missed_a_key_never_tells_another_that_the_prompt_is_empty() {
+        let mut saw_all = Followed::default();
+        saw_all.follow(b"go on\r");
+        assert!(!saw_all.is_empty_for_another(), "it is not taken yet");
+        saw_all.own_turn_began();
+        assert!(saw_all.is_empty_for_another());
+        let missed: [fn() -> Followed; 3] = [
+            Followed::from_now,
+            || {
+                let mut line = Followed::default();
+                line.no_longer_known();
+                line
+            },
+            || {
+                let mut line = Followed::default();
+                line.typed_by_no_one_said(b"x");
+                line
+            },
+        ];
+        for (at, line) in missed.into_iter().enumerate() {
+            let mut line = line();
+            line.follow(b"go on\r");
+            line.own_turn_began();
+            assert_eq!(line.left(), InPrompt::Nothing, "{at}: known here again");
+            assert!(!line.is_empty_for_another(), "{at}");
         }
     }
 
@@ -1288,7 +1966,7 @@ mod tests {
         line.own_turn_began();
         line.own_turn_ended();
         assert_eq!(line.left(), InPrompt::NotKnown);
-        line.follow(b"two\r");
+        once_idle(&mut line, b"two\r");
         line.own_turn_began();
         assert_eq!(line.left(), InPrompt::Nothing);
     }

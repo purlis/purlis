@@ -57,6 +57,7 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
   - macOS lowercases the regex Claude Code makes of a glob, the ends of a class's ranges too, and
     turns a backwards range round: `[C-a]` is `[a-c]`. So no range in these globs ends on a capital.
     Claude Code's Edit tool minds case, so it refuses the chat its own folder spelled in capitals.
+    (Corrected 2026-12-30: [it matches in any case](2026-12-30-a-claude-code-chats-deny-rules-do-not-grow-with-its-project.md).)
   - Claude Code hands its sandbox every denied path on one command line, which macOS holds to 1 MiB:
     past it the chat can run no command. So each glob is written once, from
     `/**/dev.purlis.app/read-here/`, for every spelling of the path to it, with a `*` for the project's

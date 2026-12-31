@@ -23,6 +23,7 @@ use purlis_core::dispatchrecord::{
 };
 use purlis_core::dispatchrestart::AtLaunch;
 use purlis_core::reopen::Owed;
+use purlis_core::requestended::How;
 use purlis_core::waitingwords::{self, Became, WaitWord};
 
 use crate::planes::Held;
@@ -77,6 +78,37 @@ pub(crate) struct Unsaid {
     dispatch: String,
     /// What became of its task: it did not come back from the restart, or it had ended before.
     became: Became,
+    /// How its request ended, and in which repo, where that is why it ended.
+    request_ended: Option<(String, How)>,
+}
+
+/// Whether the chat that asked, by `from`, is one a launch has still to start, or could not.
+pub(crate) fn not_back_yet(held: &Held, from: &purlis_core::reopen::HandedFrom) -> bool {
+    held.chats().recorded_chat(from.chat).is_none()
+        && from.id.as_ref().is_some_and(|asker| {
+            let not_back = held.chats().not_back();
+            not_back.iter().any(|(id, _)| id == asker)
+        })
+}
+
+/// **The request of the repo at `path` that the task of `record`, whose id is `task`, waited on ended
+/// as `how` while the chat that asked had not started** (#10659): kept for that chat's start, and not
+/// written down as said until then. Under the hold its wait ends under.
+pub(crate) fn request_ended_unsaid(held: &Held, record: &Record, task: &str, path: &str, how: How) {
+    said_after(held, task);
+    held.tasks().unsaid(vec![Unsaid {
+        dispatch: record.id.clone(),
+        became: Became::EndedUntold,
+        request_ended: Some((path.to_owned(), how)),
+    }]);
+}
+
+/// How the request that dispatch `id` waited on ended is written on its record, which is about to
+/// end for it (#11059): a launch that finds nobody was told says it from there.
+pub(crate) fn ended_as(held: &Held, id: &str, path: &str, how: How) {
+    if let Err(why) = dispatchrecord::request_ended_as(held.root(), id, path, how) {
+        tracing::warn!("purlis: how a task's request ended was not written down ({why})");
+    }
 }
 
 /// **The wait of dispatch `record` ended**, `request_ended` where its request merged or closed:
@@ -86,10 +118,14 @@ pub(crate) fn wait_ended(held: &Held, record: &Record, request_ended: bool) {
     if record.waits.is_none() {
         return;
     }
+    let task = record.worker.chat.id.clone();
+    let in_a_stop = task
+        .as_deref()
+        .is_some_and(|id| held.tasks().ended_in_a_stop(id).is_some());
     held.tasks().waits_over().ended.push(WaitEnded {
         dispatch: record.id.clone(),
-        task: record.worker.chat.id.clone(),
-        request_ended,
+        task,
+        request_ended: request_ended || in_a_stop,
     });
 }
 
@@ -304,6 +340,11 @@ pub(crate) fn ended_unsaid(launch: &AtLaunch, records: &[Record]) -> Vec<Unsaid>
             } else {
                 Became::EndedUntold
             },
+            request_ended: record
+                .waits
+                .as_ref()
+                .and_then(|waits| waits.ended_as.as_ref())
+                .map(|ended| (ended.repo.clone(), ended.how)),
         })
         .collect()
 }
@@ -340,7 +381,18 @@ pub(crate) fn tell_what_ended(held: &Held, unsaid: Vec<Unsaid>) {
                 let ledger = held.tasks().ledger();
                 let said = ledger.talk.says_wait_over(above, id, waits.request);
                 drop(ledger);
-                if !said {
+                if let (false, Some((repo, how))) = (said, &one.request_ended) {
+                    let word = purlis_core::requestended::Word {
+                        chat: record.worker.chat.chat,
+                        id: Some(id.to_owned()),
+                        task: crate::finished::name_of(&record),
+                        request: waits.request,
+                        repo: repo.clone(),
+                        how: *how,
+                    };
+                    crate::dispatched::request_ended_said(held, above, word);
+                    crate::dispatched::told_or_settled(held, above);
+                } else if !said {
                     let word = WaitWord {
                         chat: record.worker.chat.chat,
                         id: Some(id.to_owned()),
@@ -362,7 +414,10 @@ pub(crate) fn tell_what_ended(held: &Held, unsaid: Vec<Unsaid>) {
             }
             None => {}
         }
-        end_told(held, &record.id, false);
+        end_told(held, &record.id, one.request_ended.is_some());
+        if one.request_ended.is_some() {
+            told(held, id);
+        }
     }
     held.tasks().unsaid(later);
 }
@@ -398,7 +453,9 @@ fn left_open<'a>(records: &'a [Record], asker: &str) -> Vec<&'a Record> {
         })
         .filter(|record| {
             record.waits.as_ref().is_some_and(|waits| {
-                !waits.request_ended && seen.insert((repo_of(record), waits.request))
+                !waits.request_ended
+                    && waits.ended_as.is_none()
+                    && seen.insert((repo_of(record), waits.request))
             })
         })
         .take(MOST_TOLD)

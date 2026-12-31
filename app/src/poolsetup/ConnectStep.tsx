@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { whyOf } from "../commandAnswer";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { KeyRound } from "lucide-react";
 import {
   commands,
@@ -37,7 +37,8 @@ import { SettingRow } from "../settings/components";
 import { WhoCanSignIn } from "./WhoCanSignIn";
 import { MergedFields, type Merged } from "./MergedFields";
 import { poolStateOf, type WithPoolState } from "./poolState";
-import { asked, type Adding } from "./PoolStep";
+import { asked, MakingLine, type Adding } from "./PoolStep";
+import { mintStartId } from "../startId";
 import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
 
 /**
@@ -63,7 +64,7 @@ import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
  */
 
 /** What the person may be doing on the page, beside what the core read. */
-type Pressing = "connecting" | "trusting" | "checking" | "keeping" | undefined;
+type Pressing = "connecting" | "trusting" | "creating" | "checking" | "keeping" | undefined;
 
 /** How purlis reaches the machine (ADR 0123 §2). */
 export type Over = "ssh" | "tls";
@@ -726,7 +727,7 @@ function ConfirmCa({
         reserve={["Trust this machine", "Trust and create the pool", "Continue"]}
         icon={<KeyRound aria-hidden size={16} />}
         unavailable={busy}
-        lacks={merged?.readingImage}
+        lacks={merged?.readingImage || merged?.taken}
         onMain={() =>
           merged && onTrustAndCreate ? onTrustAndCreate(ca.fingerprint) : onTrust(ca.fingerprint)
         }
@@ -792,7 +793,7 @@ function Confirm({
         reserve={["Trust this machine", "Trust and create the pool", "Continue"]}
         icon={<KeyRound aria-hidden size={16} />}
         unavailable={busy}
-        lacks={merged?.readingImage}
+        lacks={merged?.readingImage || merged?.taken}
         onMain={() =>
           merged && onTrustAndCreate ? onTrustAndCreate(key.fingerprint) : onTrust(key.fingerprint)
         }
@@ -990,6 +991,15 @@ export function ConnectStep({
   }, [newPool, kind]);
   const recommended = shown.recommended ?? "";
   const naming = adding?.typed ?? shown.name ?? "";
+  // The Start the last Trust and create named, and the step it is on, as the Pool step's Create.
+  const pressed = useRef<string>(undefined);
+  const readStep = useCallback(
+    () =>
+      pressed.current === undefined
+        ? Promise.resolve(null)
+        : commands.startChatStep(pressed.current),
+    [],
+  );
   /** **Trust and create the pool** (#7191): every check from first contact to a linked runner. */
   const trustAndCreate = (fingerprint: string) => {
     // Until purlis has said which image it offers, there is nothing to say it names none (#7871).
@@ -1009,10 +1019,12 @@ export function ConnectStep({
       );
       return;
     }
-    setPressing("trusting");
+    const start = mintStartId();
+    pressed.current = start;
+    setPressing("creating");
     setTrouble(undefined);
     return commands
-      .poolSetupTrustAndCreate(plane, fingerprint, owned, wanted)
+      .poolSetupTrustAndCreate(plane, fingerprint, owned, wanted, start)
       .then((answer) => {
         if (answer.status === "error") return setTrouble(answer.error);
         // The rest of the window lists the new pool too, a refused one that was kept included.
@@ -1037,6 +1049,7 @@ export function ConnectStep({
         name: naming,
         recommended,
         onName: adding.type,
+        taken: shown.others.includes(naming.trim()),
         owned,
         onOwned: setOwned,
         readingImage,
@@ -1215,13 +1228,14 @@ export function ConnectStep({
           onTrustAndCreate={trustAndCreate}
         />
       )}
-      {pressing === "trusting" && (
-        <Busy>
-          {newPool
-            ? `Checking Docker on ${host}, then making the pool's runner there. If it lacks the runner image, purlis downloads it there first, which can take a few minutes.`
-            : `Checking Docker on ${host}. This only reads.`}
-        </Busy>
+      {pressing === "creating" && (
+        <MakingLine
+          pool={naming.trim() === "" ? recommended : naming.trim()}
+          readStep={readStep}
+          says={`Checking Docker on ${host}, then making the pool's runner there. If it lacks the runner image, purlis downloads it there first, which can take up to an hour on a slow connection.`}
+        />
       )}
+      {pressing === "trusting" && <Busy>Checking Docker on {host}. This only reads.</Busy>}
       {pressing === "checking" && (
         <Busy>
           {madePool

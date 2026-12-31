@@ -120,6 +120,51 @@ pub const HOME_SOCKETS: [&str; 3] = [
     ".rd/docker.sock",
 ];
 
+/// Where Colima and Lima keep each machine's folder in the home, and its engine's socket in that.
+const MACHINE_SOCKETS: [(&str, &str); 2] =
+    [(".colima", "docker.sock"), (".lima", "sock/docker.sock")];
+
+/// **The sockets of Colima's and Lima's machines in `home`**, each only in the tool's own folder
+/// and where it is there: `default` first, then the others by name.
+fn machine_sockets(home: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (tool, socket) in MACHINE_SOCKETS {
+        if !super::its_own_in(home, tool) {
+            continue;
+        }
+        let mut machines: Vec<_> = std::fs::read_dir(home.join(tool))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        machines.sort_by_key(|name| (name != "default", name.clone()));
+        out.extend(
+            machines
+                .iter()
+                .map(|name| home.join(tool).join(name).join(socket))
+                .filter(|at| at.exists()),
+        );
+    }
+    out
+}
+
+/// **Whether no engine listens at `socket` any more.** Any other refusal (this user may not use
+/// it) is the engine's to say. It never waits: the connection is asked for without blocking, and
+/// an engine too busy to take it yet is still one that listens.
+fn dead(socket: &Path) -> bool {
+    use rustix::io::Errno;
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
+    let asked = || -> rustix::io::Result<()> {
+        let at = SocketAddrUnix::new(socket)?;
+        let asks = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&asks, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::io::ioctl_fionbio(&asks, true)?;
+        rustix::net::connect(&asks, &at)
+    };
+    matches!(asked(), Err(Errno::NOENT | Errno::CONNREFUSED))
+}
+
 /// **Where in the home an engine's socket is held from every chat's writes** (D-2752-7): the
 /// folders Docker Desktop and OrbStack keep theirs in, Rancher Desktop's socket itself, and
 /// the folders Colima and Lima keep each machine's in. A run is pointed only at a socket under
@@ -152,8 +197,11 @@ pub struct Places<'a> {
 /// **The engine a run is pointed at, as `DOCKER_HOST`**: `None` where the window has a
 /// `DOCKER_HOST` of its own (`window`), which the run inherits; else the system's socket where
 /// it is there; else the first installer's socket in the home that is there and in the
-/// installer's own folder ([`super::its_own_in`]). `None` too where none is, and `docker` then
-/// says it reaches no engine. A `docker context` is never followed.
+/// installer's own folder ([`super::its_own_in`]), then a Colima or Lima machine's
+/// ([`machine_sockets`]). Of several, the first an engine listens on: one that ended leaves its
+/// socket, or the system's link to it, behind. Each is held to [`trusted`] before it is asked, so
+/// purlis connects to none it wouldn't use. `None` too where none is, and `docker` then says it
+/// reaches no engine. A `docker context` is never followed.
 ///
 /// **The socket is used only where no chat can put another in its place** ([`trusted`]): as it
 /// resolves, in a folder only root writes, or in one every chat's sandbox holds. One elsewhere,
@@ -171,14 +219,30 @@ pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String
             .iter()
             .filter(move |at| super::its_own_in(home, at))
             .map(move |at| home.join(at))
+            .chain(machine_sockets(home))
     });
-    let Some(socket) = std::iter::once(places.system.to_path_buf())
+    let there: Vec<PathBuf> = std::iter::once(places.system.to_path_buf())
         .chain(homes)
-        .find(|socket| std::fs::symlink_metadata(socket).is_ok())
-    else {
+        .filter(|socket| std::fs::symlink_metadata(socket).is_ok())
+        .collect();
+    let [first, others @ ..] = there.as_slice() else {
         return Ok(None);
     };
-    trusted(&socket, places)?;
+    let mut socket = first;
+    if !others.is_empty() {
+        for at in &there {
+            // A link to nowhere: there is nothing to hold to anything, or to ask.
+            if at.try_exists().is_ok_and(|there| !there) {
+                continue;
+            }
+            trusted(at, places)?;
+            if !dead(at) {
+                socket = at;
+                break;
+            }
+        }
+    }
+    trusted(socket, places)?;
     Ok(Some(format!("unix://{}", socket.display())))
 }
 

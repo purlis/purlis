@@ -10,6 +10,7 @@ use purlis_core::sweep::{Folder, Timestamp};
 
 mod a_disk_under_pressure_sets_the_measure_pace;
 mod a_folder_gone_is_forgotten_and_one_cut_again_is_measured_anew;
+mod a_hidden_window_reads_free_space_only_while_a_task_waits;
 mod a_measure_pass_emits_at_most_one_event_a_second;
 mod a_trash_deletion_still_reads_free_space_while_hidden;
 mod a_two_disk_model_serializes_as_its_snapshot;
@@ -20,6 +21,7 @@ mod on_linux_the_timer_marks_every_folder_the_watch_cannot_hear;
 mod one_filesystem_reached_by_two_folders_is_one_disk;
 mod pressure_holds_tasks_and_never_the_person;
 mod pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold;
+mod pressure_on_turns_the_clearing_on_and_off_per_filesystem;
 mod pressure_turns_on_below_the_threshold_and_off_five_gb_above_it;
 mod prune_dry_run_prints_each_folders_size_from_the_cache;
 mod the_full_measure_pass_over_168_folders_is_timed_for_the_gate;
@@ -189,6 +191,7 @@ pub(super) fn worker_with(
             shown: Arc::clone(shown),
             limits: Limits::default(),
             changed: None,
+            room: None,
             timer_fallback,
         },
         counts,

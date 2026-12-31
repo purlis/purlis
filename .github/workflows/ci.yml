@@ -685,9 +685,10 @@ jobs:
       # output and of its own skills catalogue, and what it takes in mid-chat, printed on
       # `measured:` lines for ADR 0102's and ADR 0099's amendments of 2026-11-09. The version
       # purlis supports, this runner's build of it from npm with no install scripts run, pointed
-      # at a loopback port that refuses: no model is called and no credential is used. The tests
-      # fail only on a Codex that is missing or another version, never on what it did, and are
-      # `#[ignore]`d everywhere else.
+      # at a loopback port that refuses, or at a stand-in model there: no model is called and no
+      # credential is used. The tests fail on a Codex that is missing or another version, and all
+      # but one never on what it did: that one (#10601) holds what a key leaves in Codex's prompt,
+      # which purlis's rule for the prompt rests on. They are `#[ignore]`d everywhere else.
       - name: Codex, measured
         if: matrix.part == 3
         run: |

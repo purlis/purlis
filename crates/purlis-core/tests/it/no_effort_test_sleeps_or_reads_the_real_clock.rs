@@ -41,13 +41,14 @@ const CORE_MODULES: [&str; 5] = ["sweep", "reposmodel", "measure", "finished", "
 
 /// The app host's: the sweeper (phase 1's V2.3), the model's assembly and `repos_model`
 /// (V2.4), the emitter that coalesces `repos-model-changed` (V2.5), the measure worker (phase
-/// 2's D2) and the `MergeWatch` loop (phase 2's C2), under `app/src-tauri/src/`.
-const APP_MODULES: [&str; 5] = [
+/// 2's D2) and the `MergeWatch` loop (phase 2's C2), and its reader for waiting tasks (#10650), under `app/src-tauri/src/`.
+const APP_MODULES: [&str; 6] = [
     "sweeper",
     "reposmodel",
     "reposevents",
     "measure",
     "mergewatch",
+    "requestends",
 ];
 
 /// R-606's calls, each by its full path. A written path that is one of these, or its last two

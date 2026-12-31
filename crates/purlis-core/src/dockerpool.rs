@@ -59,12 +59,13 @@ pub const PREFIX: &str = "purlis-runner-";
 pub const DEVICE_LABEL: &str = "purlis.device";
 
 /// Whether the container `name` is one that serves the runner named `runner` by its label
-/// (the sign-in carry's `-copy`, the read's `-read`, the conversations' `-carry` or the seed's
-/// `-seed`, [`Made::copy_container`], [`Made::read_container`], [`Made::carry_container`],
-/// [`Made::seed_container`]), not a runner's own.
+/// (the sign-in carry's `-copy`, the read's `-read`, the conversations' `-carry`, the seed's
+/// `-seed` or the clearing's `-clear`, [`Made::copy_container`], [`Made::read_container`],
+/// [`Made::carry_container`], [`Made::seed_container`], [`Made::clear_container`]), not a
+/// runner's own.
 /// Where its runner label is unknown, a name that ends so is taken for one.
 fn serves_a_runner(name: &str, runner: Option<&str>) -> bool {
-    let Some(base) = ["-copy", "-read", "-seed", "-carry"]
+    let Some(base) = ["-copy", "-read", "-seed", "-carry", "-clear"]
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
     else {
@@ -1792,11 +1793,12 @@ pub fn stopped(inspected: &serde_json::Value) -> Option<Stopped> {
 /// in the app's log.
 const MOST_OF_A_LINE: usize = 300;
 
-/// **`text`'s last line with something on it**, without what a terminal reads as a control,
-/// and cut to [`MOST_OF_A_LINE`] characters.
+/// **`text`'s last line with something on it**, without what a terminal reads as a control or an
+/// address's user and password, and then cut to [`MOST_OF_A_LINE`] characters.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     let plain: String = line.chars().filter(|c| !c.is_control()).collect();
+    let plain = crate::shown::without_userinfo(&plain);
     Some(match plain.char_indices().nth(MOST_OF_A_LINE) {
         Some((at, _)) => format!("{}…", &plain[..at]),
         None => plain,
@@ -3030,7 +3032,7 @@ pub fn engine_id_in(printed: &str) -> Result<String, Refused> {
             errors
                 .iter()
                 .filter_map(serde_json::Value::as_str)
-                .map(crate::shown::short)
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said)))
                 .collect()
         })
         .unwrap_or_default();
@@ -3302,6 +3304,7 @@ pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 *
 pub const READS_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 mod asked;
+pub mod clearing;
 pub mod kernel;
 pub use asked::Confinement;
 pub mod contract;
@@ -3315,6 +3318,16 @@ pub mod settings;
 enum Failed {
     Late(Refused),
     Refused(Refused),
+}
+
+/// **Why this `docker` doesn't answer** ([`Docker::answers_or_why`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswering {
+    /// purlis ran no `docker`: what a run is given couldn't be made, as where the engine's socket
+    /// isn't one purlis uses ([`settings::trusted`]).
+    NotRun(Refused),
+    /// It ran, and failed or did not answer in its time.
+    Ran(Refused),
 }
 
 /// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
@@ -5019,7 +5032,16 @@ impl Docker {
     /// **Whether an engine answers this `docker` at all** (#4478): a listing Docker and Podman
     /// both answer, and fail where nothing is behind them. It changes nothing.
     pub fn answers(&self) -> Result<(), Refused> {
-        self.read(
+        self.answers_or_why().map_err(|why| match why {
+            Unanswering::NotRun(why) | Unanswering::Ran(why) => why,
+        })
+    }
+
+    /// [`Docker::answers`], saying apart a `docker` purlis did not run.
+    pub fn answers_or_why(&self) -> Result<(), Unanswering> {
+        let prepared = self.prepared().map_err(Unanswering::NotRun)?;
+        self.ran_prepared(
+            &prepared,
             &[
                 "container".into(),
                 "ls".into(),
@@ -5028,9 +5050,12 @@ impl Docker {
                 "--filter".into(),
                 "id=0".into(),
             ],
+            None,
             MOST_INSPECTED,
+            Some(&self.reads_within),
         )
         .map(|_| ())
+        .map_err(|why| Unanswering::Ran(why.into()))
     }
 
     /// **Which engine this `docker` reaches** (#4166), by the id `docker info` prints for it.
@@ -5193,6 +5218,9 @@ impl Docker {
         }
         let engine = read.engine?;
         checked_on(inspected, made, engine, false)?;
+        let image = inspected.pointer("/0/Image");
+        // No clearing of its home runs from here until the runner does (#10754).
+        let held = self.held_for_a_start(made, image.and_then(serde_json::Value::as_str))?;
         let volume = read.volume;
         let id = made.container.as_str().to_owned();
         {
@@ -5200,7 +5228,9 @@ impl Docker {
                 purlis_session_protocol::steps::Name::RunnerStart,
             )
             .under(purlis_session_protocol::steps::Name::ContainerCheck);
-            started.ended(self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED))?;
+            let ran = self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED);
+            self.runs_now(made, held, ran.is_ok());
+            started.ended(ran)?;
         }
         // Started here and not as it was made once it runs: it is stopped again, and not linked.
         let after = self.read_for_check(made, Some(engine), Some(volume));
@@ -5330,6 +5360,7 @@ impl Docker {
                 format!("{container}-read"),
                 format!("{container}-seed"),
                 format!("{container}-carry"),
+                clearing::clear_container_of(&volume),
             ],
         )?;
         self.remove_home_volume_if_free(&container, &volume, &mut removed)?;
@@ -5679,6 +5710,8 @@ impl Docker {
             &format!("runner {}'s container {id}", made.runner.name()),
             &format!("docker container rm --force {id}"),
         );
+        // A clearing of its home still mounts it (#10754).
+        self.clearing_stopped(made);
         let volume = made.runner.volume();
         let volume_gone = self.removed_or_gone(
             &["volume", "rm", "--force", &volume],

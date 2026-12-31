@@ -46,8 +46,11 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 #[cfg(target_os = "macos")]
 mod a_locked_read_here_spool;
+mod its_tools_and_a_deny_rule;
 #[cfg(unix)]
 mod the_event_logs_folder;
+#[cfg(unix)]
+mod what_its_keys_leave_in_a_prompt;
 
 /// What Claude Code is given as its API key: a literal, not a credential. Only the stand-in
 /// below reads it, and it accepts anything.

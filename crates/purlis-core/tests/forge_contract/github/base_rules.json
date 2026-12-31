@@ -1,0 +1,107 @@
+{
+  "source": "lock_facts.json's exchanges (see its own source) with a rule of required checks in ruleset 101 and a classic protection that requires one: both hand-written in the documented shape, docs.github.com/en/rest/repos/rules and /rest/branches/branch-protection. The rule's parameters are those of required_checks.json, recorded from purlis/purlis's own main",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "user"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"login\":\"octo-person\",\"id\":1000001,\"type\":\"User\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":2000001,\"full_name\":\"acme/api\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rulesets?includes_parents=true&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\":101,\"name\":\"purlis: branches\",\"target\":\"branch\",\"source_type\":\"Repository\",\"source\":\"acme/api\",\"enforcement\":\"active\"},{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"acme/api\",\"enforcement\":\"active\"}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rulesets/101?includes_parents=true"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":101,\"name\":\"purlis: branches\",\"target\":\"branch\",\"source_type\":\"Repository\",\"source\":\"acme/api\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"~DEFAULT_BRANCH\"],\"exclude\":[]}},\"rules\":[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},{\"type\":\"update\"},{\"type\":\"required_status_checks\",\"parameters\":{\"strict_required_status_checks_policy\":false,\"do_not_enforce_on_create\":false,\"required_status_checks\":[{\"context\":\"gate\",\"integration_id\":15368}]}}],\"bypass_actors\":[],\"current_user_can_bypass\":\"never\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rulesets/102?includes_parents=true"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"acme/api\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"refs/tags/**/*\"],\"exclude\":[]}},\"rules\":[{\"type\":\"creation\"},{\"type\":\"update\"},{\"type\":\"deletion\"}],\"bypass_actors\":[],\"current_user_can_bypass\":\"never\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/branches/main/protection"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"url\":\"https://api.github.com/repos/acme/api/branches/main/protection\",\"required_status_checks\":{\"strict\":false,\"contexts\":[\"web\"],\"checks\":[{\"context\":\"web\",\"app_id\":null}]},\"enforce_admins\":{\"enabled\":true}}",
+        "err": "",
+        "status": 200
+      }
+    }
+  ]
+}

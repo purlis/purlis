@@ -10,8 +10,15 @@
 //!
 //! **To add a fact**, add it to [`Fact`] (or a [`Milestone`], or a reason to a step of
 //! [`Blocked`]) and to [`Fact::ALL`], name what makes it once per device in [`Fact::once`], and
-//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done.
+//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done. A milestone goes
+//! in [`Milestone::ALL`] too, or it is never told.
+//!
+//! **What is used is not an event of its own.** [`Fact::PersonActed`] and [`Fact::Used`] are counted
+//! on the device ([`crate::counted`]), and leave as one [`DailySummary`] once their day is over. To
+//! count another feature, add it to [`Feature`] and to [`DailySummary`], and to the approved fields
+//! and bodies the tests hold.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -23,14 +30,138 @@ use uuid::Uuid;
 pub const FORMAT: u32 = 1;
 
 /// One thing that happened. No variant holds free text, so a path or a name cannot be passed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fact {
     /// Something that happens for the first time once.
     Milestone { milestone: Milestone },
     /// A step of setting purlis up could not be done, and why. Told only until this device's first
     /// chat is answered: setting up is over then.
     SetupBlocked(Blocked),
+    /// **The person did something in purlis**, which is what makes a day active. What an agent does
+    /// by itself, and purlis being open, are not it.
+    PersonActed,
+    /// Something was used today, by the person or by an agent of theirs. By itself it makes no day
+    /// active.
+    Used(Used),
+}
+
+/// What was used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Used {
+    Agent(Agent),
+    /// A main feature, on this one thing. A thing counts once a day, however often it is used.
+    Feature(Feature, Thing),
+}
+
+/// An agent, as far as it is ever told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Agent {
+    ClaudeCode,
+    Codex,
+    Opencode,
+    /// One purlis does not ship. Its name is dropped where it was started.
+    Other,
+}
+
+/// A main feature, and what is counted of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Chats, but not a task's.
+    Chats,
+    /// Tasks given to a chat.
+    Tasks,
+    /// Browsers a chat or the person drove.
+    Browser,
+    /// Runs of a skill.
+    Skills,
+    /// Branches whose changes the person looked at, a task's among them.
+    ChangeReview,
+    /// Chats that ran on a runner.
+    RemoteRunners,
+    /// Chats the person reached from a phone.
+    Phone,
+}
+
+/// **Which one it was**, as a number that says nothing: it only tells one thing from another on
+/// this device, and never leaves it. The caller makes it from an id of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Thing(pub u64);
+
+/// **What an event says happened**: the fields of its own. The same words as [`Fact`]'s, and the
+/// summary of a day, which nobody tells: it is made from what was counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Happened {
+    Milestone { milestone: Milestone },
+    SetupBlocked(Blocked),
+    DailySummary(DailySummary),
+}
+
+/// What was used on one active day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailySummary {
+    pub claude_code: bool,
+    pub codex: bool,
+    pub opencode: bool,
+    /// An agent purlis does not ship.
+    pub other_agent: bool,
+    pub chats: Range,
+    pub tasks: Range,
+    pub browser: Range,
+    pub skills: Range,
+    pub change_review: Range,
+    pub remote_runners: Range,
+    pub phone: Range,
+}
+
+impl DailySummary {
+    /// The summary of `agents` and of how many things each feature was used on.
+    pub(crate) fn of(agents: &BTreeSet<Agent>, count: impl Fn(Feature) -> usize) -> DailySummary {
+        let range = |feature| Range::of(count(feature));
+        DailySummary {
+            claude_code: agents.contains(&Agent::ClaudeCode),
+            codex: agents.contains(&Agent::Codex),
+            opencode: agents.contains(&Agent::Opencode),
+            other_agent: agents.contains(&Agent::Other),
+            chats: range(Feature::Chats),
+            tasks: range(Feature::Tasks),
+            browser: range(Feature::Browser),
+            skills: range(Feature::Skills),
+            change_review: range(Feature::ChangeReview),
+            remote_runners: range(Feature::RemoteRunners),
+            phone: range(Feature::Phone),
+        }
+    }
+}
+
+/// How many, and never exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Range {
+    #[serde(rename = "0")]
+    None,
+    #[serde(rename = "1")]
+    One,
+    #[serde(rename = "2-5")]
+    TwoToFive,
+    #[serde(rename = "6+")]
+    SixOrMore,
+}
+
+impl Range {
+    /// From here on every count is the same range, so no more is kept on the device either.
+    pub(crate) const MOST: usize = 6;
+
+    fn of(count: usize) -> Range {
+        match count {
+            0 => Range::None,
+            1 => Range::One,
+            2..Range::MOST => Range::TwoToFive,
+            _ => Range::SixOrMore,
+        }
+    }
 }
 
 /// The first times that are told, each once per device.
@@ -140,8 +271,30 @@ pub enum StartChatReason {
     Other,
 }
 
+impl Milestone {
+    /// Every milestone this build knows.
+    pub const ALL: [Milestone; 5] = [
+        Milestone::FirstProjectOpened,
+        Milestone::FirstChatStarted,
+        Milestone::FirstChatAnswered,
+        Milestone::FirstTaskDispatched,
+        Milestone::PhonePaired,
+    ];
+
+    /// What it is noted as where it was told or had passed, and where it is watched.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Milestone::FirstProjectOpened => "first_project_opened",
+            Milestone::FirstChatStarted => "first_chat_started",
+            Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
+            Milestone::FirstTaskDispatched => "first_task_dispatched",
+            Milestone::PhonePaired => "phone_paired",
+        }
+    }
+}
+
 impl Fact {
-    /// Every fact there is, for whoever holds the list to the approved one.
+    /// Every fact that is an event of its own, for whoever holds the list to the approved one.
     pub const ALL: &'static [Fact] = &[
         Fact::milestone(Milestone::FirstProjectOpened),
         Fact::milestone(Milestone::FirstChatStarted),
@@ -184,13 +337,7 @@ impl Fact {
     /// these words in the file, so one that is out is never changed.
     pub(crate) fn once(self) -> Option<&'static str> {
         Some(match self {
-            Fact::Milestone { milestone } => match milestone {
-                Milestone::FirstProjectOpened => "first_project_opened",
-                Milestone::FirstChatStarted => "first_chat_started",
-                Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
-                Milestone::FirstTaskDispatched => "first_task_dispatched",
-                Milestone::PhonePaired => "phone_paired",
-            },
+            Fact::Milestone { milestone } => milestone.word(),
             Fact::SetupBlocked(blocked) => match blocked {
                 Blocked::SignIn(_) => "setup_blocked_sign_in",
                 Blocked::Git(_) => "setup_blocked_git",
@@ -200,6 +347,7 @@ impl Fact {
                 Blocked::Agent(_) => "setup_blocked_agent",
                 Blocked::StartChat(_) => "setup_blocked_start_chat",
             },
+            Fact::PersonActed | Fact::Used(_) => return None,
         })
     }
 }
@@ -311,14 +459,15 @@ impl fmt::Display for NotAVersion {
 
 impl std::error::Error for NotAVersion {}
 
-/// One event, as it waits and as it leaves: made whole when its fact is recorded, so a retry says
+/// One event, as it waits and as it leaves: made whole when its fact is recorded, or its day is
+/// over, so a retry says
 /// the same thing under the same [`Event::event_id`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     /// Random, and the same each time this event is sent, so a second arrival can be dropped.
     pub event_id: Uuid,
     #[serde(flatten)]
-    pub fact: Fact,
+    pub happened: Happened,
     /// The UTC day it happened. Never the time.
     pub day: Date,
     /// This device's random ID.

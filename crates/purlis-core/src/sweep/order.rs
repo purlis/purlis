@@ -12,6 +12,10 @@
 //!   ended chats, then open chats idle for [`Limits::unused_after`], and only until free space is
 //!   one step past the threshold ([`Room::is_short`]).
 //! - Within each, the longest unused goes first, then the largest.
+//! - **A person's computer and a runner have this one rule**, and none of it asks for a yes
+//!   (D-DISK-5): clearing build outputs loses no work. That a folder's commits reached their base
+//!   is its place in the order and no reason of its own: D4.2's clearing of it with room on the
+//!   disk was behind the first yes, and is #8194's to bring back or not (#10749).
 
 use jiff::Timestamp;
 
@@ -45,8 +49,14 @@ pub struct Due {
 }
 
 impl Due {
-    /// Whether it goes for the disk's sake alone, so only while [`Room::is_short`].
-    pub fn only_while_short(&self) -> bool {
+    /// **Why it goes now**, `None` where it stays. `short` is [`Room::is_short`], asked only
+    /// where the answer turns on it.
+    pub fn reason(&self, short: impl FnOnce() -> bool) -> Option<ClearedBecause> {
+        (!self.only_while_short() || short()).then_some(self.because)
+    }
+
+    /// Whether [`Self::because`] is the disk's sake alone, so only while [`Room::is_short`].
+    fn only_while_short(&self) -> bool {
         self.early || self.because == ClearedBecause::Pressure
     }
 }

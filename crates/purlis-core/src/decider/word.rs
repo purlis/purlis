@@ -40,6 +40,8 @@ pub struct Lines {
     count: Mutex<Count>,
     /// [`State::lost`] of each project the process has held, by where it is.
     lost: Mutex<BTreeMap<PathBuf, Arc<AtomicBool>>>,
+    /// What a home learned that no window knows.
+    pub(super) mark: super::alone::Mark,
 }
 
 #[derive(Debug, Default)]

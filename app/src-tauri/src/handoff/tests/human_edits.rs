@@ -161,6 +161,101 @@ fn a_discarded_hunk_is_told_once_at_each_chat_in_the_folders_next_turn_by_its_pa
     assert_eq!(told(&held, &id, second).as_deref(), Some(line.as_str()));
 }
 
+/// **R-242, R-615, R-616** (D4.2, #8207): a chat standing in a folder whose build outputs were
+/// cleared while disk was low is told so once, at its next turn, beside the operator's edits; a
+/// chat elsewhere is told nothing.
+#[cfg(unix)]
+#[test]
+fn a_chat_in_a_cleared_folder_is_told_once_at_its_next_turn() {
+    use purlis_core::eventlog::{ArgsKey, Log, Recorder};
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let logs = plane.root.join("events");
+    let events = crate::hooks::Events::here(Recorder::new(
+        Log::open(&logs, "DEVICE").expect("a log"),
+        ArgsKey::open(&logs).expect("a key"),
+    ));
+    let planes = planes_on(&host).recording_events(Some(events.clone()));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let folder = a_folder_with_the_agents_change(&plane.root);
+    let there = a_chat_in(&held, &folder);
+    let elsewhere = a_chat_in(&held, &plane.root);
+    its_prompt_is_recorded(&events, held.root(), there);
+    assert_eq!(told(&held, &id, there), None);
+
+    // Who the sweeper is told is open, and where: what a clearing names its chats from.
+    let open = crate::sweeper::open_now(
+        &Arc::downgrade(&held),
+        &crate::sweeper::Window(Arc::downgrade(&held)),
+    );
+    let at = purlis_core::sweep::Folder {
+        ws: "alpha".to_owned(),
+        repo: "svc".to_owned(),
+        piece: "piece".to_owned(),
+    };
+    let chat_ids = purlis_core::sweep::clearing::run::standing_in(held.root(), &at, &open);
+    assert_eq!(chat_ids, [held.chats().id_of(there).expect("its id")]);
+    // Its turn ended and a helper of its own goes on: it is at work there still.
+    let builds = || {
+        let open = crate::sweeper::open_now(
+            &Arc::downgrade(&held),
+            &crate::sweeper::Window(Arc::downgrade(&held)),
+        );
+        let id = held.chats().id_of(there);
+        open.chats.iter().any(|chat| chat.id == id && chat.builds)
+    };
+    held.hooks().board().opened(there, None, None);
+    let stops = |helpers_at_work| {
+        held.hooks().board().reported(&Report {
+            chat: there,
+            event: Event::Stop,
+            conversation: Conversation::Unknown,
+            pid: None,
+            agent: None,
+            detail: Detail {
+                helpers_at_work,
+                ..Detail::default()
+            },
+        });
+    };
+    stops(false);
+    assert!(!builds(), "nothing of its own goes on");
+    stops(true);
+    assert!(builds(), "its helper goes on");
+    let cleared = purlis_core::outputscleared::OutputsCleared {
+        ws: at.ws,
+        repo: at.repo,
+        piece: at.piece,
+        bytes: 7,
+        chat_ids,
+    };
+    // Twice, as a folder with two outputs that go in two passes is: it is said once.
+    for _ in 0..2 {
+        held.hooks()
+            .record_outputs_cleared(held.root(), &cleared)
+            .expect("it is recorded");
+    }
+
+    let said = "purlis cleared this folder's build outputs while disk was low; the next build is \
+                a full one.";
+    assert_eq!(told(&held, &id, there).as_deref(), Some(said));
+    assert_eq!(told(&held, &id, elsewhere), None);
+
+    // With an edit of the operator's in the same turn, both are said.
+    the_operator_discards_the_hunk(&held);
+    let line = told(&held, &id, there).expect("both");
+    assert!(line.contains("`src/lib.rs` in `svc`"), "{line}");
+    assert!(line.ends_with(said), "{line}");
+
+    its_prompt_is_recorded(&events, held.root(), there);
+    assert_eq!(
+        told(&held, &id, there),
+        None,
+        "the turn after is told nothing"
+    );
+}
+
 /// How many times the log says chat `chat`'s prompt was heard.
 fn prompts_of(logs: &Path, chat: &str) -> usize {
     eventlog::read(logs)
