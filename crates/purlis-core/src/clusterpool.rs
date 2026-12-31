@@ -1213,6 +1213,34 @@ impl Kubectl {
         args
     }
 
+    /// How what is said of a kubectl that could not be started begins.
+    fn not_started(&self) -> String {
+        format!("{} could not be run: ", self.program.display())
+    }
+
+    /// **Whether no later read of the Claim `namespace`/`name` could answer**, once one failed with
+    /// `why`: this kubectl could not be started, or the read was Forbidden and the cluster, asked,
+    /// says no to it and nothing more. A no with a reason or a warning may be an authorizer that
+    /// failed, so it may pass, as anything else may.
+    ///
+    /// Forbidden is read from kubectl's own words, which decide nothing elsewhere: here they only
+    /// shorten a wait, and only together with that no.
+    fn never_reads_claim(&self, namespace: &str, name: &str, why: &Refused) -> bool {
+        let why = why.to_string();
+        if why.starts_with(&self.not_started()) {
+            return true;
+        }
+        if !why.contains("(Forbidden)") {
+            return false;
+        }
+        let claim = format!("claims.runners.purlis.dev/{name}");
+        let may = self.asked(
+            &["auth", "can-i", "get", &claim, "--namespace", namespace],
+            None,
+        );
+        may.is_ok_and(|may| !may.ok && may.printed.trim() == "no" && may.said.is_empty())
+    }
+
     /// Runs kubectl with `args`, handing it `input`, and answers what it printed, up to `most`
     /// bytes. What it says on standard error is only shown, never read to decide anything.
     pub fn run(&self, args: &[String], input: Option<&str>, most: u64) -> Result<String, Refused> {
@@ -1263,9 +1291,7 @@ impl Kubectl {
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
             Refused::Other(match why {
-                Unanswered::NotStarted(why) => {
-                    format!("{} could not be run: {why}", self.program.display())
-                }
+                Unanswered::NotStarted(why) => format!("{}{why}", self.not_started()),
                 Unanswered::PrintedTooMuch => format!(
                     "kubectl {} printed more than the {most} bytes purlis reads of it, so it was \
                      ended. {}",
@@ -1395,37 +1421,6 @@ impl Kubectl {
         Ok(named.to_owned())
     }
 
-    /// **What the Claim `namespace`/`name`'s `Ready` condition says**, to show why its runner is
-    /// not vouched for yet; `None` where it says nothing. Only shown, never read to decide.
-    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
-        let held = self
-            .json(
-                &[
-                    "get",
-                    "claims.runners.purlis.dev",
-                    name,
-                    "--namespace",
-                    namespace,
-                    "--output",
-                    "json",
-                ],
-                None,
-            )
-            .ok()?;
-        let ready = held
-            .pointer("/status/conditions")?
-            .as_array()?
-            .iter()
-            .find(|one| one.get("type").and_then(serde_json::Value::as_str) == Some("Ready"))?;
-        let field = |name: &str| ready.get(name).and_then(serde_json::Value::as_str);
-        let said: Vec<&str> = [field("reason"), field("message")]
-            .into_iter()
-            .flatten()
-            .filter(|said| !said.is_empty())
-            .collect();
-        (!said.is_empty()).then(|| crate::shown::short(&said.join(": ")))
-    }
-
     /// **Where the Claim `namespace`/`name`'s runner has got to** (#3709), for a window waiting on
     /// it; `None` where it is not on its way, or the Claim could not be read. Only shown, never
     /// read to decide.
@@ -1464,6 +1459,15 @@ impl Kubectl {
     /// cluster its status names.
     pub fn pool_pin(&self, pool: &str) -> Result<PoolPin, Refused> {
         PoolPin::first(pool, &self.pool(pool)?)
+    }
+
+    /// **What the Claim `namespace`/`name` says of its runner**, to show why it is not vouched
+    /// for yet; `None` where it says nothing. Only shown, never read to decide.
+    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(waiting::said_of)
     }
 
     /// **Claims a runner of `pool` in `namespace`**, as `requester` (who this kubeconfig is,
@@ -1522,24 +1526,7 @@ impl Kubectl {
             ],
             None,
         )?;
-        if held
-            .pointer("/metadata/deletionTimestamp")
-            .is_some_and(|since| !since.is_null())
-        {
-            return Ok(None);
-        }
-        let field = |name: &str| {
-            held.pointer(&format!("/status/linkKey/{name}"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        Ok(field("statement")
-            .zip(field("signature"))
-            .map(|(text, signature)| Signed {
-                text,
-                signature,
-                next_signature: field("nextSignature"),
-            }))
+        Ok(statement_of(&held))
     }
 
     /// **Whether the runner of the Claim `namespace`/`name` of the Pool `pool` is still serving**,
@@ -1792,6 +1779,16 @@ impl Kubectl {
             MOST_PRINTED,
         )
         .map(|_| comes_back)
+    }
+
+    /// Whether the runner of the Claim `namespace`/`name` is asleep, or on its way back
+    /// ([`resting_of`]); `None` where it is neither, or the Claim could not be read. Only shown,
+    /// and it wakes nothing.
+    pub fn resting(&self, namespace: &str, name: &str) -> Option<Resting> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(resting_of)
     }
 
     /// **What the Claim `namespace`/`name` says of its deletion** (#3981), where its operator gave
@@ -2365,9 +2362,9 @@ pub fn before_link(
 }
 
 /// **Claims a kept runner of `pool` as `name` in `namespace`, and pairs it with `desktop`**
-/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for at most
-/// `patience` until the operator vouches for its key (asked every `every`), then paired over this
-/// desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
+/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for
+/// `patience` until the operator vouches for its key (asked every `every`), and longer while its
+/// runner waits for a node or its image ([`waiting`]), then paired over this desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
 /// the claim last said of itself.
 pub fn claim_and_pair(
     kubectl: &Kubectl,
@@ -2399,8 +2396,13 @@ pub fn claim_and_pair(
         uid,
         requester,
     };
-    let paired = vouched_within(kubectl, pin, &claimed, patience, every)
-        .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
+    let paired = waiting::vouched_within(
+        kubectl,
+        pin,
+        &claimed,
+        &waiting::Waits::given(patience, every),
+    )
+    .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
     if let Ok(paired) = &paired
         && let Err(why) = tell_the_mint_port(
             kubectl,
@@ -2431,35 +2433,27 @@ pub fn claim_and_pair(
     })
 }
 
-/// The statement on `claimed`, once the operator has written one, asked every `every` for at
-/// most `patience`.
-fn vouched_within(
-    kubectl: &Kubectl,
-    pin: &PoolPin,
-    claimed: &Claimed,
-    patience: std::time::Duration,
-    every: std::time::Duration,
-) -> Result<Vouched, Refused> {
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(vouched) = vouched_for(kubectl, pin, claimed)? {
-            return Ok(vouched);
-        }
-        if start.elapsed() >= patience {
-            let said = kubectl
-                .claim_said(&claimed.namespace, &claimed.name)
-                .map(|said| format!(" The claim says: {said}."))
-                .unwrap_or_default();
-            return Err(Refused::WaitRanOut(format!(
-                "the cluster operator did not vouch for the runner of claim {}/{} within {} \
-                 seconds, so purlis deleted the claim.{said}",
-                claimed.namespace,
-                claimed.name,
-                patience.as_secs()
-            )));
-        }
-        std::thread::sleep(every);
+/// The statement and its signatures on the Claim `held`: none on one being deleted
+/// ([`Kubectl::statement`]).
+fn statement_of(held: &serde_json::Value) -> Option<Signed> {
+    if held
+        .pointer("/metadata/deletionTimestamp")
+        .is_some_and(|since| !since.is_null())
+    {
+        return None;
     }
+    let field = |name: &str| {
+        held.pointer(&format!("/status/linkKey/{name}"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    field("statement")
+        .zip(field("signature"))
+        .map(|(text, signature)| Signed {
+            text,
+            signature,
+            next_signature: field("nextSignature"),
+        })
 }
 
 /// What a desktop writes on a Claim to run its idle runner again (#3980):
@@ -2503,6 +2497,30 @@ pub fn suspended_for_being_idle(held: &serde_json::Value) -> bool {
             })
 }
 
+/// How a runner that isn't serving, and is only resting, stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resting {
+    /// Suspended for being idle, until its desktop asks for it.
+    Asleep,
+    /// Its desktop asked, and it isn't back yet.
+    ComingBack,
+}
+
+/// [`Resting`] of the runner of the Claim `held`.
+pub fn resting_of(held: &serde_json::Value) -> Option<Resting> {
+    let asked = run_again_word(held);
+    if suspended_for_being_idle(held) {
+        // The word is the suspension's own time, so one for an earlier suspension says nothing.
+        return Some(if asked.is_some() && asked == idle_since(held) {
+            Resting::ComingBack
+        } else {
+            Resting::Asleep
+        });
+    }
+    (asked.is_some() && statement_of(held).is_none() && stage_of(held).is_some())
+        .then_some(Resting::ComingBack)
+}
+
 /// **Where a runner on its way has got to** (#3709), in the words Pool setup uses: no Claim, pod or
 /// node, for a reader who has never heard of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2512,6 +2530,10 @@ pub struct RunnerStage {
     /// The cluster's own words for why it waits, where it gave them.
     pub cluster_said: Option<String>,
 }
+
+/// What the operator's words for an image that can't be pulled hold, before why
+/// (`operator/src/stage.rs`).
+const NOT_PULLED: &str = "is not pulled yet: ";
 
 /// What a stage says where the cluster gave a reason for the wait.
 const STUCK: &str = "This is taking a while. The cluster says why below. Your admin can act on it.";
@@ -2548,7 +2570,7 @@ pub fn stage_of(held: &serde_json::Value) -> Option<RunnerStage> {
         "Pulling" => (
             "Downloading the runner image",
             "Only the first runner on a machine needs this. It can take a few minutes.",
-            why("is not pulled yet: "),
+            why(NOT_PULLED),
         ),
         "Starting" => ("Starting your runner", "Almost there.", None),
         "Idle" => (
@@ -2586,6 +2608,7 @@ pub fn deletion_notice_of(held: &serde_json::Value) -> Option<String> {
 }
 
 pub mod idle;
+mod waiting;
 
 #[cfg(test)]
 pub(crate) mod tests;

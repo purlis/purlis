@@ -2872,6 +2872,45 @@ mod cluster {
         .unwrap();
     }
 
+    /// **A sleeping cluster runner is read as asleep, and woken**: no one vouches for one asleep,
+    /// which read as a runner purlis couldn't confirm as the person's.
+    #[test]
+    fn a_sleeping_cluster_runner_is_read_as_asleep_and_woken_from_pool_setup() {
+        use crate::poolsetup::{Runner, SignIns};
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added(config.path(), &cluster);
+        runners::set_cluster_owned(config.path(), "team", true).unwrap();
+        let since = "2026-12-30T10:00:00Z";
+        cluster.write(
+            "claim.json",
+            &serde_json::json!({"status": {"conditions": [
+                {"type": "Ready", "status": "False", "reason": "Idle"},
+                {"type": "Idle", "status": "True", "reason": "Idle", "lastTransitionTime": since},
+                {"type": "KeyPublished", "status": "False", "reason": "NotVouched"},
+            ]}})
+            .to_string(),
+        );
+        let kubectl = cluster.kubectl();
+        let here = crate::poolsetup::Here {
+            config: config.path(),
+            plane: None,
+            docker: None,
+            engine: Err("this test asks no Docker".into()),
+            kubectl: Ok(&kubectl),
+        };
+        let kept = crate::poolsetup::cluster::pool_kept(&here, "team")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.runner, Runner::Asleep, "{kept:?}");
+        assert_eq!(kept.sign_ins, SignIns::NotAsked, "{kept:?}");
+        assert!(!cluster.calls().contains("patch"), "a look wakes nothing");
+
+        wake_cluster_runner(config.path(), &kubectl, "team").unwrap();
+        let calls = cluster.calls();
+        let woken = calls.lines().find(|call| call.contains("patch claims"));
+        assert!(woken.unwrap().contains(since), "{calls}");
+    }
+
     /// **Only the cluster's word that a fresh runner is gone lets its work be given up** (#4569).
     #[test]
     fn a_fresh_runner_is_lost_only_where_its_claim_is_gone() {
@@ -2935,6 +2974,18 @@ mod cluster {
         assert!(fresh_runners_stay(&pool, &cluster.kubectl(), now).is_err());
     }
 
+    /// A start waits for its runner with no record kept yet, so its claim is never taken for a
+    /// crash's while the longest wait can still be running, with half an hour to spare.
+    #[test]
+    fn a_fresh_claim_is_taken_for_a_crashs_only_well_past_the_longest_vouch_wait() {
+        let longest = crate::poollimits::LimitId::VouchWait.limit();
+        let longest = longest.unit.as_time(longest.most).unwrap().as_secs();
+        assert!(
+            ORPHAN_AFTER >= longest + 30 * 60,
+            "{ORPHAN_AFTER} {longest}"
+        );
+    }
+
     /// **A fresh Claim a crash left with no record goes once it is old, and nothing else does**
     /// (#4569): a record is written before any chat starts there, so it never held work. One an
     /// earlier pool of the name left as it was removed, with its cluster out of reach, stays.
@@ -2970,6 +3021,8 @@ mod cluster {
                 item(&named("0123abcd"), &ours, false, &old),
                 // Made within the hour: a start may still be making it.
                 item(&named("4567abcd"), &ours, false, &at(now - 60)),
+                // Its runner still waits for a node or its image, as long as a start ever waits.
+                item(&named("4567abce"), &ours, false, &at(now - 70 * 60)),
                 // Another desktop's, a kept one, the pool's own, another pool's.
                 item(&named("89abcdef"), "ffffffffffffffff", false, &old),
                 item(&named("fedcba98"), &ours, true, &old),
@@ -2981,10 +3034,68 @@ mod cluster {
             .to_string(),
         );
 
-        let deleted =
-            sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
 
-        assert_eq!(deleted, vec![named("0123abcd")]);
+        assert_eq!(swept(), vec![named("0123abcd")]);
+    }
+
+    /// **A claim a start is making now is never taken for a crash's, however old it is**: the
+    /// machine may have slept while the start waited.
+    #[test]
+    fn a_fresh_claim_a_start_is_making_now_is_left_by_the_sweep() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let second = added_and_a_second_runner(config.path(), &cluster);
+        let now = judged(config.path()).paired + 4 * 3600;
+        let made = jiff::Timestamp::from_second(i64::try_from(now - 3 * 3600).unwrap()).unwrap();
+        // Two claims alike but for the chat: one's start is under way, one's crashed.
+        let item = |chat: &str| {
+            serde_json::json!({
+                "metadata": {
+                    "name": fresh_claim_name(OURS, "team", chat),
+                    "uid": "0b2f1a54-4d7b-4a64-9c0e-000000000001",
+                    "creationTimestamp": made.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                    "annotations": {
+                        crate::clusterpool::DESKTOP_ANNOTATION:
+                            crate::clusterpool::desktop_label(OURS),
+                    },
+                },
+                "spec": {"pool": "team", "requester": "ada@example.com", "kept": false},
+            })
+        };
+        cluster.write(
+            "claims.json",
+            &serde_json::json!({"items": [item("01CHAT"), item("01GONE")]}).to_string(),
+        );
+        // Not vouched for yet, so the start waits.
+        cluster.write("claim.json", "{}");
+        let made_before = cluster.calls().matches("create --filename").count();
+        let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
+        let starting = std::thread::spawn(move || {
+            claim_fresh(
+                &root,
+                &kubectl,
+                "team",
+                "01CHAT",
+                of_a_project(),
+                &desktop(),
+                Duration::from_secs(120),
+            )
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while cluster.calls().matches("create --filename").count() == made_before {
+            assert!(!starting.is_finished(), "{:?}", starting.join());
+            assert!(std::time::Instant::now() < until, "{}", cluster.calls());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        assert_eq!(swept(), vec![fresh_claim_name(OURS, "team", "01GONE")]);
+
+        let claim = fresh_claim_name(OURS, "team", "01CHAT");
+        cluster.vouch("ada", &claim, "fresh-pod", second.key);
+        assert_eq!(starting.join().unwrap().unwrap().claimed.name, claim);
     }
 
     /// Where a fresh runner's work goes back to.
@@ -3889,25 +4000,35 @@ mod cluster {
     }
 
     #[test]
-    fn a_removal_waits_for_an_add_of_the_pool_still_under_way() {
+    fn a_removal_says_at_once_that_an_add_of_the_pool_is_under_way() {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
-        // An add of it under way holds this until it ends.
+        // An add of it under way holds this until it ends, up to an hour on.
         let under_way = adding(config.path(), "team");
         let (done, finished) = std::sync::mpsc::channel();
         let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
-        let removing = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let left = remove_cluster(&root, Some(&kubectl), "team", Some(OURS), None);
-            done.send(()).unwrap();
-            left
+            done.send(left).unwrap();
         });
-        assert!(
-            finished.recv_timeout(Duration::from_millis(300)).is_err(),
-            "the removal did not wait for the add"
-        );
+        let said = finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the removal waited for the add")
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("still being added"), "{said}");
+        assert!(!deleted(&cluster), "{}", cluster.calls());
+        assert_eq!(runners::pool_names(config.path()).unwrap().len(), 1);
+
         drop(under_way);
-        finished.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert_eq!(removing.join().unwrap().unwrap(), None);
+        let left = remove_cluster(
+            config.path(),
+            Some(&cluster.kubectl()),
+            "team",
+            Some(OURS),
+            None,
+        );
+        assert_eq!(left.unwrap(), None);
         assert!(runners::pool_names(config.path()).unwrap().is_empty());
     }
 

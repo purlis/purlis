@@ -452,6 +452,8 @@ pub enum SignIns {
     Checking(String),
     /// The pool keeps the project's default profile, and no project is open to say which.
     NeedsProject,
+    /// A cluster's runner was asked to wake, and isn't back yet.
+    ComingBack,
     /// The runner couldn't say.
     CannotTell(String),
     /// Each profile chosen for the pool.
@@ -921,6 +923,33 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
         SignIns::NotAsked if pool.runner != Runner::Asleep => {
             return Reading::attention(
                 format!("purlis couldn't ask the runner of pool {name} how its sign-ins stand."),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Asks the runner again. It changes nothing.",
+                ),
+            );
+        }
+        SignIns::NotAsked if pool.cluster.is_some() => {
+            return Reading::to_do(
+                format!(
+                    "The runner of pool {name} is asleep, so purlis can't read its sign-ins. It \
+                     sleeps when nothing runs on it, and what it keeps is still there."
+                ),
+                action(
+                    ActionId::WakeRunner,
+                    "Wake the runner",
+                    "Asks your cluster to run it again. That can take a few minutes, and it goes \
+                     back to sleep by itself.",
+                ),
+            );
+        }
+        SignIns::ComingBack => {
+            return Reading::to_do(
+                format!(
+                    "The runner of pool {name} is waking up. Its sign-ins can be read once it is \
+                     back, which can take a few minutes."
+                ),
                 action(
                     ActionId::CheckAgain,
                     "Check again",

@@ -110,6 +110,12 @@ cargo run --manifest-path operator/Cargo.toml --release -- doctor
 It names the cluster it asked (your context and its API server), then checks, in order:
 
 - **Kubernetes 1.36 or later**, from the version the API server reports.
+- **Linux 6.12 or later on the nodes**, from each node's `status.nodeInfo.kernelVersion`. A
+  runner's container runs on its node's kernel, and purlis's sandbox needs Landlock version 6, so
+  every chat on a runner of an older node is refused. A cluster whose every node is older is a
+  finding. Where only some are, or where you may not list nodes, a `note:` line says so and
+  nothing is missing: a Pool can't choose its nodes, so move the older ones to a newer node image
+  or cordon them. Pool setup says the same on its Pool step, before a pool is made.
 - **Upstream agent-sandbox v1.0.6**: its four definitions, each serving `v1beta1`, and its
   controller, `agent-sandbox-system/agent-sandbox-controller`, running the release's image by
   its digest with a ready replica. The same release by its tag alone, or at another digest, is
@@ -128,13 +134,15 @@ It names the cluster it asked (your context and its API server), then checks, in
 
 It exits 1 when anything is missing and 0 when nothing is, so a script can gate the install on
 it. It only reads: it gets the version, the definitions and the controller's deployment, lists
-the namespaces that carry that label, and asks
+the nodes and the namespaces that carry that label, and asks
 the API server what you may do (`SelfSubjectAccessReview`), which the server answers and keeps
-nothing of. What you may not read, or may not ask, is a finding naming the right to ask for.
+nothing of. What you may not read, or may not ask, is a finding naming the right to ask for,
+the nodes aside.
 
 ```text
 ok: asked context kind-team, API server https://127.0.0.1:6443/
 ok: Kubernetes v1.36.4
+ok: Linux 6.12 or later on every node (1)
 ok: you may apply the install's cluster-scoped definitions
 missing: upstream agent-sandbox v1.0.6: not installed. Next: apply it, step 1 of the install: kubectl apply --server-side -k operator/vendor/agent-sandbox/v1.0.6.
 1 missing: install the cluster operator once doctor finds nothing missing
@@ -314,7 +322,7 @@ spec:
     desktop writes that condition's time in the annotation `runners.purlis.dev/run-again`, which
     you can do by hand too. **That start waits for the runner** (#4403), with the window at its
     usual *Starting…* and its Cancel, until the operator vouches for it, for at most the pool's
-    longest wait for that (`vouchWait`, 5 minutes unless raised); past it, it is refused as any
+    longest wait for that (`vouchWait`, 20 minutes unless changed); past it, it is refused as any
     start on a runner that is down, and the runner still comes back. **A dispatched task waits the
     same way** (#4415), with no second try and no Cancel. The `purlis dispatch` command stops
     listening sooner, so it can say it cannot tell yet whether the chat started; the chat is still

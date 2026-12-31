@@ -2286,14 +2286,26 @@ pub async fn pool_setup_skip(pool: String, step: String, skipped: bool) -> Resul
 
 /// **Starts pool `pool`'s runner again**, on the Sign-ins step's own button: one a day without a
 /// link stopped its own container, which is checked as it was made before it starts, as a link to
-/// it would start it. It goes back to sleep by itself.
+/// it would start it. A cluster's is asked for as a chat's start there asks. It goes back to
+/// sleep by itself.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_wake(pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_wake", "waking the runner", move || {
-            let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
+            let config = config_root()?;
+            if purlis_core::runners::cluster_pools(&config)
+                .map_err(|why| why.to_string())?
+                .iter()
+                .any(|one| one.name() == pool)
+            {
+                let kubectl = purlis_core::pools::kubectl_here(&config)?
+                    .within(purlis_core::poolsetup::cluster::READ_WITHIN);
+                return purlis_core::pools::wake_cluster_runner(&config, &kubectl, &pool)
+                    .map_err(|why| crate::devices::shown_safely(&why.to_string()));
+            }
+            let machine = crate::runnerlinks::Machine::here(&config)?;
             let kept = purlis_core::runners::runner_for(&machine.config, &pool)
                 .map_err(|why| why.to_string())?;
             let docker = machine.for_pool(&pool)?.docker;
