@@ -6285,6 +6285,8 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether it has moved to another conversation (#10619).
+                    held.chats().heard_conversation(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
                     if held.chats().is_a_persons(report.chat) {
@@ -7965,13 +7967,15 @@ impl Planes {
                 let root = root.clone();
                 move |session, harness, conversation, graded| {
                     let stamp = Stamp::of(&root);
-                    {
+                    let now = {
                         let mut board = hooks::held_board(&board);
                         if !board.chats().any(|chat| chat == session) {
                             board.opened_as(session, harness, conversation, graded);
                         }
-                    }
+                        board.conversation(session).map(str::to_owned)
+                    };
                     lock_started(&started_on).insert(session, stamp);
+                    now
                 }
             }));
             // And taken back if the program then fails to start: the announcement has to come

@@ -89,6 +89,8 @@ before. Both are searched.
 - **What a chat told that was open as the app quit** is kept apart from those after the restart, as
   its screen may be shown again. No chat closed since takes its place. It makes room last, after every
   closed one, and of 256 such chats at most. Where one does, what came before is unknown from then.
+  Since [the amendment of 2026-12-31](2026-12-31-what-makes-room-marks-the-chats-it-reached.md) that is so
+  only where it is not known which chats it reached: where it is, those are marked and no other.
 - **A value the app read** stays until it is past the bounds. One changed in its vault stays, and so
   does one whose vault was removed: it is still on the screens it was drawn on.
 

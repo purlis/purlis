@@ -1651,6 +1651,221 @@ fn a_chat_whose_words_were_readied_is_marked_only_where_they_were_given() {
     chats.end_all();
 }
 
+/// A chat with the id `id` told a value and is closed.
+#[cfg(unix)]
+fn a_closed_chat_told(id: &str) {
+    let told = seen::Teller::default().tell_read_by(&format!("told-by-{id}"), Some(id));
+    assert_eq!(told, Ok(()));
+}
+
+/// As many chats tell a value and close as are kept, so what any told before is let go of.
+#[cfg(unix)]
+fn what_was_told_is_let_go_of() {
+    for at in 0..64 {
+        let told = seen::Teller::default().tell(&format!("told-to-take-the-room-{at:02}"));
+        assert_eq!(told, Ok(()));
+    }
+}
+
+/// #10619: so is a chat given words of one that told a value, which marks it once that is let go of.
+#[cfg(unix)]
+#[test]
+fn words_of_a_chat_that_told_a_value_leave_nothing_where_they_were_readied_and_refused() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    a_closed_chat_told(&chats.id_of(session).expect("it has an id"));
+    let reader = |at: u32| (session + at, format!("01J9CHAT00000000000000001{at}"));
+    let words_to = |at: u32| {
+        let (number, id) = reader(at);
+        chats.words_of(session, number, Some(&id))
+    };
+    let is_marked = |at: u32| seen::is_marked(&reader(at).1);
+
+    let refused = words_to(1);
+    drop(chats.readies(&refused));
+    let given = words_to(2);
+    let readied = chats.readies(&given);
+    readied.are_given();
+    drop(readied);
+    assert!(!is_marked(1) && !is_marked(2), "it is still masked");
+
+    // The app is stopped before they are given, and as they are.
+    let stopped = words_to(3);
+    let readied = chats.readies(&stopped);
+    stops_and_starts();
+    assert!(is_marked(3));
+    drop(readied);
+    let stopped = words_to(4);
+    let readied = chats.readies(&stopped);
+    readied.are_given();
+    stops_and_starts();
+    assert!(is_marked(4));
+    drop(readied);
+    assert!(!is_marked(1) && !is_marked(2), "it is still masked");
+
+    what_was_told_is_let_go_of();
+
+    // The disk had it: the app has started again since.
+    assert!(is_marked(2));
+    assert!(!is_marked(1), "it was given none");
+    chats.end_all();
+}
+
+/// #10619: words wait by a chat's number until it has an id, also as its project is closed.
+#[cfg(unix)]
+#[test]
+fn words_given_by_a_number_are_kept_as_it_has_an_id_and_leave_no_doubt_where_it_never_starts() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    seen::keep_in_for_tests(dir.path());
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    a_closed_chat_told(&chats.id_of(session).expect("it has an id"));
+    let [before, after, late] = std::array::from_fn(|_| purlis_core::reopen::mint());
+
+    // One that never starts.
+    chats.hands_words_to(session, 901, None);
+    chats.hands_words_to(session, 902, None);
+    chats.is_known_by(902, &before);
+    // One that has its id by now, and is not open yet.
+    chats.is_known_by(903, &after);
+    chats.hands_words_to(session, 903, None);
+    // One whose start goes on as its project closes.
+    chats.hands_words_to(session, 904, None);
+    chats.leaves_none_in_doubt();
+    chats.is_known_by(904, &late);
+    let since = seen::unknown_before();
+    std::thread::sleep(Duration::from_millis(5));
+
+    what_was_told_is_let_go_of();
+
+    for id in [&before, &after, &late] {
+        assert!(seen::is_marked(id));
+    }
+    assert_eq!(seen::unknown_before(), since, "it is known whom it reached");
+    chats.end_all();
+}
+
+/// #10619: what an old hold hears late says nothing of a number that is another chat's by then.
+#[cfg(unix)]
+#[test]
+fn a_project_heard_of_after_it_is_open_again_takes_no_number_from_the_chats_marked_since() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, planes, was, session) = a_held_chat();
+    let root = was.root().to_path_buf();
+    planes.close(&PlaneId::for_tests(&root)).expect("it closes");
+    let held = planes.held(&planes.open(&root)).expect("held");
+    held.chats().handed_one_not_masked(session, None);
+
+    was.chats().home_is_heard(BTreeSet::new());
+
+    let id = purlis_core::reopen::mint();
+    held.chats().is_known_by(session, &id);
+    assert!(seen::is_marked(&id));
+    held.chats().end_all();
+}
+
+/// #10619: a chat's harness may bring back any conversation, and purlis is not told whose it was.
+#[cfg(unix)]
+#[test]
+fn a_chat_its_harness_moved_to_another_conversation_counts_as_given_any_chats_words() {
+    use purlis_core::hookwire::{Conversation, Report};
+    use purlis_core::state::{Detail, Event, Started};
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let id = chats.id_of(session).expect("it has an id");
+    let teller = purlis_core::reopen::mint();
+    a_closed_chat_told(&teller);
+    let hears = |said: &str, started: Started, pid: Option<u32>, now: &str| {
+        let report = Report {
+            chat: session,
+            event: Event::SessionStart,
+            conversation: Conversation::Named(said.to_owned()),
+            pid,
+            agent: None,
+            detail: Detail {
+                started,
+                ..Detail::default()
+            },
+        };
+        chats.heard_conversation(&report, Some(now));
+    };
+    let is_reached = || !seen::would_give_words(std::slice::from_ref(&teller), true, &id);
+
+    hears("its first", Started::Freshly, Some(7), "its first");
+    hears("cleared", Started::Cleared, Some(7), "cleared");
+    hears("made shorter", Started::Compacted, Some(7), "made shorter");
+    hears("its first", Started::Freshly, Some(7), "its first");
+    hears("one in its shell", Started::Freshly, Some(8), "its first");
+    assert!(!is_reached());
+
+    hears("another", Started::Freshly, Some(7), "another");
+    assert!(is_reached());
+
+    // Of a harness that tells no process it is not known whether it is the chat's own.
+    assert!(!seen::is_marked(&id));
+    chats.handed_one_not_masked(999, None);
+    hears("one of no process", Started::Freshly, None, "another");
+    assert!(seen::is_marked(&id), "a chat there is marked");
+    chats.end_all();
+}
+
+/// #10619: a chat resumed under an id of its own shows what the one it goes on from said.
+#[cfg(unix)]
+#[test]
+fn a_chat_resumed_from_another_counts_as_given_its_words_and_from_no_known_one_any_chats() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let from = chats.id_of(session).expect("it has an id");
+    let other = purlis_core::reopen::mint();
+    a_closed_chat_told(&from);
+    a_closed_chat_told(&other);
+    let resumes = |from: &str| {
+        let chat = purlis_core::reopen::Chat {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), "sleep 5".to_owned()],
+            name: "sh".to_owned(),
+            identity: purlis_core::reopen::Identity {
+                resumed_from: Some(from.to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let size = purlis_core::engine::Size {
+            columns: 80,
+            rows: 24,
+        };
+        let session = chats.start(&chat, size).expect("it runs");
+        chats.id_of(session).expect("it has an id")
+    };
+    let is_reached_by =
+        |one: &String, id: &str| !seen::would_give_words(std::slice::from_ref(one), true, id);
+
+    let known = resumes(&from);
+    let not_known = resumes(&"0".repeat(26));
+
+    assert!(is_reached_by(&from, &known) && !is_reached_by(&other, &known));
+    assert!(is_reached_by(&from, &not_known) && is_reached_by(&other, &not_known));
+    chats.end_all();
+}
+
 /// What a home that began at `since` was last told of the one chat of `held`.
 #[cfg(unix)]
 fn last_told_of(held: &Held, since: u64, untaken: Vec<(u32, Option<String>)>) -> Option<bool> {

@@ -52,7 +52,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::{Digest, OfAChat, Readers, SHORTEST, Seen, Told};
+use super::{Digest, OfAChat, SHORTEST, Seen, Told};
 use crate::secrets::keyhold::OWNERS_MATTER;
 
 /// The folder under purlis's data home.
@@ -354,12 +354,9 @@ struct ChatLine {
     /// Whether it was closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
-    /// The chats that read them, by their ids. An app that kept none wrote none, and they are not known.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    readers: BTreeSet<String>,
-    /// Whether another did, of which no id was known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    some_not_known: bool,
+    /// The id of this list. An app that kept none wrote none, and which chats it reached is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    list: String,
     bytes: usize,
     whole: String,
     short: BTreeMap<usize, String>,
@@ -383,8 +380,7 @@ fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
     let mut left_out = false;
     for (at, chat) in chats {
         let closed = told.closed.contains(at);
-        // An id is written in fewer bytes than a digest.
-        match room.checked_sub(AN_ENTRY + chat.digests() + chat.readers.ids.len()) {
+        match room.checked_sub(AN_ENTRY + chat.digests()) {
             Some(left) => {
                 room = left;
                 lines.insert(*at, ChatLine::of(chat, closed));
@@ -461,8 +457,7 @@ impl ChatLine {
     fn of(chat: &OfAChat, closed: bool) -> Self {
         Self {
             closed,
-            readers: chat.readers.ids.clone(),
-            some_not_known: chat.readers.some_not_known,
+            list: chat.list.clone(),
             bytes: chat.bytes,
             whole: joined(&chat.whole),
             short: chat
@@ -481,10 +476,9 @@ impl ChatLine {
             .map(|(length, some)| Ok((looked_for(*length)?, a_set(some)?)))
             .collect::<io::Result<_>>()?;
         Ok(OfAChat {
-            readers: Readers {
-                ids: self.readers,
-                some_not_known: self.some_not_known,
-            },
+            list: Some(self.list)
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(crate::reopen::mint),
             bytes: self.bytes,
             whole: a_set(&self.whole)?,
             short,
@@ -610,7 +604,8 @@ impl Kept {
         while told.before.len() > FROM_BEFORE_KEPT {
             told.lets_go_of_one_from_before();
         }
-        told.settles(Some(super::seen().told.readers().cloned().collect()));
+        // It says nothing of any other list, so what is told meanwhile is as it was.
+        told.settles();
         let unknown_now = (told.lost > 0).then(now_ms);
         let mut seen = Seen {
             told: Arc::new(told),
@@ -1344,12 +1339,6 @@ pub(super) fn starts_with_no_file_for_tests() {
     begins(true, None);
 }
 
-/// Whether there is a file of what the app remembers that is not open yet: what it holds is not known.
-pub(super) fn is_still_to_open() -> bool {
-    let held = state();
-    held.kept.is_none() && held.dir.is_some()
-}
-
 /// What is kept, to be searched, and the key it is searched by.
 pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
     let held = state();
@@ -1369,7 +1358,7 @@ pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::Ra
 /// `learned`, which the caller [`settles`].
 pub(super) fn now_told(mut next: Told, learned: bool) {
     // With nothing of this held, as the disk is waited for.
-    next.settles(Some(super::seen().told.readers().cloned().collect()));
+    next.settles();
     changed(|kept| kept.now_told(next, learned, now_ms()));
 }
 

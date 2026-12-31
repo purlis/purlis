@@ -2235,9 +2235,10 @@ and its tab says so (#3787).
   `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
   digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
-  tell, each with `closed` (true where it was), `readers` (the ids of the chats that told them),
-  `some_not_known` (true where one had none), `bytes`, `whole`, `short` (a length to digests) and
-  `runs` (of 16 bytes). Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
+  tell, each with `closed` (true where it was), `list` (a random id of this entry, by which
+  `remembered/marked-chats` names it), `bytes`, `whole`, `short` (a length to digests) and
+  `runs` (of 16 bytes). An app from before `list` writes none, and one with none is given a new id as it is
+  read, so which chats it reached is not known. Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
   never holds a value or a part of one.**
 - **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
   for the digests and one for the seal, so it is read on the machine that wrote it. Its `epoch` is
@@ -2280,15 +2281,20 @@ and its tab says so (#3787).
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
   begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
   not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
-  `given`, each chat whose words went to others, and those others, by their ids, 8,192 at most, kept only
-  while a value one of them may repeat is; and `all_given`, true where those are all there were. It holds
-  no value, and nothing of one.
+  and `reached`, the `list` of each entry of `chats` in `remembered/values`, or of one the running app alone
+  keeps, with the ids of the chats it reached, 1,024 of one and 8,192 of all at most ([as amended
+  2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). An entry that is kept and is
+  not in `reached` has reached some that are not known. It holds no value, and nothing of one.
+- **Another version of the app:** a file with no `reached` is read with every mark it has, and with no entry
+  known. An app from before `reached` reads this file's marks, and writes them again with no `reached`, so
+  the next start of this one knows of none. No mark is lost either way.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
-  is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
-  chat begins. A chat is written into `waiting` before the words it waits with are given to it, and
-  taken out once it is judged, or where the words were not given after all. A chat is written there too,
+  is marked, before anything is given that rests on the mark, as an entry reaches one more chat, before
+  that one is given the words, and, while `some_missing` is true, as a chat begins. An entry leaves
+  `reached` in the write that marks the chats it reached. A chat is written into `waiting` before the
+  words it waits with are given to it, and taken out once it is judged, or where the words were not given after all. A chat is written there too,
   and stays, where it may repeat a value that only the running app and its session host mask
   ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
   The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
