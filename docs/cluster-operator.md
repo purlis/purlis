@@ -265,8 +265,8 @@ same way, with its own repository and digest.
 
 ### Updating the operator
 
-An older operator holds a runner's pod to the template it made in full, so it refuses to vouch
-for a pod the cluster labels with its region and zone: update it. Run steps 2 and 4 of the plain
+An operator from before #11092 refuses to vouch for a runner's pod that the cluster labels with
+its region and zone, and must be updated to one that accepts them. To update, run steps 2 and 4 of the plain
 manifests again, from a checkout of the version you are updating to, or press **Update the
 operator** in Pool setup, on Install. The running pools of the cluster share this operator.
 
