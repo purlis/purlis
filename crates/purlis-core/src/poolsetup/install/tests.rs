@@ -203,11 +203,9 @@ esac
 #[test]
 fn a_signing_key_that_is_there_is_kept_and_no_key_is_made() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        apply(&recording(dir.path(), true), PartId::SigningKey, None).unwrap(),
-        None,
-        "a key that is there was made by no one here"
-    );
+    let keep = |_: &OperatorKey| panic!("a key that is there was made by no one here");
+    let kubectl = recording(dir.path(), true);
+    apply(&kubectl, PartId::SigningKey, None, &keep).unwrap();
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert!(!ran.contains("create secret"), "{ran}");
     assert!(!dir.path().join("handed").exists());
@@ -217,8 +215,16 @@ fn a_signing_key_that_is_there_is_kept_and_no_key_is_made() {
 #[test]
 fn a_new_signing_key_goes_to_the_cluster_on_stdin_and_nowhere_else() {
     let dir = tempfile::tempdir().unwrap();
-    let made = apply(&recording(dir.path(), false), PartId::SigningKey, None).unwrap();
-    assert!(made.is_some(), "the key made here is said");
+    let kept = std::cell::Cell::new(false);
+    let keep = |_: &OperatorKey| {
+        // Kept before the key is on the cluster, so nothing in between can lose it.
+        assert!(!dir.path().join("handed").exists());
+        kept.set(true);
+        Ok(())
+    };
+    let kubectl = recording(dir.path(), false);
+    apply(&kubectl, PartId::SigningKey, None, &keep).unwrap();
+    assert!(kept.get(), "the key made here is said");
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let create = ran
         .lines()
@@ -245,9 +251,25 @@ fn a_new_signing_key_goes_to_the_cluster_on_stdin_and_nowhere_else() {
 
 #[cfg(unix)]
 #[test]
+fn no_signing_key_is_made_where_its_public_half_cant_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let keep = |_: &OperatorKey| Err(Refused::Other("the disk is full".to_owned()));
+    let kubectl = recording(dir.path(), false);
+    let why = apply(&kubectl, PartId::SigningKey, None, &keep).unwrap_err();
+    assert!(why.to_string().contains("the disk is full"), "{why}");
+    assert!(!dir.path().join("handed").exists());
+}
+
+/// Keeps nothing: for the parts that make no key.
+#[cfg(unix)]
+const NO_KEY: &dyn Fn(&OperatorKey) -> Result<(), Refused> = &|_| Ok(());
+
+#[cfg(unix)]
+#[test]
 fn the_operator_is_refused_without_its_image_and_nothing_is_applied() {
     let dir = tempfile::tempdir().unwrap();
-    let refused = apply(&recording(dir.path(), false), PartId::Operator, None).unwrap_err();
+    let kubectl = recording(dir.path(), false);
+    let refused = apply(&kubectl, PartId::Operator, None, NO_KEY).unwrap_err();
     assert!(
         refused.to_string().contains("nothing was applied"),
         "{refused}"
@@ -259,7 +281,8 @@ fn the_operator_is_refused_without_its_image_and_nothing_is_applied() {
 #[test]
 fn upstream_is_applied_from_the_release_this_build_carries_and_waited_on() {
     let dir = tempfile::tempdir().unwrap();
-    apply(&recording(dir.path(), false), PartId::Upstream, None).unwrap();
+    let kubectl = recording(dir.path(), false);
+    apply(&kubectl, PartId::Upstream, None, NO_KEY).unwrap();
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let lines: Vec<&str> = ran.lines().collect();
     assert!(
@@ -393,6 +416,7 @@ esac
         &Kubectl::at(at("kubectl")).with_context("kind-team"),
         PartId::Operator,
         Some(IMAGE),
+        NO_KEY,
     )
     .unwrap();
     let ran = std::fs::read_to_string(at("ran")).unwrap();
@@ -446,7 +470,7 @@ fn a_refused_run_is_said_by_what_it_was_for() {
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE)).unwrap_err();
+    let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE), NO_KEY).unwrap_err();
     assert_eq!(
         refused.to_string(),
         "kubectl couldn't see the operator start: timed out"

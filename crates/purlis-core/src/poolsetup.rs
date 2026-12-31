@@ -2814,25 +2814,25 @@ pub fn install_part(
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let on = cluster::reaching(kubectl, choices.way(), home.as_deref()).on(context)?;
-    let made = install::apply(&on, part, choices.operator_image.as_deref())?;
-    // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
-    // asked for as on every other path.
-    let Some(key) = made else {
-        return Ok(());
+    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
+    // in this cluster only. Kept before the key is made, and left there where making it fails: the
+    // cluster may have taken it all the same, and one it didn't take confirms nothing.
+    let keep = |key: &crate::clusterpool::OperatorKey| {
+        let cluster = on.cluster_uid().map_err(|why| {
+            Refused::Other(format!(
+                "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+            ))
+        })?;
+        let _locked = runners::lock(config);
+        let mut choices = read_choices(config)?;
+        choices.made = Some(MadeKey {
+            context: context.to_owned(),
+            cluster,
+            key: key.spelled(),
+        });
+        write_choices(config, choices)
     };
-    let Ok(cluster) = on.cluster_uid() else {
-        return Ok(());
-    };
-    let context = context.to_owned();
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    choices.made = Some(MadeKey {
-        context,
-        cluster,
-        key: key.spelled(),
-    });
-    write_choices(config, choices)
+    install::apply(&on, part, choices.operator_image.as_deref(), &keep)
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of

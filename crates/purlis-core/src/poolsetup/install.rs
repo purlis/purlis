@@ -21,7 +21,7 @@ use super::cluster::{
     DEFINITIONS, Installed, OPERATOR_DEPLOYMENT, Operator, SIGNING_KEY_SECRET, SYSTEM_NAMESPACE,
 };
 use super::{Action, ActionId, See};
-use crate::clusterpool::Kubectl;
+use crate::clusterpool::{Kubectl, OperatorKey};
 use crate::runners::Refused;
 
 /// The vendored upstream release, byte for byte, and the kustomization that names its
@@ -393,13 +393,15 @@ pub fn uninstall(installed: &Installed, on: &str) -> See {
 
 /// **Applies part `id` to the cluster `kubectl` is pointed at**, with the person's own sign-in.
 /// Each part can be run again on its own: the applies are server-side, and a signing key that is
-/// there is kept. The public half of a signing key it made, where it made one (#4495): what lets
-/// this setup pin its own key without a paste.
+/// there is kept. `keep` is handed the public half of a signing key **before** that key is made
+/// on the cluster (#4495): what lets this setup pin its own key without a paste, so it can't be
+/// lost in between. Where it refuses, no key is made.
 pub fn apply(
     kubectl: &Kubectl,
     id: PartId,
     image: Option<&str>,
-) -> Result<Option<crate::clusterpool::OperatorKey>, Refused> {
+    keep: &dyn Fn(&OperatorKey) -> Result<(), Refused>,
+) -> Result<(), Refused> {
     // `step` is what the run is for, in the words an error says it with.
     let run = |step: &str, args: &[&str], input: Option<&str>| {
         kubectl
@@ -509,9 +511,10 @@ pub fn apply(
                 None,
             )?;
             if !there.trim().is_empty() {
-                return Ok(None);
+                return Ok(());
             }
             let (key, public) = signing_key()?;
+            keep(&public)?;
             // `create` refuses a Secret that is there: one made since the look is kept too.
             run(
                 "make the signing key",
@@ -526,7 +529,6 @@ pub fn apply(
                 ],
                 Some(&key),
             )?;
-            return Ok(Some(public));
         }
         PartId::Operator => {
             let Some(image) = image.filter(|image| is_by_digest(image)) else {
@@ -595,7 +597,7 @@ pub fn apply(
             )?;
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 /// **A new Ed25519 key in PKCS#8 PEM**, the form the operator reads (`vouch.rs`): held in memory
@@ -605,7 +607,7 @@ pub fn apply(
 /// Written as PKCS#8 v1, version 0 and the seed alone, as `openssl genpkey -algorithm ed25519`
 /// writes it: `ring` makes a v2 whose public key OpenSSL refuses to read, and the guide has the
 /// admin read the key's public half from its Secret with OpenSSL (#4495).
-fn signing_key() -> Result<(String, crate::clusterpool::OperatorKey), Refused> {
+fn signing_key() -> Result<(String, OperatorKey), Refused> {
     let rng = ring::rand::SystemRandom::new();
     let v2 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng)
         .map_err(|_| Refused::Other("no new key could be made on this machine".into()))?;
@@ -636,7 +638,7 @@ fn signing_key() -> Result<(String, crate::clusterpool::OperatorKey), Refused> {
             lines.join("\n"),
             pem_line("END")
         ),
-        crate::clusterpool::OperatorKey::of_public(public),
+        OperatorKey::of_public(public),
     ))
 }
 
