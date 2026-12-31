@@ -31,6 +31,7 @@ import { useChatsHere } from "./chatState";
 import { profileCommand, profilePage } from "./settings/profileAddress";
 import { Button } from "./ui/button/Button";
 import { usePressed } from "./ui/button/pressed";
+import { NEVER_TOLD } from "./ui/gettingStuck";
 import { Checkbox } from "./ui/choice/Checkbox";
 import { OptionCard, OptionCards } from "./ui/choice/Radio";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -875,6 +876,7 @@ export function StartChat({
       size="wide"
       height={HEIGHT}
       className="start-chat"
+      screen="start_chat"
       // Cancel, and not the first thing in tab order: starting a chat runs a command with
       // nothing between the key and the exec, so it is never what a stray Return key finds.
       initialFocus="cancel"
@@ -1238,7 +1240,11 @@ export function StartChat({
 
           {/* While the details are read, the sandbox is checked, and its room kept (#4736). */}
           {pending && (
-            <section className="start-chat-section" aria-labelledby={`${nameLabel}-sandbox`}>
+            <section
+              className="start-chat-section"
+              aria-labelledby={`${nameLabel}-sandbox`}
+              {...NEVER_TOLD}
+            >
               <h3 className="start-chat-label ui-text-label" id={`${nameLabel}-sandbox`}>
                 Sandbox
               </h3>
@@ -1250,7 +1256,11 @@ export function StartChat({
           {/* One heading over every state of it, so the sentence about a sandbox that is off
             or cannot be applied is not a stray line under the Name box. */}
           {sandbox !== null && (
-            <section className="start-chat-section" aria-labelledby={`${nameLabel}-sandbox`}>
+            <section
+              className="start-chat-section"
+              aria-labelledby={`${nameLabel}-sandbox`}
+              {...NEVER_TOLD}
+            >
               <h3 className="start-chat-label ui-text-label" id={`${nameLabel}-sandbox`}>
                 Sandbox
               </h3>

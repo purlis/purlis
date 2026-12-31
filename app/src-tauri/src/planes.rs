@@ -33,7 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
-use purlis_core::usagedata::{Fact, Milestone};
+use purlis_core::usagedata::{Fact, Milestone, Screen, Stuck};
 use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
@@ -5784,6 +5784,11 @@ impl Planes {
     /// machine's first is the listener's to know.
     pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
         (self.usage_data)(Fact::milestone(milestone));
+    }
+
+    /// The person got stuck on `screen` (#10805). No project's: setting up has none yet.
+    pub(crate) fn tell_got_stuck(&self, screen: Screen, stuck: Stuck) {
+        (self.usage_data)(Fact::Stuck(screen, stuck));
     }
 
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many

@@ -191,6 +191,7 @@ export function AskPersona({
         </>
       }
       className="ask-persona"
+      screen="dispatch_task"
       // A prefilled name leaves the question as the first thing to write.
       initialFocus={(dialog) => {
         const boxes = dialog.querySelectorAll<HTMLElement>(

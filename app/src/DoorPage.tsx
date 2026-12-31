@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useR
 import clsx from "clsx";
 import { ChevronLeft } from "lucide-react";
 import { Button } from "./ui/button/Button";
+import { GettingStuck, type UsageDataScreen, WAY_OUT } from "./ui/gettingStuck";
 
 /**
  * **A page behind one of the welcome's doors** (#1812): Create a project, Get a project from
@@ -21,6 +22,8 @@ export function DoorPage({
   title,
   className,
   onBack,
+  screen,
+  done = false,
   children,
 }: {
   /** The page's heading: the door's own title, so the person sees they arrived where they
@@ -31,18 +34,30 @@ export function DoorPage({
   /** Comes back to the welcome. A step with nothing behind it to go back to (the guided
    *  steps' harness step, #1817: the project is made) draws no Back. */
   onBack?: () => void;
+  /** Its place on Usage data's list of screens (`ui/gettingStuck.ts`): none tells nothing. */
+  screen?: UsageDataScreen;
+  /** What the page is for is done, so Back leaves nothing unfinished. */
+  done?: boolean;
   children: ReactNode;
 }) {
+  const root = useRef<HTMLElement>(null);
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     heading.current?.focus();
   }, []);
   return (
-    <section className={clsx("welcome-page", className)} aria-labelledby={id}>
+    <section className={clsx("welcome-page", className)} aria-labelledby={id} ref={root}>
+      <GettingStuck screen={screen} root={root} />
       <header className="welcome-page-head">
         {onBack && (
-          <Button variant="link" onPress={onBack} icon={<ChevronLeft />} className="welcome-link">
+          <Button
+            variant="link"
+            onPress={onBack}
+            icon={<ChevronLeft />}
+            className="welcome-link"
+            {...(done ? {} : WAY_OUT)}
+          >
             Back
           </Button>
         )}

@@ -82,7 +82,13 @@ export function ForgeSignIn({
   }, []);
 
   return (
-    <DoorPage title="Sign in to GitHub or GitLab" className="forge-sign-in" onBack={onBack}>
+    <DoorPage
+      title="Sign in to GitHub or GitLab"
+      className="forge-sign-in"
+      screen="setup"
+      done={signedIn !== undefined}
+      onBack={onBack}
+    >
       <p className="welcome-lede">
         Sign in to github.com or gitlab.com through your browser, or with a token on either or on a
         forge your team hosts. purlis keeps the sign-in in your system keychain, uses it for the
