@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { pressBegan } from "./pressBegan";
 import { SETTLE_MS } from "./TaskBlocksNotice";
 import { useWayPlaces } from "./wayPlaces";
 
@@ -47,7 +48,9 @@ export function useSettledPlace<T extends HTMLElement>(
   const drawn = useRef<T>(null);
   // Its first drawing is `placed`'s: an answer read for the first time is no move of its own.
   const { movedAt } = useWayPlaces(drawn, granting, standsFirst);
-  const tooSoon = () => placedAt() - Math.max(placed.at, movedAt()) < SETTLE_MS;
+  /** Asked in the press: whether it **began** before the answer had stood (`pressBegan`), so one
+   *  held until it had does not count either. */
+  const tooSoon = () => pressBegan() - Math.max(placed.at, movedAt()) < SETTLE_MS;
   /** Reads where its answers stand now: after each drawing of its row, which the list family
    *  draws a commit after this hook's own render (`ListRowDrawn`'s `onDrawn`, #3123). */
   const readPlaces = () => {

@@ -48,6 +48,7 @@ import { SessionBusNotice } from "./SessionBusNotice";
 import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
+import { PoolNoRoomNotice } from "./PoolNoRoomNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
 import { PhoneNewKeyNotice } from "./PhoneNewKeyNotice";
 import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
@@ -3994,6 +3995,9 @@ function App() {
             the pool's own Settings (#6270, #10265). */}
                 <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />
 
+                {/* A pool whose runner had no room for a send of code or a chat's start (#10752). */}
+                <PoolNoRoomNotice onOpenPool={(pool) => showPool(pool)} />
+
                 {/* The session host stopped unexpectedly three times in five minutes, and the window's
             supervisor stopped starting it again: Try again (#2007). */}
                 <HostFailingNotice />
@@ -4361,7 +4365,10 @@ function App() {
 
             {relaunchAsking && (
               // The safe answer, as Escape is.
-              <DialogEdge onClose={() => relaunchAsking.answer("ReopenAll")}>
+              <DialogEdge
+                closeSays="Close reopens all sessions."
+                onClose={() => relaunchAsking.answer("ReopenAll")}
+              >
                 <RelaunchAsk
                   question={relaunchAsking.question}
                   nameOf={calledOn}

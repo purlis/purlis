@@ -88,7 +88,7 @@ fn a_docker_of_the_jobs_registry(folder: &Path) -> purlis_core::dockerpool::Dock
 }
 
 /// Bytes that do not compress, different for each `seed`.
-fn data(seed: usize, size: usize) -> Vec<u8> {
+pub(super) fn data(seed: usize, size: usize) -> Vec<u8> {
     use sha2::{Digest as _, Sha256};
     let mut bytes = Vec::with_capacity(size + 32);
     let mut block = Sha256::digest(seed.to_le_bytes()).to_vec();

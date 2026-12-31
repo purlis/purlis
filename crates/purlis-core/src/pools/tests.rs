@@ -1875,6 +1875,30 @@ fn a_container_and_volume_a_follow_left_behind_are_removed_by_the_next() {
     );
 }
 
+/// **What an add that was stopped left doesn't hold the pool's name** (D8): the next add makes its
+/// runner under another name, and removes nothing, since a home left there may hold conversations.
+#[test]
+fn an_add_whose_runners_name_is_taken_there_makes_it_under_another() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    makes(&fake, AGAIN_NAMED, IMAGE_OF_FIRST, &runner_answers());
+    fake.set("volumes", "purlis-runner-first-19f34e7e-home\n");
+
+    let kept = add_with(
+        config.path(),
+        &fake.docker(),
+        &pool("first", Set::default()),
+        &ours,
+        &|_: &str| Ok(AGAIN_NAMED.to_owned()),
+    )
+    .unwrap();
+
+    assert_eq!((kept.name(), kept.pool()), (AGAIN_NAMED, "first"));
+    let log = fake.file("log");
+    assert!(!log.contains(" rm "), "{log}");
+}
+
 /// **Another desktop's runner on the same Docker is never taken for a leftover** (#2869): a
 /// container the same in every way but made by another config home, and its home volume, stay;
 /// the follow is refused as it was before.

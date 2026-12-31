@@ -2,6 +2,30 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
+// purlis patch: the page lets go of an element that has left it (PURLIS.md).
+/// JavaScript that forgets every handle whose element, or shadow root, is no longer in the page.
+/// Run where new handles are about to be kept, so an element that was found once does not stay in
+/// memory, with all it holds, for as long as the page lives.
+///
+/// It walks the names `keep_handle_js` listed, not every property of `window`.
+pub const DROP_DETACHED_HANDLES_JS: &str = r"(window.__wd_handles || []).forEach(function (name) {
+                    var held = window[name];
+                    if (!held || !held.isConnected) {
+                        delete window[name];
+                        window.__wd_handles.delete(name);
+                    }
+                });";
+
+// purlis patch: every handle is listed as it is kept (PURLIS.md).
+/// JavaScript that keeps the element `element` under the window property `name`, and lists that
+/// name in `window.__wd_handles`. Both are JavaScript expressions.
+pub fn keep_handle_js(name: &str, element: &str) -> String {
+    format!(
+        "window[{name}] = {element}; \
+         (window.__wd_handles = window.__wd_handles || new Set()).add({name});"
+    )
+}
+
 /// Represents a `WebDriver` element reference
 #[derive(Debug, Clone)]
 pub struct ElementRef {

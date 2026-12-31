@@ -1226,6 +1226,7 @@ fn a_waiting_task_a_launch_could_not_start_is_closed_and_not_failed_by_end_task_
     crate::unstarted::end(&held, &id).expect("it ends");
     crate::dispatched::woke_later::settled();
 
+    is_kept_no_more(&held);
     let record = its_record(&held, &me);
     let report = record.report.expect("its last report");
     assert_eq!((report.outcome, &*report.text), (Outcome::Done, "Built."));
@@ -1316,4 +1317,68 @@ fn a_request_opened_again_during_a_stop_is_said_to_be_open_as_its_task_closes() 
     let told = told_once(&held, asker);
     assert!(told.contains("still open"), "{told}");
     assert!(!told.contains("closed without merging"), "{told}");
+}
+
+/// No chat is left waiting to start, and none is left asleep.
+fn is_kept_no_more(held: &Held) {
+    let waiting = held.chats().waiting_to_start();
+    assert!(waiting.is_empty(), "{waiting:?}");
+    assert!(held.hibernated().now().is_empty(), "something sleeps");
+}
+
+/// #11132: with no running record there is nothing to end, and the task is let go all the same.
+#[test]
+fn end_task_lets_go_of_a_waiting_task_that_has_no_running_record() {
+    for gone in [false, true] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, held, _updates) = a_project(&host, dir.path());
+        let asker = a_chat(&held, dir.path());
+        let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+        let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+        let (root, record) = (held.root(), its_record(&held, &me).id);
+        if gone {
+            let file = dispatchrecord::dir(root).join(format!("{record}.json"));
+            std::fs::remove_file(file).expect("its record is removed");
+        } else {
+            let now = jiff::Timestamp::now();
+            assert!(dispatchrecord::wait_over(root, &record, "Built.", None, now).expect("ended"));
+        }
+        let id = is_kept_waiting_to_start(&held, task);
+
+        crate::unstarted::end(&held, &id).expect("it is let go");
+        crate::dispatched::woke_later::settled();
+
+        is_kept_no_more(&held);
+        let to_it = purlis_core::handback::For::Chat(asker);
+        let reports = purlis_core::handback::take(held.root(), to_it);
+        assert!(reports.is_empty(), "told of no failure: {reports:?}");
+    }
+}
+
+/// #11132: one whose running record could not be written is not let go of.
+#[cfg(unix)]
+#[test]
+fn end_task_keeps_a_waiting_task_whose_running_record_does_not_end() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+    let id = is_kept_waiting_to_start(&held, task);
+    let records = dispatchrecord::dir(held.root());
+    let may = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&records, mode).expect("its permissions");
+    };
+
+    may(0o500);
+    let said = crate::unstarted::end(&held, &id);
+    may(0o700);
+
+    let said = said.expect_err("it did not end");
+    assert!(said.contains("could not be ended"), "{said}");
+    let waiting = held.chats().waiting_to_start();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
 }

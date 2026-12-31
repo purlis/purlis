@@ -11,6 +11,8 @@ use crate::target::WebviewWindow;
 use crate::platform::alert_state::{AlertStateManager, AlertType};
 use crate::platform::pointer_input::{pointer_event_script, PointerInputState};
 use crate::server::response::WebDriverErrorResponse;
+// purlis patch: the page lets go of an element that has left it (PURLIS.md).
+use crate::webdriver::element::{keep_handle_js, DROP_DETACHED_HANDLES_JS};
 
 /// Element bounding rectangle
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -421,11 +423,14 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var: &str,
     ) -> Result<bool, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var}'"), "el");
         let script = format!(
             r"(function() {{
                 var el = {strategy_js};
                 if (el) {{
-                    window.{js_var} = el;
+                    {DROP_DETACHED_HANDLES_JS}
+                    {keep}
                     return true;
                 }}
                 return false;
@@ -442,12 +447,15 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var_prefix: &str,
     ) -> Result<usize, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var_prefix}' + i"), "elements[i]");
         let script = format!(
             r"(function() {{
                 var elements = {strategy_js};
                 var count = elements.length;
+                {DROP_DETACHED_HANDLES_JS}
                 for (var i = 0; i < count; i++) {{
-                    window['{js_var_prefix}' + i] = elements[i];
+                    {keep}
                 }}
                 return count;
             }})()"
@@ -464,6 +472,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var: &str,
     ) -> Result<bool, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var}'"), "el");
         let script = format!(
             r"(function() {{
                 var parent = window.{parent_js_var};
@@ -472,7 +482,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 var el = {strategy_js};
                 if (el) {{
-                    window.{js_var} = el;
+                    {DROP_DETACHED_HANDLES_JS}
+                    {keep}
                     return true;
                 }}
                 return false;
@@ -490,6 +501,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var_prefix: &str,
     ) -> Result<usize, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var_prefix}' + i"), "elements[i]");
         let script = format!(
             r"(function() {{
                 var parent = window.{parent_js_var};
@@ -498,8 +511,9 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 var elements = {strategy_js};
                 var count = elements.length;
+                {DROP_DETACHED_HANDLES_JS}
                 for (var i = 0; i < count; i++) {{
-                    window['{js_var_prefix}' + i] = elements[i];
+                    {keep}
                 }}
                 return count;
             }})()"
@@ -884,11 +898,14 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
     /// Get the active (focused) element and store in `js_var`
     /// Returns true if an active element was found
     async fn get_active_element(&self, js_var: &str) -> Result<bool, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var}'"), "el");
         let script = format!(
             r"(function() {{
                 var el = document.activeElement;
                 if (el && el !== document.body) {{
-                    window.{js_var} = el;
+                    {DROP_DETACHED_HANDLES_JS}
+                    {keep}
                     return true;
                 }}
                 return false;
@@ -1079,6 +1096,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         js_var: &str,
         shadow_var: &str,
     ) -> Result<bool, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{shadow_var}'"), "shadow");
         let script = format!(
             r"(function() {{
                 var el = window.{js_var};
@@ -1087,7 +1106,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 var shadow = el.shadowRoot;
                 if (shadow) {{
-                    window.{shadow_var} = shadow;
+                    {DROP_DETACHED_HANDLES_JS}
+                    {keep}
                     return true;
                 }}
                 return false;
@@ -1104,6 +1124,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var: &str,
     ) -> Result<bool, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var}'"), "el");
         let script = format!(
             r"(function() {{
                 var shadow = window.{shadow_var};
@@ -1112,7 +1134,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 var el = {strategy_js};
                 if (el) {{
-                    window.{js_var} = el;
+                    {DROP_DETACHED_HANDLES_JS}
+                    {keep}
                     return true;
                 }}
                 return false;
@@ -1129,6 +1152,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         strategy_js: &str,
         js_var_prefix: &str,
     ) -> Result<usize, WebDriverErrorResponse> {
+        // purlis patch: listed, and those that left the page dropped (PURLIS.md).
+        let keep = keep_handle_js(&format!("'{js_var_prefix}' + i"), "elements[i]");
         let script = format!(
             r"(function() {{
                 var shadow = window.{shadow_var};
@@ -1137,8 +1162,9 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 var elements = {strategy_js};
                 var count = elements.length;
+                {DROP_DETACHED_HANDLES_JS}
                 for (var i = 0; i < count; i++) {{
-                    window['{js_var_prefix}' + i] = elements[i];
+                    {keep}
                 }}
                 return count;
             }})()"

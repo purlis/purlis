@@ -11,8 +11,8 @@
 //! really happens. What only an agent did is told as used, and never as the person's act: it makes
 //! no day active.
 //!
-//! **No build has a recipient yet**, so a yes is refused, no thread starts, and nothing is kept or
-//! sent (`purlis_core::usagedata::this_build`).
+//! **No build has a recipient yet**, so a yes is refused, and nothing is kept or sent
+//! (`purlis_core::usagedata::this_build`). Such a build only ends what another build watches.
 
 use jiff::Timestamp;
 use purlis_core::usagedata::{
@@ -329,20 +329,21 @@ pub async fn answer_usage_data(yes: bool) -> Result<UsageDataDeleted, String> {
 }
 
 /// Starts the thread that keeps and sends, where this build has a recipient, and answers what
-/// tells it a fact. Elsewhere nothing starts, and what is told goes nowhere.
+/// tells it a fact. Elsewhere nothing is kept, and the build that has one next learns that this one
+/// ran (#10957).
 pub fn teller() -> Teller {
-    let Some(sending) = usagedata::this_build() else {
-        return usagedata::to_no_one();
-    };
     let Some(root) = purlis_core::machine::config_root() else {
         return usagedata::to_no_one();
+    };
+    let Some(sending) = usagedata::this_build() else {
+        return usagedata::not_followed(&root);
     };
     let do_not_track = purlis_core::updates::opted_out_here();
     match usagedata::open(&root, Some(sending.build), do_not_track) {
         Ok(data) => usagedata::follow(data, &root, sending.carrier, usagedata::LOOK_EVERY),
         Err(why) => {
             tracing::warn!("purlis: Usage data is not kept or sent: {why}");
-            usagedata::to_no_one()
+            usagedata::not_followed(&root)
         }
     }
 }
