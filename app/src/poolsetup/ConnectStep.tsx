@@ -55,8 +55,8 @@ import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
  * the route. **Two routes** (#6267): SSH, recommended, and Docker's API over TLS, whose CA, client
  * certificate and key are named under Options, the key a file or a vault entry. **The person's
  * Docker contexts** (#6268) are offered on the route their endpoint names, and one on this
- * machine's own socket as this machine's Docker: a context is picked by its name, and the core
- * reads it again, once, into its route and files. A pool whose context now names another route
+ * machine's own socket isn't, as it is no other machine: a context is picked by its name, and the
+ * core reads it again, once, into its route and files. A pool whose context now names another route
  * says so, with Connect again and Keep the pool as it is.
  *
  * **Its last question, once every check passed** (#6271, ADR 0123 §5): who can sign in to the
@@ -323,10 +323,7 @@ const PODMAN = "podman:";
 const CONTEXT = "context:";
 
 /** What a context's radio says of it. */
-const contextSays = (one: PoolSetupDockerContext) =>
-  one.over === "here"
-    ? "This machine's own Docker, from your Docker contexts. purlis runs a pool here on it."
-    : "From your Docker contexts";
+const CONTEXT_SAYS = "From your Docker contexts";
 
 /** **The pick**: the machines the person's SSH settings and Podman connections name, and another
  * one typed. */
@@ -343,7 +340,7 @@ function Pick({
   step: PoolSetupStep;
   hosts: readonly string[];
   podmans: readonly PoolSetupPodmanConnection[];
-  /** The contexts reached over SSH, and those on this machine's own socket (#6268). */
+  /** The contexts reached over SSH (#6268). */
   contexts: readonly PoolSetupDockerContext[];
   busy: boolean;
   onPick: (route: string | null, identity: string | null) => void;
@@ -362,21 +359,16 @@ function Pick({
       ? podmans.find((one) => one.route === kept && (one.identity ?? null) === keptIdentity)
       : undefined;
   const keptByContext = contexts.find((one) => one.name === keptContext);
-  // A context on this machine's own socket is never picked for the person: it changes the kind.
-  const offered = [
-    ...hosts,
-    ...podmans.map((one) => PODMAN + one.name),
-    ...contexts.filter((one) => one.over === "ssh").map((one) => CONTEXT + one.name),
-  ];
-  // Until the person picks, the pick follows what is kept and what the SSH settings and Podman
-  // name, which are read after the step is drawn.
+  const offers = hosts.length + podmans.length + contexts.length > 0;
+  // Until the person picks, the pick follows what is kept, and is none where nothing is: a pick is
+  // kept as it is made, and the first SSH host may be no machine for a pool.
   const [chosen, setPicked] = useState<string>();
   const picked =
     chosen ??
     keptHost ??
     (keptPodman ? PODMAN + keptPodman.name : undefined) ??
     (keptByContext ? CONTEXT + keptByContext.name : undefined) ??
-    (kept === "" && offered.length > 0 ? (offered[0] ?? "typed") : "typed");
+    (kept === "" && offers ? "" : "typed");
   const [typed, setTyped] = useState(
     keptHost !== undefined || keptPodman !== undefined || keptContext !== null
       ? ""
@@ -394,7 +386,7 @@ function Pick({
       ? podman.route
       : picked === "typed"
         ? routeOf(typed)
-        : routeOf(picked);
+        : picked && routeOf(picked);
   const identity = podman?.identity ?? null;
   // What is picked is kept as it is picked, so coming back finds it: the route and the key file
   // it signs in with, either of which may change alone, or the context it is read from, by its
@@ -414,7 +406,7 @@ function Pick({
   const host = step.machine?.host;
   return (
     <>
-      {offered.length > 0 || contexts.length > 0 ? (
+      {offers ? (
         <Asked label="Which machine?" value={picked} onChange={setPicked}>
           {hosts.map((one) => (
             <Radio key={one} value={one} description="From your SSH settings">
@@ -431,11 +423,7 @@ function Pick({
             </Radio>
           ))}
           {contexts.map((one) => (
-            <Radio
-              key={CONTEXT + one.name}
-              value={CONTEXT + one.name}
-              description={contextSays(one)}
-            >
+            <Radio key={CONTEXT + one.name} value={CONTEXT + one.name} description={CONTEXT_SAYS}>
               {one.name}
             </Radio>
           ))}
@@ -444,7 +432,7 @@ function Pick({
           </Radio>
         </Asked>
       ) : null}
-      {((offered.length === 0 && contexts.length === 0) || picked === "typed") && (
+      {(!offers || picked === "typed") && (
         <TextField
           label="Its address"
           value={typed}
@@ -577,11 +565,7 @@ function TlsPick({
       {contexts.length > 0 && (
         <Asked label="Which machine?" value={picked} onChange={setChosen}>
           {contexts.map((one) => (
-            <Radio
-              key={CONTEXT + one.name}
-              value={CONTEXT + one.name}
-              description={contextSays(one)}
-            >
+            <Radio key={CONTEXT + one.name} value={CONTEXT + one.name} description={CONTEXT_SAYS}>
               {one.name}
             </Radio>
           ))}
@@ -903,7 +887,10 @@ export function ConnectStep({
   // The route chosen: a kept tcp:// machine is reached over TLS, until the person picks another.
   const [chosenOver, setOver] = useState<Over>();
   const over = chosenOver ?? overOf(step.machine);
+  /** The key or authority last confirmed for the machine picked, and what was pressed with it. */
+  const confirmed = useRef<{ fingerprint: string; creates: boolean }>(undefined);
   const pick = (route: string | null, identity: string | null = null) => {
+    confirmed.current = undefined;
     return commands
       .poolSetupMachine(route, identity)
       .then((answer) => {
@@ -936,6 +923,7 @@ export function ConnectStep({
       .finally(() => setPressing(undefined));
   };
   const connect = () => {
+    confirmed.current = undefined;
     setPressing("connecting");
     setTrouble(undefined);
     return commands
@@ -1020,6 +1008,7 @@ export function ConnectStep({
       );
       return;
     }
+    confirmed.current = { fingerprint, creates: true };
     const start = mintStartId();
     pressed.current = start;
     setPressing("creating");
@@ -1057,6 +1046,7 @@ export function ConnectStep({
       }
     : undefined;
   const trust = (fingerprint: string) => {
+    confirmed.current = { fingerprint, creates: false };
     setPressing("trusting");
     setTrouble(undefined);
     // A made pool met again keeps the pin confirmed in place of its own (#6270).
@@ -1072,6 +1062,14 @@ export function ConnectStep({
       })
       .catch(notDone)
       .finally(() => setPressing(undefined));
+  };
+  /** **Check again for a pool not made yet** (D6): what was confirmed is held to again, and the
+   *  press that failed goes on from there. The core refuses it where the machine shows another key
+   *  by then, as a cause of its own, and Check again then reads the key it shows now. */
+  const checkNewAgain = () => {
+    const was = confirmed.current;
+    if (was === undefined || step.cause === null || step.cause === "here") return connect();
+    return was.creates ? trustAndCreate(was.fingerprint) : trust(was.fingerprint);
   };
   const keepFiles = (files: TlsTyped | null) => {
     void commands
@@ -1185,7 +1183,7 @@ export function ConnectStep({
           step={step}
           hosts={hosts}
           podmans={podmans}
-          contexts={contexts.filter((one) => one.over === "ssh" || one.over === "here")}
+          contexts={contexts.filter((one) => one.over === "ssh")}
           busy={pressing !== undefined}
           onPick={pick}
           onPickContext={pickContext}
@@ -1337,7 +1335,11 @@ export function ConnectStep({
                     variant="primary"
                     unavailable={pressing !== undefined}
                     onPress={
-                      step.next?.id === "change-machine" ? notIt : madePool ? checkAgain : connect
+                      step.next?.id === "change-machine"
+                        ? notIt
+                        : madePool
+                          ? checkAgain
+                          : checkNewAgain
                     }
                   >
                     {step.next?.id === "change-machine" ? "Change the machine" : "Check again"}

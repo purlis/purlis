@@ -561,6 +561,63 @@ describe("ConnectStep", () => {
     expect(props.changed).not.toHaveBeenCalled();
   });
 
+  it("goes on with the key just confirmed when Check again follows a failed create", async () => {
+    const IMAGE = "ghcr.io/purlis/runner@sha256:" + "d".repeat(64);
+    const machine = {
+      ...tlsMachine(),
+      route: "ssh://sam@build-box",
+      host: "build-box",
+      over: "ssh",
+      key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+    };
+    const action = (id: string, label: string) =>
+      ({ id, label, does: "", command: null, url: null }) as PoolSetupStep["next"];
+    const trusting = step({ next: action("trust-machine", "Trust this machine"), machine });
+    const found = (cause: string) =>
+      step({
+        state: "attention",
+        cause,
+        findings: ["What stopped it."],
+        next: action("check-again", "Check again"),
+        machine: { ...machine, key: null },
+      });
+    const calls = core({
+      runner_image_of_this_version: () => ({ state: "ours", image: IMAGE }),
+      pool_setup_trust_and_create: () => ({
+        shown: shown(found("disk-full")),
+        breaks: [],
+        refused: null,
+      }),
+      pool_setup_connect: () => shown(trusting),
+    });
+    const adding = {
+      making: false,
+      set: vi.fn(),
+      typed: undefined,
+      type: vi.fn(),
+      chosen: NOTHING_CHOSEN,
+      choose: vi.fn(),
+    };
+    const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
+    const drawn = (one: PoolSetupStep) => (
+      <ConnectStep step={one} shown={shown(one)} plane="p" adding={adding} {...props} />
+    );
+    const sent = (cmd: string) => calls.filter((call) => call.cmd === cmd).length;
+    const { rerender } = render(drawn(trusting));
+    await userEvent.click(screen.getByRole("button", { name: "Trust and create the pool" }));
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(1));
+    rerender(drawn(found("disk-full")));
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_trust_and_create")).toBe(2));
+    expect(sent("pool_setup_connect")).toBe(0);
+    await waitFor(() => expect(props.onShown).toHaveBeenCalledTimes(2));
+    // The core's refusal of a key that is another by now: the key is read again.
+    rerender(drawn(found("here")));
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(sent("pool_setup_connect")).toBe(1));
+    expect(sent("pool_setup_trust_and_create")).toBe(2);
+  });
+
   it("waits for the runner image before Trust and create the pool, and never says the build names none while it is still being read (#7871)", async () => {
     const IMAGE = "ghcr.io/purlis/runner@sha256:" + "c".repeat(64);
     let offer: (image: unknown) => void = () => {};
@@ -1313,23 +1370,30 @@ describe("ConnectStep", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_docker_context")).toBe(false);
   });
 
-  it("offers a context on this machine's own socket as this machine's Docker", async () => {
-    const calls = core({
+  it("leaves out a context on this machine's own socket, which is no other machine", async () => {
+    core({
       pool_setup_ssh_hosts: () => ["gpu"],
       pool_setup_docker_contexts: () => [
+        sshContext,
         { name: "desktop-linux", current: false, over: "here", route: null, refused: null },
       ],
     });
     draw(step({ machine: null }));
-    const here = await screen.findByRole("radio", { name: /desktop-linux/ });
-    expect(screen.getByText(/This machine's own Docker/)).toBeVisible();
-    await userEvent.click(here);
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        cmd: "pool_setup_docker_context",
-        args: { name: "desktop-linux" },
-      }),
-    );
+    expect(await screen.findByRole("radio", { name: /build-box/ })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: /desktop-linux/ })).toBeNull();
+  });
+
+  it("picks and keeps no machine until the person picks one", async () => {
+    const calls = core({ pool_setup_ssh_hosts: () => ["github.com", "gpu"] });
+    draw(step({ machine: null }));
+    const first = await screen.findByRole("radio", { name: /github\.com/ });
+    // Longer than a pick waits before it is kept.
+    await new Promise((done) => setTimeout(done, 600));
+    expect(first).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /Another machine/ })).not.toBeChecked();
+    expect(calls.some((call) => call.cmd === "pool_setup_machine")).toBe(false);
+    await userEvent.click(screen.getByRole("radio", { name: /gpu/ }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_machine")).toBe(true));
   });
 
   it("offers a TLS context on Docker's API over TLS, its files the context's own", async () => {
