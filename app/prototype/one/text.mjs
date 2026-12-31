@@ -14,8 +14,8 @@ const look = () => inside.evaluate(() => {
   const seen = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   const cut = (e) => { for (let p = e.parentElement; p; p = p.parentElement) { const c = getComputedStyle(p); if (/auto|scroll|hidden/.test(c.overflowX + c.overflowY)) return true; } return false; };
   const out = [...document.querySelectorAll("button, h2, input, [role=tab]")].filter(seen).filter((e) => { const b = e.getBoundingClientRect(); return !cut(e) && (b.right > innerWidth + 1 || b.bottom > innerHeight + 1 || b.left < -1 || b.top < -1); }).map((e) => e.getAttribute("aria-label") ?? e.innerText);
-  const pane = document.querySelector(".w-pane").getBoundingClientRect(), title = document.querySelector(".w-title");
-  return { inner: innerWidth, out, pane: Math.round(pane.width), front: document.querySelector('[role=tab][aria-selected=true]')?.innerText, title: title.scrollWidth - title.clientWidth, hand: seen(document.querySelector(".w-hand")), tall: innerHeight };
+  const pane = document.querySelector(".w-panes").getBoundingClientRect(), title = document.querySelector(".w-title");
+  return { inner: innerWidth, out, work: Math.round(pane.width), front: document.querySelector('[role=tab][aria-selected=true]')?.innerText, title: title.scrollWidth - title.clientWidth, hand: seen(document.querySelector(".w-hand")), tall: innerHeight };
 });
 const scale = () => page.evaluate(() => { const f = document.querySelector("iframe"), b = f.getBoundingClientRect(); return { by: b.width / f.offsetWidth, w: b.width, h: b.height }; });
 const first = await look();
@@ -29,13 +29,14 @@ for (const [size, press, n] of [["18", "Meta+Equal", 4], ["24", "Meta+Equal", 3]
   ok(is.out.length === 0, `${size}: nothing stands outside the window ${JSON.stringify(is.out.slice(0, 6))}`);
   ok(is.title <= 1, `${size}: the title bar holds what it has (${is.title})`);
   ok(is.hand, `${size}: the hand is in sight`);
-  ok(is.pane >= 480, `${size}: the work has 480 px or more (${is.pane} of ${is.inner})`);
+  // In a window that is narrower than the work and its bars, the work has all there is.
+  ok(is.work >= Math.min(480, is.inner - 140), `${size}: the work has 480 px, or all there is (${is.work} of ${is.inner})`);
   await page.screenshot({ path: `shots/text-${size}-${theme}-${w}.png` });
 }
 await key("Meta+0", 1);
 ok((await scale()).by === 1 && (await look()).inner === first.inner, "⌘0 brings it back");
 await key("Meta+,", 1);
-await inside.evaluate(() => window.settings?.goTo?.("you.text")); if (!(await inside.getByText("Text size", { exact: true }).count())) { await inside.getByRole("radio", { name: "You" }).or(inside.getByRole("tab", { name: "You" })).or(inside.getByRole("button", { name: "You", exact: true })).first().click(); await page.waitForTimeout(300); await inside.getByText("Text", { exact: true }).first().click(); } await page.waitForTimeout(500);
+await inside.evaluate(() => window.settings.put({ page: "you.text", level: "you", words: "" })); await page.waitForTimeout(500);
 await inside.getByRole("button", { name: /Text size/ }).click(); await page.waitForTimeout(400);
 await inside.getByRole("option", { name: "24" }).click(); await page.waitForTimeout(900);
 ok(Math.abs((await scale()).by - 24 / 13) < 0.01, "Settings, Text sets it");

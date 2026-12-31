@@ -188,7 +188,8 @@ export function useStops() {
         const mine = ask ? all.filter((one) => one !== ask && ask.contains(one)) : [];
         if (ask?.matches("article, div") && mine.length > 0) to = on === ask ? (by > 0 ? mine[0] : undefined) : mine[mine.indexOf(here!) + by] ?? (by < 0 ? ask : undefined);
       } else if (across || down_) {
-        if (group.matches(".w-tabs") && on.getAttribute("role") === "tab") return;
+        // The strip may lay itself out anew under the arrows: the keyboard stays on the tab in front, never on nothing.
+        if (group.matches(".w-tabs") && on.getAttribute("role") === "tab") { for (const ms of [40, 200]) setTimeout(() => { if (document.activeElement === document.body) $('.w-tabs [role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }); }, ms); return; }
         to = event.key === "Home" ? all[0] : all[(all.indexOf(here!) + by + all.length) % all.length];
       } else if (event.key === "Home" || event.key === "End") to = event.key === "Home" ? all[0] : all.at(-1);
       else return;

@@ -1050,3 +1050,7 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-hand[data-lit] > span { min-inline-size: 17px; text-align: center; }
 .fw-hunk > div > .fw-chip { margin-inline-start: var(--d8); }
 .fw-newer { display: inline-flex; align-items: center; gap: var(--d8); color: var(--text-muted); }
+/* The ring stands over the bar that stays, so it is whole. */
+.fw { position: relative; }
+.w-window .fw.fw:focus-visible { outline: none; }
+.fw:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 2px solid var(--focus-ring); border-radius: inherit; pointer-events: none; }

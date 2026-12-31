@@ -43,7 +43,9 @@ export function FinishedWork({ id }: { id: string }) {
   const s = useAll();
   const chat = s.chats[id], fin = finOf(s, id), branch = branchName(chat);
   const piece = pieceOf(chat, changesOf(s, chat, (name) => changedIn(name, s.discarded)));
-  const works = ["working", "needs"].includes(chat.state), fresh = isFinished(chat);
+  // It already asks to push or to merge: the one next press is that ask.
+  const wants = useQ().asks.find((one) => one.chat === id && ["push", "merge", "tag", "release"].includes(one.kind));
+  const works = chat.state === "working" || (chat.state === "needs" && !wants), fresh = isFinished(chat) || (wants !== undefined && !works);
   const back = fin.since !== undefined, since = back && !fin.all;
   // After it came back, its lines stand as they are now.
   const now = !back ? piece.files : piece.files.map((one) => ({ ...one, hunks: one.hunks.map((each) => ({ ...each, lines: each.lines.flatMap((line) => { const by = fin.sent.find((two) => two.is === "changed" && two.file === one.file && two.hunk === each.id && two.line === line); return by ? [...(line[0] === "+" ? [] : [`- ${line.slice(2)}`]), `+ ${line.slice(2)} // ${by.says.slice(0, 48)}`] : [line]; }) })) }));
@@ -70,8 +72,6 @@ export function FinishedWork({ id }: { id: string }) {
   // Under 560 px what is not the next press goes into the menu.
   const [tight, setTight] = useState(false), whole_ = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { const el = whole_.current!, look = () => setTight(el.clientWidth < 560); look(); const seen_ = sized(look); seen_.observe(el); return () => seen_.disconnect(); }, []);
-  // It already asks to push or to merge: the one next press is that ask.
-  const wants = useQ().asks.find((one) => one.chat === id && ["push", "merge", "tag", "release"].includes(one.kind));
   const openAsk = () => { putQ((now_) => ({ turned: { ...now_.turned, [wants!.id]: true } })); openAsks("project"); setTimeout(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${wants!.id}"]`); card?.scrollIntoView({ block: "nearest" }); card?.focus({ preventScroll: true }); }, 200); };
   const loose = chat.committed ? undefined : piece.loose;
 
@@ -84,8 +84,9 @@ export function FinishedWork({ id }: { id: string }) {
     : fin.clash ? { says: lost, warn: true } : fin.gone === "pushed" ? { says: `Its runner is gone. You see what was pushed at ${fin.seen ?? "14:22"}.`, warn: true } : fin.gone === "only" ? { says: "Its runner is gone. What it changed was only there.", warn: true }
       : !fresh && fin.read ? { says: `You read this at ${fin.read}`, warn: false, quiet: true } : back ? { says: "npm test passed after the last edit", warn: false } : proof;
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
+  const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const main: [string, () => void] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
-    : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => send(id, piece)]
+    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => send(id, piece)]
       : state === "asks" ? ["Open the ask", openAsk] : state === "clash" ? ["Ask it to fix", () => { putFin(id, { words: loose ? `Commit the ${loose} files that are not committed yet.` : `Merge main into ${branch} and keep both sides where they meet.` }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); }]
         : state === "failed" ? ["Show what failed", () => putFin(id, { shown: true })]
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
@@ -125,10 +126,9 @@ export function FinishedWork({ id }: { id: string }) {
   const isMarked = (hunk: Hunk, line: number) => (marked?.hunk === hunk.id && line >= Math.min(marked.from, marked.to) && line <= Math.max(marked.from, marked.to)) || (field?.hunk === hunk.id && line >= field.from && line <= field.to);
   const same = fin.sent.filter((one) => one.is === "same").length;
   const canMerge = files.length > 0 && !fin.merged && !piece.bare && branch !== undefined && !wants && !fin.gone, merge = () => askFor({ is: "modal", row: 70, name: branch, chat: id });
-  const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`)].join("\n"), chat.name);
   const more = [
     ...(canMerge && tight && state !== "failed" ? [{ id: "merge", says: "Merge…", act: merge }] : []),
-    ...(fin.gone ? [{ id: "again", says: "Start from this record", act: again }] : []),
+    ...(fin.gone && !unsent ? [{ id: "again", says: "Start from this record", act: again }] : []),
     ...(files.length > 0 && !fin.merged && !piece.bare && branch && !fin.gone ? [{ id: "discard", says: "Discard…", act: () => askFor({ is: "modal", row: 71, name: branch, chat: id }) }] : []),
   ];
 

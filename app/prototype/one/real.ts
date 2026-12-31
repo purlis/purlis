@@ -26,7 +26,7 @@ function branchIn(name: string) {
   const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
   const files = changedIn(name, s.discarded).map((one) => one.file), sample = branchNamed(name);
   const made = chat?.edited !== undefined, piece = pieceOn(name);
-  if (piece) { const all = [...files, ...(piece.rest ?? [])], loose = chat?.committed ? 0 : piece.loose ?? 0; return { name, chat, repo, files: all, loose, piece, commits: 1, open: loose > 0, pushed: false }; }
+  if (piece) { const all = [...files, ...(piece.rest ?? [])], loose = chat?.committed ? 0 : piece.loose ?? 0; return { name, chat, repo: "storefront", files: all, loose, piece, commits: 1, open: loose > 0, pushed: false }; }
   return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose: files.length, piece, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, open: made && !chat!.committed, pushed: sample?.pushed !== undefined };
 }
 

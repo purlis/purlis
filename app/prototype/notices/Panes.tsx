@@ -89,7 +89,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const mode = switches.line;
   // By time left. It goes when its ask is answered, folded or gone, never because its card came into sight (attack 29).
   const mine = inOrder(all.asks.filter((one) => one.chat === id));
-  const told = PLANT === "scroll" ? mine.filter((one) => !all.inSight.includes(one.id)) : mine;
+  const told = PLANT === "scroll" ? mine.filter((one) => !all.inSight.includes(one.id))
+    // Its page of changes has "Open the ask" for it: said once, and nothing lies over what is read.
+    : showsChanges(s, id) ? mine.filter((one) => !["push", "merge", "tag", "release"].includes(one.kind)) : mine;
   // Under the pointer the line keeps its ask: another one may be longer, and would move Answer.
   const [kept, setKept] = useState<{ id: string; more: number } | null>(null);
   const first = told.find((one) => one.id === kept?.id) ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
