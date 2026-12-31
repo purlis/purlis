@@ -101,12 +101,12 @@ afterEach(() => {
 
 describe("What the person's own SSH knows of a machine checked", () => {
   it("tells a key of another type from one that changed", async () => {
-    meets = { ...MET, known: false };
+    meets = Promise.resolve({ ...MET, known: false });
     const changed = render(<PoolConnection pool="known" host="lab" plane="p" />);
     await press("Check this machine");
     expect(await screen.findByText(/only if you know why it changed/)).toBeInTheDocument();
     changed.unmount();
-    meets = { ...MET, known: false, known_by_another_type: true };
+    meets = Promise.resolve({ ...MET, known: false, known_by_another_type: true });
     render(<PoolConnection pool="known-otherwise" host="lab" plane="p" />);
     await press("Check this machine");
     expect(
