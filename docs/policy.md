@@ -163,7 +163,8 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | No merge into a branch another chat's record holds | yes (#10663) |
 | `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
 | A task waits on its request | yes (#10659) |
-| No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
+| No `jump`, and no source-branch delete asked by a chat above | yes (#10668) |
+| Merge trains, pushes to a queued head | no: #10669, #10670 |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
 | `[merge_lineage] reach = "any"` | no: the merge rule for it is built, but the key is off in every build until #10671 is done |
 | `purlis worktree give` | no: #10674 |
@@ -187,8 +188,10 @@ yet* is not checked today**, so a merge that fails only that one is carried:
    project is known to have no merge train.
 5. **It goes into no branch another chat's record holds**, one of its own tasks' included. A
    protected or integration base keeps the rule it had, whoever pushed it.
-6. *Not built yet (#10668):* it does not set `jump`, and a chat above the head owner does not ask
-   GitLab to delete the source branch.
+6. **It asks for no more than the merge** (#10668): it does not set `jump`, on the chat's own head
+   too, and a chat above the head owner does not ask GitLab to delete the source branch, the branch
+   of a task that has ended included. A chat's merge of a head it pushed may. A request that GitLab
+   already deletes the branch of is carried: only what the merge itself asks is read.
 
 **What changes for a project that lets merges through:** on a repository that keeps head branches, a
 merge needs the lineage condition, where any chat could merge any request before (in since #10651).
@@ -204,7 +207,8 @@ forge's to say.
 - **Refused, and nobody is asked:** a merge that isn't pinned, or that turns on auto-merge.
   - One with no *ready* vouch, with a vouch for an earlier head, with a standing *not ready*, or
     whose base changed (#10660). The chat is told which, and who may vouch where a vouch would do.
-  - *Not built yet (#10668):* one that sets `jump`, or asks for a delete that isn't its own.
+  - One that sets `jump`, or that asks GitLab to delete a branch another chat pushed (#10668). The
+    chat is told to send it again without that.
 - **Held for your press, with the rule named:**
   - a merge pinned to a commit that isn't the forge's head now. You are asked only about a pin that
     is the head, so the chat has to pin the new one;
