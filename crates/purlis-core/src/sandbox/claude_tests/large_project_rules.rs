@@ -31,12 +31,27 @@ fn folder(path: PathBuf) -> PathBuf {
 fn clone_at(at: &Path) -> PathBuf {
     let git = folder(at.join(".git"));
     std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("a clone");
+    submodule_in(at, &git);
+    git
+}
+
+/// A submodule in the `library` folder of the repository at `at`, whose git folder is `git`.
+fn submodule_in(at: &Path, git: &Path) {
     let module = folder(git.join("modules/library"));
     std::fs::write(module.join("HEAD"), "ref: refs/heads/main\n").expect("its submodule");
     let library = folder(at.join("library"));
     std::fs::write(library.join(".git"), "gitdir: ../.git/modules/library\n")
         .expect("the submodule's folder");
-    git
+}
+
+/// A branch folder at `at` of the repository whose git folder is `git`.
+fn branch_folder_at(at: PathBuf, git: &Path) {
+    let name = at.file_name().expect("its name");
+    let record = folder(git.join("worktrees").join(name));
+    std::fs::write(record.join("commondir"), "../..\n").expect("its clone");
+    std::fs::write(record.join("HEAD"), "ref: refs/heads/p\n").expect("its head");
+    let gitdir = format!("gitdir: {}\n", record.display());
+    std::fs::write(folder(at).join(".git"), gitdir).expect("a branch folder");
 }
 
 /// The project at `root` as a repository with its manifest, `manifest`, committed: what a project that is
@@ -69,8 +84,10 @@ fn is_a_submodules(rule: &str) -> bool {
 }
 
 /// The settings of a chat in the first workspace of a project of `workspaces` workspaces, as many
-/// personas and as many vaults, whose manifest is `manifest`. The project is a repository itself and
-/// keeps one more vault outside it, and the chat was granted a folder with clones of its own. The app
+/// personas and as many vaults, whose manifest is `manifest`. The project is a repository itself, with a
+/// submodule and a branch folder of its own, and keeps one more vault outside it and one in a file named
+/// as a workspace's manifest is, so each kind of path a glob holds in every workspace is held at the
+/// project's root too. The chat was granted a folder with clones of its own. The app
 /// holds a tool's folder and program, and listens on a socket.
 fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> claude::Settings {
     let (root, home) = (base.join("project"), base.join("home"));
@@ -78,10 +95,18 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
     folder(home.clone());
     folder(vaults.clone());
     committed(&root, manifest);
+    let git = root.join(".git");
+    submodule_in(&root, &git);
+    branch_folder_at(root.join(".worktrees/service-1/p1"), &git);
+    let at_the_root = root.join(super::super::WORKSPACE_MANIFEST);
+    std::fs::write(&at_the_root, "{}").expect("a vault at the root");
     let outside = folder(base.join("outside")).join("team.json");
     std::fs::write(&outside, "{}").expect("a vault outside the project");
     let registry = serde_json::json!({
-        "vaults": { "team": { "provider": "plain-file", "config": { "file": outside } } }
+        "vaults": {
+            "team": { "provider": "plain-file", "config": { "file": outside } },
+            "root": { "provider": "plain-file", "config": { "file": at_the_root } },
+        }
     });
     std::fs::write(root.join("vaults.json"), registry.to_string()).expect("the registry");
     let granted = folder(base.join("granted"));
@@ -98,15 +123,8 @@ fn settings_in_a_project_of(workspaces: usize, manifest: &str, base: &Path) -> c
         for repo in 0..CLONES {
             let git = clone_at(&workspace.join(format!("repos/service-{repo}")));
             for piece in 0..BRANCH_FOLDERS {
-                let record = folder(git.join(format!("worktrees/p{piece}")));
-                std::fs::write(record.join("commondir"), "../..\n").expect("its clone");
-                std::fs::write(record.join("HEAD"), "ref: refs/heads/p\n").expect("its head");
-                let piece = folder(workspace.join(format!(".worktrees/service-{repo}/p{piece}")));
-                std::fs::write(
-                    piece.join(".git"),
-                    format!("gitdir: {}\n", record.display()),
-                )
-                .expect("a branch folder");
+                let piece = workspace.join(format!(".worktrees/service-{repo}/p{piece}"));
+                branch_folder_at(piece, &git);
             }
         }
         folder(root.join(format!("personas/persona-{n:03}")));
@@ -206,7 +224,8 @@ fn a_chats_deny_rules_stay_short_however_large_its_project_grows() {
 }
 
 /// A project kept in a folder that is itself named `workspaces` is held in its own workspaces, and no
-/// project beside it is.
+/// project beside it is. Each path tried beside it has its like at the project's root, held there, which
+/// a glob in the nearest folder named `workspaces` would hold in every project beside it.
 #[test]
 fn a_project_in_a_folder_named_workspaces_leaves_the_projects_beside_it_alone() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -220,6 +239,9 @@ fn a_project_in_a_folder_named_workspaces_leaves_the_projects_beside_it_alone() 
     let clone = base.join("project/workspaces/workspace-001/repos/service-1");
     for held in [
         base.join("project/.git/config"),
+        base.join("project/.git/modules/library/config"),
+        base.join("project/workspace.json"),
+        base.join("project/.worktrees/service-1/p1/.git"),
         clone.join(".git/config"),
         clone.join(".git/modules/library/config"),
         clone.join("library/.git"),
@@ -228,16 +250,17 @@ fn a_project_in_a_folder_named_workspaces_leaves_the_projects_beside_it_alone() 
     ] {
         assert!(settings.keeps("Edit", &held), "{} is open", held.display());
     }
-    for open in [
+    let held: Vec<_> = [
         "beside/.git/config",
         "beside/.git/modules/library/config",
         "beside/workspace.json",
         "beside/.worktrees/service-1/p1/.git",
-    ] {
-        let open = base.join(open);
-        let held = settings.keeping("Edit", &open);
-        assert!(held.is_empty(), "{} is held by {held:?}", open.display());
-    }
+    ]
+    .into_iter()
+    .map(|open| (open, settings.keeping("Edit", &base.join(open))))
+    .filter(|(_, by)| !by.is_empty())
+    .collect();
+    assert!(held.is_empty(), "held beside it, and by what: {held:#?}");
 }
 
 /// What the rules above leave out is held by the ones kept: each path the sandbox denies a command,

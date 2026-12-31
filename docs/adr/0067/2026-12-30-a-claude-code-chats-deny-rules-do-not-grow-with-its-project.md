@@ -24,8 +24,10 @@ wrote them for every workspace's manifest and every clone. One project's chats h
    cases, since macOS compares a path as it is spelled there and Claude Code pins only the folders above
    a plain path. So what holds a chat's commands is what held them before.
 5. **A test bounds the rules** at 128 KB (`MOST_DENY_TEXT`) in a project of 60 workspaces, 180 clones and
-   540 branch folders, at both levels, and requires as many rules as a project of two workspaces has.
-   Another asks, for every path the sandbox denies, that the tools are kept from it too.
+   540 branch folders, at both levels, with a read-here folder's rules among them. It requires as many
+   rules as a project of two workspaces has, leaving out of the count the rules on submodules' `.git`
+   files, which do grow with the project (see below). Another asks, for every path the sandbox denies,
+   that the tools are kept from it too.
 
 **What this leaves.** A path that is one of a kind has a rule of its own still: a program a repository's
 config names outside the held folders, a vault kept outside the project, a submodule's `.git` file, and,
