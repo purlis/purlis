@@ -868,11 +868,10 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             ),
             check_again(),
         ),
-        Finding::EngineSilent { host, said } => (
+        Finding::EngineSilent { host, .. } => (
             format!(
-                "Docker on {host} isn't answering yet{}. purlis keeps trying; if Docker isn't \
-                 running there, start it, then check again.",
-                shown(said)
+                "Docker on {host} isn't answering yet. purlis keeps trying; if Docker isn't \
+                 running there, start it, then check again."
             ),
             check_again(),
         ),
@@ -1174,7 +1173,9 @@ pub(super) fn docker_said(said: &str) -> Option<String> {
 /// The line of its own a finding ends with ([`docker_said`]), where it has one.
 fn last_line(finding: &Finding) -> Option<String> {
     match finding {
-        Finding::ImageUnreachable { said, .. } => docker_said(said),
+        Finding::ImageUnreachable { said, .. } | Finding::EngineSilent { said, .. } => {
+            docker_said(said)
+        }
         _ => None,
     }
 }

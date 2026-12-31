@@ -215,6 +215,30 @@ fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows()
     }
 }
 
+/// **What Docker said of not answering is on a line of its own**, never inside purlis's sentence.
+#[test]
+fn a_docker_that_isnt_answering_yet_has_its_own_words_on_a_line_of_their_own() {
+    let silent = |said: &str| {
+        found(Finding::EngineSilent {
+            host: "build-box".to_owned(),
+            said: said.to_owned(),
+        })
+        .findings
+    };
+    let said = silent("docker version failed: Cannot connect to the Docker daemon");
+    let lines: Vec<&str> = said.iter().flat_map(|finding| finding.lines()).collect();
+    assert!(
+        lines[0].ends_with("start it, then check again."),
+        "{said:?}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&"Docker said: Cannot connect to the Docker daemon"),
+        "{said:?}"
+    );
+    assert!(!silent("").concat().contains("said:"));
+}
+
 /// **An address's password is taken out before Docker's words are cut**, wherever the cut falls.
 #[test]
 fn no_part_of_a_password_is_left_where_dockers_words_are_cut() {
