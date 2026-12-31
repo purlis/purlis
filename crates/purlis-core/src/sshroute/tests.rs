@@ -269,12 +269,13 @@ fn the_probe_finds_docker_a_person_runs_in_their_home_folder() {
         let script = PROBE
             .replace("/var/run/docker.sock", "/nowhere/docker.sock")
             .replace("/run/podman/podman.sock", "/nowhere/podman.sock");
-        let ran = std::process::Command::new("sh")
-            .args(["-c", &script])
-            .env("HOME", home.path())
-            .env("XDG_RUNTIME_DIR", home.path().join("run"))
-            .output()
-            .unwrap();
+        let ran = crate::forklock::output(
+            std::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("HOME", home.path())
+                .env("XDG_RUNTIME_DIR", home.path().join("run")),
+        )
+        .unwrap();
         assert_eq!(ran.status.code(), Some(0), "{kept}");
         assert_eq!(
             answered(&String::from_utf8(ran.stdout).unwrap()),
