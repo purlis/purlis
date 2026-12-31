@@ -279,7 +279,10 @@ pub async fn project_policy_state(
     let root = planes.held(&plane)?.root().to_path_buf();
     let queued = planes.queued_merges().cloned();
     crate::answer("project_policy_state", READING_POLICY, move || {
-        let waiting = queued.map_or(0, |store| store.read(&root).len());
+        let waiting = queued.map_or(0, |store| {
+            let read = store.read(&root);
+            read.unwrap_or_else(|unread| unread.known).len()
+        });
         Ok(PolicyState {
             merges_queued: Some(u32::try_from(waiting).unwrap_or(u32::MAX)),
             ..state_of(&root)
@@ -662,9 +665,9 @@ mod tests {
     }
 
     /// Request `number` of `o/r`, in a merge queue.
-    fn queued(number: u64) -> purlis_core::mergequeued::Queued {
+    fn queued(number: u64) -> purlis_core::mergequeued::Kept {
         use purlis_core::forge::{Forge, Kind};
-        purlis_core::mergequeued::Queued {
+        let queued = purlis_core::mergequeued::Queued {
             key: purlis_core::mergehold::MergeKey {
                 repo: "o/r".try_into().expect("a repo"),
                 number,
@@ -680,6 +683,11 @@ mod tests {
                 },
                 path: "o/r".to_owned(),
             },
+        };
+        purlis_core::mergequeued::Kept {
+            queued,
+            chats: Vec::new(),
+            carried: Vec::new(),
         }
     }
 

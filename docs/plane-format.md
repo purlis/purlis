@@ -2196,11 +2196,15 @@ and its tab says so (#3787).
   (with its port where it is not 443), `repo` (its path on the forge), `number`, the `head`
   and `base` the request had when purlis found it in its merge queue or train, and `chats`
   (#9957): the lasting ids (ULIDs, ADR 0066) of the chats told how it ends there, never their
-  numbers, which a restart gives to other chats. `chats` is left out where there are none, and a
-  file without it (an older build's) still reads; an id that is no ULID is left out.
+  numbers, which a restart gives to other chats; and `carried` (#10670), for one a chat's merge
+  queued without the person: the lasting ids of that chat and of the chat that pushed the head,
+  which are told how it ends from that merge's log line, so `chats` does not name them for it.
+  Each is left out where there are none, and a file without them (an older build's) still reads;
+  an id that is no ULID is left out.
 - **Access:** no chat reads or writes it: the sandbox holds `merge-queued` in every spelling of
   the data home, for every harness (`sandbox::kept_by_purlis`). The forge route refuses a chat's
-  change of a listed request's base, so a chat that wrote it could take its own request off.
+  change of a listed request's base, and a chat's push, update-branch or rebase from a listed `head`
+  (#10670), so a chat that wrote it could take its own request off.
 - **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
   the app's watch of a merge ask finds it there, or as the forge queues a merge a chat made without
@@ -2211,8 +2215,11 @@ and its tab says so (#3787).
   only in the run that named it, and a relaunch tells it nothing (#9989). A request found again
   in the queue, at a new head or the same one, on the same forge, is one entry, which carries
   the chats every earlier finding of it told, each once.
-- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is said in the log
-  and reads as nothing queued; a request that names no valid repo, head or base is left out.
+- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing, or with a request that
+  names no valid repo, head or base, is **unread** (#10670), never nothing queued: purlis says so in
+  the log, uses the requests that do read, and never writes over it. Until the person repairs or
+  deletes it, a chat's push to a branch with an open request is refused, naming the file. purlis
+  reads it again at each such push and each round of the watch.
 - **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
   rebuildable: with its ask gone, nothing else names the request. Never synced and never in a
   plane.
