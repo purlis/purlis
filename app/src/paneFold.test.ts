@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BAR, drawnOf, RAIL, splitRefused } from "./paneFold";
+import { BAR, drawnOf, drawsTheSame, RAIL, splitRefused } from "./paneFold";
 import { PANE_FLOOR } from "./paneDrop";
 import type { Layout, Tabs } from "./tabs";
 import { tileAll } from "./tiling";
@@ -178,5 +178,34 @@ describe("the rail as the stylesheet draws it (#4766)", () => {
 
     expect(rule('.pane-rail[data-fold="rail"]')).toContain(`inline-size: ${RAIL}px;`);
     expect(rule('.pane-rail[data-fold="bar"]')).toContain(`block-size: ${BAR}px;`);
+  });
+});
+
+describe("whether two rooms draw a tab the same (#11106)", () => {
+  /** The widths, one pixel at a time from `from` down to `to`, at which `layout` is drawn anew. */
+  const drawnAnewAt = (layout: Layout, from: number, to: number) => {
+    const at: number[] = [];
+    let last = drawnOf(layout, 1, { width: from, height: 600 });
+    for (let width = from - 1; width >= to; width--) {
+      const now = drawnOf(layout, 1, { width, height: 600 });
+      if (!drawsTheSame(last, now)) at.push(width);
+      last = now;
+    }
+    return at;
+  };
+
+  it("draws one pane anew only where it gets too narrow to split", () => {
+    expect(drawnAnewAt(pane(1), 1000, 320)).toEqual([599]);
+  });
+
+  it("draws a split anew where each half gets too narrow to split, and where a side folds", () => {
+    // Halves of 600 at 1200, the first the larger by the odd pixel, and of 300 at 600.
+    expect(drawnAnewAt(row(pane(1), pane(2)), 1400, 320)).toEqual([1199, 1198, 599]);
+  });
+
+  it("tells no room from some, and two of no room alike", () => {
+    const some = drawnOf(pane(1), 1, { width: 800, height: 600 });
+    expect(drawsTheSame(undefined, some)).toBe(false);
+    expect(drawsTheSame(undefined, undefined)).toBe(true);
   });
 });
