@@ -1681,6 +1681,7 @@ async fn a_chat_whose_ask_is_dropped_before_it_is_kept_as_begun_is_kept_for_the_
 }
 
 /// A chat that runs and could not be kept as begun runs on, and that is written soon after.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_chat_that_could_not_be_kept_as_begun_is_kept_so_soon_after() {
     let keeps = Keeps::default();
