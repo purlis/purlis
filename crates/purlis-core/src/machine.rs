@@ -2775,6 +2775,8 @@ pub fn update(config_root: &Path, change: impl FnOnce(&mut Store)) -> io::Result
     }
     let before = loaded.store.clone();
     change(&mut loaded.store);
+    // Before the write, so that nothing reads an opening of ours it takes for another purlis's.
+    let opened = openings::note(config_root, &before, &loaded);
     // **A change that changed nothing writes nothing** (#7603): every write moves the config
     // folder's watch, which the window hears, so on a busy machine a rewrite of the same bytes
     // a second kept the window and its pickers busy for nothing.
@@ -2792,6 +2794,9 @@ pub fn update(config_root: &Path, change: impl FnOnce(&mut Store)) -> io::Result
         }
         #[cfg(not(unix))]
         let _ = dir;
+    }
+    if opened {
+        openings::tell_listeners(config_root);
     }
     Ok(loaded)
 }
@@ -3830,6 +3835,8 @@ impl From<&Store> for OnDisk {
 /// helpers and reported a changed fixture as untested production code.
 mod places;
 pub use places::{MOST_PLACES, Place};
+
+pub(crate) mod openings;
 
 #[cfg(test)]
 #[cfg(unix)]
