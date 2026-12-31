@@ -114,7 +114,7 @@ describe("a low disk on the page of a pool on it (#10756)", () => {
   it("is drawn on each pool of that disk, is no second live region, and leads where it helps", async () => {
     core([], [LOW]);
     const onShow = vi.fn();
-    render(<PoolDiskLowHere pool="nightly" onShow={onShow} />);
+    render(<PoolDiskLowHere pool="nightly" tab="overview" onShow={onShow} />);
     const notice = await screen.findByText(LOW.said);
     // The window's Notice of the same disk was announced already.
     expect(screen.queryByRole("status")).toBeNull();
@@ -123,13 +123,30 @@ describe("a low disk on the page of a pool on it (#10756)", () => {
     expect(onShow).toHaveBeenCalledWith("builds", "older");
   });
 
+  it("offers no way to the disk where it is shown already, and does on the other tabs", async () => {
+    core([], [{ ...LOW, older: false }]);
+    const onShow = vi.fn();
+    const at = (pool: string, tab: "overview" | "settings") => (
+      <PoolDiskLowHere pool={pool} tab={tab} onShow={onShow} />
+    );
+    const { rerender } = render(at("builds", "overview"));
+    await screen.findByText(LOW.said);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(at("builds", "settings"));
+    await userEvent.click(screen.getByRole("button", { name: "Show disk" }));
+    expect(onShow).toHaveBeenCalledWith("builds", "overview");
+    // What holds the most is another pool's, so its page is still somewhere to go.
+    rerender(at("nightly", "overview"));
+    expect(screen.getByRole("button", { name: "Show disk" })).toBeInTheDocument();
+  });
+
   it("is not drawn on a pool of another disk", async () => {
     core([SHOWN], [LOW]);
     const { container } = render(
       <>
         <PoolDiskGroup pool="builds" />
         <div data-testid="far">
-          <PoolDiskLowHere pool="far" onShow={() => {}} />
+          <PoolDiskLowHere pool="far" tab="overview" onShow={() => {}} />
         </div>
       </>,
     );

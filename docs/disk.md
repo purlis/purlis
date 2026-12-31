@@ -112,7 +112,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   (`MAKING_ROOM_WITHIN`), and one clearing serves every send and start that waits. Still short, it
   refuses `no_room` before the send's first byte, or before anything of the start is made, and names
   the three largest of branch folders, caches, repositories, and conversations with sign-ins, by
-  size (`sweep/runner/holders.rs`). One that could not be measured in time is left out. A shell is
+  size (`sweep/runner/holders.rs`). One that could not be measured in time is left out, and
+  while they are measured again it names what was measured last (#10756). A shell is
   never refused, a send that brings no bundle waits for no room, and free space that cannot be read
   refuses nothing. The folder a chat is to stand in is not cleared for its own start. A send the
   person cancels stops waiting at once, and the clearing runs to its end. The window says a refusal

@@ -1265,7 +1265,7 @@ function PoolEntry({
           {remade !== undefined && <p className="ui-setting-help ui-text-secondary">{remade}</p>}
           {/* Its Notice says why already, where its machine didn't answer a Remove. */}
           {unreachable === undefined && <LinkWhy link={link} />}
-          <PoolDiskLowHere pool={pool.name} onShow={showOn} />
+          <PoolDiskLowHere pool={pool.name} tab={tab} onShow={showOn} />
           {/* Its Notice, with Check and trust again, stands in the window's Notices (#6270). */}
           {typeof link === "object" && link.state === "pin_changed" && (
             <p className="ui-setting-help ui-text-secondary">{link.change.said}</p>
@@ -1615,6 +1615,7 @@ function ClusterPoolEntry({
           <LinkWhy link={link} />
           <PoolDiskLowHere
             pool={pool.name}
+            tab={tab}
             onShow={(on, to) => {
               if (on !== pool.name) return pickPool(on, to);
               land(to);
@@ -1699,6 +1700,7 @@ function NativeHostEntry({
           <LinkWhy link={link} />
           <PoolDiskLowHere
             pool={pool.name}
+            tab={tab}
             onShow={(on, to) => {
               if (on !== pool.name) return pickPool(on, to);
               land(to);

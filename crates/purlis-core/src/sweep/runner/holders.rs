@@ -10,8 +10,9 @@
 //!   is a mount of its own: it is not this disk's. A kind with no folder here holds nothing, and
 //!   says so.
 //! - **Build outputs are said beside the branch folders they are in** (#10756), where they are asked
-//!   for: which they are is git's to say, folder by folder, and a send that waits for room does not
-//!   wait for that.
+//!   for: which they are is git's to say, folder by folder. A send that waits for room does not
+//!   wait for that: while a walk goes, it is told what was measured last. Before the first walk has
+//!   ended there is nothing to tell it.
 //! - Kinds and sizes only: no path, folder, branch or project is named.
 //! - What a clearing took is not said to be there: a measurement it overtook is thrown away.
 //!
@@ -64,7 +65,8 @@ pub(super) struct Through {
 
 impl Holders {
     /// **What holds the disk of `projects`**, measured at most `keep` ago, its build outputs too
-    /// where `outputs` asks for them; else `None`, and it is being measured.
+    /// where `outputs` asks for them; else `None`, and it is being measured. While that goes, who
+    /// does not ask for the outputs is answered with the last measurement, however long ago.
     pub(super) fn of(
         &self,
         projects: &Path,
@@ -82,7 +84,8 @@ impl Holders {
             return Some(last.holders.clone());
         }
         if known.measuring {
-            return None;
+            let last = known.last.as_ref().filter(|_| !outputs)?;
+            return Some(last.holders.clone());
         }
         known.measuring = true;
         let begun_after = known.clearings;

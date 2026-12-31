@@ -1305,8 +1305,8 @@ export const DiskAlmostFull: Story = {
     const { group, detail } = await theDisk(canvas);
     await within(group).findByText("Disk almost full, 3 GB free");
     await within(detail).findByText(/Build outputs hold 298 GB/);
-    await tabInto(() => within(detail).getByRole("button", { name: "Show disk" }));
-    expectFocusInSight();
+    // The disk is in sight here, so nothing offers to show it.
+    await expect(within(detail).queryByRole("button", { name: "Show disk" })).toBeNull();
   },
 };
 

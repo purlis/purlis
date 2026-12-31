@@ -377,9 +377,11 @@ impl Disks {
             self.fallen.remove(disk);
             return;
         }
-        let step = self.limits.on_disk(size).step;
+        let on = self.limits.on_disk(size);
+        let step = on.step;
+        // Told of at the floor already, it moves about it and is not told again.
         let same = was
-            .filter(|one| pressure != Pressure::Floor || one.pressure == Pressure::Floor)
+            .filter(|one| pressure != Pressure::Floor || one.told < on.floor)
             .filter(|one| free > one.told.saturating_sub(step));
         let (fall, told) = match same {
             Some(one) => (one.fall, one.told),
