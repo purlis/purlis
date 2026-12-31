@@ -1568,7 +1568,7 @@ mod tests {
     }
 
     /// What a chat hears, for [`after`].
-    #[derive(Clone, Copy)]
+    #[derive(Debug, Clone, Copy)]
     enum Hears {
         /// The person's keys, typed where it reads as at rest.
         Keys(&'static [u8]),
@@ -1584,6 +1584,8 @@ mod tests {
         Idle,
         /// The time a line is taken within passes.
         Quiet,
+        /// The window makes up the prompt of a turn that a tool began, just before it hears the tool.
+        MadeUp,
     }
     use Hears::{AnotherEnd, End, Idle, Keys, LatePrompt, Prompt, PurlisSends, Quiet, Tool};
 
@@ -1614,6 +1616,10 @@ mod tests {
                 PurlisSends => line.purlis_sent(),
                 Prompt => line.own_turn_began(),
                 Tool => line.own_tool_began(),
+                Hears::MadeUp => {
+                    line.next_prompt_is_made_up();
+                    line.own_turn_began();
+                }
                 LatePrompt => line.prompt_heard_late(),
                 AnotherEnd => {
                     line.next_end_is_another();
@@ -1630,6 +1636,27 @@ mod tests {
 
     const HALF: Hears = Keys(b"half a thought\x03");
     const GO: Hears = Keys(b"go on\r");
+
+    /// #11120: the window makes up the prompt of a turn that a tool began, and the session host does
+    /// not. Whatever came before that turn and comes after its tool, they say the same of the prompt.
+    #[test]
+    fn a_turn_a_tool_began_reads_the_same_with_its_prompt_made_up_and_without() {
+        let all = [GO, HALF, Prompt, Tool, End, LatePrompt, Quiet];
+        let says = |heard: &[Hears]| {
+            let line = after(heard);
+            (line.left(), line.is_empty_for_another())
+        };
+        let mut known = 0;
+        for before in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+            for then in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+                let host = [&before[..], &[Tool], &then[..]].concat();
+                let window = [&before[..], &[Hears::MadeUp, Tool], &then[..]].concat();
+                assert_eq!(says(&host), says(&window), "{before:?}, {then:?}");
+                known += usize::from(says(&host).1);
+            }
+        }
+        assert!(known > 0, "some of them are known to be empty");
+    }
 
     #[test]
     fn ctrl_c_empties_the_prompt_only_once_the_last_turn_can_no_longer_go_on() {

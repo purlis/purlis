@@ -2243,3 +2243,163 @@ fn the_line_being_typed_is_in_nothing_the_next_host_is_handed() {
     channel.forget(4);
     assert_eq!(channel.prompts.left(4), InPrompt::NotSeen);
 }
+
+/// A report of chat 4's own run, whose harness names its conversation and no process.
+fn a_report_of_its_run(event: crate::state::Event) -> crate::hookwire::Report {
+    crate::hookwire::Report {
+        conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        ..a_report(4, event)
+    }
+}
+
+/// A command that chat 4's own run began.
+fn a_tool_of_its_run() -> crate::hookwire::Doing {
+    crate::hookwire::Doing {
+        chat: 4,
+        doing: crate::doing::Said::Began {
+            kind: crate::doing::Kind::Command,
+            name: None,
+        },
+        agent: None,
+        helpers_unnamed: false,
+        speaker: crate::hookwire::Speaker {
+            pid: None,
+            conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        },
+    }
+}
+
+/// Has `board` know chat 4, whose harness names no process.
+fn chat_4_is_opened_on(board: &KeptBoard) {
+    let opened = crate::state::Move::Opened {
+        reports_its_process: false,
+        conversation: None,
+        kept_from_the_window: false,
+    };
+    assert!(board.moved(4, serde_json::to_value(opened).unwrap()));
+}
+
+/// #11120: the turn's prompt was not heard, and its first tool says that it runs. The host follows the
+/// chat's prompt by it, as the window does, whether or not a window takes the line.
+#[test]
+fn a_turn_that_begins_by_a_tool_is_followed_here_with_a_window_and_with_none() {
+    use crate::dispatched::InPrompt;
+    use crate::doing::{Kind, Said};
+    use crate::hookwire::relay::Heard;
+    use crate::hookwire::{Conversation, Doing, Speaker};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let own = a_tool_of_its_run;
+    let a_helper_s = Doing {
+        agent: Some("a-helper".to_owned()),
+        ..own()
+    };
+    let maybe_a_helper_s = Doing {
+        helpers_unnamed: true,
+        ..own()
+    };
+    let another_run_s = Doing {
+        speaker: Speaker {
+            pid: None,
+            conversation: Conversation::Named("another".to_owned()),
+        },
+        ..own()
+    };
+    let a_helper_begins = Doing {
+        doing: Said::Began {
+            kind: Kind::Helper,
+            name: None,
+        },
+        ..own()
+    };
+    let one_came_back = Doing {
+        doing: Said::Ended {
+            kind: Some(Kind::Command),
+        },
+        ..own()
+    };
+    for a_window in [false, true] {
+        for (said, left) in [
+            (own(), InPrompt::Nothing),
+            (a_helper_s.clone(), InPrompt::NotKnown),
+            (maybe_a_helper_s.clone(), InPrompt::NotKnown),
+            (another_run_s.clone(), InPrompt::NotKnown),
+            (a_helper_begins.clone(), InPrompt::NotKnown),
+            (one_came_back.clone(), InPrompt::NotKnown),
+        ] {
+            let what = format!("{said:?}, a window: {a_window}");
+            let project = tempfile::tempdir().unwrap();
+            let board = KeptBoard::of_project_at(project.path());
+            chat_4_is_opened_on(&board);
+            let prompts = Arc::new(prompts::Prompts::default());
+            prompts.starts_empty(4);
+            let takes = Arc::new(AtomicBool::new(false));
+            let hand_on: purlis_host::HandOn = {
+                let takes = Arc::clone(&takes);
+                Arc::new(move |_, _| takes.load(Ordering::SeqCst))
+            };
+            let hands_on = handing_on_what_prompts_hear(&board, Arc::clone(&prompts), hand_on);
+            let started = a_report_of_its_run(crate::state::Event::SessionStart);
+            hands_on(1, &Heard::Report(started));
+            takes.store(a_window, Ordering::SeqCst);
+            let board_says = prompts::chat_is(&board.board(), 4);
+            let person = Some(session::Whose::Person);
+            let now = std::time::Instant::now();
+            prompts.typed(4, person, b"go on\r", now, board_says);
+            assert_eq!(prompts.left(4), InPrompt::NotKnown, "{what}: no turn yet");
+
+            assert_eq!(hands_on(2, &Heard::Doing(said)), a_window, "{what}");
+
+            assert_eq!(prompts.left(4), left, "{what}");
+        }
+    }
+}
+
+/// #11120: a tool's line as its hook sends it, over the channel's socket: what it says is taken in by
+/// the time the hook is let go.
+#[cfg(unix)]
+#[test]
+fn a_tools_line_over_the_socket_is_taken_in_before_its_hook_is_let_go() {
+    use crate::dispatched::InPrompt;
+    use purlis_host::Channel as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .opened("project", &root, Arc::new(|_, _| false))
+        .expect("it opens");
+    chat_4_is_opened_on(&channel.board);
+    channel.bind(4, std::process::id());
+    let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+    // Refused, as no window is there to take it: this host has heard it all the same.
+    let _ = (hearing.each)(a_report_of_its_run(crate::state::Event::SessionStart));
+    channel.typed(4, Some(session::Whose::Person), b"go on\r");
+    assert_eq!(channel.prompts.left(4), InPrompt::NotKnown);
+
+    let token = channel.tokens.issue_to_this_process(4).unwrap();
+    crate::hookwire::tell_doing(&channel.socket, Some(&token), &a_tool_of_its_run()).expect("told");
+
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+}
+
+/// #11120: a tool that begins ends no doubt about a chat taken back in its sandbox. Only its turn's end
+/// does.
+#[cfg(unix)]
+#[test]
+fn a_tool_of_a_sandboxed_chat_that_ran_on_leaves_its_prompt_not_known_until_the_turn_ends() {
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, true);
+    let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+    let _ = (hearing.each)(a_report_of_its_run(Event::Notification));
+    let speaker = a_tool_of_its_run().speaker;
+    assert!(channel.board.board().spoken_by(4, &speaker));
+
+    (hearing.doing)(a_tool_of_its_run());
+    assert_eq!(channel.prompt_holds(4), PromptHolds::NotKnown);
+
+    let _ = (hearing.each)(a_report_of_its_run(Event::Stop));
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
+}

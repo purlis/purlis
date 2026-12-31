@@ -836,7 +836,7 @@ fn in_use_with(at: &Path, fallbacks: &[PathBuf]) -> Option<String> {
 
 /// Every other process of this user, by its pid, and the folder it works in.
 #[cfg(target_os = "linux")]
-fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
+pub(crate) fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
     let me = std::process::id();
     let uid = rustix::process::getuid().as_raw();
     if std::fs::symlink_metadata(format!("/proc/{me}/cwd")).is_err() {
@@ -863,7 +863,7 @@ fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
 
 /// Every other process of this user, by its pid, and the folder it works in: `lsof`'s answer.
 #[cfg(target_os = "macos")]
-fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
+pub(crate) fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
     let me = std::process::id().to_string();
     let uid = rustix::process::getuid().as_raw().to_string();
     let mut lsof = std::process::Command::new("/usr/sbin/lsof");
@@ -907,7 +907,7 @@ fn listed_cwds(
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
+pub(crate) fn working_folders() -> Result<Vec<(String, PathBuf)>, String> {
     Err("this system's process list is not read".to_owned())
 }
 

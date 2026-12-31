@@ -85,10 +85,14 @@ before. Both are searched.
 ## How long an entry lives
 
 - **What a closed chat told** is kept while there is room, of 64 of them at most, the first that began
-  to tell going first.
+  to tell going first. Since [the amendment of
+  2026-12-31](2026-12-31-what-makes-room-marks-the-chats-it-reached.md) two of them are kept as one past 64,
+  one goes only where its bytes have no room, and it says which goes first.
 - **What a chat told that was open as the app quit** is kept apart from those after the restart, as
   its screen may be shown again. No chat closed since takes its place. It makes room last, after every
   closed one, and of 256 such chats at most. Where one does, what came before is unknown from then.
+  Since the amendment of 2026-12-31 the chats it reached are marked instead, and every chat there is where
+  those are not all known; and past 256 two are kept as one.
 - **A value the app read** stays until it is past the bounds. One changed in its vault stays, and so
   does one whose vault was removed: it is still on the screens it was drawn on.
 
