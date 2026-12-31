@@ -175,9 +175,15 @@ pub enum What {
     /// It names no folder: the app reads the one of the chat whose token the line carries, or with
     /// `of_its_place` that chat's place's, as its own record says where the chat is. Of its place's,
     /// those that waited there as the chat began.
+    ///
+    /// `taken_to_be_at` is the folder of the place the hook takes the chat to be at. Nothing is read there
+    /// for the chat: where it is another than the app's record says, the answer says whether any are kept
+    /// there ([`crate::handback::HandedOver::kept_elsewhere`]).
     WaitingReports {
         #[serde(default)]
         of_its_place: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taken_to_be_at: Option<String>,
     },
     /// **The messages waiting for this chat** (#9718), read and left where they are: asked by the
     /// chat's own hook as its turn begins, where none waits on its own disk, or its sandbox keeps it

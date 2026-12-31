@@ -3673,7 +3673,7 @@ fn a_sandboxed_hook_is_handed_by_the_app_what_waits_where_it_cannot_read() {
     of_its_place.summary = "Kept for whoever starts here.".to_owned();
     handback::leave(&at, For::Place(&place), &of_its_place).expect("left");
     let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
-        What::WaitingReports { of_its_place } => {
+        What::WaitingReports { of_its_place, .. } => {
             let whose = if *of_its_place {
                 For::Place(&place)
             } else {
@@ -3696,7 +3696,9 @@ fn a_sandboxed_hook_is_handed_by_the_app_what_waits_where_it_cannot_read() {
         },
     });
 
-    let started = a_sandboxed_turn(&root, &app, "sessionstart");
+    // The hook that tells a Codex chat what others said, as it starts.
+    let word = purlis_core::harness::codex::QUOTED_WORD;
+    let started = a_sandboxed_turn(&root, &app, word);
     assert!(started.contains("Kept for whoever"), "{started}");
     let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
     assert!(turn.contains("Forty are stuck."), "{turn}");
@@ -3717,6 +3719,47 @@ fn a_sandboxed_hook_is_handed_by_the_app_what_waits_where_it_cannot_read() {
             .iter()
             .any(|(_, ask)| names_files(ask))
     );
+}
+
+/// #10619: a hook that cannot read what is kept for the place it takes its chat to be at tells it that
+/// reports wait there, as the app says, as it starts and not at each turn.
+#[test]
+fn a_sandboxed_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |what| match what {
+        What::WaitingReports { taken_to_be_at, .. } => {
+            let waiting = handback::HandedOver {
+                kept_elsewhere: taken_to_be_at.is_some(),
+                ..handback::HandedOver::default()
+            };
+            Answer::Task(Box::new(Answered::WaitingReports { waiting }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+    let says_so = "Reports are kept for workspace 'alpha'";
+
+    let word = purlis_core::harness::codex::QUOTED_WORD;
+    let started = a_sandboxed_turn(&root, &app, word);
+    assert!(started.contains(says_so), "{started}");
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(!turn.contains(says_so), "{turn}");
+
+    let named: std::collections::BTreeSet<(bool, Option<String>)> = the_task_asks(&asked)
+        .into_iter()
+        .filter_map(|(_, ask)| match ask.what {
+            What::WaitingReports {
+                of_its_place,
+                taken_to_be_at,
+            } => Some((of_its_place, taken_to_be_at)),
+            _ => None,
+        })
+        .collect();
+    let of_alpha = Some("workspace-alpha".to_owned());
+    assert_eq!(named, [(false, None), (true, of_alpha)].into());
 }
 
 /// #10619: an update leaves a chat that may still read the folder its reports, with an app that does not

@@ -81,7 +81,10 @@ fn a_chat_on_a_runner_is_handed_no_reports_by_its_hook() {
     purlis_core::handback::leave(held.root(), whose, &report).expect("left");
 
     for of_its_place in [false, true] {
-        let what = What::WaitingReports { of_its_place };
+        let what = What::WaitingReports {
+            of_its_place,
+            taken_to_be_at: Some("workspace-alpha".to_owned()),
+        };
         let Answer::Task(answered) = over_the_link(&held, &id, task, what) else {
             panic!("answered");
         };

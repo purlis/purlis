@@ -811,12 +811,44 @@ pub struct HandedOver {
     pub names: Vec<String>,
     /// What each hands the turn ([`handed`]), oldest first.
     pub reports: Vec<Handback>,
+    /// Reports are kept for the place the hook takes its chat to be at, and the app has the chat at
+    /// another, or at none: it is handed none of those, and is told so ([`not_handed`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_elsewhere: bool,
+}
+
+/// Whether reports are kept in `folder`, where that is the name of a place's: nothing of them, and nothing
+/// of a chat's own.
+pub fn is_kept_for_a_place(root: &Path, folder: &str) -> bool {
+    let place = match folder.strip_prefix("workspace-") {
+        Some(name) if crate::contain::workspace_name_ok(name) => Place::Workspace(name.to_owned()),
+        None if folder == PLANE_ROOT_DIR => Place::PlaneRoot,
+        _ => return false,
+    };
+    !waiting(root, For::Place(&place)).is_empty()
+}
+
+/// `name`, a report in `folder`, is `bytes` long and no answer carries it: said in the log once, with none
+/// of its words.
+fn no_answer_carries(folder: &str, name: &str, bytes: usize) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let is_new = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((folder.to_owned(), name.to_owned()));
+    if is_new {
+        tracing::warn!(
+            "purlis: a report kept in {folder} is {bytes} bytes, more than one answer carries, so it is not \
+             handed over"
+        );
+    }
 }
 
 /// **The reports waiting for `whose`, of those `is_its` says so of by their files' names, as many as one
-/// answer of the app's carries**, oldest first and never one past another: the rest wait for a later
-/// turn. And whose words they hold, as [`whose_words`] says it, of what was read here and no other
-/// reading of it.
+/// answer of the app's carries**, oldest first: the rest wait for a later turn. One that no answer
+/// carries is passed over, and the log says so. And whose words they hold, as [`whose_words`] says it, of
+/// what was read here and no other reading of it.
 pub fn waiting_in_one_answer(
     root: &Path,
     whose: For<'_>,
@@ -834,7 +866,8 @@ pub fn waiting_in_one_answer(
         let reports = handed(std::slice::from_ref(&one), |one| sealed(root, one));
         let its = serde_json::to_string(&reports).map_or(0, |json| json.len()) + one.name.len();
         if its > crate::dispatchtalk::IN_ONE_ANSWER {
-            // No answer carries it, and the ones after it do not wait for that.
+            // The ones after it do not wait for that.
+            no_answer_carries(&over.folder, &one.name, its);
             continue;
         }
         bytes += its;

@@ -1169,9 +1169,10 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
         ),
     ] {
         if let Err(why) = move_over(root, &from, &to) {
-            // Where the chat's sandbox denies it what waits for a chat's next turn (a harness
-            // whose hooks run outside its sandbox, D-T59-19), a rename run inside that chat
-            // leaves the reports kept for the workspace, and says who moves them instead.
+            // A sandboxed chat is denied what waits for a chat's next turn, of whatever harness
+            // (ADR 0067 as amended 2026-12-29), and may not be able to tell whether any does. So a
+            // rename run inside one leaves the reports kept for the workspace, and says who moves
+            // them instead.
             if from.starts_with(crate::handback::dir(root))
                 && why.kind() == std::io::ErrorKind::PermissionDenied
             {
@@ -1217,7 +1218,7 @@ pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     let from = crate::handback::dir(root).join(format!("workspace-{old}"));
-    if std::fs::symlink_metadata(&from).is_err() {
+    if there(&from)?.is_none() {
         return Ok(false);
     }
     move_over(
@@ -1228,32 +1229,42 @@ pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// What is at `path`: none only where nothing is. That it cannot be looked at, as in a sandbox that denies
+/// it, is an error.
+fn there(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// Moves `from` to `to`. A directory that is already at `to` takes `from`'s entries one by one,
 /// so two reports left for one workspace are both kept; a file already at `to` is newer than
 /// the one it replaces, which is dropped.
 fn move_over(root: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
-    let Ok(found) = std::fs::symlink_metadata(from) else {
+    let Some(found) = there(from)? else {
         return Ok(());
     };
     crate::contain::no_link_on_the_way(root, from)?;
     crate::contain::no_link_on_the_way(root, to)?;
-    match std::fs::symlink_metadata(to) {
-        Err(_) => std::fs::rename(from, to),
+    match there(to)? {
+        None => std::fs::rename(from, to),
         // A case-only rename on a case-insensitive disk: `to` IS `from`, and renaming it is
         // what changes its case. The merge below would delete it as a duplicate of itself.
-        Ok(_) if same_entry(from, to) => std::fs::rename(from, to),
-        Ok(there) if found.is_dir() && there.is_dir() => {
+        Some(_) if same_entry(from, to) => std::fs::rename(from, to),
+        Some(other) if found.is_dir() && other.is_dir() => {
             for entry in std::fs::read_dir(from)? {
                 let entry = entry?;
                 let target = to.join(entry.file_name());
-                if std::fs::symlink_metadata(&target).is_err() {
+                if there(&target)?.is_none() {
                     std::fs::rename(entry.path(), target)?;
                 }
             }
             std::fs::remove_dir_all(from)
         }
-        Ok(_) if found.is_dir() => std::fs::remove_dir_all(from),
-        Ok(_) => std::fs::remove_file(from),
+        Some(_) if found.is_dir() => std::fs::remove_dir_all(from),
+        Some(_) => std::fs::remove_file(from),
     }
 }
 

@@ -1041,30 +1041,51 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }
         // The reports themselves, for a hook that reads no folder (#10619): of this chat's own, or of
         // its place's, as the app's own record says where it is.
-        What::WaitingReports { of_its_place } => {
-            use purlis_core::handback::{For, HandedOver, waiting_in_one_answer};
-            let (id, place) = where_it_is(held, asker);
-            let whose = match (&place, *of_its_place) {
+        What::WaitingReports {
+            of_its_place,
+            taken_to_be_at,
+        } => {
+            use purlis_core::handback::{
+                For, HandedOver, folder_of, is_kept_for_a_place, waiting_in_one_answer,
+            };
+            let none = |kept_elsewhere: bool| {
+                task(Answered::WaitingReports {
+                    waiting: HandedOver {
+                        kept_elsewhere,
+                        ..HandedOver::default()
+                    },
+                })
+            };
+            if crate::hooks::heard_from_a_pool().is_some() {
                 // Its disk has none of them, so its hook is handed none, as ever.
-                _ if crate::hooks::heard_from_a_pool().is_some() => None,
-                (_, false) => Some(For::Chat(asker)),
-                (Some(place), true) => Some(For::Place(place)),
-                (None, true) => None,
+                return none(false);
+            }
+            let (id, place) = where_it_is(held, asker);
+            let of_place = place.as_ref().map(For::Place);
+            // What the hook takes for its place is no reason to hand it anything: only that some wait there
+            // is said, and only where the chat is not there.
+            let its_own = of_place.and_then(folder_of);
+            let kept_elsewhere = *of_its_place
+                && taken_to_be_at.as_ref().is_some_and(|folder| {
+                    its_own.as_ref() != Some(folder) && is_kept_for_a_place(held.root(), folder)
+                });
+            let whose = if *of_its_place {
+                of_place
+            } else {
+                Some(For::Chat(asker))
             };
             let Some(whose) = whose else {
-                return task(Answered::WaitingReports {
-                    waiting: HandedOver::default(),
-                });
+                return none(kept_elsewhere);
             };
-            // One that is starting has all that waits there. After, what waited as it began.
-            let is_starting = held.chats().chat_at(asker).is_none();
+            // Of its place's, what waited as it began. None until it is listed as open, as nothing says
+            // before whether it was resumed: its next turn asks again.
             let began = began_here_at(held, asker);
             let is_its = |name: &str| {
                 !*of_its_place
-                    || is_starting
                     || began.is_some_and(|began| purlis_core::handback::left_by(name, began))
             };
-            let (waiting, whose) = waiting_in_one_answer(held.root(), whose, is_its);
+            let (mut waiting, whose) = waiting_in_one_answer(held.root(), whose, is_its);
+            waiting.kept_elsewhere = kept_elsewhere;
             // Before their words leave, and of the very words that do.
             is_judged_by(held, asker, id.as_deref(), &whose, *of_its_place);
             task(Answered::WaitingReports { waiting })

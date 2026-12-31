@@ -2916,7 +2916,8 @@ const TOLD_AGAIN: u8 = 3;
 pub(crate) const IN_ONE_ANSWER: usize = 60 * 1024;
 
 /// [`waiting`], as many as one answer of the app's carries (#9718), oldest first and never one
-/// past another: the rest wait for the turn after.
+/// past another: the rest wait for the turn after. Each fits one: its text is held to
+/// [`crate::handoff::MOST_REPORT_BYTES`] as it is read.
 pub fn waiting_in_one_answer(root: &Path, chat: u32) -> Vec<(String, Message)> {
     let mut bytes = 0;
     waiting(root, chat)

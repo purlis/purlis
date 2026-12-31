@@ -5401,7 +5401,9 @@ before it is stored.
   **A hook that runs inside its chat's sandbox** (Codex, opencode, a chat purlis wraps whole) reads no
   folder: it asks the app for the reports themselves (`WaitingReports`,
   `handback::waiting_in_one_answer`), of the chat's own folder or its place's, which the app takes from
-  its own record of the chat, and for the messages (`Messages`).
+  its own record of the chat. It names the folder of the place it takes the chat to be at
+  (`taken_to_be_at`), and where that is another the answer says only whether reports are kept there
+  (`kept_elsewhere`), so the chat is told so as it starts. It asks the app for the messages (`Messages`).
   The same `userpromptsubmit` hook reads `said-<n>/`
   (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
   `dispatchtalk::took`). Where none waits there it asks the app for them (`Messages`, #9718),

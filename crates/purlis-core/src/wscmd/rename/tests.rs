@@ -1034,6 +1034,43 @@ fn a_rename_left_by_a_sandboxed_chat(old: &str, new: &str, moved: bool) -> tempf
     dir
 }
 
+/// #10619: a sandbox may deny even whether a folder is there, which is not that it is not.
+#[cfg(unix)]
+#[test]
+fn a_rename_that_cannot_look_at_the_kept_reports_says_so_and_leaves_them_to_the_app() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let plane = a_plane();
+    let kept = |ws: &str| crate::handback::dir(&plane.root).join(format!("workspace-{ws}"));
+    std::fs::create_dir_all(kept("alpha")).unwrap();
+    let report = "000000000000000000000001-a.json";
+    std::fs::write(kept("alpha").join(report), "{}").unwrap();
+    let may = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(crate::handback::dir(&plane.root), mode).unwrap();
+    };
+    may(0o000);
+    if std::fs::symlink_metadata(kept("alpha")).is_ok() {
+        // Root looks where it likes.
+        may(0o700);
+        return;
+    }
+
+    let (code, said) = run(&plane, "alpha", "beta");
+    let asked_now = kept_reports_follow(&plane.root).is_err();
+    may(0o700);
+
+    assert_eq!(code, 1, "{said:?}");
+    assert!(
+        said.iter()
+            .any(|line| line.contains("the app moves them when the project is next opened")),
+        "{said:?}"
+    );
+    assert!(read_journal(&plane.root).is_some(), "the app goes by it");
+    assert!(asked_now, "nor does the app take it as absent");
+    assert_eq!(kept_reports_follow(&plane.root).ok(), Some(true));
+    assert!(kept("beta").join(report).is_file() && !kept("alpha").exists());
+}
+
 /// #10344: a rename to a name purlis no longer makes, begun before it was refused, is still
 /// finished: its folder has the name already.
 #[test]

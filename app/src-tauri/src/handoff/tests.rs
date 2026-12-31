@@ -3362,7 +3362,11 @@ fn a_sandboxed_chats_hook_is_handed_the_reports_of_its_own_folder_and_its_places
     let place = purlis_core::active::Place::Workspace("alpha".to_owned());
     let alpha = held.root().join("workspaces").join("alpha");
     let handed = |chat: u32, of_its_place: bool| -> HandedOver {
-        match asks(&held, &id, chat, What::WaitingReports { of_its_place }) {
+        let what = What::WaitingReports {
+            of_its_place,
+            taken_to_be_at: None,
+        };
+        match asks(&held, &id, chat, what) {
             Answer::Task(answered) => match *answered {
                 Answered::WaitingReports { waiting } => waiting,
                 other => panic!("handed over, not {other:?}"),
@@ -3396,11 +3400,81 @@ fn a_sandboxed_chats_hook_is_handed_the_reports_of_its_own_folder_and_its_places
     assert!(kept > 0);
     assert!(handed(from_before, true).names.is_empty(), "left since");
     assert!(!held.chats().may_repeat_one_not_masked(from_before));
+    // Not listed yet, it may be one that was resumed: its next turn asks again.
+    let starting = purlis_core::reopen::mint();
+    held.chats().is_starting_for_tests(
+        901,
+        crate::chats::ChatAt {
+            id: Some(starting.clone()),
+            cwd: Some(alpha.clone()),
+        },
+    );
+    assert!(handed(901, true).names.is_empty(), "not while it starts");
+    assert!(!purlis_core::secrets::seen::is_marked(&starting));
     let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
     let of_its_place = handed(begun, true);
     assert_eq!(of_its_place.names.len(), kept);
     assert!(held.chats().may_repeat_one_not_masked(begun));
     assert_eq!(waiting(held.root(), For::Place(&place)).len(), kept);
+}
+
+/// #10619: whatever asks from inside the sandbox, the app says what is handed over, by its own record of
+/// how the chat began and where. Of a place that is not the chat's it says only that some wait there.
+#[test]
+fn a_resumed_chat_and_one_at_no_place_are_handed_none_of_a_places_reports() {
+    use purlis_core::active::Place;
+    use purlis_core::dispatched::Answered;
+    use purlis_core::handback::{For, HandedOver, leave, waiting};
+
+    let (plane, _host, _planes, id, held, _steward, _task) = a_steward_and_its_task();
+    let alpha = held.root().join("workspaces").join("alpha");
+    let (of_alpha, of_the_root) = (Place::Workspace("alpha".to_owned()), Place::PlaneRoot);
+    let handed = |chat: u32, at: &str| -> HandedOver {
+        let what = What::WaitingReports {
+            of_its_place: true,
+            taken_to_be_at: Some(at.to_owned()),
+        };
+        match asks(&held, &id, chat, what) {
+            Answer::Task(answered) => match *answered {
+                Answered::WaitingReports { waiting } => waiting,
+                other => panic!("handed over, not {other:?}"),
+            },
+            other => panic!("handed over, not {other:?}"),
+        }
+    };
+    let only_says_so = |kept_elsewhere| HandedOver {
+        kept_elsewhere,
+        ..HandedOver::default()
+    };
+    let outside = tempfile::tempdir().expect("a folder of the person's");
+    let at_none = a_chat_as(&held, &plane.root, Some("steward"), outside.path());
+    assert_eq!(handed(at_none, "workspace-alpha"), only_says_so(false));
+
+    leave(held.root(), For::Place(&of_alpha), &a_plain_report()).expect("left");
+    leave(held.root(), For::Chat(at_none), &a_plain_report()).expect("left");
+    let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    // One whose own arguments name its session is as one that was resumed.
+    let resumed = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    held.chats().runs_so_for_tests(resumed, true, None);
+
+    assert_eq!(handed(begun, "workspace-alpha").names.len(), 1);
+    let its = handed(resumed, "workspace-alpha");
+    assert!(its.names.is_empty() && its.reports.is_empty() && !its.kept_elsewhere);
+    // At another place, or at none, and told so without a word or a name of them.
+    assert_eq!(handed(at_none, "workspace-alpha"), only_says_so(true));
+    let its = handed(resumed, "plane-root");
+    assert!(
+        its.names.is_empty() && !its.kept_elsewhere,
+        "none wait there"
+    );
+    leave(held.root(), For::Place(&of_the_root), &a_plain_report()).expect("left");
+    let its = handed(resumed, "plane-root");
+    assert!(its.names.is_empty() && its.reports.is_empty() && its.kept_elsewhere);
+    // Of no chat's own folder, and of nothing that is no place's, is anything said.
+    for folder in [format!("chat-{at_none}"), "workspace-../alpha".to_owned()] {
+        assert_eq!(handed(at_none, &folder), only_says_so(false), "{folder}");
+    }
+    assert_eq!(waiting(held.root(), For::Place(&of_alpha)).len(), 1);
 }
 
 /// A harness may ask for what is kept for its place before the chat is listed as open; and where the
