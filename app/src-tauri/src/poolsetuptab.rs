@@ -2310,7 +2310,7 @@ pub async fn pool_setup_wake(pool: String) -> Result<(), String> {
                 .any(|one| one.name() == pool)
             {
                 let kubectl = purlis_core::pools::kubectl_here(&config)?
-                    .within(purlis_core::poolsetup::cluster::RUN_WITHIN);
+                    .within(purlis_core::poolsetup::cluster::SIGNING_IN_WITHIN);
                 return purlis_core::pools::wake_cluster_runner(&config, &kubectl, &pool)
                     .map_err(|why| crate::devices::shown_safely(&why.to_string()));
             }

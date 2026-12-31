@@ -81,19 +81,29 @@ struct Rules<'a> {
 }
 
 /// **Refuses unless only the person and the system can change each of `programs`**, with a
-/// sentence naming the place and what puts it right. `stand_in` is for a kubectl held by its path
-/// alone, a test's own: the temporary folder it is in isn't judged.
-pub fn trusted(programs: &[&Path], stand_in: bool) -> Result<(), String> {
-    let shared = stand_in
-        .then(|| std::env::temp_dir().canonicalize().ok())
-        .flatten();
+/// sentence naming the place and what puts it right.
+pub fn trusted(programs: &[&Path]) -> Result<(), String> {
+    judged_but_for(programs, None)
+}
+
+/// [`trusted`], for a test's own programs: the temporary folder they are in isn't judged. Only a
+/// test build has it, so no build that ships leaves a folder out.
+#[cfg(any(test, feature = "test-support"))]
+pub fn trusted_in_a_test(programs: &[&Path]) -> Result<(), String> {
+    judged_but_for(
+        programs,
+        std::env::temp_dir().canonicalize().ok().as_deref(),
+    )
+}
+
+fn judged_but_for(programs: &[&Path], stand_in: Option<&Path>) -> Result<(), String> {
     judge(
         programs,
         &OnDisk,
         Rules {
             me: purlis_same_user::Uid::effective().as_raw(),
             macos: cfg!(target_os = "macos"),
-            stand_in: shared.as_deref(),
+            stand_in,
         },
     )
 }

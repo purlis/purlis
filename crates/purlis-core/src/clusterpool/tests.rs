@@ -1261,6 +1261,41 @@ fn only_the_plugin_folder_named_joins_a_runs_path_and_never_a_relative_or_repeat
     assert!(!path.contains(".local/bin"), "{path}");
 }
 
+/// Of several kubectls, one that others can change doesn't stand in the way of one they can't
+/// (#11088).
+#[test]
+fn the_first_kubectl_only_the_person_can_change_is_used_and_says_why_not_an_earlier_one() {
+    let at = |places: &[&str]| places.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let judge = |program: &std::path::Path| {
+        if program.starts_with("/open") {
+            Err(format!("{} is open", program.display()))
+        } else {
+            Ok(())
+        }
+    };
+    assert_eq!(first_trusted(Vec::new(), judge), None);
+    assert_eq!(
+        first_trusted(at(&["/open/a", "/mine/b", "/mine/c"]), judge),
+        Some(Found {
+            program: "/mine/b".into(),
+            passed_over: vec!["/open/a is open".into()],
+            judged: Some(Ok(())),
+        })
+    );
+    // None passes: every place is named at once.
+    assert_eq!(
+        first_trusted(at(&["/open/a", "/open/b"]), judge),
+        Some(Found {
+            program: "/open/a".into(),
+            passed_over: Vec::new(),
+            judged: Some(Err("(1) /open/a is open (2) /open/b is open".into())),
+        })
+    );
+    // One alone is judged before its first run, as ever.
+    let alone = first_trusted(at(&["/open/a"]), judge).unwrap();
+    assert_eq!((alone.program, alone.judged), ("/open/a".into(), None));
+}
+
 /// The plugin found, checked and shown is the one kubectl starts (#11088).
 #[cfg(unix)]
 #[test]

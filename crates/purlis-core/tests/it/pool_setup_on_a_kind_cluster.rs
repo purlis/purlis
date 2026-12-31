@@ -153,7 +153,12 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
     };
     let applied = by_hand();
     assert!(applied.ok, "{applied:?}");
-    let image = format!("operator={}", needed("POOL_SETUP_TEST_OPERATOR_IMAGE"));
+    // An image of purlis's own repository, as the setup set it before: this one needn't start.
+    let image = format!(
+        "operator={}@sha256:{}",
+        poolsetup::install::OPERATOR_REPOSITORY,
+        "a".repeat(64)
+    );
     let set = on
         .asked(
             &[

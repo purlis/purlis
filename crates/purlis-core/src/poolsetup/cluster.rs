@@ -35,13 +35,17 @@ pub const SIGNING_KEY_SECRET: &str = "purlis-cluster-operator-signing-key";
 pub const DEFINITIONS: [&str; 2] = ["pools.runners.purlis.dev", "claims.runners.purlis.dev"];
 
 /// How long one kubectl run of a cluster's setup may take (#11087): a call to a cluster far away
-/// takes a second or more, and one that signs in first takes longer.
+/// takes a second or more.
 pub const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long one may take where the context signs in with a program: each run starts it, and it may
+/// send the person to a browser.
+pub const SIGNING_IN_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long one read of a cluster's setup may take, all its kubectl runs together: doctor alone
-/// asks about 26 questions, one after another, so a cluster that takes three seconds to answer
-/// each is still read whole.
-pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
+/// asks about 26 questions, one after another, each with its own sign-in, so a cluster that takes
+/// nine seconds to answer each is still read whole. One that is gone ends at its first run.
+pub const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// How the operator's deployment stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +130,8 @@ pub struct ClusterFacts {
     /// Whether the chosen context's cluster didn't answer in time (#11087), so what it holds and
     /// lacks isn't known.
     pub no_answer: bool,
+    /// The kubectl used, where one found before it isn't, and why for each (#11088).
+    pub kubectl_used: Option<(String, Vec<String>)>,
 }
 
 /// **A chosen context's credential plugin** (#7192): its command, the names of the variables its
@@ -581,6 +587,15 @@ pub struct Reaching {
 }
 
 impl Reaching {
+    /// How long each run on the cluster may take: longer where it signs in with a program.
+    #[must_use]
+    pub fn within(&self) -> std::time::Duration {
+        match &self.plugin {
+            Ok(None) => RUN_WITHIN,
+            Ok(Some(_)) | Err(_) => SIGNING_IN_WITHIN,
+        }
+    }
+
     /// **The same kubectl, on `context`, once it may reach the cluster** (#11088): how the context
     /// signs in was read, the program it signs in with was found, and only the person and the
     /// system can change that program and kubectl ([`crate::programtrust`]). Else a sentence that
@@ -697,10 +712,16 @@ const MOST_OF_A_REFUSAL: usize = 1000;
 
 /// **Reads a cluster for Pool setup**: the kubeconfig's contexts, and on the chosen one, what the
 /// cluster holds of the install and, before an operator runs there, doctor. `deep` is whether the
-/// cluster itself is asked: only where the setup is on a cluster.
+/// cluster itself is asked: only where the setup is on a cluster, each run held to `run`
+/// ([`Reaching::within`]).
 #[must_use]
-pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool) -> ClusterFacts {
-    read_within(kubectl, chosen, deep, RUN_WITHIN, READ_WITHIN)
+pub fn read(
+    kubectl: Result<&Kubectl, String>,
+    chosen: Option<&str>,
+    deep: bool,
+    run: std::time::Duration,
+) -> ClusterFacts {
+    read_within(kubectl, chosen, deep, run, READ_WITHIN)
 }
 
 /// [`read`], each run on the cluster held to `run` and all of them to `all`.
@@ -731,6 +752,12 @@ fn read_within(
             ..ClusterFacts::default()
         },
     };
+    if !kubectl.passed_over().is_empty() {
+        facts.kubectl_used = Some((
+            kubectl.program().display().to_string(),
+            kubectl.passed_over().to_vec(),
+        ));
+    }
     facts.chosen = chosen
         .filter(|chosen| facts.contexts.iter().any(|one| one == chosen))
         .map(str::to_owned);
@@ -948,11 +975,17 @@ fn check_again(does: &str) -> Option<Action> {
 }
 
 /// A cluster that didn't answer in time (#11087), so `what` isn't known, and nothing is said of it.
-fn no_answer(what: &str) -> Reading {
+fn no_answer(cluster: &ClusterFacts, what: &str) -> Reading {
+    let sign_in = cluster.plugin.as_ref().map_or_else(String::new, |plugin| {
+        format!(
+            " Your kubeconfig signs in with {}: finish its sign-in, if it asks for one.",
+            crate::shown::short(&plugin.command)
+        )
+    });
     Reading::attention(
         format!(
             "The cluster didn't answer in time, so purlis doesn't know yet {what}. Make sure this \
-             machine can reach it, over your VPN if it needs one, then check again."
+             machine can reach it, over your VPN if it needs one, then check again.{sign_in}"
         ),
         check_again("Asks the cluster again. It changes nothing."),
     )
@@ -987,7 +1020,7 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
     // Once the operator runs or the team's install is joined, only the pools weren't read, which
     // the Pool step says.
     if cluster.no_answer && !cluster.operator_runs() && !cluster.joining {
-        return no_answer("what it has");
+        return no_answer(cluster, "what it has");
     }
     if let Some(Ok(Installed {
         operator: Operator::Running { image },
@@ -1042,6 +1075,23 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
 /// naming a checkout's folder.
 #[must_use]
 pub fn checks_of(facts: &Facts) -> Vec<super::Check> {
+    use super::{Check, CheckOf, Verdict};
+    let mut checks = clusters_checks(facts);
+    if let Some((used, passed_over)) = &facts.cluster.kubectl_used {
+        checks.push(Check {
+            about: CheckOf::Cluster,
+            verdict: Verdict::Skip,
+            title: format!("purlis uses the kubectl at {used}"),
+            more: Some(crate::clusterpool::each_of(passed_over)),
+            took_ms: None,
+            waiting_on: None,
+        });
+    }
+    checks
+}
+
+/// [`checks_of`] the cluster itself.
+fn clusters_checks(facts: &Facts) -> Vec<super::Check> {
     use super::{Check, CheckOf, Verdict};
     let cluster = &facts.cluster;
     if let Some(Ok(Installed {
@@ -1322,7 +1372,7 @@ pub(crate) fn pool_kept(
                 // One asleep is vouched for by no one, which is no reason to doubt whose it is.
                 Err(why) => match cluster
                     .kubectl(kubectl)
-                    .within(RUN_WITHIN)
+                    .within(SIGNING_IN_WITHIN)
                     .all_within(READ_WITHIN)
                     .resting(&kept.claimed.namespace, &kept.claimed.name)
                 {
@@ -1374,7 +1424,7 @@ pub(crate) fn pool_kept(
             now: match here.kubectl {
                 Ok(kubectl) => crate::pools::pin_now(
                     here.config,
-                    &kubectl.clone().within(RUN_WITHIN),
+                    &kubectl.clone().within(SIGNING_IN_WITHIN),
                     name,
                     runners::now(),
                 ),
@@ -1439,7 +1489,7 @@ fn pool_itself(facts: &Facts) -> Reading {
         return super::pool_reading(facts);
     }
     if facts.cluster.no_answer {
-        return no_answer("which pools it has");
+        return no_answer(&facts.cluster, "which pools it has");
     }
     if facts.cluster.joining
         && facts

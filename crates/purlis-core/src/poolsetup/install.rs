@@ -42,6 +42,12 @@ pub const OPERATOR_REPOSITORY: &str = "ghcr.io/purlis/purlis-cluster-operator";
 /// How long a rollout is waited for, as the install's docs wait.
 const ROLLOUT: &str = "--timeout=180s";
 
+/// How long the run that waits for a rollout may take: the wait itself, then a sign-in before it.
+const ROLLOUT_WITHIN: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// How long one apply may take: it sends each of its objects in turn, over a link that may be slow.
+const APPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// One part of the install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -152,11 +158,24 @@ const SET_IMAGE_MANAGER: &str = "kubectl-set";
 /// **The patch that gives up `kubectl set image`'s hold on the operator's image** (#11087), where
 /// `deployment` has one: an apply with another image is refused while it holds the field.
 ///
-/// Only a record of that one field is removed. One that holds more, or another's, stays, and the
-/// apply then says whose it is. The Deployment itself isn't changed, and a Deployment changed
+/// Only a record of that one field is removed, and only while it names an image of purlis's own
+/// repository: an image a cluster's admin put there, such as their mirror's, is never replaced. One
+/// that holds more, or another's, stays too, and the apply then says whose it is. The Deployment itself isn't changed, and a Deployment changed
 /// since it was read refuses the patch, by its `resourceVersion`.
 fn give_up_set_image(deployment: &serde_json::Value) -> Option<String> {
     let version = deployment.pointer("/metadata/resourceVersion")?.as_str()?;
+    let ours = deployment
+        .pointer("/spec/template/spec/containers")?
+        .as_array()?
+        .iter()
+        .find(|one| one.get("name").and_then(serde_json::Value::as_str) == Some("operator"))?
+        .get("image")?
+        .as_str()?
+        .strip_prefix(OPERATOR_REPOSITORY)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['@', ':']));
+    if !ours {
+        return None;
+    }
     let the_image_alone = serde_json::json!({
         "f:spec": {"f:template": {"f:spec": {"f:containers": {
             "k:{\"name\":\"operator\"}": {"f:image": {}}
@@ -402,9 +421,16 @@ pub fn apply(
 ) -> Result<Option<crate::clusterpool::OperatorKey>, Refused> {
     // `step` is what the run is for, in the words an error says it with.
     let run = |step: &str, args: &[&str], input: Option<&str>| {
-        kubectl
-            .asked(args, input)
-            .map_err(|why| Refused::Other(why.to_string()))
+        let within = if args.contains(&"rollout") {
+            Some(ROLLOUT_WITHIN)
+        } else if args.first() == Some(&"apply") {
+            Some(APPLY_WITHIN)
+        } else {
+            None
+        };
+        let on = within.map_or_else(|| kubectl.clone(), |within| kubectl.clone().within(within));
+        on.asked(args, input)
+            .map_err(|why| Refused::Other(format!("kubectl couldn't {step}: {why}")))
             .and_then(|answer| {
                 if answer.ok {
                     Ok(answer.printed)

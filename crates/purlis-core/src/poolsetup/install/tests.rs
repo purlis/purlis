@@ -325,7 +325,10 @@ fn an_image_is_a_plain_repository_and_a_digest_that_names_something() {
 
 /// A Deployment whose fields `held` names the holders of, as `--show-managed-fields` prints one.
 fn held_by(held: serde_json::Value) -> serde_json::Value {
-    serde_json::json!({"metadata": {"resourceVersion": "42", "managedFields": held}})
+    serde_json::json!({
+        "metadata": {"resourceVersion": "42", "managedFields": held},
+        "spec": {"template": {"spec": {"containers": [{"name": "operator", "image": IMAGE}]}}}
+    })
 }
 
 /// What `kubectl set image` holds after it named the operator's image.
@@ -351,6 +354,15 @@ fn only_set_images_hold_on_the_image_alone_is_given_up() {
             {"op": "replace", "path": "/metadata/resourceVersion", "value": "42"},
         ])
     );
+    // An admin's own image, their mirror's or one whose name only begins like purlis's, stays.
+    for image in [
+        IMAGE.replace("ghcr.io", "mirror.example.com"),
+        IMAGE.replace("operator@", "operator-ours@"),
+    ] {
+        let mut mirrored = held_by(serde_json::json!([set_image_holds()]));
+        mirrored["spec"]["template"]["spec"]["containers"][0]["image"] = image.clone().into();
+        assert_eq!(give_up_set_image(&mirrored), None, "{image}");
+    }
     let mut anothers = set_image_holds();
     anothers["manager"] = "team-gitops".into();
     let mut more = set_image_holds();
