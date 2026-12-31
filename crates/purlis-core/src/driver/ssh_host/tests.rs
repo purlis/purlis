@@ -26,7 +26,7 @@ impl Machine {
         let home = far.path().display();
         let ssh = format!(
             "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$*\" >> {home}/ssh.log\n\
-             case " $* " in *' -G '*) echo 'hostname 10.0.0.5'; echo 'port 22'; exit 0;; esac\n\
+             case \" $* \" in *' -G '*) echo 'hostname 10.0.0.5'; echo 'port 22'; exit 0;; esac\n\
              unset PURLIS_CONFIG_HOME CHARTER_CONFIG_HOME XDG_CONFIG_HOME\n\
              PATH={home}/bin:$PATH HOME={home} exec /bin/sh -c \"$last\"\n"
         );
