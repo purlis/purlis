@@ -238,6 +238,43 @@ fn what_a_newer_build_wrote_beside_an_answer_outlives_a_write() {
     assert_eq!(kept["name"], json!("builds"));
 }
 
+/// Work of a kind a newer purlis added costs the draft nothing here, and is still there for that one.
+#[test]
+fn work_of_a_kind_only_a_newer_purlis_knows_is_skipped_and_kept() {
+    let config = config();
+    let draft = start(config.path(), a_cluster).unwrap();
+    let theirs = json!({"kind": "set-up-cluster", "id": "01newer", "since": 7, "steps": [1, 2]});
+    let ours = json!({"kind": "install", "part": "operator", "id": "01ours", "since": 7});
+    let mut newer = on_disk(config.path(), draft.id());
+    newer["work"] = json!([theirs, ours]);
+    overwrite(config.path(), draft.id(), &newer.to_string());
+
+    let read = only(config.path());
+    assert_eq!(parts_of(&read), ["operator"]);
+
+    let named = change(config.path(), &read, |one| {
+        one.name = Some("builds".into());
+        Ok(())
+    })
+    .unwrap();
+    let kept = on_disk(config.path(), draft.id());
+    assert_eq!(kept["work"], json!([theirs, ours]));
+
+    // Ours was left by a purlis that closed, and this start takes it over.
+    install(config.path(), &named, "operator", |_| {
+        let during = on_disk(config.path(), draft.id());
+        assert_eq!(during["work"][0], theirs);
+        assert_eq!(during["work"].as_array().unwrap().len(), 2);
+    })
+    .unwrap();
+    assert_eq!(on_disk(config.path(), draft.id())["work"], json!([theirs]));
+
+    // One of a kind known here that isn't as purlis writes it is damage still.
+    newer["work"] = json!([{"kind": "install", "since": "long ago"}]);
+    overwrite(config.path(), draft.id(), &newer.to_string());
+    assert_eq!(all(config.path()).not_read.len(), 1);
+}
+
 /// What was said of one machine is not true of the next: a trust a newer build added must not
 /// pass to it.
 #[test]

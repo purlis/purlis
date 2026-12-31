@@ -824,7 +824,7 @@ fn from_json(id: DraftId, raw: &Map<String, Value>) -> Option<Draft> {
     Some(Draft {
         id,
         started: raw.get("started")?.as_u64()?,
-        work: known(raw, "work")?.unwrap_or_default(),
+        work: work_known(raw)?,
         name: known(raw, "name")?,
         name_free: known(raw, "nameFree")?.unwrap_or(false),
         place: known(raw, "place")?,
@@ -834,6 +834,20 @@ fn from_json(id: DraftId, raw: &Map<String, Value>) -> Option<Draft> {
         made: known(raw, "made")?,
         refused: known(raw, "refused")?,
     })
+}
+
+/// The work `raw` says is under way, but for what is of a kind only a newer purlis knows: that stays
+/// in the file, and the draft is read without it.
+fn work_known(raw: &Map<String, Value>) -> Option<Vec<Work>> {
+    let all: Vec<Value> = known(raw, "work")?.unwrap_or_default();
+    let is_known = |one: &Value| {
+        !one.get("kind")
+            .is_some_and(|kind| kind.is_string() && WorkKind::deserialize(kind).is_err())
+    };
+    all.into_iter()
+        .filter(is_known)
+        .map(|one| serde_json::from_value(one).ok())
+        .collect()
 }
 
 /// What `raw` holds under `key`, where it does: none where that isn't a `T`.
