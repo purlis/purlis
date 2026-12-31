@@ -74,7 +74,7 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`). purlis states its size
   limit (`SCCACHE_CACHE_SIZE`, #10751): 10 GiB for a project, shared out evenly over its personas'
-  and levels' cache folders, and never less than 1 GiB for one. sccache keeps to it as a chat's own
+  and levels' cache folders, and never less than 2 GiB for one. sccache keeps to it as a chat's own
   server starts, so a folder made later is made room for at the others' next starts.
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,

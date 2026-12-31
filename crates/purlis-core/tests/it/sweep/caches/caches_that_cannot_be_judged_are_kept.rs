@@ -20,7 +20,7 @@ fn closed(project: &Path, text: &str) {
 fn a_closed_chat(bench: &Bench, days: u32) -> String {
     let at = bench.now().checked_sub(days * DAY).unwrap();
     format!(
-        r#"{{"number":1,"id":"01JDQ8Z2X5M3N4P6Q7R8S9T0VC","title":"t","started":"{at}","ended":"{at}","started_by":{"by":"person"},"place":""}}"#
+        r#"{{"number":1,"id":"01JDQ8Z2X5M3N4P6Q7R8S9T0VC","title":"t","started":"{at}","ended":"{at}","started_by":{{"by":"person"}},"place":""}}"#
     )
 }
 

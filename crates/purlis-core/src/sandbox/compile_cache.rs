@@ -292,12 +292,16 @@ pub const WAITS: u32 = 50;
 pub const IDLE_SECONDS: u32 = 2 * 60 * 60;
 
 /// **The most a project's compile caches hold together**, in sccache's megabytes (2^20 bytes).
+/// Measured on purlis's own repo, its app crate left out (#10751): one build of its tests leaves
+/// 775 MB of libraries, each compressed on its own, and a check build adds up to 287 MB. This holds
+/// some nine such pairs.
 pub const PROJECT_MB: u64 = 10 * 1024;
 
 /// **The least one cache folder's share is**, in the same megabytes: below it a cache no longer
-/// holds what one build of a large project makes, and saves nothing. A project with more folders
-/// than [`PROJECT_MB`] holds of these may hold more than that together.
-pub const LEAST_MB: u64 = 1024;
+/// holds what one build of a large project makes, and saves nothing: the pair above is just over
+/// 1 GiB. A project with more folders than [`PROJECT_MB`] holds of these may hold more than that
+/// together.
+pub const LEAST_MB: u64 = 2 * 1024;
 
 /// **The size limit of the cache folder `dir`** (`SCCACHE_CACHE_SIZE`, [`script`]), in the same
 /// megabytes: [`PROJECT_MB`] shared out evenly over the folders of the project's personas and
