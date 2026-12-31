@@ -30,6 +30,9 @@ enum Late {
     Head,
     /// The checks at its head, which are then unknown.
     Checks,
+    /// The repo's lock, and with it the required checks where they are not asked for apart
+    /// (#11078).
+    Lock,
 }
 
 /// A project with one clone of `o/r` on github.com, which its inventory lists.
@@ -95,6 +98,8 @@ struct Fake {
     /// Whether chat 4's merges are held only because this machine has not accepted the
     /// project's policy (#9845, #7779).
     unaccepted: bool,
+    /// Whether the project's `[merge_lineage]` waits for its Accept (R-241).
+    key_unaccepted: bool,
     /// What purlis's records say of request 12, and `None` where they were not read (#10656).
     says: Mutex<Option<mergehold::Recorded>>,
     /// How each read of the records was to judge a ready vouch.
@@ -120,7 +125,7 @@ fn at(sha: &str) -> mergehold::Read {
     }
 }
 
-fn facts() -> mergehold::Facts {
+pub(crate) fn facts() -> mergehold::Facts {
     mergehold::Facts {
         title: "Add the parser".to_owned(),
         author: "octo".to_owned(),
@@ -192,6 +197,7 @@ impl Fake {
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
+            key_unaccepted: false,
             says: Mutex::new(Some(mergehold::Recorded::default())),
             judged: Mutex::new(Vec::new()),
             clock: Mutex::new(None),
@@ -249,6 +255,9 @@ impl Project for Fake {
     fn merges_unaccepted(&self, chat: u32) -> bool {
         self.unaccepted && chat == 4
     }
+    fn key_unaccepted(&self, chat: u32) -> bool {
+        self.key_unaccepted && chat == 4
+    }
     fn is_open(&self, chat: u32) -> bool {
         self.open && (chat == 4 || self.also_open.contains(&chat))
     }
@@ -301,6 +310,16 @@ impl Project for Fake {
                     failed: Vec::new(),
                     each: Vec::new(),
                 };
+            }
+            // As the core's read does: what the lock's late read was to give is not read.
+            if late == Some(Late::Lock) && lock != TheLock::Skipped {
+                read.facts.ruleset = mergehold::Ruleset::Unknown(mergehold::LATE.to_owned());
+                read.facts.gaps = String::new();
+                let apart =
+                    lock == TheLock::ReadApart || within <= mergehold::THE_FORGE_IS_READ_WITHIN;
+                if !apart {
+                    read.facts.required = purlis_core::forge::checks::Required::Unread;
+                }
             }
             read
         })
@@ -547,6 +566,44 @@ fn a_merges_row_stops_saying_the_policy_is_unaccepted_once_it_is_accepted() {
     project.unaccepted = false;
     assert_eq!(project.holds.every().len(), 1, "the ask still waits");
     assert!(!row(&project), "accepted: its row no longer says so");
+}
+
+/// R-241: a merge that wants only the key says on its row that its Accept waits, and stops saying it
+/// once the person accepts it. One that wants something else too, or that another rule held, says
+/// nothing of it.
+#[test]
+fn a_merge_held_only_for_the_accept_of_merge_lineage_says_so_on_its_row() {
+    use purlis_core::forge::createdbranches::NotOwned;
+    use purlis_core::forge::proxy::MergeHeldBy;
+    let beyond = |the_key_alone| MergeHeldBy::NotOwned {
+        why: Some(NotOwned::MoreThanOneStep {
+            owner: Some("the builder".to_owned()),
+            the_key_alone,
+        }),
+        request: 12,
+    };
+    let row =
+        |project: &Fake| match crate::asking::merge_hold(&super::waiting_now(project)[0]).answer {
+            crate::asking::AnswerPath::MergeHold { facts, .. } => (facts.key_only, facts.reason),
+            other => panic!("{other:?}"),
+        };
+    for (why, waits, says) in [
+        (beyond(true), true, true),
+        (beyond(false), true, false),
+        (MergeHeldBy::HeadUnread, true, false),
+        (beyond(true), false, false),
+    ] {
+        let mut project = Fake::new();
+        project.key_unaccepted = waits;
+        let within = mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN;
+        let asked = super::answer_within(&project, &project.ask(12), within, Some(&why));
+        assert!(matches!(asked, Answer::MergeHeld { .. }), "{asked:?}");
+        let (key_only, reason) = row(&project);
+        assert_eq!(key_only, says, "{why:?}, waits: {waits}");
+        assert_eq!(reason, Some(why.said()), "the rule is said first");
+        project.key_unaccepted = false;
+        assert!(!row(&project).0, "accepted");
+    }
 }
 
 #[test]
@@ -2275,6 +2332,72 @@ fn the_watch_reads_a_lock_the_raise_read_too_late_and_no_other_unknown() {
             );
         }
     }
+}
+
+/// #11078: a lock that takes longer than the watch's wait each time does not keep Merge away. The
+/// watch asks for the required checks on their own where the last read left them unread, holds
+/// the press until they pass, and offers it then; the press, which waits longer, reads the lock.
+#[test]
+fn a_lock_slower_than_every_watch_still_has_merge_offered_once_the_required_checks_pass() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::{EachCheck, Required, RequiredCheck};
+    let project = Fake::new();
+    let gate = |ci: Ci| {
+        let mut read = at(HEAD);
+        read.facts.required = Required::Named(vec![RequiredCheck {
+            name: "gate".to_owned(),
+            app: None,
+        }]);
+        read.facts.checks.ci = ci;
+        read.facts.checks.each = vec![EachCheck {
+            name: "gate".to_owned(),
+            app: None,
+            ci,
+        }];
+        Ok(read)
+    };
+    *project.read.lock().unwrap() = gate(Ci::Running);
+    *project.slow.lock().unwrap() = Some((Late::Lock, std::time::Duration::from_secs(12)));
+    assert!(matches!(
+        answer_within(
+            &project,
+            &project.ask(12),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            None
+        ),
+        Answer::MergeHeld { .. }
+    ));
+    let held_back = || project.holds.every()[0].held_back();
+    assert!(
+        matches!(
+            held_back(),
+            Some(mergehold::NotMerged::RequiredUnread { .. })
+        ),
+        "not read is never none required: {:?}",
+        held_back()
+    );
+
+    assert!(super::watched_once(&project));
+    assert!(
+        matches!(
+            held_back(),
+            Some(mergehold::NotMerged::WaitsForChecks { .. })
+        ),
+        "read, and still running: {:?}",
+        held_back()
+    );
+
+    *project.read.lock().unwrap() = gate(Ci::Passed);
+    assert!(super::watched_once(&project));
+    assert_eq!(held_back(), None, "Merge is offered");
+    assert!(
+        project.holds.every()[0].facts.ruleset.still_to_read(),
+        "the lock came late every time"
+    );
+
+    asked_once_more(&project);
+    let (pressed, reached) = pressed_as_shown(&project);
+    assert!(reached > 0, "the press acts: {pressed:?}");
 }
 
 /// The forge `o/r` is on.

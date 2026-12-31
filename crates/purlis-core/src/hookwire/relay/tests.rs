@@ -650,12 +650,17 @@ fn a_window_whose_link_ended_holds_no_ask_that_came_over_it() {
     ));
     let now = Instant::now();
 
-    heeding.unlinked(AGAIN);
+    assert!(!heeding.unlinked(AGAIN));
     assert_eq!(hooks.pending(now).len(), 1, "another link's end");
     heeding.linked(AGAIN);
-    heeding.unlinked(LINK);
+    assert!(
+        !heeding.unlinked(LINK),
+        "the lines come over another by now"
+    );
 
     assert!(hooks.pending(now).is_empty(), "the ask is still held");
+    assert!(heeding.unlinked(AGAIN));
+    assert!(!heeding.unlinked(AGAIN), "it ended before");
     let later = now + crate::harness::hooked::HOOK_TIMEOUT;
     hooks.time_out(later);
     assert!(hooks.lapsed(later).is_empty());
@@ -3095,8 +3100,8 @@ pub(super) fn says_what_goes(relaying: &Relaying, went: &Went) {
     });
     relaying.telling_of_values_untaken({
         let went = Arc::clone(went);
-        Box::new(move |chat| {
-            assert_eq!(chat, 3);
+        Box::new(move |chat, value| {
+            assert_eq!((chat, value), (3, "q7z9"));
             went.lock().unwrap().push("untaken");
         })
     });
@@ -3119,6 +3124,11 @@ fn a_host_replied(open: bool, said: Vec<Replied>) -> (Hearing, Went) {
                 Heard::SecretExec(_) => {
                     let text = "a value".to_owned();
                     vec![Replied::Wrote { text }, Replied::Ended]
+                }
+                Heard::ValueUntaken(untaken) => {
+                    assert_eq!(untaken.chat, 3);
+                    went.lock().unwrap().push("its chat named");
+                    return open;
                 }
                 _ => return open,
             };
@@ -3152,7 +3162,14 @@ fn a_value_no_window_said_it_took_is_told_of_before_its_line_is_over() {
     let why = "no room".to_owned();
     let (host, went) = a_host_answered(true, Answer::No { why });
     (host.answer)(42, read());
-    let refused = ["goes", "to those there", "handed on", "untaken", "over"];
+    let refused = [
+        "goes",
+        "to those there",
+        "handed on",
+        "untaken",
+        "its chat named",
+        "over",
+    ];
     assert_eq!(*went.lock().unwrap(), refused);
 }
 
@@ -3163,8 +3180,11 @@ fn a_line_lost_after_it_was_handed_on_is_open_until_the_window_goes_and_its_valu
     let went = Went::default();
     let relaying = Relaying::new({
         let went = Arc::clone(&went);
-        Box::new(move |_, _| {
-            went.lock().unwrap().push("handed on");
+        Box::new(move |_, heard| {
+            // The window is gone by the time its chat is named.
+            if !matches!(heard, Heard::ValueUntaken(_)) {
+                went.lock().unwrap().push("handed on");
+            }
             true
         })
     });

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { OwnerSaid, VouchSaid } from "./MergeRecords";
+import { OwnerSaid, PushesUnread, VouchSaid } from "./MergeRecords";
 import { Inert } from "./ui/secret-ask/SecretAsk";
 import type { LookShown, MergeShown, RulesetShown } from "./bindings";
 
@@ -37,6 +37,14 @@ export const LOCK_CHANGED =
 export const HELD_UNACCEPTED =
   "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.";
 
+/**
+ * **A merge held only because the project's `[merge_lineage]` waits for its Accept** (R-241): the
+ * rule that held it comes first on the row, as every rule does, and this says the project already
+ * allows it and what is missing.
+ */
+export const HELD_KEY_UNACCEPTED =
+  "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.";
+
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
  *  takes two presses whichever it is (Q268): this says what the second is asked over. The
  *  approving reviewer's login (Q277) comes after purlis's own words, as plain text. */
@@ -70,8 +78,10 @@ const namesOf = (names: readonly string[]) =>
  * isn't required is named as that. One a status passed, where the rule names an app, is named too:
  * only GitHub can tell which app posted it, and it doesn't check where the sign-in can bypass the
  * rule. Where the forge names no required check, the word is of all.
+ *
+ * What brings the press back is said in the press's own word: a request that `queues` is enqueued.
  */
-const checksSaid = (facts: MergeShown) =>
+const checksSaid = (facts: MergeShown, queues: boolean) =>
   [
     `${facts.by_required ? "Required checks" : "Checks"} ${facts.checks} as of ${clock(facts.read_at)}.`,
     ...(facts.required_unread
@@ -82,12 +92,12 @@ const checksSaid = (facts: MergeShown) =>
       : []),
     ...(facts.failed.length > 0
       ? [
-          `Failed: ${namesOf(facts.failed)}. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.`,
+          `Failed: ${namesOf(facts.failed)}. Re-run ${facts.failed.length === 1 ? "it" : "them"} on the forge, or have the chat push a fix. You can ${queues ? "enqueue" : "merge"} once ${facts.failed.length === 1 ? "it passes" : "they pass"}.`,
         ]
       : []),
     ...(facts.unknown.length > 0
       ? [
-          `purlis can't tell whether these required checks passed: ${namesOf(facts.unknown)}. It asks the forge again by itself.`,
+          `purlis can't tell whether ${facts.unknown.length === 1 ? "this required check" : "these required checks"} passed: ${namesOf(facts.unknown)}. It asks the forge again by itself. You can also merge the request on the forge.`,
         ]
       : []),
     ...(facts.waiting.length > 0
@@ -126,7 +136,7 @@ const clock = (secs: number) =>
  * chat may have written** (Q248): it is drawn as plain text, never as markdown or a link, and
  * nothing purlis says follows it, so no title can read as purlis's words.
  */
-export function MergeFacts({ facts }: { facts: MergeShown }) {
+export function MergeFacts({ facts, queues }: { facts: MergeShown; queues: boolean }) {
   return (
     <span className="merge-facts">
       {facts.reason !== null && (
@@ -134,14 +144,24 @@ export function MergeFacts({ facts }: { facts: MergeShown }) {
           <Inert text={facts.reason} />{" "}
         </>
       )}
-      {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts)} `}
+      {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts, queues)} `}
       <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
+      {facts.key_only && ` ${HELD_KEY_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && (
-        <> {facts.owner === null ? NOT_PUSHED_HERE : <OwnerSaid owner={facts.owner} />}</>
+        <>
+          {" "}
+          {facts.owner !== null ? (
+            <OwnerSaid owner={facts.owner} />
+          ) : facts.pushes_unread !== null ? (
+            <PushesUnread path={facts.pushes_unread} />
+          ) : (
+            NOT_PUSHED_HERE
+          )}
+        </>
       )}
       {facts.vouch !== null && (
         <>

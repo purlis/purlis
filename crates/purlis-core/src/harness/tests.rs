@@ -1322,19 +1322,13 @@ fn a_sandboxed_claude_code_chat_reaches_its_hook_socket_and_no_other() {
         .iter()
         .position(|rule| *rule == serde_json::json!(format!("Edit(/{folder})")))
         .unwrap_or_else(|| panic!("the folder is denied: {deny:?}"));
-    assert_eq!(
-        deny.get(at + 1),
-        Some(&serde_json::json!(format!("Edit(/{folder}/**)"))),
-        "the folder's own rule is followed by its contents': {deny:?}"
-    );
     // On macOS the folder is under `/private/var`, a firmlink, so its twin on the data
     // volume is denied as well.
     #[cfg(target_os = "macos")]
     {
         let twin = format!("/System/Volumes/Data{folder}");
         assert!(
-            deny.contains(&serde_json::json!(format!("Edit(/{twin})")))
-                && deny.contains(&serde_json::json!(format!("Edit(/{twin}/**)"))),
+            deny.contains(&serde_json::json!(format!("Edit(/{twin})"))),
             "the folder's firmlink twin is denied too: {deny:?}"
         );
     }

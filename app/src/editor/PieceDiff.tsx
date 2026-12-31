@@ -72,6 +72,7 @@ import { CheckResultsList, marksOf } from "./CheckResults";
 import { jumpTo } from "../fileJump";
 import { Notice } from "../Notice";
 import { useBranchMoved } from "./branchMoved";
+import { useChangesLookedAt } from "../changesLookedAt";
 import { Button } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { editorToolbar, ToolbarFile } from "../ui/tabs/Tabs";
@@ -100,6 +101,7 @@ type Warning = (Asked & { kind: "busy"; chats: BusyChat[] }) | (Asked & { kind: 
  * *Comparing…*; the branch moving reads it again behind the comparison drawn.
  */
 export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place; path: string }) {
+  useChangesLookedAt(plane, `branch ${cut.workspace}/${cut.repo}/${cut.piece ?? ""}`, [cut]);
   const [asked, setAsked] = useState(0);
   const [comparedTo, setComparedTo] = useState<Against>("base");
   /** The turn picked, or `null` for the latest: what one turn opens on, each time it is chosen. */

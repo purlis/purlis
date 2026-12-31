@@ -801,6 +801,86 @@ pub fn own_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
     judged(root, folder, names, false)
 }
 
+/// **What the app hands a turn of the reports that wait in one folder**, for a hook that cannot read
+/// it: nothing of it is taken yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandedOver {
+    /// The folder they wait in, and the names of their files: what the take names, once they are
+    /// printed ([`took_waiting`]).
+    pub folder: String,
+    pub names: Vec<String>,
+    /// What each hands the turn ([`handed`]), oldest first.
+    pub reports: Vec<Handback>,
+    /// Reports are kept for the place the hook takes its chat to be at, and the app has the chat at
+    /// another, or at none: it is handed none of those, and is told so ([`not_handed`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_elsewhere: bool,
+}
+
+/// Whether reports are kept in `folder`, where that is the name of a place's: nothing of them, and nothing
+/// of a chat's own.
+pub fn is_kept_for_a_place(root: &Path, folder: &str) -> bool {
+    let place = match folder.strip_prefix("workspace-") {
+        Some(name) if crate::contain::workspace_name_ok(name) => Place::Workspace(name.to_owned()),
+        None if folder == PLANE_ROOT_DIR => Place::PlaneRoot,
+        _ => return false,
+    };
+    !waiting(root, For::Place(&place)).is_empty()
+}
+
+/// `name`, a report in `folder`, is `bytes` long and no answer carries it: said in the log once, with none
+/// of its words.
+fn no_answer_carries(folder: &str, name: &str, bytes: usize) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let is_new = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((folder.to_owned(), name.to_owned()));
+    if is_new {
+        tracing::warn!(
+            "purlis: a report kept in {folder} is {bytes} bytes, more than one answer carries, so it is not \
+             handed over"
+        );
+    }
+}
+
+/// **The reports waiting for `whose`, of those `is_its` says so of by their files' names, as many as one
+/// answer of the app's carries**, oldest first: the rest wait for a later turn. One that no answer
+/// carries is passed over, and the log says so. And whose words they hold, as [`whose_words`] says it, of
+/// what was read here and no other reading of it.
+pub fn waiting_in_one_answer(
+    root: &Path,
+    whose: For<'_>,
+    is_its: impl Fn(&str) -> bool,
+) -> (HandedOver, Vec<Whose>) {
+    let mut over = HandedOver {
+        folder: folder_for(whose).unwrap_or_default(),
+        ..HandedOver::default()
+    };
+    let (mut of, mut bytes) = (Vec::new(), 0);
+    for one in waiting(root, whose) {
+        if !is_its(&one.name) {
+            continue;
+        }
+        let reports = handed(std::slice::from_ref(&one), |one| sealed(root, one));
+        let its = serde_json::to_string(&reports).map_or(0, |json| json.len()) + one.name.len();
+        if its > crate::dispatchtalk::IN_ONE_ANSWER {
+            // The ones after it do not wait for that.
+            no_answer_carries(&over.folder, &one.name, its);
+            continue;
+        }
+        bytes += its;
+        if bytes > crate::dispatchtalk::IN_ONE_ANSWER {
+            break;
+        }
+        of.extend(whose_words_in(root, &one));
+        over.reports.extend(reports);
+        over.names.push(one.name);
+    }
+    (over, of)
+}
+
 /// Whether `folder` is the name of one reports wait in.
 fn a_folder(folder: &str) -> bool {
     folder
@@ -3684,6 +3764,75 @@ mod tests {
         orphan(root, 6);
         assert_eq!(whose_wait(root, For::Place(&ops())), [Whose::NotKnown]);
         assert_eq!(take(root, For::Place(&ops())), vec![a_report("done")]);
+    }
+
+    /// #10619: what a hook that cannot read the folder is handed is what one that can is, said once.
+    #[test]
+    fn the_app_hands_over_what_waits_and_whose_it_is_with_nothing_taken() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let of = Some("01K5XWB3QZ0000000000000000");
+        leave_of(root, For::Chat(3), &a_report("the first"), of).unwrap();
+        leave(root, For::Chat(3), &a_report("the second")).unwrap();
+        leave(root, For::Chat(4), &a_report("another chat's")).unwrap();
+        // Left by another program: a chat's words, and no more.
+        let mut by_hand = a_report("by hand");
+        by_hand.answered = Some(Answered::Started);
+        let theirs = dir(root).join("chat-3").join(format!("{:040}.json", 9));
+        std::fs::write(&theirs, serde_json::to_string(&by_hand).unwrap()).unwrap();
+        let here = waiting(root, For::Chat(3));
+        let names: Vec<String> = here.iter().map(|one| one.name.clone()).collect();
+        assert_eq!(names.len(), 3);
+
+        let (over, whose) = waiting_in_one_answer(root, For::Chat(3), |_| true);
+
+        assert_eq!(over.folder, "chat-3");
+        assert_eq!(over.names, names);
+        assert_eq!(
+            over.reports,
+            own_waiting(root, "chat-3", &names).handed(&here)
+        );
+        assert!(over.reports.contains(&a_report("by hand")), "{over:?}");
+        assert_eq!(whose, whose_words(root, "chat-3", &names));
+        assert_eq!(waiting(root, For::Chat(3)).len(), 3, "nothing is taken");
+
+        let (some, _) = waiting_in_one_answer(root, For::Chat(3), |name| name == names[1]);
+        assert_eq!(some.names, names[1..2]);
+        let (none, whose) = waiting_in_one_answer(root, For::Chat(9), |_| true);
+        assert!(none.names.is_empty() && none.reports.is_empty() && whose.is_empty());
+    }
+
+    /// #10619: an answer past what an asker reads would hand over none of them.
+    #[test]
+    fn the_app_hands_over_as_many_reports_as_one_answer_carries_and_the_rest_later() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let long = "x".repeat(crate::handoff::MOST_REPORT_BYTES);
+        for _ in 0..20 {
+            leave(root, For::Chat(3), &a_report(&long)).unwrap();
+        }
+
+        let mut turns = 0;
+        while !waiting(root, For::Chat(3)).is_empty() {
+            turns += 1;
+            assert!(turns < 20, "each turn takes some");
+            let (over, _) = waiting_in_one_answer(root, For::Chat(3), |_| true);
+            assert!(!over.names.is_empty());
+            assert!(serde_json::to_string(&over).unwrap().len() < 63 * 1024);
+            took_waiting(root, &over.folder, &over.names);
+        }
+        assert!(turns > 1);
+
+        // One that no answer carries holds back none that waits after it.
+        let folder = dir(root).join("chat-3");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut too_long = a_report("by hand");
+        too_long.from = "x".repeat(64 * 1024);
+        let by_hand = serde_json::to_string(&too_long).unwrap();
+        std::fs::write(folder.join(format!("{:040}.json", 1)), by_hand).unwrap();
+        leave(root, For::Chat(3), &a_report("after it")).unwrap();
+        let (over, _) = waiting_in_one_answer(root, For::Chat(3), |_| true);
+        assert_eq!(over.reports, [a_report("after it")]);
     }
 
     #[test]

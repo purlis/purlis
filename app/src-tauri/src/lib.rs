@@ -38,6 +38,8 @@ mod about;
 mod activity;
 mod agentidentity;
 mod alerts;
+#[cfg(test)]
+mod anystep;
 mod arrived;
 mod artifact_links;
 mod artifact_places;
@@ -353,6 +355,7 @@ mod vaultswaiting;
 mod views;
 mod waitback;
 mod waitends;
+mod waitstarts;
 mod watchset;
 mod windowevents;
 mod windowprefs;

@@ -1613,6 +1613,21 @@ pub fn holds_lines(dir: &Path, chat: u32) -> bool {
             .is_ok_and(|file| file.len() > 0)
 }
 
+/// **Whether a hook of chat `chat` may have spooled anything**, one still being written included. A
+/// folder that is there and does not list may hold a line too.
+pub fn may_hold_lines(dir: &Path, chat: u32) -> bool {
+    let is_missing = |why: &io::Error| why.kind() == io::ErrorKind::NotFound;
+    let in_folder = match std::fs::read_dir(folder_for(dir, chat)) {
+        Ok(mut names) => names.next().is_some(),
+        Err(why) => !is_missing(&why),
+    };
+    in_folder
+        || match file_for(dir, chat).symlink_metadata() {
+            Ok(file) => file.len() > 0,
+            Err(why) => !is_missing(&why),
+        }
+}
+
 /// [`end_chat`] for a host that has nowhere to record a line: chat `chat`'s keys are dropped
 /// and nothing is drained, so what its spool holds is `no-key` to a host that can.
 pub fn forget_chat(dir: &Path, chat: u32) -> io::Result<()> {

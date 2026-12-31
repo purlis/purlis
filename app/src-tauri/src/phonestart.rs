@@ -49,6 +49,7 @@ pub(crate) fn start(held: &Held, asked: &StartForAPhone) -> (AskOutcome, Option<
         Ok(arrived) => {
             let session = arrived.session;
             tracing::info!("purlis: chat {session} was started from {}", asked.by);
+            held.a_phone_reached(session);
             held.arrived(arrived);
             (AskOutcome::Done {}, Some(session))
         }

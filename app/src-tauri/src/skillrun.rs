@@ -69,6 +69,9 @@ pub type Tokens = Arc<dyn Fn(u32) -> Option<u64> + Send + Sync + 'static>;
 pub type Copies =
     Arc<dyn Fn(u32, &purlis_core::skilluse::Starting<'_>) -> CopySaid + Send + Sync + 'static>;
 
+/// **Told as a run opens in a chat**, with the chat's number and the run's id (#10711).
+pub type Opens = Arc<dyn Fn(u32, &str) + Send + Sync + 'static>;
+
 /// **What a watched chat did** (SK-16): what a grade waits for of the chat it asked purlis for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Watched {
@@ -110,6 +113,8 @@ pub struct SkillRuns {
     /// by chat and run id: what its tokens so far are counted from. A chat's go once it has no
     /// run open.
     started_at: Mutex<std::collections::HashMap<(u32, String), u64>>,
+    /// Who is told as a run opens ([`Self::when_one_opens`]): nobody until one is given.
+    opens: Mutex<Option<Opens>>,
     /// How a run's copy is worked out ([`Self::name_copies_by`]): none until it is told.
     copies: Mutex<Option<Copies>>,
     /// Whose copy each open run is of, by chat and run id, worked out once a run: a chat's go
@@ -128,6 +133,7 @@ impl SkillRuns {
             teller: Mutex::new(None),
             tokens: Mutex::new(None),
             started_at: Mutex::new(std::collections::HashMap::new()),
+            opens: Mutex::new(None),
             copies: Mutex::new(None),
             copied: Mutex::new(std::collections::HashMap::new()),
             watched: Mutex::new(std::collections::HashMap::new()),
@@ -180,6 +186,18 @@ impl SkillRuns {
     /// How each chat's tokens are read from now on, for the tokens of its open run (SK-26).
     pub fn count_tokens_by(&self, tokens: Tokens) {
         *self.tokens.lock().unwrap_or_else(PoisonError::into_inner) = Some(tokens);
+    }
+
+    /// Calls `opens` as each run opens from now on, with no lock held.
+    pub fn when_one_opens(&self, opens: Opens) {
+        *lock(&self.opens) = Some(opens);
+    }
+
+    fn opened(&self, chat: u32, run: &str) {
+        let opens = lock(&self.opens).clone();
+        if let Some(opens) = opens {
+            opens(chat, run);
+        }
     }
 
     /// **How each run's copy is worked out from now on**, for the copy its chip names (#6083).
@@ -285,10 +303,11 @@ impl SkillRuns {
             let opened = now
                 .as_ref()
                 .filter(|now| was.as_ref().is_none_or(|was| was.id != now.id))
-                .map(|now| now.skill.clone());
+                .map(|now| (now.skill.clone(), now.id.clone()));
             (now, opened)
         };
-        if let Some(skill) = opened {
+        if let Some((skill, run)) = opened {
+            self.opened(call.chat, &run);
             self.tell_watching(call.chat, Watched::Started(skill));
         }
         let told = self.filled(call.chat, told);
@@ -300,7 +319,7 @@ impl SkillRuns {
     /// into it ([`Tracker::report`]).
     pub fn reported(&self, report: &purlis_core::hookwire::Report) {
         let key = report.chat.to_string();
-        let told = {
+        let (opened, told) = {
             let mut runs = self.runs();
             let reported = runs.report(&key, report, now_ms(), || None);
             if report.agent.is_none() {
@@ -339,8 +358,11 @@ impl SkillRuns {
             if reported.closed.is_empty() && reported.opened.is_empty() {
                 return;
             }
-            open_of(&runs, &key)
+            (reported.opened, open_of(&runs, &key))
         };
+        for run in &opened {
+            self.opened(report.chat, &run.id);
+        }
         let told = self.filled(report.chat, told);
         self.tell(report.chat, told);
     }

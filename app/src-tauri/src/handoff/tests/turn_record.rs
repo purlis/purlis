@@ -10,6 +10,7 @@ use purlis_core::dispatched::InPrompt;
 use purlis_core::dispatched::turns::{Delivery, Kind, Page, SentBy, TaskEnded};
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_session_protocol::asks::AskOutcome;
+use purlis_session_protocol::session::PromptHolds;
 
 use super::*;
 use crate::smartclose::Unsure;
@@ -586,7 +587,8 @@ fn told_of(cause: Unsure) -> &'static str {
         }
         Unsure::PutAside => {
             "Nothing was sent: the prompt may not be empty, as words there may have been put aside. \
-             Send it two messages on your computer, one after the other's turn, then yours again."
+             After a minute at rest, send it a message on your computer, twice if needed, then yours \
+             again."
         }
     }
 }
@@ -782,6 +784,138 @@ fn a_key_not_followed_during_a_turn_holds_a_phone_s_message_back_until_a_line_is
     reports_event(&held, chat, Event::Stop);
     let came_to = sent_from_a_phone_and_read(&held, chat, || {});
     assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+/// A Codex chat in `held`, at rest.
+fn a_codex_chat_at_rest(held: &Held, plane: &Plane) -> u32 {
+    use purlis_core::hookwire::{Conversation, Report};
+    let start = purlis_core::start::Start {
+        profile: Some("cx".to_owned()),
+        persona: Some("ops".to_owned()),
+        name: "1".to_owned(),
+        cwd: Some(plane.root.clone()),
+        without_sandbox: Some(purlis_core::sandbox::OptOut { reason: None }),
+        ..Default::default()
+    };
+    let ready = purlis_core::start::ready(&start, &plane.root).expect("the Codex chat starts");
+    let chat = Chat {
+        program: ready.program.clone(),
+        cwd: ready.cwd.clone(),
+        name: "1".to_owned(),
+        resume: ready.session.clone(),
+        profile: Some("cx".to_owned()),
+        persona: Some("ops".to_owned()),
+        ..Default::default()
+    };
+    let chat = held
+        .chats()
+        .start_ready(&chat, &ready, STARTING)
+        .expect("it runs");
+    for event in [Event::UserPromptSubmit, Event::Stop] {
+        // Codex names no process of its own.
+        held.hooks().board().reported(&Report {
+            chat,
+            event,
+            conversation: Conversation::Unknown,
+            pid: None,
+            agent: None,
+            detail: purlis_core::state::Detail::default(),
+        });
+    }
+    chat
+}
+
+#[test]
+fn a_quiet_time_after_ctrl_s_is_enough_only_where_the_harness_never_says_it_sits_idle() {
+    let left_after = |held: &Held, chat: u32| {
+        let closing = held.closing();
+        closing.lines_lapse_when_at_rest_for(Duration::ZERO);
+        held.operator_input(chat, b"a draft\x13").expect("typed");
+        for line in [&b"one\r"[..], b"two\r"] {
+            held.operator_input(chat, line).expect("typed");
+            closing.own_turn_began(chat, std::time::Instant::now());
+            closing.own_turn_ended(chat, std::time::Instant::now());
+        }
+        closing.left_in_prompt(chat)
+    };
+
+    let plane = a_plane_with_personas();
+    let (planes, id, claude_code) = a_steward_chat(&Pretend::default(), &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, claude_code);
+    assert_eq!(left_after(&held, claude_code), InPrompt::NotKnown);
+
+    let plane = Plane::new().with_a_codex_persona();
+    let planes = planes_on(&Pretend::default());
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let codex = a_codex_chat_at_rest(&held, &plane);
+    assert_eq!(left_after(&held, codex), InPrompt::Nothing);
+}
+
+/// A chat at rest that a relaunched window reattached to, which its new host has run on.
+fn a_chat_reattached(plane: &Plane) -> (Pretend, Planes, Arc<Held>, u32) {
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let at_quit = held.chats().record();
+    bounded("the app that went, closing its project", move || {
+        drop((host, planes, held));
+    });
+    let relaunched = Pretend::default();
+    relaunched.leaves_running(chat, None);
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    held.reopen(size, Ok(at_quit), purlis_core::reopen::Choice::ReopenAll);
+    assert_eq!(relaunched.reattached(), [chat], "precondition: reattached");
+    rests(&held, chat);
+    (relaunched, planes, held, chat)
+}
+
+#[test]
+fn a_chat_reattached_takes_a_phone_s_message_with_no_line_typed_where_the_host_knows_it_is_empty() {
+    // #10601
+    let plane = a_plane_with_personas();
+    let (host, _planes, held, chat) = a_chat_reattached(&plane);
+    host.prompts_hold(Some(PromptHolds::Nothing));
+
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+    assert_eq!(host.typed(chat).len(), 1, "purlis's own line, and no other");
+}
+
+#[test]
+fn a_chat_reattached_is_refused_as_before_where_the_host_does_not_know_that_it_is_empty() {
+    for holds in [
+        None,
+        Some(PromptHolds::NotKnown),
+        Some(PromptHolds::Something),
+    ] {
+        let plane = a_plane_with_personas();
+        let (host, _planes, held, chat) = a_chat_reattached(&plane);
+        host.prompts_hold(holds);
+        assert_eq!(
+            refused_at_once(&held, chat),
+            NOT_KNOWN_SINCE_A_RESTART,
+            "{holds:?}"
+        );
+        assert!(host.typed(chat).is_empty(), "{holds:?}");
+    }
+}
+
+#[test]
+fn words_typed_since_a_chat_was_reattached_hold_a_phone_s_message_back_whatever_the_host_says() {
+    let plane = a_plane_with_personas();
+    let (host, _planes, held, chat) = a_chat_reattached(&plane);
+    host.prompts_hold(Some(PromptHolds::Nothing));
+    held.operator_input(chat, b"half a thought").expect("typed");
+    assert_eq!(refused_at_once(&held, chat), WORDS_NOT_SENT);
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
 }
 
 #[test]

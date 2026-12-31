@@ -1393,9 +1393,7 @@ fn every_projects_purlis_files_are_held_by_name_and_no_projects_vault_is_read() 
             "{state}"
         );
         assert!(
-            settings
-                .deny
-                .contains(&format!("Read(//**/{state}/vaults/**)")),
+            settings.keeps("Read", format!("/any/where/{state}/vaults/ops.json")),
             "{state}"
         );
     }
@@ -1473,10 +1471,9 @@ fn the_persons_own_claude_code_settings_are_never_written_at_either_level() {
                 "{level:?}: {path} is written: {filesystem}"
             );
             // Its Edit tool: refused by name.
-            let rule = format!("Edit(/{path})");
             assert!(
-                settings.deny.contains(&rule),
-                "{level:?}: no {rule} in {:?}",
+                settings.keeps("Edit", &path),
+                "{level:?}: {path} in {:?}",
                 settings.deny
             );
         }
@@ -1676,9 +1673,7 @@ fn the_floor_holds_the_plugin_and_git_hooks_a_chat_is_armed_with() {
                         "{deny_write:?}"
                     );
                     assert!(
-                        settings
-                            .deny
-                            .contains(&format!("Edit(/{}/**)", folder.display())),
+                        settings.keeps("Edit", folder.join("x")),
                         "{:?}",
                         settings.deny
                     );

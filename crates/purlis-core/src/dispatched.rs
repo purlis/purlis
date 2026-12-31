@@ -170,10 +170,26 @@ pub enum What {
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
     TookHandbacks { folder: String, names: Vec<String> },
+    /// **The reports waiting for this chat, with their words** (#10619), read and left where they are:
+    /// asked by a hook that runs inside its chat's sandbox, which cannot read the folder they wait in.
+    /// It names no folder: the app reads the one of the chat whose token the line carries, or with
+    /// `of_its_place` that chat's place's, as its own record says where the chat is. Of its place's,
+    /// those that waited there as the chat began.
+    ///
+    /// `taken_to_be_at` is the folder of the place the hook takes the chat to be at. Nothing is read there
+    /// for the chat: where it is another than the app's record says, the answer says whether any are kept
+    /// there ([`crate::handback::HandedOver::kept_elsewhere`]).
+    WaitingReports {
+        #[serde(default)]
+        of_its_place: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taken_to_be_at: Option<String>,
+    },
     /// **The messages waiting for this chat** (#9718), read and left where they are: asked by the
-    /// chat's own hook as its turn begins, where none waits on its own disk. The app leaves a
-    /// message on its own machine, which a chat on a pool's runner does not read. It names no
-    /// chat: what is handed over is what waits for the chat whose token the line carries.
+    /// chat's own hook as its turn begins, where none waits on its own disk, or its sandbox keeps it
+    /// from reading there. The app leaves a message on its own machine, which a chat on a pool's
+    /// runner does not read. It names no chat: what is handed over is what waits for the chat whose
+    /// token the line carries.
     Messages,
     /// **The turn has read the messages named `names`** waiting for this chat
     /// ([`crate::dispatchtalk::waiting`]): the app takes them off disk, and says which it took.
@@ -203,6 +219,10 @@ pub enum Answered {
     /// The reports a [`What::TookHandbacks`] named that the app took, and which of those it
     /// wrote.
     Took { taken: crate::handback::Taken },
+    /// The reports waiting for this chat ([`What::WaitingReports`]): as many as one answer carries.
+    WaitingReports {
+        waiting: crate::handback::HandedOver,
+    },
     /// The messages waiting for this chat, oldest first, each with its file's name
     /// ([`What::Messages`]): as many as one answer carries
     /// ([`crate::dispatchtalk::waiting_in_one_answer`]).
@@ -771,8 +791,6 @@ pub fn owes_at_turn_end(from: &HandedFrom) -> bool {
 /// record names. `by_head` is a fresh read of the forge, asked for no other report. One that
 /// failed, or that answers a merged or closed request or none, starts nothing: the task ends at
 /// its report.
-///
-/// Nothing calls it yet: the report path does once every way a wait ends is built.
 pub fn starts_waiting<E>(
     outcome: Outcome,
     by_head: impl FnOnce() -> Result<Option<crate::forge::pr::Request>, E>,
@@ -1089,6 +1107,8 @@ struct Task {
     report: Option<Kept>,
     /// How far ending it has got, from its report on (#1485).
     end: Option<End>,
+    /// The request it waited on merged or closed ([`Ledger::wait_over`]).
+    wait_over: bool,
     /// A turn began in it after its report: the bound on the reporting turn is spent.
     later_turn: bool,
     /// After its report, it was last seen waiting on work of its own (#3921): its bound does
@@ -2964,9 +2984,16 @@ impl Ledger {
         let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
         let entry = self.tasks.entry(task).or_default();
         entry.end = Some(End::Reported);
+        entry.wait_over = true;
         entry.later_turn = in_a_turn;
         entry.bound_owed = false;
         in_a_turn
+    }
+
+    /// Whether [`Self::wait_over`] was said of task `task`: it is ending, so it is told nothing
+    /// more.
+    pub fn wait_is_over(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|entry| entry.wait_over)
     }
 
     /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**
@@ -3104,17 +3131,21 @@ impl Ledger {
     /// by what is known to be there, whatever turn has begun or ended since, and anything else by
     /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
     pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
-        let for_a_phone = self
-            .landed
-            .get(&chat)
-            .is_some_and(|told| told.contains(&Landed::FromAPhone));
-        if !for_a_phone {
+        if !self.holds_a_line_for_a_phone(chat) {
             return self.nudge_step(chat, seen);
         }
         if prompt != InPrompt::Nothing {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// Whether a message from a phone waits for chat `chat`'s next line, which only a prompt known to
+    /// be empty takes.
+    pub fn holds_a_line_for_a_phone(&self, chat: u32) -> bool {
+        self.landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone))
     }
 
     /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for

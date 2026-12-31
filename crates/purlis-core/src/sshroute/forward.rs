@@ -315,7 +315,7 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
             let said = forward
                 .said
                 .lock()
-                .map(|said| crate::shown::short(said.trim()))
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said.trim())))
                 .unwrap_or_default();
             Err(if said.is_empty() {
                 why

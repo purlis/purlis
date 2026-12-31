@@ -66,8 +66,10 @@ fn a_merge_refused_for_a_waiting_policy_says_it_isnt_accepted_until_the_person_a
 fn a_chats_own_head_waits_for_the_person_wherever_the_route_enforces_merges() {
     let (root, _home) = app_plane("[policy]\ntemplate = \"watch\"\n");
     press(root.path());
-    let carried =
-        |chain: Option<&str>| own_head_is_carried(PolicyMergeStance::of(root.path(), chain));
+    let carried = |chain: Option<&str>| {
+        let floors = telling(ChatFloors::fixed(chain));
+        own_head_is_carried(PolicyMergeStance::for_chat(root.path(), floors))
+    };
     assert!(!carried(None), "watch, with no opt-in");
     commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
     assert!(!carried(None), "opted in, not accepted");
@@ -89,9 +91,26 @@ fn a_chat_that_runs_elsewhere_has_its_merge_held_where_the_person_accepted_that_
         let (root, _home) = app_plane(&format!("[policy]\nguards.merge = \"{mode}\"\n"));
         press(root.path());
         let carried =
-            |floors| own_head_is_carried(PolicyMergeStance::for_chat(root.path(), floors));
+            |floors| own_head_is_carried(PolicyMergeStance::for_chat(root.path(), telling(floors)));
         assert!(carried(ChatFloors::fixed(None)), "{mode}: a chat here");
         assert!(!carried(ChatFloors::away(None)), "{mode}: a chat elsewhere");
+    }
+}
+
+/// `floors`, with someone to tell of every merge.
+pub(super) fn telling(floors: ChatFloors) -> ChatFloors {
+    struct Tells;
+    impl MergeTeller for Tells {
+        fn can_tell(&self) -> bool {
+            true
+        }
+        fn tell(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) -> bool {
+            true
+        }
+    }
+    ChatFloors {
+        teller: std::sync::Arc::new(Tells),
+        ..floors
     }
 }
 
@@ -110,9 +129,28 @@ fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
 pub(super) fn sent_by_its_owner(
     stance: PolicyMergeStance,
     asks: Option<Box<dyn crate::forge::proxy::HeldSink>>,
-    (method, target, body): (&str, &str, &str),
+    sent: (&str, &str, &str),
 ) -> crate::forge::proxy::Outcome {
     use crate::forge::createdbranches::{AtMerge, OwnedTip, Standing};
+    let own = Standing::Own(OwnedTip {
+        tip: "1".repeat(40),
+        fast_forward_only: false,
+    });
+    let standing =
+        std::sync::Arc::new(move |_: &crate::forge::createdbranches::HeadToMerge<'_>| {
+            AtMerge::vouched_by(own.clone(), "01JB0000000000000000000009")
+        });
+    sent_where(stance, asks, standing, sent)
+}
+
+/// [`sent_by_its_owner`], where the app's records say `standing` of the chat and the request's
+/// head: the branch `mine`, at `1` * 40.
+pub(super) fn sent_where(
+    stance: PolicyMergeStance,
+    asks: Option<Box<dyn crate::forge::proxy::HeldSink>>,
+    standing: crate::forge::proxy::MergeStanding,
+    (method, target, body): (&str, &str, &str),
+) -> crate::forge::proxy::Outcome {
     use crate::forge::proxy::{
         AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
         ForgeProxy, ForgeRepoId, Inbound, Kind, Node, ObjectRepo, PullHead, PullRef, RequestHead,
@@ -144,15 +182,8 @@ pub(super) fn sent_by_its_owner(
             })
         }
     }
-    let pin = "1".repeat(40);
-    let own = Standing::Own(OwnedTip {
-        tip: pin.clone(),
-        fast_forward_only: false,
-    });
     let proxy = ForgeProxy::new(Box::new(Signed), Box::new(Seven))
-        .with_standing(std::sync::Arc::new(move |_| {
-            AtMerge::vouched_by(own.clone(), "01JB0000000000000000000009")
-        }))
+        .with_standing(standing)
         .with_merge_stance(std::sync::Arc::new(stance));
     let proxy = match asks {
         Some(asks) => proxy.with_held(asks),
@@ -178,4 +209,13 @@ pub(super) fn sent_by_its_owner(
             body: body.as_bytes(),
         },
     )
+}
+
+/// #10664: a route nobody gave a teller tells nobody, so it carries no merge.
+#[test]
+fn a_route_with_nobody_to_tell_the_person_carries_no_merge() {
+    let (root, _home) = app_plane("[policy]\nguards.merge = \"off\"\n");
+    press(root.path());
+    let stance = PolicyMergeStance::for_chat(root.path(), ChatFloors::fixed(None));
+    assert!(!own_head_is_carried(stance));
 }

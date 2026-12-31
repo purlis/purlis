@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+use super::alone::{Alone, Offer, THE_KEY, Took};
 use super::word::{Line as Going, Lines, Said, Word};
 use super::*;
 use crate::attendance::ClaudeCodeMode;
@@ -19,7 +20,7 @@ use crate::dispatchrecord::{Drawing, Running};
 use crate::hookwire::relay::Heard as Line;
 use crate::hookwire::{Output, Tickets};
 use crate::secrets::seen::Teller;
-use crate::secrets::seen::given::{Given, Part, Taken};
+use crate::secrets::seen::given::{Given, Masks, Part, Taken};
 
 /// **What the window tells the home of its chats**: what changed since it last told it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,6 +50,13 @@ pub struct Telling {
     /// with nothing else in the telling where nothing else changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Said>,
+    /// What the window made of the list the home offered ([`HomeHolds::offer`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<Took>,
+    /// Each chat of [`HomeHolds::to_mark`] that this window marked, by number and id: it is marked on
+    /// the disk as this is said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<(u32, Option<String>)>,
     /// The stops pressed in this window that the home has not answered for (#2226). One it answered
     /// is told again with no harm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -83,6 +91,21 @@ pub struct HomeHolds {
     /// window counts it as one that may repeat what it does not know, from then on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untaken: Vec<(u32, Option<String>)>,
+    /// Those of [`Self::untaken`] that this is so of only until the window has taken what the home
+    /// knows alone. A window that does not know this counts them as the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_come: Vec<(u32, Option<String>)>,
+    /// Those of [`Self::untaken`] a mark on the disk still stands for, to a window that gave this home its
+    /// own masks: it marks each for good, and says so ([`Telling::marked`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_mark: Vec<(u32, Option<String>)>,
+    /// The list of that, to a window that gave this home its own masks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Offer>,
+    /// Some value is known to no process there is, as a host ended before a window took it: any chat
+    /// there was may repeat it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_is_gone: bool,
     /// What it does of stops (#2226); none from a home that carries out none, which leaves each to
     /// its window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,8 +167,10 @@ pub(super) struct Holds {
     tellers: HashMap<u32, Arc<Teller>>,
     /// The number of each teller that told a value, one of a closed chat among them.
     told_values: BTreeSet<u64>,
-    /// [`HomeHolds::untaken`].
-    untaken: BTreeSet<(u32, Option<String>)>,
+    /// What this home knows and no window does.
+    alone: Alone,
+    /// Each link there that gave this home its masks: what it knows alone is given to no other.
+    gave: BTreeSet<u64>,
 }
 
 /// **What a home that is purlis's app masks beside what its own process read** (#10619): what its
@@ -222,15 +247,14 @@ impl Home {
     /// [`Self::of`], in a process that is purlis's app: a window gives it what it masks, and
     /// `lines` counts what may put that out of date, in every project of the process.
     pub fn of_the_app(root: &Path, lines: Arc<Lines>) -> Self {
-        Self {
-            relies: Some(Relies {
-                given: Given::default(),
-                word: lines.word_of(root),
-                lines,
-                since: u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(u64::MAX),
-            }),
-            ..Self::of(root)
-        }
+        let mut home = Self::of(root);
+        home.relies = Some(Relies {
+            given: Given::default(),
+            word: lines.word_of(root),
+            lines,
+            since: u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(u64::MAX),
+        });
+        home
     }
 
     /// [`Self::of_the_app`], which looks for `most` digests a window gave it at most.
@@ -264,7 +288,26 @@ impl Home {
         if taken == Taken::WholeWithLess {
             relies.word.one_was_lost();
         }
+        let mut holds = lock(&self.holds);
+        if holds.links.contains(&link) {
+            holds.gave.insert(link);
+        }
         Ok(())
+    }
+
+    /// **Part `at` of the list `name`, of what this home knows alone** ([`HomeHolds::offer`]), for the
+    /// window on `link`: only one that holds the project and gave its own masks.
+    pub fn gives_masks(&self, link: u64, name: &str, at: usize) -> Result<Part, String> {
+        let holds = lock(&self.holds);
+        if !(holds.links.contains(&link) && holds.gave.contains(&link)) {
+            return Err("this link is given nothing of what this home masks".to_owned());
+        }
+        let part = if name == THE_KEY {
+            Masks::of_the_key().and_then(|key| key.as_a_list(None).parts.get(at).cloned())
+        } else {
+            holds.alone.part(name, at)
+        };
+        part.ok_or_else(|| "this home has no such list".to_owned())
     }
 
     /// **Whether what this process masks is all that a chat can repeat**, at `now`.
@@ -272,6 +315,9 @@ impl Home {
         let Some(relies) = &self.relies else {
             return false;
         };
+        if relies.lines.mark.is_of_one_gone() {
+            return false;
+        }
         // What a chat told is let go of for room, and nothing says so.
         if !crate::secrets::seen::keeps_all_of(&lock(&self.holds).told_values) {
             return false;
@@ -297,15 +343,22 @@ impl Home {
         kept.then_some(relies.since)
     }
 
-    /// No window took the value chat `chat` read: the next one is told that it may repeat what
-    /// that window does not know.
-    pub fn no_window_took_the_value(&self, chat: u32) {
-        if self.relies.is_none() {
+    /// **No window took `value`, which chat `chat` read**: the next one takes it from here, and is told
+    /// that the chat may repeat what that window does not know until it has. The disk says so before
+    /// this returns, or this home relies on its masks no more.
+    pub fn no_window_took_the_value(&self, chat: u32, value: &str) {
+        let Some(relies) = &self.relies else {
             return;
+        };
+        if !relies.lines.mark.makes() {
+            relies.word.one_was_lost();
         }
+        let masks = crate::secrets::tells::may_be_told(value)
+            .then(|| Masks::of_a_told(value, relies.given.the_files_key()))
+            .flatten();
         let mut holds = lock(&self.holds);
         let id = holds.chats.get(&chat).and_then(|one| one.id.clone());
-        holds.untaken.insert((chat, id));
+        holds.alone.learns((chat, id), masks);
     }
 
     /// **Keeps what the window tells**, and answers what the home holds against it.
@@ -330,6 +383,10 @@ impl Home {
         if let Some(meanwhile) = lock(&self.stops.meanwhile).take() {
             meanwhile();
         }
+        #[cfg(unix)]
+        let stays = self.stops.keeps_the_facts_of();
+        #[cfg(not(unix))]
+        let stays = BTreeSet::<u32>::new();
         let mut holds = lock(&self.holds);
         // Another window may have taken the project meanwhile.
         holds.takes_from(link, &telling)?;
@@ -342,7 +399,6 @@ impl Home {
             writing: holds.writing > 0,
             lines_ended: self.relies.as_ref().map(|relies| relies.lines.ended()),
             since: self.relies.as_ref().map(|relies| relies.since),
-            untaken: holds.untaken.iter().cloned().collect(),
             ..HomeHolds::default()
         };
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
@@ -385,15 +441,41 @@ impl Home {
             let kept = holds.chats.keys();
             let gone: Vec<u32> = kept.filter(|chat| !told.contains(chat)).copied().collect();
             for chat in gone {
-                holds.forget(chat);
+                // A window tells its chats before it has put each back. A stop goes on by what was
+                // told of its chat, and of the one that asked: nothing else is answered from it.
+                if stays.contains(&chat) {
+                    holds.aside.insert(chat);
+                } else {
+                    holds.forget(chat);
+                }
             }
         }
         for chat in telling.gone {
             holds.close(chat);
         }
+        let mut done_with = 0;
         // Last, and under the same hold: what it says is all is so of these facts.
-        if let (Some(said), Some(relies)) = (telling.word, &self.relies) {
-            relies.word.says(link, said, Instant::now());
+        if let Some(relies) = &self.relies {
+            if let Some(said) = telling.word {
+                relies.word.says(link, said, Instant::now());
+            }
+            if holds.gave.contains(&link) {
+                if let Some(took) = &telling.took {
+                    done_with += holds.alone.took(link, took);
+                }
+                done_with += holds.alone.are_marked(&telling.marked);
+                lower.offer = holds.alone.offers(link);
+                lower.to_mark = holds.alone.to_mark().into_iter().collect();
+            }
+            lower.one_is_gone = relies.lines.mark.is_of_one_gone();
+        }
+        let to_come = holds.alone.to_come(link);
+        lower.untaken = holds.alone.never().union(&to_come).cloned().collect();
+        lower.to_come = to_come.into_iter().collect();
+        drop(holds);
+        // The disk may take its time.
+        if let Some(relies) = &self.relies {
+            relies.lines.mark.is_done_with(done_with);
         }
         Ok(lower)
     }
@@ -417,6 +499,8 @@ impl Home {
     pub fn let_go_by(&self, link: u64) {
         let mut holds = lock(&self.holds);
         holds.links.remove(&link);
+        holds.gave.remove(&link);
+        holds.alone.is_left_by(link);
         holds.left_behind();
         if let Some(relies) = &self.relies {
             relies.word.let_go_by(link);
@@ -514,6 +598,16 @@ impl Home {
     }
 }
 
+impl Drop for Home {
+    /// What it knew alone is known to nobody from now on.
+    fn drop(&mut self) {
+        if let Some(relies) = &self.relies {
+            let marks = lock(&self.holds).alone.marks();
+            relies.lines.mark.is_left_with(marks);
+        }
+    }
+}
+
 impl Holds {
     /// Whether `telling` is taken from `link`, or why it is not.
     fn takes_from(&self, link: u64, telling: &Telling) -> Result<(), String> {
@@ -597,7 +691,7 @@ impl Holds {
             self.wrote.retain(|one| one.chat != chat || one.id != id);
         }
         // Known by its number alone, which the next chat may have. One with an id may be resumed.
-        self.untaken.remove(&(chat, None));
+        self.alone.closes(chat);
         self.forget(chat);
     }
 
@@ -753,6 +847,9 @@ impl purlis_host::Decide for Decides {
             return Some(Home::known_to_itself(Home::of(path)));
         };
         before();
+        if !crate::fence::FENCED {
+            self.lines.mark.is_kept_in(crate::secrets::seen::folder());
+        }
         let home = Home::of_the_app(path, Arc::clone(&self.lines));
         Some(Home::known_to_itself(home))
     }
@@ -846,17 +943,40 @@ impl purlis_host::Decider for Home {
 
     fn told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         // A fixed message: serde's own text can quote what the window sent.
+        let noted = self.stops.noted_on(link);
         let mut telling: Telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
         let presses = std::mem::take(&mut telling.presses);
         // Read before what was settled is: a stop that ends meanwhile is still said to be under way,
         // so no window hears that one is over and not what it settled.
         let before = self.stops_under_way();
-        let mut holds = self.keep(link, telling)?;
+        let mut holds = match self.keep(link, telling) {
+            Ok(holds) => holds,
+            Err(why) => {
+                // Its link ended since the presses came by it: they were the person's all the same. A
+                // window that is there tells every chat next, with each press, to be judged by those.
+                let gone = !lock(&self.holds).links.contains(&link);
+                for press in &presses {
+                    if gone && noted.contains_key(&press.id) {
+                        self.judged(link, press, &noted)?;
+                    }
+                }
+                return Err(why);
+            }
+        };
         // After the facts told with them, which they are judged by.
-        holds.stops = self.stops_here(link, &presses, before)?;
+        holds.stops = self.stops_here(link, &presses, before, &noted)?;
+        self.does_what_is_late();
         self.looks_at_what_was_put_off();
         serde_json::to_value(holds).map_err(|why| why.to_string())
+    }
+
+    fn starts_nothing(&self, number: u32) -> Option<String> {
+        self.refuses_a_start_by(number)
+    }
+
+    fn notes_presses(&self, link: u64, facts: &serde_json::Value) {
+        self.stops.notes_presses(link, facts);
     }
 
     fn stop_to_keep(&self, number: u32) -> Option<serde_json::Value> {
@@ -889,6 +1009,13 @@ impl purlis_host::Decider for Home {
         Home::takes_masks(self, link, &part)
     }
 
+    fn gives_masks(&self, link: u64, list: &str, at: usize) -> Result<String, String> {
+        let part = Home::gives_masks(self, link, list, at)?;
+        // A fixed message: serde's own text can quote what it was given.
+        serde_json::to_string(&part)
+            .map_err(|_| "what this home masks could not be sent".to_owned())
+    }
+
     fn a_value_may_go(&self, only_waits: bool) -> Option<Box<dyn purlis_host::ValueLine>> {
         let relies = self.relies.as_ref()?;
         let line: Going = relies
@@ -897,8 +1024,8 @@ impl purlis_host::Decider for Home {
         Some(Box::new(line))
     }
 
-    fn no_window_took_the_value(&self, chat: u32) {
-        Home::no_window_took_the_value(self, chat);
+    fn no_window_took_the_value(&self, chat: u32, value: &str) {
+        Home::no_window_took_the_value(self, chat, value);
     }
 
     fn starts(&self, number: u32) {

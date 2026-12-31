@@ -1876,7 +1876,7 @@ fn dispatch_records(held: &Held) -> Vec<purlis_core::dispatchrecord::Record> {
 /// #10710: Usage data is told of a task once its chat has started, and not of a handoff.
 #[test]
 fn a_task_is_told_as_dispatched_once_its_chat_starts_and_a_handoff_is_not() {
-    use purlis_core::usagedata::{Fact, Milestone};
+    use purlis_core::usagedata::{Agent, Fact, Feature, Milestone, Used};
     let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
     let plane = Plane::new();
     let telling = Arc::clone(&told);
@@ -1888,12 +1888,24 @@ fn a_task_is_told_as_dispatched_once_its_chat_starts_and_a_handoff_is_not() {
     let asking = a_chat_on_work(&held, &plane.root);
     let tickets = Tickets::default();
     let dispatched = Fact::milestone(Milestone::FirstTaskDispatched);
+    let is_a_task = |fact: &Fact| matches!(fact, Fact::Used(Used::Feature(Feature::Tasks, _)));
+    let is_a_chat = |fact: &Fact| matches!(fact, Fact::Used(Used::Feature(Feature::Chats, _)));
 
     hand_off(&held, &id, &tickets, asking, Some("drop commons")).expect("opened");
-    assert!(!told.lock().expect("told").contains(&dispatched));
+    {
+        let mut told = told.lock().expect("told");
+        assert!(!told.contains(&dispatched) && !told.iter().any(is_a_task));
+        told.clear();
+    }
 
     a_task_of_alpha(&held, &id, &tickets, asking, Some("check prod")).expect("opened");
-    assert_eq!(told.lock().expect("told").last(), Some(&dispatched));
+    let told = told.lock().expect("told");
+    assert!(told.contains(&dispatched), "{told:?}");
+    // Today's use of tasks (#10711): one task and its agent, no chat, and no act of the person's.
+    assert_eq!(told.iter().filter(|fact| is_a_task(fact)).count(), 1);
+    assert!(told.contains(&Fact::Used(Used::Agent(Agent::ClaudeCode))));
+    assert!(!told.iter().any(is_a_chat), "{told:?}");
+    assert!(!told.contains(&Fact::PersonActed), "{told:?}");
 }
 
 #[test]
@@ -3339,6 +3351,132 @@ fn a_report_of_a_chat_not_known_counts_as_one_that_may_repeat_what_is_not_masked
     assert!(!held.chats().may_repeat_one_not_masked(steward));
 }
 
+/// #10619: a hook that reads no folder is handed the reports by the app, which takes the folder from its
+/// own record and judges the reader by them first. The words an older hook asks in are answered as ever.
+#[test]
+fn a_sandboxed_chats_hook_is_handed_the_reports_of_its_own_folder_and_its_places() {
+    use purlis_core::dispatched::Answered;
+    use purlis_core::handback::{For, HandedOver, waiting};
+
+    let (plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let place = purlis_core::active::Place::Workspace("alpha".to_owned());
+    let alpha = held.root().join("workspaces").join("alpha");
+    let handed = |chat: u32, of_its_place: bool| -> HandedOver {
+        let what = What::WaitingReports {
+            of_its_place,
+            taken_to_be_at: None,
+        };
+        match asks(&held, &id, chat, what) {
+            Answer::Task(answered) => match *answered {
+                Answered::WaitingReports { waiting } => waiting,
+                other => panic!("handed over, not {other:?}"),
+            },
+            other => panic!("handed over, not {other:?}"),
+        }
+    };
+    let second = a_task_of(&held, &id, steward, "check the rest");
+    let from_before = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+
+    held.chats().handed_one_not_masked(second, None);
+    reports(&held, &id, task);
+    let own = handed(steward, false);
+    assert_eq!((own.names.len(), own.reports.len()), (1, 1));
+    assert!(handed(from_before, false).names.is_empty(), "not its own");
+    // An older hook reads the folder itself, and asks of what it read.
+    let what = What::OwnHandbacks {
+        folder: own.folder.clone(),
+        names: own.names.clone(),
+    };
+    let Answer::Task(judged) = asks(&held, &id, steward, what) else {
+        panic!("judged");
+    };
+    assert!(matches!(*judged, Answered::Took { ref taken } if taken.own == own.names));
+    assert_eq!(waiting(held.root(), For::Chat(steward)).len(), 1);
+
+    // Kept for the place, as the chat that asked is closed.
+    held.chats().close(steward).unwrap();
+    reports(&held, &id, second);
+    let kept = waiting(held.root(), For::Place(&place)).len();
+    assert!(kept > 0);
+    assert!(handed(from_before, true).names.is_empty(), "left since");
+    assert!(!held.chats().may_repeat_one_not_masked(from_before));
+    // Not listed yet, it may be one that was resumed: its next turn asks again.
+    let starting = purlis_core::reopen::mint();
+    held.chats().is_starting_for_tests(
+        901,
+        crate::chats::ChatAt {
+            id: Some(starting.clone()),
+            cwd: Some(alpha.clone()),
+        },
+    );
+    assert!(handed(901, true).names.is_empty(), "not while it starts");
+    assert!(!purlis_core::secrets::seen::is_marked(&starting));
+    let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let of_its_place = handed(begun, true);
+    assert_eq!(of_its_place.names.len(), kept);
+    assert!(held.chats().may_repeat_one_not_masked(begun));
+    assert_eq!(waiting(held.root(), For::Place(&place)).len(), kept);
+}
+
+/// #10619: whatever asks from inside the sandbox, the app says what is handed over, by its own record of
+/// how the chat began and where. Of a place that is not the chat's it says only that some wait there.
+#[test]
+fn a_resumed_chat_and_one_at_no_place_are_handed_none_of_a_places_reports() {
+    use purlis_core::active::Place;
+    use purlis_core::dispatched::Answered;
+    use purlis_core::handback::{For, HandedOver, leave, waiting};
+
+    let (plane, _host, _planes, id, held, _steward, _task) = a_steward_and_its_task();
+    let alpha = held.root().join("workspaces").join("alpha");
+    let (of_alpha, of_the_root) = (Place::Workspace("alpha".to_owned()), Place::PlaneRoot);
+    let handed = |chat: u32, at: &str| -> HandedOver {
+        let what = What::WaitingReports {
+            of_its_place: true,
+            taken_to_be_at: Some(at.to_owned()),
+        };
+        match asks(&held, &id, chat, what) {
+            Answer::Task(answered) => match *answered {
+                Answered::WaitingReports { waiting } => waiting,
+                other => panic!("handed over, not {other:?}"),
+            },
+            other => panic!("handed over, not {other:?}"),
+        }
+    };
+    let only_says_so = |kept_elsewhere| HandedOver {
+        kept_elsewhere,
+        ..HandedOver::default()
+    };
+    let outside = tempfile::tempdir().expect("a folder of the person's");
+    let at_none = a_chat_as(&held, &plane.root, Some("steward"), outside.path());
+    assert_eq!(handed(at_none, "workspace-alpha"), only_says_so(false));
+
+    leave(held.root(), For::Place(&of_alpha), &a_plain_report()).expect("left");
+    leave(held.root(), For::Chat(at_none), &a_plain_report()).expect("left");
+    let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    // One whose own arguments name its session is as one that was resumed.
+    let resumed = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    held.chats().runs_so_for_tests(resumed, true, None);
+
+    assert_eq!(handed(begun, "workspace-alpha").names.len(), 1);
+    let its = handed(resumed, "workspace-alpha");
+    assert!(its.names.is_empty() && its.reports.is_empty() && !its.kept_elsewhere);
+    // At another place, or at none, and told so without a word or a name of them.
+    assert_eq!(handed(at_none, "workspace-alpha"), only_says_so(true));
+    let its = handed(resumed, "plane-root");
+    assert!(
+        its.names.is_empty() && !its.kept_elsewhere,
+        "none wait there"
+    );
+    leave(held.root(), For::Place(&of_the_root), &a_plain_report()).expect("left");
+    let its = handed(resumed, "plane-root");
+    assert!(its.names.is_empty() && its.reports.is_empty() && its.kept_elsewhere);
+    // Of no chat's own folder, and of nothing that is no place's, is anything said.
+    for folder in [format!("chat-{at_none}"), "workspace-../alpha".to_owned()] {
+        assert_eq!(handed(at_none, &folder), only_says_so(false), "{folder}");
+    }
+    assert_eq!(waiting(held.root(), For::Place(&of_alpha)).len(), 1);
+}
+
 /// A harness may ask for what is kept for its place before the chat is listed as open; and where the
 /// app did not answer its start in time, its later turns ask for what waited as it began.
 #[test]
@@ -3461,21 +3599,25 @@ fn a_chat_is_answered_of_the_reports_of_the_place_the_app_recorded_and_no_other(
 }
 
 /// The window is back, and takes a task's settled report over before its home said which chats read a
-/// value it does not mask.
+/// value it does not mask: the chat that has it waits for that, and is judged by it.
 #[test]
-fn a_report_taken_over_before_its_home_has_answered_is_one_of_a_chat_not_known() {
+fn a_report_taken_over_before_its_home_has_answered_is_judged_once_it_has() {
     use purlis_core::dispatchrecord::Outcome;
 
-    for is_awaited in [false, true] {
+    for is_named in [false, true] {
         let (_plane, _host, _planes, held, asking, task) = a_pretend_task();
         its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
-        if is_awaited {
-            held.chats().awaits_its_home();
-        }
+        held.chats().awaits_its_home();
 
         super::settled_at_home(&held, task);
+        assert!(held.chats().may_repeat_one_not_masked(asking));
+        if is_named {
+            held.chats().handed_one_not_masked(task, None);
+        }
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
 
-        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_awaited);
+        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_named);
     }
 }
 
@@ -3518,9 +3660,9 @@ fn each_chat_that_had_a_named_chats_words_at_home_is_judged_before_any_report_is
     }
 }
 
-/// The chats that had a report from the home are judged by what is marked, though it is waited for.
+/// The chats that had a report from the home wait for what it says too, and are judged by their task alone.
 #[test]
-fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_while_the_home_is_waited_for() {
+fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_once_the_home_is_heard() {
     use purlis_core::dispatchrecord::Outcome;
 
     for is_marked in [false, true] {
@@ -3532,6 +3674,8 @@ fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_while_the_home_i
         }
 
         super::handed_over_at_home(&held);
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
 
         assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_marked);
     }
@@ -3732,15 +3876,18 @@ fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
     for stopped in [true, false] {
         let (_plane, _planes, id, held, asking, task) = a_dispatched_task();
         let here = Arc::new(Mutex::new(None));
-        held.hooks().home().tell_through(Arc::new({
-            let here = Arc::clone(&here);
-            move |telling: purlis_core::decider::Telling, _| {
-                if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
-                    *here.lock().unwrap() = Some(one.settles_here);
+        held.hooks().home().tell_through(
+            Arc::new({
+                let here = Arc::clone(&here);
+                move |telling: purlis_core::decider::Telling, _| {
+                    if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
+                        *here.lock().unwrap() = Some(one.settles_here);
+                    }
+                    Ok(purlis_core::decider::HomeHolds::default())
                 }
-                Ok(purlis_core::decider::HomeHolds::default())
-            }
-        }));
+            }),
+            Arc::new(|_, _| Err("it has no such list".to_owned())),
+        );
         let comes_to = |wanted: bool| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while *here.lock().unwrap() != Some(wanted) {
@@ -14083,6 +14230,9 @@ mod person_ends;
 
 /// The chat that dispatched a task cancels it, on the person's stop machine (#1459).
 mod cancels;
+
+/// A stop the project's home carries out (#2226).
+mod stops_at_home;
 
 /// A task whose turns end without a report is asked once, then reported for from its last
 /// message (#1981).

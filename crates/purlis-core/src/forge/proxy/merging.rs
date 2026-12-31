@@ -17,7 +17,9 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 /// one thing and then stopped by another it could have been told of first:
 ///
 /// 1. the pin and the request's own shape: [`Self::Refused`], and nobody is asked;
-/// 2. whose the head is, and how the chat stands to them: [`Self::Held`];
+/// 2. whose the head is, and how the chat stands to them: it pushed the head, or is above the chat
+///    that did, on a branch purlis cut for that chat, with lineage allowed and every dispatch
+///    record between them read, in that order ([`crate::dispatchrecord::link_on`]): [`Self::Held`];
 /// 3. every other hold: a base another chat's record holds (#10663): [`Self::Held`];
 /// 4. the vouch, last (#10660): [`Self::Refused`], but for the two that ask the person, a record of
 ///    vouches that can't be read and a head none above its chat can vouch for (#10661).
@@ -43,6 +45,8 @@ pub enum Merging {
         voucher: String,
         /// The lasting id of the chat that pushed the head, as the record has it: only told.
         pushed_by: Option<String>,
+        /// The branch it merges into, as the forge says now.
+        base: String,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -88,6 +92,21 @@ pub enum MergeHeldBy {
 const _: () = assert!(crate::enforcement::MOST_LINES == 10_000);
 
 impl MergeHeldBy {
+    /// **Whether nothing holds the merge but that `[merge_lineage]` is not in force** (R-241): it
+    /// would be carried, on the vouch it has, if the key were.
+    pub fn is_the_key_alone(&self) -> bool {
+        matches!(
+            self,
+            Self::NotOwned {
+                why: Some(NotOwned::MoreThanOneStep {
+                    the_key_alone: true,
+                    ..
+                }),
+                ..
+            }
+        )
+    }
+
     /// The sentence the 403 ends with, and the person's row begins with, but for
     /// [`Self::NoneAbove`], which the row says in words of its own
     /// ([`crate::mergehold::Waits::reason`]). Only a rule about deleting the head speaks of that.
@@ -181,6 +200,15 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
                 quoted(branch, LONGEST_NAME)
             )
         }
+        Some(NotOwned::MoreThanOneStep { owner, .. }) => format!(
+            "this chat is above {}, but more than one step",
+            chat_named(owner.as_deref(), "the chat that pushed the head")
+        ),
+        Some(NotOwned::LineageDenied) => "`[policy] lineage` is denied here".to_owned(),
+        Some(NotOwned::DispatchUnread { owner }) => format!(
+            "a dispatch record on the way to {} can't be read",
+            chat_named(owner.as_deref(), "the chat that pushed the head")
+        ),
         None => "this chat does not own the head at the forge's tip".to_owned(),
     }
 }
@@ -225,7 +253,7 @@ pub(super) fn by_its_vouch(
                 .as_deref()
                 .filter(|name| !name.trim().is_empty())
                 .map_or_else(
-                    || "a chat purlis has no name for".to_owned(),
+                    || "a chat purlis does not know".to_owned(),
                     |name| format!("the chat {}", quoted(name, LONGEST_NAME)),
                 );
             format!(

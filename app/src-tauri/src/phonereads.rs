@@ -597,9 +597,12 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
 /// ([`crate::chats::Chats::began_at`]); or it may repeat one it was handed that is not masked
 /// ([`crate::chats::Chats::may_repeat_one_not_masked`]).
 pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
-    chats.may_repeat_one_not_masked(chat)
-        || unknown_before()
-            .is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
+    chats.may_repeat_one_not_masked(chat) || is_from_before(chats, chat)
+}
+
+/// Whether chat `chat` began before the time from which purlis knows what it remembered, or may have.
+fn is_from_before(chats: &crate::chats::Chats, chat: u32) -> bool {
+    unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
 }
 
 /// **When chat `chat` began, where the masks know every value it may have drawn**: `None` where they may
@@ -616,9 +619,13 @@ pub(crate) fn began_with_all_known(chats: &crate::chats::Chats, chat: u32) -> Op
 
 /// **Whether a phone is shown the conversation of chat `chat` only**, as
 /// [`may_have_drawn_what_is_not_known`] says: `None` where it is shown it whole, and else whether the
-/// person's press in Settings can change that ([`as_listed`]).
+/// person's press in Settings can change that ([`as_listed`]): never of one that may repeat a value that
+/// is not masked, also where that ends as this is asked.
 pub(crate) fn held_back(chats: &crate::chats::Chats, chat: u32) -> Option<bool> {
-    may_have_drawn_what_is_not_known(chats, chat).then(|| as_listed(chats, chat).is_some())
+    if chats.may_repeat_one_not_masked(chat) {
+        return Some(false);
+    }
+    is_from_before(chats, chat).then(|| as_listed(chats, chat).is_some())
 }
 
 /// The id and the name by which Settings lists chat `chat`: none for one no phone reads, one that may
@@ -1902,6 +1909,74 @@ mod tests {
             assert_eq!(held_back(held.chats(), chat), Some(false));
             assert_eq!(began_with_all_known(held.chats(), chat), None);
         }
+    }
+
+    /// #10619: what a chat read may still be to be heard of from its home, and no press answers that.
+    #[test]
+    fn no_press_shows_a_chat_that_is_in_doubt_or_marked() {
+        let (_dir, held, lead, task) = two_chats();
+        let chats = held.chats();
+        chats.runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        UNKNOWN_BEFORE.set(Some(u64::MAX - 1));
+        let id = |chat| chats.id_of(chat).expect("it has an id");
+        let listed = || -> Vec<(u32, bool)> {
+            let rows = from_before(&held);
+            rows.iter().map(|one| (one.session, one.shown)).collect()
+        };
+        let is_read = |chat| {
+            let read = reads(&held, chat, PhoneReads::Report);
+            matches!(read, PhoneRead::Report { .. })
+        };
+        // One is pressed before, and one never.
+        shown_on_phones(&held, lead, &id(lead), true).expect("it is listed");
+        let both = [(lead, true), (task, false)];
+        assert_eq!(listed(), both);
+        let are_kept = |how: &str| {
+            assert!(listed().is_empty(), "{how}");
+            for chat in [lead, task] {
+                for whole in [true, false] {
+                    let pressed = shown_on_phones(&held, chat, &id(chat), whole);
+                    assert!(pressed.is_err(), "{how}");
+                }
+                for what in [PhoneReads::Report, PhoneReads::Changes, PhoneReads::History] {
+                    let withheld = PhoneRead::OpenOnYourComputer { from_before: false };
+                    assert_eq!(reads(&held, chat, what), withheld, "{how}");
+                }
+                assert_eq!(held_back(chats, chat), Some(false), "{how}");
+                assert_eq!(began_with_all_known(chats, chat), None, "{how}");
+            }
+        };
+        let none = std::collections::BTreeSet::new;
+
+        chats.awaits_its_home();
+        are_kept("the home is waited for");
+        chats.home_is_heard(none());
+        assert_eq!(listed(), both, "the press before still holds");
+        assert!(is_read(lead) && !is_read(task));
+
+        for chat in [lead, task] {
+            chats.is_named_by_its_host(chat);
+        }
+        are_kept("its host named it");
+        chats.asks_its_home();
+        chats.home_is_heard(none());
+        assert_eq!(listed(), both);
+
+        let to_come = [lead, task].map(|chat| (chat, Some(id(chat))));
+        chats.home_is_heard(to_come.into());
+        are_kept("its list is to come");
+        chats.home_is_heard(none());
+        assert_eq!(listed(), both);
+
+        for chat in [lead, task] {
+            chats.handed_one_not_masked(chat, None);
+        }
+        are_kept("it is marked");
+        chats.home_is_heard(none());
+        are_kept("a mark stays");
     }
 
     #[test]

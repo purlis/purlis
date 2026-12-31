@@ -1945,6 +1945,46 @@ pub fn shipped() -> Resolved {
 
 /// [`accepted`] for the project at `root`, of the acceptance `record` read for it once.
 fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
+    with_the_key_a_test_accepted(root, accepted_as_kept(root, record))
+}
+
+/// `accepted`, with `[merge_lineage]` where a test stands in for its Accept
+/// ([`merge_lineage_accepted_on_this_thread`]): as it is in every build anyone is given.
+fn with_the_key_a_test_accepted(root: &Path, accepted: Resolved) -> Resolved {
+    #[cfg(any(test, feature = "test-support"))]
+    if merge_lineage_gate_open()
+        && MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(|held| held.as_deref() == Some(root))
+    {
+        return Resolved {
+            merge_lineage: true,
+            ..accepted
+        };
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = root;
+    accepted
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The project a test stands in for the key's Accept of, on its thread alone.
+    static MERGE_LINEAGE_ACCEPTED_HERE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **The person's Accept of `[merge_lineage]` for the project at `root`, stood in for on this
+/// thread of a test alone** (#10500), for one that can seal none: another crate's, say.
+/// Nothing else of what was accepted moves, the project's file still has to say the key, and the
+/// gate still has to be lifted ([`lift_merge_lineage_gate`]). `None` for no stand-in. Only tests
+/// turn `test-support` on.
+#[cfg(any(test, feature = "test-support"))]
+pub fn merge_lineage_accepted_on_this_thread(root: Option<&Path>) {
+    MERGE_LINEAGE_ACCEPTED_HERE.with(|held| *held.borrow_mut() = root.map(Path::to_owned));
+}
+
+/// What the acceptance `record` holds for the project at `root`, and the person's answer to the
+/// team's off.
+fn accepted_as_kept(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
     use crate::sandbox::local::PolicyAccepted;
     let kept = match record {
         PolicyAccepted::Held(kept) => Resolved::of_kept(&kept),
@@ -2079,6 +2119,12 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
 /// waits.
 pub fn waiting(root: &Path) -> Vec<(Family, Mode, Mode)> {
     committed(root).looser_than(&accepted(root))
+}
+
+/// **Whether the project's committed `[merge_lineage]` waits for the person's press** (#10502): it
+/// says any step, and they have not accepted that.
+pub fn merge_lineage_waiting(root: &Path) -> bool {
+    committed(root).merge_lineage_looser_than(&accepted(root))
 }
 
 /// **The sandbox level the person would accept with a press**: the level they accepted and the
@@ -2561,6 +2607,25 @@ pub fn lineage_in_force(root: &Path) -> bool {
     }
 }
 
+/// **Whether a chat may merge a request from any step below it, for the project at `root`**
+/// (`[merge_lineage] reach = "any"`, [`MERGE_LINEAGE_TABLE`], #10666): an allowance, `false` for
+/// anything not shown plainly.
+///
+/// - **In the app**: [`in_force`]'s, so from the committed file at the plane root's `HEAD`, never
+///   the working tree's, the local file's or a branch folder's, and only where this person accepted
+///   it: one a commit adds waits for the press ([`press`]), one it drops is gone at once.
+/// - **Anywhere else**: `false`, whatever the app's answer carried. Only the app's route asks.
+///
+/// **It is the project's, for every chat of it**: no chat's start or chain floors it, and it lifts
+/// neither from `guards.merge`. So a caller asks this, and never a chat's joined policy
+/// ([`Resolved::for_chat`]), which always reads it as off.
+///
+/// **Asked on each merge or give, never kept past it.** One that reads the policy for more than
+/// this asks within one [`resolved_once`], so the key costs it no resolution of its own.
+pub fn merge_lineage_in_force(root: &Path) -> bool {
+    in_the_app() && resolved_in_the_app(root).merge_lineage()
+}
+
 /// **The protected branches in force for the project at `root`** (`[risk] protected_branches`,
 /// names or patterns with `*`), read as `[policy]` is:
 ///
@@ -2677,10 +2742,22 @@ pub struct Logged {
     /// The lasting id of the chat whose vouch it was carried on, where it rests on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voucher: Option<String>,
-    /// What came of it, on a second line of the same request and head. The first has none.
+    /// The lasting id of the chat that pushed the head, where purlis's record names one: who is
+    /// told, with the chat that merged, that the merge queue let it go (#10664).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed_by: Option<String>,
+    /// What came of it, on a line of its own after it, of the same request and head. The first has
+    /// none. A queued merge has two: [`QUEUED`], then [`MERGED`] or [`LEFT_THE_QUEUE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending: Option<String>,
 }
+
+/// The ending of a merge the forge put in its merge queue: not its last.
+pub const QUEUED: &str = "queued";
+/// The ending of a merge the forge made.
+pub const MERGED: &str = "merged";
+/// The last ending of a queued merge the queue let go without merging it.
+pub const LEFT_THE_QUEUE: &str = "left the queue";
 
 /// The most of a rule id or a host a log line keeps, in characters.
 pub const MOST_CHARS: usize = 200;
@@ -2844,7 +2921,7 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
         host: host.map(|host| crate::shown::one_line(host, MOST_CHARS)),
         ..Logged::default()
     };
-    if let Err(why) = append(root, &path, &line) {
+    if let Err(why) = append(root, &path, &line, false) {
         tracing::warn!(
             "purlis: an enforcement log line for {} was not written ({why})",
             family.key()
@@ -2853,7 +2930,7 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
 }
 
 /// A merge the forge route is about to send without the person (#10657).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct CarriedMerge<'a> {
     /// Its repo, as `host/owner/repo`.
     pub repo: &'a str,
@@ -2862,6 +2939,10 @@ pub struct CarriedMerge<'a> {
     pub head: &'a str,
     /// The lasting id of the chat whose vouch it is carried on, where it rests on one.
     pub voucher: Option<&'a str>,
+    /// The lasting id of the chat that pushed the head, as purlis's record has it: only told.
+    pub pushed_by: Option<&'a str>,
+    /// The branch it merges into. Empty where that was not read, and never logged.
+    pub base: &'a str,
 }
 
 /// Why a carried merge's line is not in its chat's log.
@@ -2881,9 +2962,9 @@ pub fn write_carried(root: &Path, chat: &str, merge: &CarriedMerge<'_>) -> Resul
     write_merge(root, chat, merge, None)
 }
 
-/// **The app's write of what became of a merge it carried** (#10662): a second line of the same
-/// repo, request and head, which closes the oldest of them that is open. [`NotLogged::Full`] where
-/// none is.
+/// **The app's write of what became of a merge it carried** (#10662): a line of the same repo,
+/// request and head, which ends the oldest of them it can ([`OpenMerges::take`]).
+/// [`NotLogged::Full`] where it can end none.
 pub fn write_ending(
     root: &Path,
     chat: &str,
@@ -2919,18 +3000,18 @@ fn write_merge(
         request: Some(merge.request),
         head: Some(merge.head.to_owned()),
         voucher: merge.voucher.map(str::to_owned),
+        pushed_by: merge.pushed_by.map(str::to_owned),
         ending: ending.map(str::to_owned),
     };
-    let written = append(root, &path, &line)
-        .and_then(|file| file.map(|file| file.sync_data()).transpose())
-        .map_err(|why| unwritten(&path, &why))?;
-    written.ok_or(NotLogged::Full)
+    let written = append(root, &path, &line, true).map_err(|why| unwritten(&path, &why))?;
+    written.then_some(()).ok_or(NotLogged::Full)
 }
 
-/// Appends `line` to the log at `path` where it has room, and gives back the file written to;
-/// `None`, and nothing written, where it has not. **Every carried merge with no ending yet keeps
-/// the room of one line** (#10662), which its ending alone takes.
-fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<Option<std::fs::File>> {
+/// Appends `line` to the log at `path` where it has room, and on the disk before this returns where
+/// it is `synced`: whether it did. **Every carried merge with no last ending yet keeps the room of
+/// one line** (#10662), which its ending alone takes. **A line that could not be written whole is
+/// taken out again** (#10664), so a merge held for want of its line has none.
+fn append(root: &Path, path: &Path, line: &Logged, synced: bool) -> std::io::Result<bool> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(root);
     crate::contain::no_link_on_the_way(root, dir)?;
@@ -2957,7 +3038,8 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<Option<std
     let mut counts = COUNTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = Counted::of(&file.metadata()?, 0, OpenMerges::default());
+    let before = file.metadata()?;
+    let now = Counted::of(&before, 0, OpenMerges::default());
     let (lines, mut open) = match counts.remove(path) {
         Some(kept) if kept.same_file(&now) => (kept.lines, kept.open),
         _ => lines_in(&mut file)?,
@@ -2971,16 +3053,23 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<Option<std
             ..now
         };
         counts.insert(path.to_path_buf(), kept);
-        return Ok(None);
+        return Ok(false);
     }
     let mut text = serde_json::to_string(line).map_err(std::io::Error::other)?;
     text.push('\n');
-    file.write_all(text.as_bytes())?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| if synced { file.sync_data() } else { Ok(()) });
+    if let Err(why) = written {
+        // The log is counted afresh at its next line, so this leaves nothing to put back there.
+        let _ = file.set_len(before.len());
+        return Err(why);
+    }
     counts.insert(
         path.to_path_buf(),
         Counted::of(&file.metadata()?, lines + 1, open),
     );
-    Ok(Some(file))
+    Ok(true)
 }
 
 /// **How many lines each log held after the app's last write to it** (#7073), so a line is not
@@ -2992,52 +3081,76 @@ static COUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Pa
 /// The repo, request and head of a carried merge: what its line and its ending share.
 type MergeOfLine = (Option<String>, Option<u64>, Option<String>);
 
-/// **The carried merges of a log that have no ending yet**, each by the place of its line, the
-/// oldest of a repo, request and head first.
+/// **The carried merges of a log that have no last ending yet**, the oldest of a repo, request and
+/// head first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct OpenMerges(std::collections::HashMap<MergeOfLine, std::collections::VecDeque<usize>>);
+struct OpenMerges(std::collections::HashMap<MergeOfLine, Vec<OpenMerge>>);
+
+/// One of them: where its line is, and whether the forge queued it since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenMerge {
+    place: usize,
+    queued: bool,
+}
 
 /// An ending no line before it is open for.
 struct EndsNothing;
 
 impl OpenMerges {
     fn len(&self) -> usize {
-        self.0.values().map(std::collections::VecDeque::len).sum()
+        self.0.values().map(Vec::len).sum()
     }
 
-    /// Reads `line`, at `place`: a carried merge's is open from here, and an ending closes the
-    /// oldest open one of its merge and answers where that is.
+    /// Reads `line`, at `place`: a carried merge's is open from here, and an ending is that of the
+    /// oldest one of its merge it can end, and answers where that is. [`QUEUED`] leaves it open
+    /// (#10664). [`MERGED`] and [`LEFT_THE_QUEUE`] close one that is queued before any other, and
+    /// every other ending closes only one that is not.
     fn take(&mut self, line: &Logged, place: usize) -> Result<Option<usize>, EndsNothing> {
         if line.request.is_none() {
             return Ok(None);
         }
         let merge = (line.host.clone(), line.request, line.head.clone());
         if line.ending.is_none() {
-            self.0.entry(merge).or_default().push_back(place);
+            self.0.entry(merge).or_default().push(OpenMerge {
+                place,
+                queued: false,
+            });
             return Ok(None);
         }
         let open = self.0.get_mut(&merge).ok_or(EndsNothing)?;
-        let closed = open.pop_front().ok_or(EndsNothing)?;
+        let ending = line.ending.as_deref();
+        let is = |queued: bool| open.iter().position(|one| one.queued == queued);
+        let ends = match ending {
+            Some(MERGED | LEFT_THE_QUEUE) => is(true).or_else(|| is(false)),
+            _ => is(false),
+        }
+        .ok_or(EndsNothing)?;
+        if ending == Some(QUEUED) {
+            open[ends].queued = true;
+            return Ok(Some(open[ends].place));
+        }
+        let closed = open.remove(ends);
         if open.is_empty() {
             self.0.remove(&merge);
         }
-        Ok(Some(closed))
+        Ok(Some(closed.place))
     }
 }
 
-/// **`lines`, a log's oldest first, with each carried merge's ending on its own line** (#10662):
-/// an ending is no line of its own, and one that closes nothing is left out.
-pub fn with_endings(lines: impl IntoIterator<Item = Logged>) -> Vec<Logged> {
+/// **`lines`, a log's oldest first, with each carried merge's ending on its own line** (#10662),
+/// the last where it has two, and how many endings end nothing: an ending is no line of its own.
+pub fn with_endings(lines: impl IntoIterator<Item = Logged>) -> (Vec<Logged>, usize) {
     let mut open = OpenMerges::default();
     let mut read: Vec<Logged> = Vec::new();
+    let mut astray = 0;
     for line in lines {
         match open.take(&line, read.len()) {
             Ok(Some(closed)) => read[closed].ending = line.ending,
             Ok(None) => read.push(line),
-            Err(EndsNothing) => {}
+            Err(EndsNothing) => astray += 1,
         }
     }
-    read
+    (read, astray)
 }
 
 /// One log as the app last left it.
@@ -3049,7 +3162,7 @@ struct Counted {
     len: u64,
     /// The lines it holds.
     lines: usize,
-    /// Its carried merges that have no ending.
+    /// Its carried merges that have no last ending.
     open: OpenMerges,
 }
 
@@ -3121,6 +3234,7 @@ pub fn read_log(root: &Path, chat: &str) -> Vec<Logged> {
         text.lines()
             .filter_map(|line| serde_json::from_str(line).ok()),
     )
+    .0
 }
 
 /// The chat this process runs for, by the id the app started its harness with
