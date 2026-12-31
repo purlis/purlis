@@ -336,8 +336,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".purlis/skills-deleted"),
         plane.path().join(".purlis/skills-deleting"),
-        // Every report a chat is handed: the app's alone to write.
-        plane.path().join(".purlis/handbacks"),
         plane.path().join(".purlis/harness-profiles-launched.json"),
         plane
             .path()
@@ -350,7 +348,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".charter/skills-deleted"),
         plane.path().join(".charter/skills-deleting"),
-        plane.path().join(".charter/handbacks"),
         plane.path().join(".charter/harness-profiles-launched.json"),
         plane
             .path()
@@ -374,6 +371,12 @@ fn a_chat_never_writes_charters_integrity_state() {
         held.extend(SKILL_STUDIO_RECORDS.map(|record| plane.path().join(state).join(record)));
     }
     assert_eq!(paths(&denied, Class::Integrity, Access::Write), held);
+    // Every report a chat is handed: the app's alone to write, and to read (#10619).
+    let neither = paths(&denied, Class::Integrity, Access::ReadWrite);
+    for state in [".purlis", ".charter"] {
+        let reports = plane.path().join(state).join("handbacks");
+        assert!(neither.contains(&reports), "{neither:?}");
+    }
 }
 
 /// #1458: the persona MCP approvals are read where `$PURLIS_HOME` puts the state folder, so
@@ -561,28 +564,18 @@ fn a_chat_never_reads_or_writes_any_chats_hook_spool_or_its_keys() {
                 .filter_map(|path| path.as_str().map(std::path::PathBuf::from))
                 .collect()
         };
-        let tools = |tool: &str| -> Vec<std::path::PathBuf> {
-            let opens = format!("{tool}(/");
-            settings
-                .deny
-                .iter()
-                .filter_map(|rule| rule.strip_prefix(opens.as_str())?.strip_suffix("/**)"))
-                .map(std::path::PathBuf::from)
-                .collect()
-        };
-        let (tools_read, tools_edit) = (tools("Read"), tools("Edit"));
         for file in &files {
             // As the kernel names it, which is what the compiler hands the harness.
             let named = super::real(file);
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                under(&tools_read, &named),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
             assert!(
-                under(&tools_edit, &named),
+                settings.keeps("Edit", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -673,7 +666,7 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -841,7 +834,7 @@ fn every_harness_denies_reading_and_writing(
         assert!(listed("denyWrite").contains(&named), "{os:?}: {named}");
         // The file tools' own denial.
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{os:?}: {named}: {:?}",
             settings.deny
         );
@@ -1092,9 +1085,7 @@ fn every_harness_denies_a_chat_the_record_of_what_was_refused_while_nobody_was_t
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1242,9 +1233,7 @@ fn every_harness_denies_a_chat_the_store(
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1398,7 +1387,7 @@ fn every_harness_denies_a_chat_writing_the_persons_harness_approvals_or_the_decl
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1519,7 +1508,7 @@ fn every_harness_denies_a_chat_writing_the_skill_studio_s_records() {
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1671,7 +1660,7 @@ fn every_row_purlis_holds_for_its_own_state_is_held_in_every_case_on_macos() {
         }
         for os in [Os::MacOs, Os::Linux] {
             let machine = machine_with_state(os, purlis_home);
-            let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+            let denied = Denied::of(plane.path(), &machine);
             let held: Vec<&Denial> = denied
                 .paths
                 .iter()
@@ -1776,12 +1765,12 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&super::real(path).display().to_string());
                         assert!(deny_write.contains(&cased.as_str()), "{cased} missing");
                         assert!(
-                            settings.deny.contains(&format!("Edit(/{cased}/**)")),
-                            "Edit(/{cased}/**) missing"
+                            settings.keeps("Edit", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Edit tool"
                         );
                     }
                     // What waits for a chat's next turn is kept from its reads too, in either
-                    // case: its hooks run outside its sandbox.
+                    // case.
                     let deny_read: Vec<&str> = settings.sandbox["filesystem"]["denyRead"]
                         .as_array()
                         .expect("a list")
@@ -1793,8 +1782,8 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&path.display().to_string());
                         assert!(deny_read.contains(&cased.as_str()), "{cased} read");
                         assert!(
-                            settings.deny.contains(&format!("Read(/{cased}/**)")),
-                            "Read(/{cased}/**) missing"
+                            settings.keeps("Read", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Read tool"
                         );
                     }
                 }
@@ -1843,6 +1832,28 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                             );
                         }
                     }
+                    // What waits for a chat's next turn is neither read nor listed: the reports,
+                    // and the messages beside them. Its hooks run inside, and ask the app.
+                    for state in [".charter", ".purlis"] {
+                        let store = super::real(&plane.path().join(state).join("handbacks"));
+                        let folders = [
+                            store.clone(),
+                            store.join("chat-3"),
+                            store.join("workspace-alpha"),
+                            store.join("said-3"),
+                        ];
+                        for folder in &folders {
+                            let file = folder.join("01JZ0000000000000000000000.json");
+                            for (path, kind) in [(folder, Kind::Directory), (&file, Kind::Regular)]
+                            {
+                                assert!(
+                                    !done(FileOp::ReadData, path, kind),
+                                    "{harness:?} on {os:?}: read {}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
                     // The app's own records, which it reads back as its own, under another
                     // spelling of the app's folder on macOS.
                     let app = super::real(&plane.path().join(".purlis")).join("app");
@@ -1871,34 +1882,16 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
 }
 
 /// D-T59-19: what waits to be told to a chat on its next turn (a task's report, purlis's word
-/// on a held dispatch) is left by the app and taken by purlis's hooks. **Denied for reading
-/// and writing where the harness's hooks run outside its sandbox, and left as it was where
-/// they run inside it**: there the hook that delivers is held to the same sandbox, and a
-/// denial would cut every report off.
+/// on a held dispatch) is left by the app and handed over by purlis's hooks. **Denied for reading
+/// and writing on every harness**, wherever its hooks run: one inside the sandbox asks the app for
+/// it (#10619).
 #[test]
-fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_the_sandbox() {
+fn what_waits_for_a_chat_s_next_turn_is_denied_to_a_chat_of_every_harness() {
     let plane = tempfile::tempdir().expect("a plane");
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
         .collect();
-    // Every harness is denied writing it: the app alone writes what a chat is handed. Reading
-    // it is denied per harness.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    for store in &stores {
-        assert!(
-            classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::Write)
-        );
-        assert!(
-            !classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::ReadWrite)
-        );
-    }
     let mut kinds = (0, 0);
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -1920,27 +1913,11 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
         };
         if harness.adapter().sandbox_holds_what_it_starts() {
             kinds.1 += 1;
-            for store in &stores {
-                assert!(
-                    !denies(store),
-                    "{harness:?} runs its hooks inside its sandbox, and they read from {}",
-                    store.display()
-                );
-                // Read, never written: the app takes what they read.
-                assert!(
-                    applied
-                        .denied
-                        .iter()
-                        .any(|it| it.path == *store && it.access == Access::Write),
-                    "{harness:?}: {} is not denied to writes",
-                    store.display()
-                );
-            }
         } else {
             kinds.0 += 1;
-            for store in &stores {
-                assert!(denies(store), "{harness:?}: {} not denied", store.display());
-            }
+        }
+        for store in &stores {
+            assert!(denies(store), "{harness:?}: {} not denied", store.display());
         }
     }
     assert!(
@@ -1951,8 +1928,7 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
 
 /// The messages between an asking chat and its tasks (#1442) wait in that same store, in
 /// `said-<chat>/` beside the reports, so the one rule holds them too: denied with the reports
-/// where the hooks run outside the sandbox, and reachable by the hook that takes them where
-/// they run inside it (D-T59-19, D-T59-j14).
+/// (D-T59-19, D-T59-j14).
 #[test]
 fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
     let plane = tempfile::tempdir().expect("a plane");
@@ -1969,25 +1945,11 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
         "{}",
         file.display()
     );
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let held = paths(&denied, Class::Integrity, Access::ReadWrite);
     assert!(
         held.iter().any(|store| file.starts_with(store)),
         "{} is under none of {held:?}",
-        file.display()
-    );
-    // And without that rule, as on a harness whose hooks run inside its sandbox, it is denied
-    // to writes alone: the hook that reads the message there can still read it, and the app
-    // takes it.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    assert!(
-        !classes.paths.iter().any(|it| {
-            it.reach == Reach::AndBelow
-                && it.access == Access::ReadWrite
-                && file.starts_with(&it.path)
-        }),
-        "{}",
         file.display()
     );
 }
@@ -1997,8 +1959,7 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
 #[test]
 fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_writing() {
     let plane = tempfile::tempdir().expect("a plane");
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
@@ -2022,7 +1983,7 @@ fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_wr
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -2498,11 +2459,7 @@ fn claude_code_and_codex_both_deny_a_chat_the_forge_etag_store() {
             .is_some_and(|all| all.iter().any(|p| p == etags)),
         "{read_denied}"
     );
-    assert!(
-        settings.deny.contains(&format!("Read(/{etags}/**)")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Read", etags), "{:?}", settings.deny);
     let wrap = codex::wrap(&compiled(denied, Os::MacOs)).expect("compiles");
     assert!(
         wrap.denied
@@ -2820,6 +2777,7 @@ fn this_machine_s_hosts_in_a_file_git_would_commit_grant_nothing() {
 
 fn compiled(denied: Denied, os: Os) -> Compiled {
     Compiled {
+        project: std::path::PathBuf::from("/p"),
         level: Level::Full,
         held: Vec::new(),
         denied,
@@ -2870,11 +2828,7 @@ fn a_claude_code_chat_is_held_from_writing_a_program_held_by_its_own_name() {
     let deny_write = deny_write(&settings);
     let program = program.display().to_string();
     assert!(deny_write.contains(&program), "{deny_write:?}");
-    assert!(
-        settings.deny.contains(&format!("Edit(/{program})")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Edit", &program), "{:?}", settings.deny);
     assert!(
         !deny_write.contains(&bin.display().to_string()),
         "the folder's own rule would hold what is below it: {deny_write:?}"
@@ -2983,15 +2937,11 @@ fn a_path_denied_to_read_is_denied_to_the_sandbox_and_to_claude_codes_own_tools(
             vec!["/p/.charter/vaults".to_owned()]
         )
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        [
-            "Read(//p/.charter/vaults)",
-            "Read(//p/.charter/vaults/**)",
-            "Edit(//p/.charter/vaults)",
-            "Edit(//p/.charter/vaults/**)",
-        ]
-    );
+    // By the rule on every project's, which holds this one's too, so it has none of its own (#11065).
+    for tool in ["Read", "Edit"] {
+        assert!(settings.keeps(tool, "/p/.charter/vaults/ops.json"));
+    }
+    assert!(by_path(&settings.deny)[3..].is_empty());
 }
 
 #[test]
@@ -3008,10 +2958,7 @@ fn a_path_denied_to_write_stays_readable() {
         filesystem_by_path(&settings),
         (Vec::new(), vec!["/p/.charter/app".to_owned()])
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        ["Edit(//p/.charter/app)", "Edit(//p/.charter/app/**)"]
-    );
+    assert_eq!(by_path(&settings.deny)[3..], ["Edit(//p/.charter/app)"]);
 }
 
 /// A Claude Code sandbox's `denyWrite`, the later-code class's included.
@@ -3034,10 +2981,6 @@ fn a_claude_code_chat_is_held_from_writing_every_later_code_name_at_any_depth() 
                 .deny
                 .iter()
                 .any(|it| *it == format!("Edit({glob})"))
-            && settings
-                .deny
-                .iter()
-                .any(|it| *it == format!("Edit({glob}/**)"))
     };
     // Every name the class holds with what is below it, for the commands Claude Code's sandbox
     // runs and for its own Edit and Write tools. A name that holds only itself (`.git`) is the
@@ -4329,19 +4272,21 @@ fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_fold
         few.deny.len(),
         "the Edit rules grew with the branch folders"
     );
-    let glob = format!("{}/*/*/.git", workspace.join(".worktrees").display());
+    // One for the branch folders of every workspace (#11065).
+    let all = workspace.parent().expect("workspaces");
+    let glob = format!("{}/*/.worktrees/*/*/.git", all.display());
     assert!(
         many.deny.contains(&format!("Edit(/{glob})")),
         "{:?}",
         many.deny
     );
-    assert!(many.deny.contains(&format!("Edit(/{glob}/**)")));
     for n in [1, 59] {
         let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
         assert!(
             !many.deny.contains(&format!("Edit(/{})", git.display())),
-            "a branch folder's own pair is still written"
+            "a branch folder's own rule is still written"
         );
+        assert!(many.keeps("Edit", &git), "{}", git.display());
     }
 }
 
@@ -4361,18 +4306,13 @@ fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
     }
 }
 
-/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
-/// pinned at its `config`, which the glob does not reach.
+/// A pin that is no branch folder's `.git` is held from the Edit tool too: the clone's git folder is
+/// pinned at its `config`, which the branch folders' glob does not reach.
 #[test]
-fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
+fn a_clones_git_config_is_held_from_the_edit_tool_beside_the_branch_folders_glob() {
     let (_plane, workspace, settings) = settings_with_branch_folders(3);
     let config = workspace.join("repo/.git/config");
-    for rule in [
-        format!("Edit(/{})", config.display()),
-        format!("Edit(/{}/**)", config.display()),
-    ] {
-        assert!(settings.deny.contains(&rule), "{rule} is not written");
-    }
+    assert!(settings.keeps("Edit", &config), "{:?}", settings.deny);
 }
 
 #[test]
@@ -4403,9 +4343,8 @@ fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
     )
     .unwrap();
     let settings = claude_settings_in(&root, &root);
-    let path = root.join(".git").display().to_string();
     assert!(
-        !settings.deny.contains(&format!("Edit(/{path}/**)")),
+        !settings.keeps("Edit", root.join(".git")),
         "{:?}",
         settings.deny
     );
@@ -4450,9 +4389,7 @@ fn a_project_root_whose_git_is_a_link_records_no_held_git() {
 /// Whether `settings` deny writing `path`, to Claude Code's sandbox and to its Edit tool.
 fn claude_holds(settings: &claude::Settings, path: &Path) -> bool {
     let path = path.display().to_string();
-    deny_write(settings).contains(&path)
-        && settings.deny.contains(&format!("Edit(/{path})"))
-        && settings.deny.contains(&format!("Edit(/{path}/**)"))
+    deny_write(settings).contains(&path) && settings.keeps("Edit", &path)
 }
 
 #[test]
@@ -5312,7 +5249,7 @@ fn claude_code_allows_a_chat_no_unix_socket_but_its_hook_socket() {
         without.deny.split_off(settings.deny.len()),
         folders
             .iter()
-            .flat_map(|folder| [format!("Edit(/{folder})"), format!("Edit(/{folder}/**)")])
+            .map(|folder| format!("Edit(/{folder})"))
             .collect::<Vec<_>>()
     );
     assert_eq!(without, settings);
@@ -7549,10 +7486,7 @@ fn the_reporting_socket_s_folder_is_denied_under_every_name_it_has() {
         deny_write(&reporting).split_off(deny_write(&settings).len()),
         names
     );
-    let edits: Vec<String> = names
-        .iter()
-        .flat_map(|name| [format!("Edit(/{name})"), format!("Edit(/{name}/**)")])
-        .collect();
+    let edits: Vec<String> = names.iter().map(|name| format!("Edit(/{name})")).collect();
     assert_eq!(reporting.deny.split_off(settings.deny.len()), edits);
     // The one socket a chat may reach is still the one the kernel names.
     assert_eq!(
@@ -8077,7 +8011,7 @@ fn no_chat_sandbox_writes_the_browser_engines_beside_the_cache_homes_it_may_writ
 fn what_the_window_keeps_from_its_file_reads_is_every_path_no_chat_reads() {
     let plane = tempfile::tempdir().expect("a plane");
     let machine = machine(Os::MacOs);
-    let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine);
     let unread: Vec<std::path::PathBuf> = denied
         .paths
         .iter()
@@ -9266,7 +9200,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                     "{named} in either case: {deny_write:?}"
                 );
                 assert!(
-                    settings.deny.contains(&format!("Edit(/{named})")),
+                    settings.keeps("Edit", &named),
                     "{named}: {:?}",
                     settings.deny
                 );
@@ -9411,7 +9345,7 @@ fn both_trash_denials_hold_on_every_backend() {
                     }
                     for tool in ["Read", "Edit"] {
                         assert!(
-                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            settings.keeps(tool, format!("{named}/x")),
                             "{tool} of {named}: {:?}",
                             settings.deny
                         );
@@ -9784,19 +9718,8 @@ fn a_claude_code_chat_denies_a_path_in_each_repository_s_git_folder() {
             for name in [pin.clone(), super::real(&pin)] {
                 let shown = name.display().to_string();
                 assert!(deny_write.contains(&shown), "{level:?}: {shown} not denied");
-                // The Edit tool's rules need no pin: a branch folder's `.git` is held for it by
-                // its `.worktrees` folder's one glob (#8532), any other pin by its own pair.
-                let held = match name.parent().and_then(Path::parent).and_then(Path::parent) {
-                    Some(worktrees)
-                        if name.ends_with(".git") && worktrees.ends_with(".worktrees") =>
-                    {
-                        format!("{}/*/*/.git", worktrees.display())
-                    }
-                    _ => shown,
-                };
-                for rule in [format!("Edit(/{held})"), format!("Edit(/{held}/**)")] {
-                    assert!(settings.deny.contains(&rule), "{level:?}: {rule}");
-                }
+                // The Edit tool's rules need no pin, so a glob may hold it there (#8532, #11065).
+                assert!(settings.keeps("Edit", &name), "{level:?}: {shown}");
             }
         }
     }

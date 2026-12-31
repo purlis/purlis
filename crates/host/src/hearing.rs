@@ -25,7 +25,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, PromptHolds, Refusal, Reporting, Whose};
+use purlis_session_protocol::session::{
+    Answer, Exit, PromptHolds, PromptKey, Refusal, Reporting, Whose,
+};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
@@ -73,6 +75,29 @@ pub struct RunsOn<'a> {
     /// The folder it works in.
     pub folder: Option<&'a Path>,
     pub process: u32,
+    /// What its prompt was known to hold as the last host stopped, where it was (#10601).
+    pub prompt: Option<&'a HandedPrompt>,
+    /// Its prompt key, for a harness's chat.
+    pub prompt_key: Option<&'a PromptKey>,
+}
+
+/// Who is told of the next line heard of a chat ([`Channel::prompt_to_keep`]).
+pub type WhenHeard = Box<dyn FnOnce() + Send>;
+
+/// **What a chat's prompt is known to hold, for the next host** (#10601): said only as a host stops
+/// to be started again ([`Channel::prompt_to_keep`]). Never the words, nor how many.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandedPrompt {
+    pub holds: PromptHolds,
+    /// The harness the chat runs, as its environment names it: its prompt is followed by that.
+    pub harness: String,
+}
+
+/// Not what it holds: it is in no log.
+impl std::fmt::Debug for HandedPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HandedPrompt(..)")
+    }
 }
 
 /// **How a chat starts in a branch folder this host made for it** (#9608, #9923): what its
@@ -159,6 +184,15 @@ pub trait Channel: Send + Sync + 'static {
     fn prompt_holds(&self, _number: u32) -> PromptHolds {
         PromptHolds::NotKnown
     }
+    /// **What chat `number`'s prompt is known to hold, for the next host** (#10601), asked once
+    /// nothing more is typed into it here. None where that is not known, or could change with no key
+    /// typed. The next host's channel is told it at [`Hear::left_running`].
+    ///
+    /// **`heard` is called once, as anything is heard of the chat after this**, before whoever said
+    /// it is answered: the next host never hears that line, so the answer here holds no more.
+    fn prompt_to_keep(&self, _number: u32, _heard: WhenHeard) -> Option<HandedPrompt> {
+        None
+    }
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
@@ -235,6 +269,11 @@ pub trait Channel: Send + Sync + 'static {
     /// core says it, or why it was not taken, in a sentence that quotes none of it.
     fn home_takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
         Err("this host takes no masks".to_owned())
+    }
+    /// **Part `at` of the list `list` of what the project's home alone masks** (#10619), for the
+    /// window on `link`, or why it is given none, in a sentence that quotes none of it.
+    fn home_gives_masks(&self, _link: u64, _list: &str, _at: usize) -> Result<String, String> {
+        Err("this host has no masks to give".to_owned())
     }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that

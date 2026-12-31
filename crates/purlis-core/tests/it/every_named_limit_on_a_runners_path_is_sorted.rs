@@ -643,6 +643,30 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how purlis waits or looks",
     ),
     (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "READ_WITHIN",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "REFUSED_FOR",
+        Internal,
+        "how purlis waits or looks: past the operator's own second look at a refusal",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "MOST_REPEATED",
+        Internal,
+        "how much of the cluster's words a refusal repeats",
+    ),
+    (
+        "crates/purlis-core/src/clusterpool/waiting.rs",
+        "MOST_REFUSAL",
+        Internal,
+        "how much of the operator's refusal is repeated: room for every label it names (#11092)",
+    ),
+    (
         "crates/purlis-core/src/dockerpool.rs",
         "CARRIED_WITHIN",
         Candidate,

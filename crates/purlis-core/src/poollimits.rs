@@ -343,9 +343,10 @@ const ALL: [Limit; 12] = [
         key: "vouchWait",
         plain: "Longest wait for a cluster runner to be vouched for",
         unit: Unit::Minutes,
-        default: 5,
+        default: 20,
         least: 1,
-        // An hour: past a cluster that has to add a node and pull an image.
+        // An hour: past a cluster that has to add a node and pull an image. The whole wait ends
+        // here too, the time not counted against it among it (`clusterpool::waiting`).
         most: 60,
         group: Group::Runner,
         advanced: false,
@@ -354,7 +355,9 @@ const ALL: [Limit; 12] = [
         measured: Measurement {
             on: "a whole chat test on a kind cluster on CI with its image already loaded; no real cluster, 2026-11-01",
             found: "under 15 seconds, claim to chat",
-            chosen_because: "stated, not measured: room for a real cluster to pull an image and schedule a pod",
+            chosen_because: "stated, not measured: room for a slow cluster to start a runner once its \
+                             node and image are there, which are waited for past it; 5 minutes \
+                             was too short for one that adds a node",
         },
     },
     Limit {

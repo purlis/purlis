@@ -606,3 +606,127 @@ fn a_tell_queued_as_its_task_hibernates_is_typed_at_once_where_the_hibernation_g
     assert_eq!(typed.len(), before + 1, "{typed:?}");
     assert_eq!(became(&held, asker), [Delivered::Delivered]);
 }
+
+/// The request `task` waits on merged, as the merge watch's consumer tells it.
+fn its_request_merges(held: &Arc<Held>, task: u32) {
+    use crate::requestends::{OfAProject, Waiting as _, Waits};
+    let one = Waits {
+        ws: "alpha".to_owned(),
+        repo: "app".to_owned(),
+        task,
+        request: waiting_fixture::REQUEST,
+    };
+    let merged = purlis_core::requestended::How::Merged;
+    OfAProject(Arc::downgrade(held)).ended(&one, "acme/app", merged);
+    crate::dispatched::woke_later::settled();
+}
+
+/// `sender` tells `task` of a fix on a thread of its own.
+fn telling(held: &Arc<Held>, sender: u32, what: What) -> std::thread::JoinHandle<Answer> {
+    let held = Arc::clone(held);
+    std::thread::spawn(move || asks_after(&held, sender, what))
+}
+
+/// #11059: whether its request ended is asked, and the tell left, under the lock that end is taken
+/// under, so the one is wholly before the other.
+#[test]
+fn no_request_ends_between_a_tells_check_of_it_and_the_tell() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_sleeping_task(&host, &held, dir.path(), asker);
+    let text = "The build is red.".to_owned();
+    for what in [
+        What::Tell {
+            to: task,
+            text: text.clone(),
+        },
+        What::TellAll { text },
+    ] {
+        let gate = crate::planes::tests_pause::hold_a_tell_once_it_is_checked(held.root());
+        let told = telling(&held, asker, what);
+        gate.reached();
+        let may_end = held.chats().try_deciding().is_some();
+        gate.open();
+        told.join().expect("answered");
+        assert!(!may_end, "its request could end here");
+    }
+    crate::dispatched::woke_later::settled();
+}
+
+/// #11059: the request ends once the tell is left and before the task is woken for it.
+#[test]
+fn a_tell_whose_tasks_request_ends_before_it_is_let_through_is_not_said_to_be_sent() {
+    for to_all in [false, true] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, logs, held) = hibernating_on(&host, dir.path());
+        let asker = a_chat(&held, dir.path());
+        let task = a_sleeping_task(&host, &held, dir.path(), asker);
+        let text = "The build is red.".to_owned();
+        let what = if to_all {
+            What::TellAll { text }
+        } else {
+            What::Tell { to: task, text }
+        };
+        let gate = crate::planes::tests_pause::hold_a_tell_before_it_is_let_through(held.root());
+        let told = telling(&held, asker, what);
+        gate.reached();
+
+        its_request_merges(&held, task);
+        gate.open();
+        let said = told.join().expect("answered");
+        crate::dispatched::woke_later::settled();
+
+        let why = match &said {
+            Answer::No { why } if !to_all => why.clone(),
+            Answer::Task(answered) if to_all => match &**answered {
+                Answered::SentAll { to, .. } => match &to[0].state {
+                    Delivered::Undeliverable { why } => why.clone(),
+                    other => panic!("undeliverable, not {other:?}"),
+                },
+                other => panic!("sent to all, not {other:?}"),
+            },
+            other => panic!("refused, not {other:?}"),
+        };
+        assert!(why.contains("the request it waited on"), "{why}");
+        assert_eq!(wake_runs(&logs), 0, "it is not woken to end");
+        let became = became(&held, asker);
+        assert!(
+            matches!(became.as_slice(), [Delivered::Undeliverable { .. }]),
+            "{became:?}"
+        );
+    }
+}
+
+/// #11059: what waited for room is let go of, and looked at again it wakes nothing.
+#[test]
+fn a_tell_queued_at_a_limit_is_undeliverable_once_its_tasks_request_ends_and_wakes_nothing() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_sleeping_task(&host, &held, dir.path(), asker);
+    limited(&held, "running-per-chat = 0");
+    queued_at(&tells(&held, asker, task));
+
+    its_request_merges(&held, task);
+
+    let undeliverable = |became: Vec<Delivered>| {
+        assert!(
+            matches!(became.as_slice(), [Delivered::Undeliverable { .. }]),
+            "{became:?}"
+        );
+    };
+    undeliverable(became(&held, asker));
+
+    // There is room now, and the message is still in the project: it is found waiting again.
+    limited(&held, "running-per-chat = 6");
+    assert!(held.hibernated().of(task).is_some(), "not closed yet");
+    crate::dispatched::room_again(&held, &[task]);
+    crate::dispatched::woke_later::settled();
+
+    assert_eq!(wake_runs(&logs), 0, "it is not woken to end");
+    undeliverable(became(&held, asker));
+}

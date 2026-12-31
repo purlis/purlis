@@ -5718,9 +5718,9 @@ fn a_merge_by_a_chat_on_a_runner_is_held_and_says_that_is_why() {
     assert_eq!(told(sends("run-1", &here.sentinel, &pinned)), "asked");
 }
 
-/// What holds a merge of another chat's head is said by that chat's name (R-039, R-141), and only
-/// where the records show it: a chat above the owner by more than one step, or one whose task the
-/// person gave, is not told that it started neither.
+/// What holds a merge of another chat's head is said by that chat's name (R-039, R-140, R-141), and
+/// only where the records show it: a chat whose task the person gave is not told that it started
+/// neither.
 #[test]
 fn a_merge_of_another_chats_head_says_whose_it_is_and_why_it_is_not_this_chats() {
     use purlis_core::dispatchrecord::{
@@ -5761,7 +5761,7 @@ fn a_merge_of_another_chats_head_says_whose_it_is_and_why_it_is_not_this_chats()
             "two steps below",
             &[("me", "middle"), ("middle", "owner")],
             |_| (),
-            UNSAID,
+            "this chat is above `the owner`, but more than one step.",
         ),
         (
             "a task the person gave",

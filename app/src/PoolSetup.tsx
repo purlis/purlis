@@ -213,6 +213,8 @@ function Where({
       : named
         ? clusterLabel
         : (chosen?.label ?? "Continue");
+    // Another machine's Docker is reached with this one's command, and there is none here.
+    const missingHere = picking === "remote" && kind === "remote-docker" && needsDocker;
     const canCluster = context !== undefined && kubeconfig.trim() !== "";
     return (
       <>
@@ -251,7 +253,7 @@ function Where({
           />
         </OptionCards>
         {picking === "native" && <NativeHost onStartChat={onStartChat} onAdding={setAdding} />}
-        {picking === "local" &&
+        {(picking === "local" || missingHere) &&
           (needsDocker ? (
             <Card>
               <Findings step={step} />
@@ -290,7 +292,8 @@ function Where({
               if (named) {
                 if (chosenAlready) onNext();
                 else if (canCluster) onChoseCluster(context, kubeconfig.trim());
-              } else if (picking === "remote") {
+              } else if (missingHere && remote) press(remote);
+              else if (picking === "remote") {
                 if (kind === "remote-docker" && step.state === "done") onNext();
                 else if (step.prefill && kind === "docker") onChoseRemote(step.prefill);
                 else onChoseRemote();

@@ -300,6 +300,7 @@ export const OnTheComputerAlone: Story = {
     await waitFor(() =>
       expect(canvas.getByText("The conversation can't be shown on a phone")).toBeVisible(),
     );
+    await expect(canvas.getByText("Open the chat on your computer to read it.")).toBeVisible();
     expectFocusInSight();
   },
 };

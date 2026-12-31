@@ -1,8 +1,8 @@
 # Amended 2026-12-31: a platform may set two labels on a runner's pod
 
 Issue #11092. The cluster operator holds a runner's pod to its template and to upstream's labels and
-annotations before it vouches for the runner's link key. Some platforms, Oracle's OKE among them,
-have pods carry their node's region and zone, and there it vouched for none.
+annotations before it vouches for the runner's link key. Where the nodes have region and zone labels,
+as on Oracle's OKE, each pod carries them too, and there it vouched for none.
 
 1. **Two label keys are accepted, `topology.kubernetes.io/region` and `topology.kubernetes.io/zone`**,
    each with a valid label value that is not empty. Not their prefix, and no annotation. Every other
@@ -14,6 +14,5 @@ have pods carry their node's region and zone, and there it vouched for none.
    reaches it. The list holds each key with the check its value must pass.
 4. **A refusal names every label and annotation it did not accept**, the first eight of each and how
    many more, never an unknown one's value.
-5. **A desktop shows that refusal whole.** Where the wait for the operator ends and the Claim says
-   `NotVouched`, adding the pool ends with the operator's words and offers no longer wait. The
-   condition is not signed, so it only ever refuses.
+5. **A desktop shows that refusal whole**, where a refusal that stands ends its wait (amended
+   2026-12-30): up to 1,500 characters of the operator's words, past what it repeats of any other.

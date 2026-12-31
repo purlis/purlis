@@ -17,6 +17,7 @@ fn key(text: &str) -> HostKey {
 fn remote_facts(connect: Connecting) -> Facts {
     Facts {
         engine: Engine::Ready,
+        stopped: None,
         elsewhere: None,
         connect: Some(connect),
         pool: None,
@@ -114,6 +115,7 @@ fn a_key_met_is_shown_by_its_fingerprint_with_trust_this_machine_as_the_next() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -133,6 +135,7 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
             met: Some(Met {
                 key: key(KEY),
                 known: Some(key(known)),
+                revoked: false,
             }),
             ..routed("ssh://me@build-box")
         }))
@@ -143,7 +146,67 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     let other = met(OTHER);
     assert_eq!(other.machine.unwrap().known, Some(false));
     assert!(other.findings[0].contains("knows a different one"));
+    // One of another type is neither: a caution of its own.
+    let of_another_type = met(ECDSA);
+    assert_eq!(of_another_type.machine.unwrap().known, Some(false));
+    let said = &of_another_type.findings[0];
+    assert!(said.contains("by a key of another type"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert!(!said.contains("knows a different one"), "{said}");
+    assert!(
+        said.contains("can also mean something else is answering in its place"),
+        "{said}"
+    );
 }
+
+/// **A key the person's ssh marks revoked is warned of as that**, whatever else it knows, and the
+/// same where a made pool's machine is met again.
+#[test]
+fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows() {
+    for trusted in [None, Some(KEY), Some(OTHER)] {
+        for known in [None, Some(KEY), Some(OTHER), Some(ECDSA)] {
+            let connect = connect_of(&remote_facts(Connecting {
+                trusted: trusted.map(|trusted| Pin {
+                    host_key: key(trusted),
+                    engine: crate::sshroute::EnginePin::Docker("ABCD".to_owned()),
+                }),
+                met: Some(Met {
+                    key: key(KEY),
+                    known: known.map(key),
+                    revoked: true,
+                }),
+                ..routed("ssh://me@build-box")
+            }));
+            let said = &connect.findings[0];
+            assert!(said.contains("marks it as revoked"), "{said}");
+            assert!(
+                said.contains("something else may be answering in its place"),
+                "{said}"
+            );
+            assert_eq!(connect.machine.unwrap().known, Some(false));
+        }
+    }
+}
+
+/// **An address's password is taken out before Docker's words are cut**, wherever the cut falls.
+#[test]
+fn no_part_of_a_password_is_left_where_dockers_words_are_cut() {
+    for before in 0..2 * crate::shown::DISPLAY_LIMIT {
+        let said = format!(
+            "docker pull failed: {} https://me:secret-word@registry/v2/ denied",
+            "x".repeat(before)
+        );
+        for shown in [super::docker_said(&said).unwrap(), super::shown(&said)] {
+            assert!(!shown.contains("me:"), "{shown}");
+        }
+        let info = serde_json::json!({ "ServerErrors": [said] }).to_string();
+        let why = crate::dockerpool::engine_id_in(&info).unwrap_err().0;
+        assert!(!why.contains("me:"), "{why}");
+    }
+}
+
+const ECDSA: &str = "ecdsa-sha2-nistp256 \
+    AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
 
 #[test]
 fn a_trusted_machine_is_done_with_its_key_and_pool_makes_its_runner_there() {
@@ -1004,6 +1067,18 @@ fn a_tls_context_picked_keeps_its_route_its_tls_files_and_its_name_through_the_t
     );
 }
 
+/// **An agent only the person's shell knows is named, with its way out**: an app started from the
+/// Dock isn't given the shell's `SSH_AUTH_SOCK`, so `ssh-add` there changes nothing for purlis.
+#[test]
+fn a_refused_sign_in_says_purlis_may_not_see_the_shells_agent() {
+    let words = said(&Finding::SignInRefused {
+        host: "build-box".into(),
+    });
+    assert!(words.contains("agent only your shell sets"), "{words}");
+    assert!(words.contains("IdentityAgent"), "{words}");
+    assert!(words.contains("~/.ssh/config"), "{words}");
+}
+
 /// A context on this machine's own socket is the local kind; one refused is refused in its own
 /// words, and keeps nothing.
 #[test]
@@ -1159,6 +1234,7 @@ fn a_machine_met_again_shows_the_key_it_shows_now_beside_the_one_trusted() {
         met: Some(Met {
             key: key(OTHER),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1182,6 +1258,7 @@ fn a_machine_met_again_with_the_key_trusted_says_its_engine_is_trusted_anew() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1415,6 +1492,52 @@ mod trust_only_on_full_success {
             machine_kept(config.path()).is_some_and(|kept| kept.owned && kept.trusted.is_some())
         );
         assert!(read_choices(config.path()).unwrap().declined.is_none());
+    }
+}
+
+/// **A name that can't be used is refused before the machine is contacted** (Trust and create the
+/// pool): neither the trust nor a download runs for a pool that could never be made.
+#[test]
+fn a_name_that_cannot_be_used_is_refused_before_the_machine_is_contacted() {
+    use crate::runners::sshhost::tests::{a_desktop, a_pool, a_runner};
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    crate::runners::sshhost::keep_host_locked(
+        config.path(),
+        &a_pool("box"),
+        &a_runner("box"),
+        &a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    choose_machine(config.path(), Some("ssh://me@nowhere.invalid"), None).unwrap();
+    let chosen = read_choices(config.path()).unwrap().connect.unwrap();
+    // Settings this deep leave no room for a long name's socket beside them.
+    let deep = config.path().join("d".repeat(60)).join("docker-settings");
+    let docker = crate::dockerpool::Docker::at("/nonexistent/docker").with_settings_in(&deep);
+    let long = "a-name-of-forty-letters-which-is-a-lot-x";
+    for (name, says) in [("box", "named box is on this machine"), (long, "too long")] {
+        let asked = super::super::asked::Asked {
+            name: name.to_owned(),
+            image: format!("ghcr.io/purlis/purlis-runner@sha256:{}", "0".repeat(64)),
+            ..Default::default()
+        };
+        let answered = trust_and_create(
+            config.path(),
+            &docker,
+            &chosen,
+            "SHA256:abc",
+            false,
+            &asked,
+            &a_desktop(),
+        );
+        match answered {
+            Err(why) => assert!(why.to_string().contains(says), "{why}"),
+            Ok(found) => panic!("{name}: contacted: {found:?}"),
+        }
+        let kept = read_choices(config.path()).unwrap();
+        assert_eq!(kept.connect.as_ref(), Some(&chosen), "nothing is trusted");
+        assert!(kept.declined.is_none(), "no pool of the name was refused");
     }
 }
 

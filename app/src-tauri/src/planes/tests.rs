@@ -12764,7 +12764,14 @@ fn a_task_heard_at_rest(
     // Started as a chat and then given its task's record, as the gate's tests do: a dispatched
     // start runs sandboxed whatever the project says (the dispatch floor), and these tests are
     // about its hibernation, not its sandbox.
-    let task = a_chat_heard_at_rest(held, dir, purlis_core::ownwork::Said::default(), false);
+    //
+    // One that waits on its request is on Claude Code: no other harness says what work of its own
+    // it leaves running, so a task on one never waits (R-203, #11136).
+    let task = if report.request().is_some() {
+        a_claude_chat_resting(held, dir, "one")
+    } else {
+        a_chat_heard_at_rest(held, dir, purlis_core::ownwork::Said::default(), false)
+    };
     held.chats().handed_from_for_tests(
         task,
         purlis_core::reopen::HandedFrom {

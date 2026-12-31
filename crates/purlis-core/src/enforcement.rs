@@ -1945,6 +1945,46 @@ pub fn shipped() -> Resolved {
 
 /// [`accepted`] for the project at `root`, of the acceptance `record` read for it once.
 fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
+    with_the_key_a_test_accepted(root, accepted_as_kept(root, record))
+}
+
+/// `accepted`, with `[merge_lineage]` where a test stands in for its Accept
+/// ([`merge_lineage_accepted_on_this_thread`]): as it is in every build anyone is given.
+fn with_the_key_a_test_accepted(root: &Path, accepted: Resolved) -> Resolved {
+    #[cfg(any(test, feature = "test-support"))]
+    if merge_lineage_gate_open()
+        && MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(|held| held.as_deref() == Some(root))
+    {
+        return Resolved {
+            merge_lineage: true,
+            ..accepted
+        };
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = root;
+    accepted
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The project a test stands in for the key's Accept of, on its thread alone.
+    static MERGE_LINEAGE_ACCEPTED_HERE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// **The person's Accept of `[merge_lineage]` for the project at `root`, stood in for on this
+/// thread of a test alone** (#10500), for one that can seal none: another crate's, say.
+/// Nothing else of what was accepted moves, the project's file still has to say the key, and the
+/// gate still has to be lifted ([`lift_merge_lineage_gate`]). `None` for no stand-in. Only tests
+/// turn `test-support` on.
+#[cfg(any(test, feature = "test-support"))]
+pub fn merge_lineage_accepted_on_this_thread(root: Option<&Path>) {
+    MERGE_LINEAGE_ACCEPTED_HERE.with(|held| *held.borrow_mut() = root.map(Path::to_owned));
+}
+
+/// What the acceptance `record` holds for the project at `root`, and the person's answer to the
+/// team's off.
+fn accepted_as_kept(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Resolved {
     use crate::sandbox::local::PolicyAccepted;
     let kept = match record {
         PolicyAccepted::Held(kept) => Resolved::of_kept(&kept),
@@ -2079,6 +2119,12 @@ fn resolve_in_the_app(root: &Path) -> Resolved {
 /// waits.
 pub fn waiting(root: &Path) -> Vec<(Family, Mode, Mode)> {
     committed(root).looser_than(&accepted(root))
+}
+
+/// **Whether the project's committed `[merge_lineage]` waits for the person's press** (#10502): it
+/// says any step, and they have not accepted that.
+pub fn merge_lineage_waiting(root: &Path) -> bool {
+    committed(root).merge_lineage_looser_than(&accepted(root))
 }
 
 /// **The sandbox level the person would accept with a press**: the level they accepted and the
@@ -2559,6 +2605,25 @@ pub fn lineage_in_force(root: &Path) -> bool {
         !Settings::read(root).lineage_denied
             && !crate::sandbox::policy::Locks::of(root).forbids_lineage()
     }
+}
+
+/// **Whether a chat may merge a request from any step below it, for the project at `root`**
+/// (`[merge_lineage] reach = "any"`, [`MERGE_LINEAGE_TABLE`], #10666): an allowance, `false` for
+/// anything not shown plainly.
+///
+/// - **In the app**: [`in_force`]'s, so from the committed file at the plane root's `HEAD`, never
+///   the working tree's, the local file's or a branch folder's, and only where this person accepted
+///   it: one a commit adds waits for the press ([`press`]), one it drops is gone at once.
+/// - **Anywhere else**: `false`, whatever the app's answer carried. Only the app's route asks.
+///
+/// **It is the project's, for every chat of it**: no chat's start or chain floors it, and it lifts
+/// neither from `guards.merge`. So a caller asks this, and never a chat's joined policy
+/// ([`Resolved::for_chat`]), which always reads it as off.
+///
+/// **Asked on each merge or give, never kept past it.** One that reads the policy for more than
+/// this asks within one [`resolved_once`], so the key costs it no resolution of its own.
+pub fn merge_lineage_in_force(root: &Path) -> bool {
+    in_the_app() && resolved_in_the_app(root).merge_lineage()
 }
 
 /// **The protected branches in force for the project at `root`** (`[risk] protected_branches`,
