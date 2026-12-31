@@ -32,7 +32,7 @@ export function PoolDiskGroup({ pool }: { pool: string }) {
         : `Read ${agoOf(disk.at, now)}; ${why}`;
   return (
     <PoolGroup title="Disk">
-      <Facts aria-label={`What holds the disk of pool ${pool}`}>
+      <Facts className="pool-disk-facts" aria-label={`What holds the disk of pool ${pool}`}>
         <Fact label="Free">{disk?.free ?? "not read"}</Fact>
         {disk?.rows.map((row) => (
           <Fact key={row.label} label={row.label}>

@@ -1184,7 +1184,14 @@ const minutesAgo = (minutes: number) =>
 async function theDisk(canvas: ReturnType<typeof within>) {
   const { group, detail } = await thePool(canvas, BUILDS.name);
   await waitFor(() => expect(within(group).queryByText("Asking its runner…")).toBeNull());
-  return { group, detail, disk: within(detail).getByLabelText(/^What holds the disk/) };
+  const disk = within(detail).getByLabelText(/^What holds the disk/);
+  // As wide as the facts above it, so no word of it is broken.
+  const about = within(detail).getByLabelText(/^About pool/);
+  await expect(disk.getBoundingClientRect().width).toBeCloseTo(
+    about.getBoundingClientRect().width,
+    0,
+  );
+  return { group, detail, disk };
 }
 
 /** **A pool's disk with plenty free** (#10756): what is free of how much, then what holds the rest,
