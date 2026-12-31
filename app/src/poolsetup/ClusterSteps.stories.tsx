@@ -489,6 +489,84 @@ export const TheOperatorWaitsForItsImage: Story = {
   },
 };
 
+/** Another operator runs than the one this purlis installs: its update is offered, never made. */
+export const TheOperatorCanBeUpdated: Story = {
+  beforeEach: faked(
+    shown("install", [
+      DONE_WHERE,
+      DONE_CHECK,
+      step("install", "Install", "done", {
+        line: "Installed. The operator can be updated",
+        findings: [
+          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Update the operator, below, puts this one in its place.",
+        ],
+        parts: [
+          part(
+            "upstream",
+            "agent-sandbox",
+            true,
+            "agent-sandbox v1.0.6, which purlis is tested on",
+          ),
+          part(
+            "operator",
+            "Cluster operator",
+            true,
+            "Running, from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a.",
+            act(
+              "install-operator",
+              "Update the operator",
+              "The cluster has the operator from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a, and it doesn't say which purlis installed it, so its age can't be told. This puts ghcr.io/purlis/purlis-cluster-operator@sha256:52c0f4d19a7e in its place, with this purlis's policies and definitions, and waits until it runs. The running pools of this cluster share this operator.",
+            ),
+          ),
+        ],
+        see: INSTALL_SEE,
+      }),
+      ...AFTER_CHECK(2),
+    ]),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const update = await canvas.findByRole("button", { name: "Update the operator" });
+    update.focus();
+    await expect(update).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** The Pool step, which a setup opens on once the install is done, leads to that update. */
+export const PoolLeadsToTheOperatorsUpdate: Story = {
+  beforeEach: faked(
+    shown("pool", [
+      DONE_WHERE,
+      DONE_CHECK,
+      step("install", "Install", "done", { line: "Installed. The operator can be updated" }),
+      step("pool", "Pool", "current", {
+        findings: [
+          "A pool is a named place your chats run. Your cluster has none yet, so this makes one, from purlis's runner image, and then claims your runner of it.",
+        ],
+        next: act(
+          "create-cluster-pool",
+          "Create the pool",
+          "Applies a Pool to the cluster with your own sign-in. Anyone your cluster lets use it can claim a runner of it.",
+        ),
+        also: act(
+          "open-install",
+          "See the update",
+          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Install can update it.",
+        ),
+      }),
+      ...AFTER_CHECK(3),
+    ]),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const see = await canvas.findByRole("button", { name: "See the update" });
+    see.focus();
+    await expect(see).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
 export const UninstallingIsCommandsOnly: Story = {
   beforeEach: TheOperatorWaitsForItsImage.beforeEach,
   play: async ({ canvasElement }) => {
@@ -922,6 +1000,64 @@ export const KubeconfigFileAndContext: Story = {
     ).toBeVisible();
     file.focus();
     await userEvent.tab();
+    await expectFocusInSight();
+  },
+};
+
+/** Where, gone back to once it is done: the kubeconfig file in use is there to see and change (#11086). */
+export const WhereRevisitedOnACluster: Story = {
+  beforeEach: faked(
+    shown(
+      "check",
+      [
+        DONE_WHERE,
+        step("check", "Check the cluster", "current"),
+        step("install", "Install", "later"),
+      ],
+      contexts({ chosen: "kind-team", kubeconfig: "/Users/sam/.kube/team-config" }),
+    ),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const back = await canvas.findByRole("button", { name: /^Where chats run/ });
+    back.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(await canvas.findByRole("textbox", { name: "Kubeconfig file" })).toHaveValue(
+      "/Users/sam/.kube/team-config",
+    );
+    await expect(canvas.getByRole("button", { name: /Context/ })).toHaveTextContent("kind-team");
+    await expect(canvas.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await expect(back).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Where of a pool already made: the file it signs in with, changed in the pool's own settings. */
+export const WhereOfAClusterPoolAlreadyMade: Story = {
+  beforeEach: faked({
+    ...shown(
+      "signins",
+      [
+        DONE_WHERE,
+        step("pool", "Pool", "done", { line: "team" }),
+        step("signins", "Sign-ins", "current"),
+      ],
+      contexts({
+        chosen: "kind-team",
+        kubeconfig: "/Users/sam/.config/purlis/cluster-kubeconfigs/team.yaml",
+      }),
+    ),
+    pool: "team",
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const back = await canvas.findByRole("button", { name: /^Where chats run/ });
+    back.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      await canvas.findByRole("button", { name: "Change it in the pool's settings" }),
+    ).toBeEnabled();
+    await expect(back).toHaveFocus();
     await expectFocusInSight();
   },
 };

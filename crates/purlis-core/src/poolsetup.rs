@@ -189,6 +189,8 @@ pub enum ActionId {
     InstallOperator,
     /// The operator's image, by its digest, is named under Options first.
     ChooseOperatorImage,
+    /// Another operator runs than this purlis installs: go to Install, which can update it.
+    OpenInstall,
     /// Makes a Pool in the cluster, of purlis's runner image (#4494).
     CreateClusterPool,
     /// Claims this person's runner of a Pool in the cluster and pairs it here (#4494).
@@ -613,6 +615,18 @@ pub struct Choices {
     /// **The pool whose add was refused, and why** (#7191): kept, as Refused, until an add of it
     /// works or the person starts over.
     pub declined: Option<declined::Declined>,
+}
+
+impl Choices {
+    /// **How the setup under way reaches the cluster chosen on Where** (#11086).
+    #[must_use]
+    pub fn way(&self) -> cluster::Way<'_> {
+        cluster::Way {
+            kubeconfig: self.kubeconfig.as_deref(),
+            context: self.context.as_deref(),
+            plugin_dir: self.plugin_dir.as_deref(),
+        }
+    }
 }
 
 /// **What Connect keeps** (#6266, `connect` in `pool-setup.json`): the machine, as the person
@@ -1348,7 +1362,9 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
-            also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
+            also: if id == StepId::Pool && says {
+                cluster::to_the_update(facts, choices)
+            } else if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
                 action(
@@ -1756,17 +1772,35 @@ pub fn read_pressed(
         .map(crate::forge::agentidentity::servers_of_the_project)
         .unwrap_or_default();
     // Contexts are read from the kubeconfig alone; the cluster itself only on a cluster's setup.
+    // A cluster pool already made is reached by its own record, whatever the setup under way
+    // chose (#11086).
+    let own = match pool.as_ref().filter(|pool| pool.cluster.is_some()) {
+        Some(pool) => runners::cluster_pools(here.config)?
+            .into_iter()
+            .find(|one| one.name() == pool.name),
+        None => None,
+    };
+    let way = match &own {
+        Some(own) => cluster::Way {
+            kubeconfig: Some(own.kubeconfig()),
+            context: Some(own.context()),
+            plugin_dir: choices.plugin_dir.as_deref(),
+        },
+        None => choices.way(),
+    };
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let kubectl_named = here
         .kubectl
-        .map(|kubectl| cluster::pointed(kubectl, &choices));
-    let kubeconfig = cluster::kubeconfig_shown(
-        &choices,
-        crate::envvar::var_os("HOME").map(PathBuf::from).as_deref(),
-    );
+        .map(|kubectl| cluster::pointed(kubectl, way.kubeconfig));
+    let kubeconfig = match &own {
+        Some(own) => Some(own.kubeconfig().to_path_buf()),
+        None => cluster::kubeconfig_shown(&choices, home.as_deref()),
+    };
     let mut contexts = cluster::read(
         kubectl_named.as_ref().map_err(|why| (*why).to_owned()),
-        choices.context.as_deref(),
+        way.context,
         false,
+        cluster::RUN_WITHIN,
     );
     contexts.kubeconfig = kubeconfig.map(|path| path.display().to_string());
     let on_a_cluster = pool.as_ref().map(|pool| pool.cluster.is_some());
@@ -1776,46 +1810,37 @@ pub fn read_pressed(
         kind_of(&choices, engine, on_a_cluster, &contexts)
     };
     let cluster = if kind == Kind::Cluster {
-        let context = pool
-            .as_ref()
-            .and_then(|pool| pool.cluster.as_ref())
-            .map(|kept| kept.context.as_str())
-            .or(choices.context.as_deref());
         // The credential plugin the context signs in with (#7192): found, its folder joins the
         // runs' `PATH`; missing, Check the cluster says so instead of kubectl's own error.
-        let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-        let plugin = match (&kubectl_named, context) {
-            (Ok(kubectl), Some(context)) if contexts.contexts.iter().any(|one| one == context) => {
-                cluster::plugin_facts(
-                    kubectl,
-                    context,
-                    choices.plugin_dir.as_deref(),
-                    home.as_deref(),
-                )
-            }
+        let reaching = here.kubectl.map(|kubectl| {
+            let context = way
+                .context
+                .filter(|context| contexts.contexts.iter().any(|one| one == context));
+            cluster::reaching(kubectl, cluster::Way { context, ..way }, home.as_deref())
+        });
+        let plugin = reaching
+            .as_ref()
+            .ok()
+            .and_then(|reaching| reaching.plugin.clone().ok().flatten());
+        // Nothing is asked of a cluster that can't be signed in to, nor through a program someone
+        // else can change (#11088).
+        let held_back = match (&reaching, way.context) {
+            (Ok(reaching), Some(context)) => reaching.on(context).err(),
             _ => None,
         };
-        let with_plugin = kubectl_named.as_ref().map(|kubectl| {
-            match plugin.as_ref().and_then(|plugin| plugin.found.as_deref()) {
-                Some(folder) => kubectl.clone().with_plugin_folder(folder),
-                None => kubectl.clone(),
-            }
-        });
-        let mut deep = if plugin.as_ref().is_some_and(|plugin| plugin.found.is_none()) {
-            // Nothing is asked of a cluster that can't be signed in to.
-            cluster::read(
-                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
-                context,
-                false,
-            )
-        } else {
-            cluster::read(
-                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
-                context,
-                true,
-            )
-        };
+        let mut deep = cluster::read(
+            reaching
+                .as_ref()
+                .map(|reaching| &reaching.kubectl)
+                .map_err(|why| (*why).to_owned()),
+            way.context,
+            held_back.is_none(),
+            reaching
+                .as_ref()
+                .map_or(cluster::RUN_WITHIN, cluster::Reaching::within),
+        );
         deep.plugin = plugin;
+        deep.held_back = held_back.map(|why| why.to_string());
         deep.kubeconfig.clone_from(&contexts.kubeconfig);
         deep
     } else {
@@ -2795,29 +2820,31 @@ pub fn install_part(
             "nothing was applied: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    let made = install::apply(
-        &kubectl.clone().with_context(context),
-        part,
-        choices.operator_image.as_deref(),
-    )?;
-    // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
-    // asked for as on every other path.
-    let Some(key) = made else {
-        return Ok(());
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
+    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
+    // in this cluster only. Kept before the key is made, and left there where making it fails: the
+    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
+    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
+    // its write after it.
+    let keep = |key: &crate::clusterpool::OperatorKey| {
+        let cluster = on.cluster_uid().map_err(|why| {
+            Refused::Other(format!(
+                "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+            ))
+        })?;
+        let _locked = runners::lock(config);
+        let mut choices = read_choices(config)?;
+        choices.made = Some(MadeKey {
+            context: context.to_owned(),
+            cluster,
+            key: key.spelled(),
+        });
+        write_choices(config, choices)
     };
-    let Ok(cluster) = kubectl.clone().with_context(context).cluster_uid() else {
-        return Ok(());
-    };
-    let context = context.to_owned();
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    choices.made = Some(MadeKey {
-        context,
-        cluster,
-        key: key.spelled(),
-    });
-    write_choices(config, choices)
+    let image = install::image_for(choices.operator_image.as_deref());
+    install::apply(&on, part, image, &keep)
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
@@ -2902,12 +2929,15 @@ pub fn create_cluster_pool(
             "nothing was made: choose your team's cluster on Where first".to_owned(),
         ));
     };
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
         config,
         name,
         &format!("cluster:{context}"),
-        cluster::create_pool(&kubectl.clone().with_context(context), name, image),
+        cluster::create_pool(&on, name, image),
         |()| true,
     )
 }
@@ -2922,6 +2952,9 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
             "name the operator's image by its digest, {}@sha256: and 64 hex digits",
             install::OPERATOR_REPOSITORY
         )));
+    }
+    if let Some(why) = image.and_then(install::operator::another_than_released) {
+        return Err(Refused::Other(why));
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;

@@ -134,3 +134,22 @@ fn making_the_signing_key_keeps_its_public_half_for_this_setup() {
         std::fs::read_to_string(crate::machine::dir(config.path()).join(CHOICES_FILE)).unwrap();
     assert!(!text.contains("PRIVATE"), "{text}");
 }
+
+/// **The public half outlives a make that didn't answer** (#4495): the cluster may have taken the
+/// key all the same, and one it didn't take confirms nothing.
+#[cfg(unix)]
+#[test]
+fn the_public_half_is_still_kept_where_making_the_key_fails() {
+    let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    choose_cluster(config.path(), "team").unwrap();
+    let kubectl = a_cluster_without_a_key(dir.path());
+    let script = dir.path().join("kubectl");
+    let answers = std::fs::read_to_string(&script).unwrap();
+    let failing =
+        "case \"$*\" in *\"create secret\"*) echo timed out >&2; exit 1 ;; esac\ncase \"$*\" in";
+    std::fs::write(&script, answers.replacen("case \"$*\" in", failing, 1)).unwrap();
+    let why = install_part(config.path(), &kubectl, install::PartId::SigningKey).unwrap_err();
+    assert!(why.to_string().contains("timed out"), "{why}");
+    let made = read_choices(config.path()).unwrap().made.expect("kept");
+    assert_eq!(made.cluster, CLUSTER);
+}

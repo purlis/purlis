@@ -35,12 +35,18 @@ fn plugin_in(folder: &Path, name: &str) {
 #[cfg(unix)]
 #[test]
 fn a_plugin_in_a_known_folder_under_the_home_is_found_there() {
-    let home = tempfile::tempdir().unwrap();
-    plugin_in(&home.path().join(".krew/bin"), "kubelogin");
-    assert_eq!(
-        find("kubelogin", None, Some(home.path())),
-        Where::In(home.path().join(".krew/bin"))
-    );
+    for (folder, plugin) in [
+        (".krew/bin", "kubelogin-in-no-other-folder"),
+        ("bin", "oci-in-no-other-folder"),
+        ("lib/oracle-cli/bin", "oci-in-no-other-folder"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        plugin_in(&home.path().join(folder), plugin);
+        assert_eq!(
+            find(plugin, None, Some(home.path())),
+            Where::In(home.path().join(folder))
+        );
+    }
 }
 
 #[cfg(unix)]
