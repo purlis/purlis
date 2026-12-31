@@ -142,7 +142,7 @@ export function PersonaLines({
 }) {
   const [said, setSaid] = useState<string>();
   /** How many presses came too soon: each draws its words anew, so the same ones are read again. */
-  const [early, setEarly] = useState(0);
+  const [earlyPresses, setEarlyPresses] = useState(0);
   /** How many presses here were kept. */
   const [kept, setKept] = useState(0);
   const holder = useRef<HTMLDivElement>(null);
@@ -169,7 +169,7 @@ export function PersonaLines({
   };
   const onEarly = () => {
     setSaid(revoke ? ROW_MOVED_JUST_NOW : NOTICE_MOVED_JUST_NOW);
-    setEarly((n) => n + 1);
+    setEarlyPresses((n) => n + 1);
   };
   const hosts = !hostsLocked && one.reached.length > 0 && one.hosts_digest != null;
   const hostsDigest = one.hosts_digest ?? "";
@@ -263,7 +263,7 @@ export function PersonaLines({
         </ul>
       )}
       <NoticeMessage live cause={`persona-line-press:${one.persona}`}>
-        <Fragment key={early}>{said}</Fragment>
+        <Fragment key={earlyPresses}>{said}</Fragment>
       </NoticeMessage>
     </div>
   );

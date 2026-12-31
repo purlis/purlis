@@ -47,7 +47,7 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
   const [typed, setTyped] = useState("");
   const [said, setSaid] = useState<string>();
   /** How many presses came too soon: each draws its words anew, so the same ones are read again. */
-  const [early, setEarly] = useState(0);
+  const [earlyPresses, setEarlyPresses] = useState(0);
   const [busy, setBusy] = useState(false);
   const shown = { operation: block.operation, kind: block.kind, what, target: "" } as const;
   const { plane, session, operation, kind } = block;
@@ -84,7 +84,7 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
     if (busy || target === "") return;
     if (tooSoon()) {
       setSaid(NOTICE_MOVED_JUST_NOW);
-      setEarly((n) => n + 1);
+      setEarlyPresses((n) => n + 1);
       return;
     }
     setBusy(true);
@@ -167,7 +167,7 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
         </>
       )}
       {said !== undefined && (
-        <p key={early} role="alert">
+        <p key={earlyPresses} role="alert">
           {said}
         </p>
       )}
