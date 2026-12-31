@@ -47,6 +47,10 @@ const RULESETS_PER_PAGE: usize = 100;
 /// Pages of rulesets read before the list counts as unreadable: more than GitHub allows.
 const RULESET_PAGES: usize = 3;
 
+/// Ruleset details read at once (#11078): a repo with many is read in a fraction of the time, and
+/// GitHub, which slows a sign-in that asks for much at once, is asked for few.
+const RULESETS_AT_ONCE: usize = 4;
+
 /// Deploy keys listed a page at a time.
 const KEYS_PER_PAGE: usize = 100;
 
@@ -161,12 +165,10 @@ fn protection(
     let mut checks_bypassed: Vec<String> = Vec::new();
     let mut checks_bypass_unsaid: Vec<String> = Vec::new();
     let mut rules = Some(Vec::new());
-    for id in ruleset_ids(asker, caller, &repo, path)? {
-        let api = format!("{repo}/rulesets/{id}?includes_parents=true");
-        let doing = format!("reading ruleset {id} of {path}");
-        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+    for (id, detail) in ruleset_details(asker, caller, &repo, path)? {
+        let detail = detail?;
         let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, is_admin)
-            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
+            .map_err(|why| ForgeError::new(format!("reading ruleset {id} of {path}: {why}")))?
         else {
             continue;
         };
@@ -291,6 +293,53 @@ fn with_write_keys<E>(
         }
     }
     Ok(())
+}
+
+/// A ruleset's id, and its detail or why it was not read.
+type RulesetRead = (u64, Result<Value, ForgeError>);
+
+/// **The detail of every ruleset that applies to the repo, by its id, in the order GitHub lists
+/// them** (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those
+/// are in. After one that is not read, no later ones are asked for. Each says for itself how its
+/// read went, so the lock is unread for the first in that order that cannot be read, whether
+/// GitHub did not give it or purlis does not know its words.
+fn ruleset_details(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    path: &str,
+) -> Result<Vec<RulesetRead>, ForgeError> {
+    let detail = |id: u64| {
+        let api = format!("{repo}/rulesets/{id}?includes_parents=true");
+        let doing = format!("reading ruleset {id} of {path}");
+        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing);
+        (id, detail)
+    };
+    // What each thread starts counts where this one does (#7892).
+    let counting = crate::forklock::counting::carried();
+    let mut details = Vec::new();
+    for together in ruleset_ids(asker, caller, repo, path)?.chunks(RULESETS_AT_ONCE) {
+        let read: Vec<_> = std::thread::scope(|scope| {
+            let reading: Vec<_> = together
+                .iter()
+                .map(|id| scope.spawn(|| counting.within(|| detail(*id))))
+                .collect();
+            reading
+                .into_iter()
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+                })
+                .collect()
+        });
+        let unread = read.iter().any(|(_, detail)| detail.is_err());
+        details.extend(read);
+        if unread {
+            break;
+        }
+    }
+    Ok(details)
 }
 
 /// The id of every ruleset that applies to the repo, its organization's included. A list that
@@ -712,16 +761,42 @@ mod tests {
         ));
     }
 
+    /// The rule that requires `gate`, as a ruleset's detail and a branch's rules both word it.
+    fn gate_rule() -> Value {
+        json!({"type": "required_status_checks", "parameters":
+            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}})
+    }
+
+    /// Ruleset 101, which requires `gate` of the branches `include` matches and `exclude` does not.
+    fn requires_gate(include: &[&str], exclude: &[&str]) -> Value {
+        let mut ruleset = detail("Repository", json!([]));
+        ruleset["conditions"]["ref_name"] = json!({"include": include, "exclude": exclude});
+        ruleset["rules"] = json!([gate_rule()]);
+        ruleset
+    }
+
     /// The checks `release` requires, as one read of its rules gives them, with each path of the
     /// repo asked, in turn: ruleset 101 requires `gate` where `include` matches, and the classic
     /// protection is answered `classic`, a code and a body.
     fn required_of_release(include: &str, classic: (u16, Value)) -> (Vec<String>, Vec<String>) {
+        let ruleset = (200, requires_gate(&[include], &[]));
+        required_of("release", ruleset, &json!([gate_rule()]), classic)
+    }
+
+    /// The checks `branch` requires, as one read of its rules gives them, and which of its two
+    /// paths were asked again: the detail of ruleset 101 is answered `ruleset` and the branch's
+    /// classic protection `classic`, each a code and a body, and `rules/branches` lists `listed`.
+    fn required_of(
+        branch: &str,
+        ruleset: (u16, Value),
+        listed: &Value,
+        classic: (u16, Value),
+    ) -> (Vec<String>, Vec<String>) {
         use crate::forge::checks::Required;
-        let rule = json!({"type": "required_status_checks", "parameters":
-            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}});
-        let mut ruleset = detail("Repository", json!([]));
-        ruleset["conditions"]["ref_name"]["include"] = json!([include]);
-        ruleset["rules"] = json!([rule]);
+        let at = quote(branch);
+        let protection = format!("repos/acme/api/branches/{at}/protection");
+        let rules = format!("repos/acme/api/rules/branches/{at}?per_page=100");
+        let shown = format!("repos/acme/api/branches/{at}");
         let answers = [
             ("user", 200, json!({"login": "octo-person", "id": 1000001})),
             (
@@ -736,26 +811,18 @@ mod tests {
             ),
             (
                 "repos/acme/api/rulesets/101?includes_parents=true",
-                200,
-                ruleset,
+                ruleset.0,
+                ruleset.1,
             ),
             (
                 "repos/acme/api/branches/main/protection",
                 404,
                 json!({"message": "Branch not protected", "status": "404"}),
             ),
+            (protection.as_str(), classic.0, classic.1),
+            (rules.as_str(), 200, listed.clone()),
             (
-                "repos/acme/api/branches/release/protection",
-                classic.0,
-                classic.1,
-            ),
-            (
-                "repos/acme/api/rules/branches/release?per_page=100",
-                200,
-                json!([rule]),
-            ),
-            (
-                "repos/acme/api/branches/release",
+                shown.as_str(),
                 200,
                 json!({"protection": {"required_status_checks":
                     {"enforcement_level": "everyone", "checks": [{"context": "web", "app_id": null}]}}}),
@@ -780,15 +847,14 @@ mod tests {
         let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
         let read = Forge::default_of(Kind::GitHub)
             .backend_over(recorded.clone())
-            .base_rules(&Caller::command(), "acme/api", "release");
+            .base_rules(&Caller::command(), "acme/api", branch);
         let Ok(Required::Named(named)) = read.required else {
             panic!("{:?}", read.required);
         };
         let unasked = format!("{:?}", recorded.unspent());
-        let again = ["rules/branches/release", "branches/release\""]
+        let again = [format!("rules/branches/{at}"), format!("branches/{at}\"")]
             .into_iter()
             .filter(|path| !unasked.contains(path))
-            .map(str::to_owned)
             .collect();
         (named.into_iter().map(|one| one.name).collect(), again)
     }
@@ -839,6 +905,120 @@ mod tests {
         }
     }
 
+    /// #11058: the one read decides with purlis's own matcher which rulesets apply to the branch,
+    /// where GitHub's `rules/branches` decides it otherwise. It names the checks that answer lists
+    /// and asks GitHub for no rule again: for a pattern that excludes the branch and one that
+    /// misses it, and for a ruleset that is not active, whose rules GitHub leaves out ("Get rules
+    /// for a branch").
+    ///
+    /// Whether GitHub lists the rule is no recorded answer: a chat's forge route refuses the
+    /// rulesets. It is what Ruby 2.6's `File.fnmatch(pattern, ref, File::FNM_PATHNAME)` answered
+    /// of each pattern, as the table in [`lock`]'s own tests is. A recording of GitHub's own answer
+    /// beside its rulesets is #11079.
+    #[test]
+    fn the_one_read_names_the_checks_githubs_rules_of_the_branch_list() {
+        /// The enforcement, the include and exclude patterns, the branch, and whether GitHub's
+        /// rules of the branch list the ruleset's.
+        type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a str, bool);
+        let releases: &[&str] = &["refs/heads/release/*"];
+        let cases: [Case<'_>; 12] = [
+            ("active", releases, &[], "release/1.0", true),
+            ("active", &["~ALL"], releases, "release/1.0", false),
+            ("active", &["~ALL"], releases, "release/1.0/fix", true),
+            (
+                "active",
+                &["~ALL"],
+                &["refs/heads/release/**/*"],
+                "release/1.0/fix",
+                false,
+            ),
+            (
+                "active",
+                &["refs/heads/**/*"],
+                &["refs/heads/release/**"],
+                "release/1.0/fix",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/release/1.?"],
+                "release/1.0",
+                false,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/release/[!1]*"],
+                "release/1.0",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["refs/heads/Release/*"],
+                "release/1.0",
+                true,
+            ),
+            (
+                "active",
+                releases,
+                &["~DEFAULT_BRANCH"],
+                "release/1.0",
+                true,
+            ),
+            ("active", &["~DEFAULT_BRANCH"], &[], "release/1.0", false),
+            ("evaluate", releases, &[], "release/1.0", false),
+            ("disabled", releases, &[], "release/1.0", false),
+        ];
+        let unprotected = json!({"message": "Branch not protected", "status": "404"});
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(enforcement, include, exclude, branch, lists)| {
+                let mut ruleset = requires_gate(include, exclude);
+                ruleset["enforcement"] = json!(enforcement);
+                let listed = if lists {
+                    json!([gate_rule()])
+                } else {
+                    json!([])
+                };
+                let (named, again) =
+                    required_of(branch, (200, ruleset), &listed, (404, unprotected.clone()));
+                let githubs: &[&str] = if lists { &["gate"] } else { &[] };
+                (named != githubs || !again.is_empty()).then(|| {
+                    format!(
+                        "{enforcement} {include:?} but {exclude:?} on {branch}: GitHub \
+                         {githubs:?}, purlis {named:?}, asked again {again:?}"
+                    )
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// #11058: a ruleset whose detail GitHub did not give is never read as one that requires
+    /// nothing: GitHub is asked which rules the branch has, and what it lists is what is required.
+    #[test]
+    fn a_ruleset_that_could_not_be_read_leaves_the_required_checks_to_githubs_own_answer() {
+        for (code, said) in [(403, "Must have admin rights"), (502, "Server Error")] {
+            let (named, again) = required_of(
+                "release",
+                (code, json!({"message": said, "status": code.to_string()})),
+                &json!([gate_rule()]),
+                (
+                    404,
+                    json!({"message": "Branch not protected", "status": "404"}),
+                ),
+            );
+            assert_eq!(named, ["gate", "web"], "{code}");
+            assert_eq!(
+                again,
+                ["rules/branches/release", "branches/release\""],
+                "{code}"
+            );
+        }
+    }
+
     /// The facts [`facts`] reads of a repo whose rulesets are `details`, each as GitHub's "Get a
     /// repository ruleset" answers it, for the default branch `main` and the branch `nightly`.
     fn read_with(details: &[Value]) -> Facts {
@@ -883,6 +1063,158 @@ mod tests {
             .lock_facts(&Caller::command(), "acme/api", &["nightly".to_owned()]);
         assert_eq!(recorded.unspent(), Vec::new(), "recorded and never asked");
         facts
+    }
+
+    /// The API's answers to the lock of `acme/api`, whose rulesets are 101 and on: each requires
+    /// `ci` of `main`, but those `refused`, and `unknown`, set at a level purlis does not know. It counts the ruleset details
+    /// asked for at once: each waits a moment for as many as the reader may ask for.
+    struct Together {
+        rulesets: u64,
+        refused: &'static [u64],
+        unknown: Option<u64>,
+        /// How many details are being answered now, the most there were, and every one asked for.
+        seen: std::sync::Mutex<(usize, usize, Vec<u64>)>,
+        came: std::sync::Condvar,
+    }
+
+    impl Together {
+        fn of(rulesets: u64, refused: &'static [u64], unknown: Option<u64>) -> Arc<Self> {
+            Arc::new(Self {
+                rulesets,
+                refused,
+                unknown,
+                seen: std::sync::Mutex::default(),
+                came: std::sync::Condvar::new(),
+            })
+        }
+
+        fn detail(&self, id: u64) -> (u16, Value) {
+            use std::time::Duration;
+            let mut seen = self.seen.lock().unwrap();
+            seen.0 += 1;
+            seen.1 = seen.1.max(seen.0);
+            seen.2.push(id);
+            self.came.notify_all();
+            let (seen, _) = self
+                .came
+                .wait_timeout_while(seen, Duration::from_millis(500), |seen| {
+                    seen.1 < RULESETS_AT_ONCE
+                })
+                .unwrap();
+            drop(seen);
+            // Long enough for one more than the limit to come, were there no limit.
+            std::thread::sleep(Duration::from_millis(100));
+            self.seen.lock().unwrap().0 -= 1;
+            if self.refused.contains(&id) {
+                return (403, json!({"message": format!("no to {id}")}));
+            }
+            let mut detail = checks_ruleset(id, json!("never"));
+            if self.unknown == Some(id) {
+                detail["source_type"] = json!("Galaxy");
+            }
+            (200, detail)
+        }
+    }
+
+    impl crate::forge::transport::Transport for Together {
+        fn send(
+            &self,
+            _forge: &Forge,
+            call: &Call,
+        ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+            let call = serde_json::to_value(call).unwrap();
+            let path = call["endpoint"]["rest"]["path"].as_str().unwrap();
+            let id = path
+                .strip_prefix("repos/acme/api/rulesets/")
+                .and_then(|rest| rest.split('?').next()?.parse().ok());
+            let (status, out) = match (path, id) {
+                (_, Some(id)) => self.detail(id),
+                ("user", _) => (200, json!({"login": "octo-person", "id": 1000001})),
+                ("repos/acme/api", _) => (
+                    200,
+                    json!({"id": 2000001, "default_branch": "main",
+                           "permissions": {"admin": true}}),
+                ),
+                (path, _) if path.contains("/rulesets?") => {
+                    let ids = 101..101 + self.rulesets;
+                    (200, ids.map(|id| json!({"id": id})).collect())
+                }
+                (path, _) if path.contains("/rules/branches/") => (
+                    200,
+                    json!([checks_ruleset(101, json!("never"))["rules"][0]]),
+                ),
+                ("repos/acme/api/branches/main", _) => (200, json!({"name": "main"})),
+                _ => (404, json!({"message": "Branch not protected"})),
+            };
+            let said = out["message"].as_str().unwrap_or_default();
+            let reply = json!({"code": i32::from(status != 200), "out": out.to_string(),
+                               "err": format!("gh: {said} (HTTP {status})"), "status": status});
+            Ok(serde_json::from_value(reply).unwrap())
+        }
+
+        fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+            Ok(())
+        }
+    }
+
+    /// The rules of `main` in one read, over `forge`.
+    fn main_rules(forge: &Arc<Together>) -> crate::forge::backend::BaseRules {
+        Forge::default_of(Kind::GitHub)
+            .backend_over(forge.clone())
+            .base_rules(&Caller::command(), "acme/api", "main")
+    }
+
+    /// #11078: the calls that grow with the repo, one per ruleset, are made side by side, never
+    /// more than the limit at once, and what they say stays in the order GitHub lists them.
+    #[test]
+    fn the_rulesets_are_read_side_by_side_and_no_more_than_the_limit_at_once() {
+        let forge = Together::of(9, &[], None);
+        let read = main_rules(&forge);
+
+        let ids: Vec<RulesetId> = read
+            .lock
+            .read
+            .expect("the lock was read")
+            .rulesets
+            .into_iter()
+            .map(|ruleset| ruleset.id)
+            .collect();
+        assert_eq!(ids, (101..110).map(RulesetId::Id).collect::<Vec<_>>());
+        let seen = forge.seen.lock().unwrap();
+        assert_eq!(seen.1, RULESETS_AT_ONCE, "the most asked for at once");
+        assert_eq!(seen.2.len(), 9, "each asked for once: {:?}", seen.2);
+    }
+
+    /// #11078: a ruleset refused among those read beside it leaves the lock unread, in the words
+    /// of the first refused in GitHub's order, asks for none of the later ones, and the required
+    /// checks are GitHub's own answer, never none.
+    #[test]
+    fn a_ruleset_refused_beside_others_leaves_the_lock_unread_and_the_checks_asked_for() {
+        use crate::forge::checks::Required;
+        let forge = Together::of(9, &[102, 104], None);
+        let read = main_rules(&forge);
+
+        let why = read.lock.read.expect_err("a ruleset was refused");
+        assert!(why.contains("no to 102"), "{why}");
+        let asked = forge.seen.lock().unwrap().2.clone();
+        assert!(asked.iter().all(|id| *id <= 104), "{asked:?}");
+        let Ok(Required::Named(named)) = read.required else {
+            panic!("{:?}", read.required);
+        };
+        assert_eq!(named.len(), 1, "{named:?}");
+    }
+
+    /// #11078: a ruleset purlis cannot read is why the lock is unread, as where each is read in
+    /// turn, though the forge did not give a later one read beside it.
+    #[test]
+    fn a_ruleset_purlis_does_not_know_is_said_before_a_later_one_the_forge_refused() {
+        let read = main_rules(&Together::of(2, &[102], Some(101)));
+
+        let why = read.lock.read.expect_err("neither was read");
+        assert!(
+            why.contains("ruleset 101") && why.contains("Galaxy"),
+            "{why}"
+        );
     }
 
     /// A ruleset that only requires checks of `main`, which GitHub says the sign-in can bypass as

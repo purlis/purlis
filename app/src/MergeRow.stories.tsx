@@ -43,6 +43,7 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
   pushes_unread: null,
@@ -245,20 +246,28 @@ export const ARequiredCheckFailed: Story = {
   play: async ({ canvasElement }) => {
     const row = rowOf(canvasElement);
     await expect(row).toHaveTextContent(
-      "Failed: gate. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.",
+      "Failed: gate. Re-run it on the forge, or have the chat push a fix. You can merge once it passes.",
     );
     await answersOf(row);
     await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
   },
 };
 
-/** The state of a required check isn't known (#10798). */
+/** **The state of a required check isn't known** (#10798): the row names it and says the way out
+ *  (#11058), and its answers are Don't merge alone. */
 export const ARequiredCheckNotKnown: Story = {
   args: {
     ruleset: "protects",
     shown: { checks: "UNKNOWN", by_required: true, unknown: ["gate"] },
   },
-  play: says("purlis can't tell whether these required checks passed: gate."),
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "purlis can't tell whether this required check passed: gate. It asks the forge again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
 };
 
 /** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
@@ -272,6 +281,25 @@ export const VouchedReady: Story = {
     },
   },
   play: says("Vouched ready by `Verify request 12`."),
+};
+
+/** Held only because the project's `[merge_lineage]` waits for its Accept: the rule that held it
+ *  comes first, and the row says what is missing (R-241). */
+export const OnlyTheAcceptForMergeLineageIsMissing: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      key_only: true,
+      reason:
+        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step.",
+      pushed_here: false,
+      owner: "`Fix the parser`",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says(
+    "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+  ),
 };
 
 /** A chat said not ready of the head (#10656). */

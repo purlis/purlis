@@ -44,8 +44,8 @@ fn no_chat_reads_or_writes_the_event_log_its_lock_or_its_args_key_at_either_leve
                     );
                     // The file tools' own denials.
                     for tool in ["Read", "Edit"] {
-                        let rule = format!("{tool}(/{named}/**)");
-                        assert!(settings.deny.contains(&rule), "{chat}: no {rule}");
+                        let file = format!("{named}/x");
+                        assert!(settings.keeps(tool, &file), "{chat}: {tool} {file}");
                     }
                     continue;
                 }

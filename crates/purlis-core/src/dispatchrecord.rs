@@ -402,9 +402,21 @@ pub struct Waits {
     /// Its request merged or closed, so nothing of it is left to merge.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub request_ended: bool,
+    /// How its request ended, written before its record ends for it, so a launch that finds
+    /// nobody was told still says how (#11059).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_as: Option<EndedAs>,
     /// The keys a newer build put here ([`Unknown`]).
     #[serde(flatten)]
     pub rest: Unknown,
+}
+
+/// How the request a task waited on ended ([`Waits::ended_as`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedAs {
+    /// The request's repo, by its path on the forge.
+    pub repo: String,
+    pub how: crate::requestended::How,
 }
 
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
@@ -781,6 +793,20 @@ impl Record {
     /// Whether the dispatch is still running.
     pub fn running(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// **Whether its task's report came out blocked and ended it**, so that task may still report
+    /// `done` (#11059): never one whose wait on a request is over, and never one the person or
+    /// purlis ended.
+    pub fn ended_blocked(&self) -> bool {
+        self.mode == Mode::Task
+            && self.ended.is_some()
+            && self.ended_by.is_none()
+            && self.waits.is_none()
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|report| report.outcome == Outcome::Blocked)
     }
 
     /// **Whether it ended with a pool's runner gone for good** (#4420), so its conversation went
@@ -1498,23 +1524,60 @@ fn once_more(record: &mut Record, ending: Ending, now: jiff::Timestamp) -> bool 
 }
 
 /// **Task `id` waits on request `request` from now on** (#10653): its record says so before
-/// anything else of the wait is written. `false` for a record that is not there, has ended, is
-/// not a task's, or says it already.
+/// anything else of the wait is written. One that ended as its task reported blocked
+/// ([`Record::ended_blocked`]) goes on from here, and keeps that report in [`Record::earlier`]
+/// (#11059). `false` for a record that is not there, ended any other way, is not a task's, or says
+/// it already.
 pub fn starts_waiting(root: &Path, id: &str, request: u64) -> io::Result<bool> {
     change(root, id, |record| {
         let says_it = record
             .waits
             .as_ref()
             .is_some_and(|waits| waits.request == request);
-        if record.mode != Mode::Task || !record.running() || says_it {
+        let blocked = record.ended_blocked();
+        if record.mode != Mode::Task || !(record.running() || blocked) || says_it {
             return false;
+        }
+        if let (Some(at), Some(report)) = (record.ended.take(), record.report.take()) {
+            keep_earlier(
+                record,
+                Earlier {
+                    at,
+                    report,
+                    rest: Default::default(),
+                },
+            );
         }
         record.waits = Some(Waits {
             request,
             fix_owed: false,
             end_told: false,
             request_ended: false,
+            ended_as: None,
             rest: Default::default(),
+        });
+        true
+    })
+}
+
+/// **The request task `id` waits on, in the repo at `repo`, ended as `how`** (#11059): written
+/// before the record ends for it. `false` for a record that is not there, has ended or never waited.
+pub fn request_ended_as(
+    root: &Path,
+    id: &str,
+    repo: &str,
+    how: crate::requestended::How,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if !record.running() {
+            return false;
+        }
+        let Some(waits) = record.waits.as_mut() else {
+            return false;
+        };
+        waits.ended_as = Some(EndedAs {
+            repo: repo.to_owned(),
+            how,
         });
         true
     })
@@ -2946,6 +3009,11 @@ pub fn sound(record: &Record) -> bool {
             .as_ref()
             .is_none_or(|settled| an_id(&settled.id))
         && record.report.as_ref().is_none_or(a_report)
+        && record
+            .waits
+            .as_ref()
+            .and_then(|waits| waits.ended_as.as_ref())
+            .is_none_or(|ended| path(&ended.repo))
         && record.earlier.len() <= MOST_EARLIER
         && record
             .earlier
@@ -3779,8 +3847,8 @@ pub const A_FOLDER_TIME_SETTLES: std::time::Duration = std::time::Duration::from
 /// and after a record is written, here or by another process.
 ///
 /// **Slim, and cheap to read again.** Each record is kept without its brief and its talk,
-/// which nothing here reads. A record once read as ended is not read again: a dispatch ends
-/// once, and never runs again ([`close`]).
+/// which nothing here reads. A record once read as ended is not read again, unless it is one that
+/// goes on ([`ended::goes_on`]): any other dispatch ends once, and never runs again ([`close`]).
 #[derive(Debug, Default)]
 pub struct Running {
     seen: Option<Seen>,
@@ -3835,7 +3903,9 @@ impl Running {
         }
         // A set, so a long history costs one pass and not one per ended record (#5502).
         let present: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-        self.ended.retain(|id| present.contains(id.as_str()));
+        let going_on = ended::going_on(root);
+        self.ended
+            .retain(|id| present.contains(id.as_str()) && !going_on.contains(id));
         self.running.clear();
         let unread: Vec<&String> = ids.iter().filter(|id| !self.ended.contains(*id)).collect();
         for id in unread {
@@ -3867,10 +3937,18 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
     let Some(mut record) = read(root, id) else {
         return Ok(false);
     };
+    let ran = record.running();
     if !edit(&mut record) {
         return Ok(false);
     }
-    write(root, &record).map(|()| true)
+    if !ran && record.running() {
+        ended::goes_on(root, id)?;
+    }
+    write(root, &record)?;
+    if ran && !record.running() {
+        ended::goes_on_no_more(root, id);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

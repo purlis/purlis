@@ -439,6 +439,32 @@ pub(crate) mod tests_pause {
         hold(&CLOSING, root)
     }
 
+    /// The gates in a follow-up to a task, past every check of whether it may be sent.
+    static TELLING: Gates = Mutex::new(Vec::new());
+
+    /// The next follow-up in the project at `root` waits, let through by every check and not left
+    /// yet, until the answer is opened (#11059).
+    pub(crate) fn hold_a_tell_once_it_is_checked(root: &Path) -> Arc<Gate> {
+        hold(&TELLING, root)
+    }
+
+    /// The gates before it is asked whether there is room to wake the task a follow-up is for.
+    static ROOM: Gates = Mutex::new(Vec::new());
+
+    /// The next follow-up to a sleeping task in the project at `root` waits, left for it and not
+    /// let through yet, until the answer is opened (#11059).
+    pub(crate) fn hold_a_tell_before_it_is_let_through(root: &Path) -> Arc<Gate> {
+        hold(&ROOM, root)
+    }
+
+    pub(crate) fn a_tell_is_checked(root: &Path) {
+        wait_once(&TELLING, root);
+    }
+
+    pub(crate) fn before_a_tell_is_let_through(root: &Path) {
+        wait_once(&ROOM, root);
+    }
+
     pub(crate) fn before_a_look_closes(root: &Path) {
         wait_once(&CLOSING, root);
     }
@@ -2479,7 +2505,7 @@ impl Held {
         // app still knows the chat and its tasks; what cannot be is kept on the dispatch record
         // it is about, and the spool clears its folder as it ends. A chat started again in its
         // own place (`in_its_place`) goes on, and keeps its queue.
-        crate::dispatched::sender_ending(self, session);
+        crate::dispatched::sender_ending(self, session, deciding);
         let (closed, after) = self.end_chat_held(session);
         // **Its files are seen to once the lock is let go** (#8558), by whoever held it
         // ([`Self::stops_carry_on`]): a close answered its asker only after them, and the
@@ -3368,7 +3394,7 @@ impl Held {
         // A chat the person is stopping is not started again (#1448): it is ended, as the stop
         // would have ended it.
         if self.stopping.is_stopping(session) {
-            crate::dispatched::sender_ending(self, session);
+            crate::dispatched::sender_ending(self, session, &self.chats.deciding());
             if let Err(ended) = self.end_chat(session) {
                 tracing::warn!("purlis: chat {session} did not end cleanly ({ended})");
             }
@@ -3404,7 +3430,7 @@ impl Held {
                 // Kept with why among the chats that would not start, so a window that opens
                 // later still says so.
                 self.chats.keep_aside(session, &said);
-                crate::dispatched::sender_ending(self, session);
+                crate::dispatched::sender_ending(self, session, &self.chats.deciding());
                 if let Err(ended) = self.end_chat(session) {
                     tracing::warn!("purlis: chat {session} did not end cleanly ({ended})");
                 }
@@ -3829,6 +3855,9 @@ impl Held {
                 .start_keeping_finished_screens()
                 .wait_until(crate::chatcard::screens_by_from_now());
         }
+        // Before it can be opened again, and with no lock held that another project waits on. While its
+        // chats are there still, as they are known by their numbers until they end.
+        self.chats.leaves_none_in_doubt();
         self.chats.end_all();
         self.hooks.stop();
         drop(
@@ -5922,6 +5951,24 @@ impl Planes {
                     crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
+            }
+        }));
+        // An ask given before its chat was marked is given again, and the home told (#10619).
+        held.chats.tells_what_is_read_to(Box::new({
+            let held = Arc::downgrade(&held);
+            move || {
+                if let Some(held) = held.upgrade() {
+                    held.chats.sessions().asks_moved();
+                    held.hooks.home().changed();
+                }
+            }
+        }));
+        held.hooks.when_a_value_is_untaken(Arc::new({
+            let held = Arc::downgrade(&held);
+            move |untaken| {
+                if let Some(held) = held.upgrade() {
+                    held.chats.is_named_by_its_host(untaken.chat);
+                }
             }
         }));
         // A request in a merge queue from before is watched on until it lands or leaves (#9491).

@@ -6,20 +6,23 @@
 //!
 //! - **The request is the forge's own answer now** ([`read`]): the newest request of the branch
 //!   its dispatch record names, in the repo the clone's origin is, asked for no report but a first
-//!   `done` one, and never from what the app remembers of requests. It is read before the lock a
-//!   report is taken under, and waited for no longer than [`READ_TAKES_AT_MOST`]: a read that
-//!   failed or was late starts nothing, and the task ends at its report as any does.
+//!   `done` one, or the first after one that came out blocked (#11059), and never from what the
+//!   app remembers of requests. It is read before the lock a report is taken under, and waited for
+//!   no longer than [`READ_TAKES_AT_MOST`]: a read that failed or was late starts nothing, and the
+//!   task ends at its report as any does.
 //! - **It waits only where a fix can reach it** ([`decided`], under that lock): an open chat may
 //!   wake it, its lineage has room for one more that waits, and it can be put to sleep. Where one
 //!   of the last two is why it does not wait, the chat that asked is told so ([`told_why`]).
 
 use std::time::Duration;
 
-use purlis_core::dispatchrecord::{ABOVE_MAX_HOPS, Lineage, WaitsFor, lineage_of};
+use purlis_core::dispatchrecord::{
+    ABOVE_MAX_HOPS, Lineage, Record, WaitsFor, latest_for, lineage_of,
+};
 use purlis_core::forge::pr::Request;
 use purlis_core::handback::Outcome;
 use purlis_core::hookwire::TaskReport;
-use purlis_core::reopen::HandedFrom;
+use purlis_core::reopen::{HandedFrom, Owed};
 use purlis_core::taskreport;
 use purlis_core::waitingwords::{self, Became, WaitWord};
 
@@ -55,7 +58,10 @@ pub(crate) fn read(held: &Held, chat: u32, said: &TaskReport) -> Option<Found> {
     if said.outcome != Outcome::Done || !may_start(held, chat, &from) {
         return None;
     }
-    let place = crate::dispatches::running_for(held, chat)?.place;
+    // One that came out blocked has ended, and goes on as its task starts to wait.
+    let place = crate::dispatches::running_for(held, chat)
+        .or_else(|| ended_blocked(held, chat))?
+        .place;
     let tree = place.worktree?;
     let branch = tree.branch?;
     let at = CloneAt {
@@ -85,6 +91,18 @@ pub(crate) fn read(held: &Held, chat: u32, said: &TaskReport) -> Option<Found> {
     })
 }
 
+/// The newest dispatch record of task `chat`, where it ended as the task reported blocked.
+fn ended_blocked(held: &Held, chat: u32) -> Option<Record> {
+    let me = crate::dispatches::chat_ref(held, chat)?;
+    latest_for(held.root(), &me).filter(Record::ended_blocked)
+}
+
+/// Whether the last report of task `chat`, dispatched as `from`, came out blocked, so a `done` one
+/// may still start a wait. No record is read for a task that owes no later report.
+pub(crate) fn came_out_blocked(held: &Held, chat: u32, from: &HandedFrom) -> bool {
+    from.report == Owed::Again && ended_blocked(held, chat).is_some()
+}
+
 /// Whether a `done` report of task `chat`, dispatched as `from`, may start a wait as it stands now.
 fn may_start(held: &Held, chat: u32, from: &HandedFrom) -> bool {
     let stop = taskreport::Stop {
@@ -92,7 +110,8 @@ fn may_start(held: &Held, chat: u32, from: &HandedFrom) -> bool {
         cancelling: held.stopping().is_cancelling(chat),
         asked_for_it: false,
     };
-    taskreport::may_start_waiting(from, purlis_core::dispatchrecord::Outcome::Done, stop)
+    let done = purlis_core::dispatchrecord::Outcome::Done;
+    taskreport::may_start_waiting(from, came_out_blocked(held, chat, from), done, stop)
         && !held.chats().ending()
 }
 
@@ -226,10 +245,10 @@ pub(crate) fn told_why(held: &Held, found: &Found, word: WaitWord) {
     crate::dispatched::told_or_settled_later(held, told);
 }
 
-/// **Waiting task `task` could not be put to sleep, for `why`** (R-203): it is not left awake
+/// **Waiting task `task` is not put to sleep, for `why`** (R-203): it is not left awake
 /// waiting. It ends with the report it sent, and the nearest open chat above it is told why and
 /// what to do for a fix. Nothing where it waits no more, is told of a fix, or a stop has it.
-pub(crate) fn could_not_sleep(held: &Held, task: u32, why: &str) {
+pub(crate) fn could_not_sleep(held: &Held, task: u32, why: String) {
     let Some(id) = held.chats().id_of(task) else {
         return;
     };
@@ -260,10 +279,7 @@ pub(crate) fn could_not_sleep(held: &Held, task: u32, why: &str) {
                 .unwrap_or_else(|| format!("chat {task}")),
             request,
             repo,
-            became: Became::CannotWait {
-                why: waitingwords::not_put_to_sleep(why),
-                branch,
-            },
+            became: Became::CannotWait { why, branch },
         };
         let told = lineage
             .asked_by()

@@ -53,6 +53,10 @@ pub mod given;
 mod kept;
 mod marked;
 
+#[cfg(test)]
+pub(crate) use kept::AS_A_MARK_IS_MADE;
+pub(crate) use kept::{folder, make_a_mark};
+
 pub use kept::{
     DIR, began, began_here, is_shown_whole, keep_across_restarts, root, show_whole,
     show_whole_no_more, times_said, unknown_before, write_what_is_owed,
@@ -61,7 +65,11 @@ pub use kept::{
 pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
-pub use marked::{any_is_marked, handed_one_not_masked, is_marked};
+pub use marked::{
+    any_is_marked, handed_one_not_masked, handed_one_unwritten, is_judged_unwritten, is_marked,
+    marked_from_the_next_start_unwritten, marks_are_written, some_marks_are_missing,
+    waits_unwritten,
+};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;
@@ -535,11 +543,13 @@ fn joined(mut found: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
 /// often carries.
 pub fn remember(value: &str) {
     let changed = kept::remember(value).unwrap_or_else(|| {
-        let mut held = held();
-        let seen = Arc::make_mut(&mut held);
-        let before = seen.generation;
-        seen.remember(keyed(), value);
-        seen.generation != before
+        given::read_too(value, || {
+            let mut held = held();
+            let seen = Arc::make_mut(&mut held);
+            let before = seen.generation;
+            seen.remember(keyed(), value);
+            seen.generation != before
+        })
     });
     if changed {
         told_remembered();
@@ -610,7 +620,7 @@ impl Teller {
             let next = seen().told.taking(self.0, telling)?;
             let changed = next.is_some();
             if let Some(next) = next {
-                now_told(next);
+                given::told_too(value, || now_told(next));
                 kept::missed();
             }
             changed

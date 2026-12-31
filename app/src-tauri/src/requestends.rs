@@ -57,6 +57,9 @@ pub(crate) trait Waiting: Send + Sync {
     /// The request of the repo at `path` that `one` waited on ended as `how`.
     fn ended(&self, one: &Waits, path: &str, how: How);
 
+    /// The forge says the request `one` waits on is open, whatever was heard of it before.
+    fn still_open(&self, _one: &Waits) {}
+
     /// Whether `one` waited before the app started, so its request may have ended meanwhile and
     /// be named by no list any more (#10653).
     fn waited_before(&self, _one: &Waits) -> bool {
@@ -153,6 +156,9 @@ impl Reader {
             let Some(how) = how else {
                 // Opened again since a list named it, an answer older than that list, or one no
                 // list has named.
+                for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
+                    project.still_open(one);
+                }
                 continue;
             };
             for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
@@ -192,6 +198,14 @@ impl Waiting for OfAProject {
     fn ended(&self, one: &Waits, path: &str, how: How) {
         if let Some(held) = self.0.upgrade() {
             ended(&held, one, path, how);
+        }
+    }
+
+    fn still_open(&self, one: &Waits) {
+        if let Some(held) = self.0.upgrade()
+            && let Some(id) = held.chats().id_of(one.task)
+        {
+            held.tasks().request_open_again(&id);
         }
     }
 
@@ -304,6 +318,9 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         }
         let record = crate::dispatches::running_for(held, one.task);
         let in_a_turn = crate::dispatched::wait_over(held, one.task);
+        if let Some(record) = &record {
+            crate::waitback::ended_as(held, &record.id, path, how);
+        }
         let otherwise = requestended::in_place_of_a_report(request, path, how);
         crate::dispatches::wait_over(held, one.task, &otherwise);
         let word = requestended::Word {

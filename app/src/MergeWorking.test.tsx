@@ -60,6 +60,7 @@ const HOLD: Shown = {
       ruleset_why: null,
       lock_changed: false,
       unaccepted: false,
+      key_only: false,
       reason: null,
       owner: null,
       pushes_unread: null,
@@ -142,7 +143,7 @@ describe("a held merge's press on a slow forge (#10801)", () => {
     [
       "Merge",
       "reread_held_merge",
-      "Still reading the request from the forge, for 12 s. It gives up after 30 s.",
+      "Still reading the request from the forge, for 12 s. It gives up after about 30 s.",
     ],
     ["Don't merge", "dont_merge_held_request", "Working for 12 s."],
   ])("%s, past the time of the first read", async (name, cmd, said) => {

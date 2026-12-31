@@ -38,6 +38,8 @@ mod about;
 mod activity;
 mod agentidentity;
 mod alerts;
+#[cfg(test)]
+mod anystep;
 mod arrived;
 mod artifact_links;
 mod artifact_places;

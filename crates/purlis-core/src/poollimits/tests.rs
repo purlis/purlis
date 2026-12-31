@@ -312,7 +312,10 @@ fn only_a_time_is_a_length_of_time() {
     assert_eq!(Unit::Mib.as_time(2), None);
     let set = Chosen::default().with(LimitId::AnswerWait, Some(45));
     assert_eq!(set.wait(LimitId::AnswerWait), Some(Duration::from_secs(45)));
-    assert_eq!(set.wait(LimitId::VouchWait), Some(Duration::from_secs(300)));
+    assert_eq!(
+        set.wait(LimitId::VouchWait),
+        Some(Duration::from_secs(20 * 60))
+    );
     assert_eq!(set.wait(LimitId::CodeSize), None);
 }
 
@@ -507,7 +510,7 @@ fn a_teams_default_and_highest_hold_and_a_suggestion_stops_at_the_highest() {
     })));
     assert_eq!(odd.team_highest(LimitId::Memory), None);
     assert_eq!(odd.team_highest(LimitId::AnswerWait), Some(5));
-    assert_eq!(odd.in_force(LimitId::VouchWait), 5);
+    assert_eq!(odd.in_force(LimitId::VouchWait), 20);
     assert_eq!(odd.team_highest(LimitId::VouchWait), None);
 
     // An older runner's lower top is no team's.

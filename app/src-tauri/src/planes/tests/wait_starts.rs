@@ -417,6 +417,33 @@ fn a_waiting_task_that_could_not_be_put_to_sleep_ends_and_its_asking_chat_is_tol
     assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
 }
 
+/// R-203 (#11136): one that waits already is not put to sleep over work it may have left running.
+#[test]
+fn a_waiting_task_on_a_harness_that_hides_its_own_work_ends_at_rest_and_is_never_put_to_sleep() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = a_task_heard_at_rest(&world.held, world.dir.path(), asker, Owed::Due);
+    world.dispatched_on_its_branch(asker, task, |_| {});
+    let record = world.record(task).id;
+    assert!(dispatchrecord::starts_waiting(world.held.root(), &record, 12).expect("written"));
+    world.held.chats().owes(task, Owed::Waiting { request: 12 });
+
+    world.turn_ends(task);
+
+    assert!(
+        !world.host.hibernated().contains(&task),
+        "it was put to sleep"
+    );
+    assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
+    let words = words_for(&world.held, asker);
+    assert_eq!(words.len(), 1, "{words:?}");
+    let why = format!(
+        "can't wait on request 12: its harness doesn't say what work it leaves running. For a fix \
+         round, dispatch a new task on `{BRANCH}`, or tell the person."
+    );
+    assert!(words[0].contains(&why), "{words:?}");
+}
+
 /// R-090, D7.1.
 #[test]
 fn a_task_with_no_open_chat_that_may_wake_it_ends_at_its_report() {
@@ -663,4 +690,53 @@ fn a_waiting_task_that_is_smart_closed_ends_its_wait_and_its_asking_chat_is_told
     assert!(words[0].contains(&format!("equest {request}")), "{words:?}");
     let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
     assert!(!record.running());
+}
+
+/// #11059: a blocked report is no last word, so the `done` one after it starts the wait.
+#[test]
+fn a_task_that_reported_blocked_and_then_done_with_an_open_request_waits_on_it() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = world.a_task(asker, |_| {});
+    world.reports(task, Outcome::Blocked);
+    world.turn_ends(task);
+    assert_eq!(world.owes(task), Some(Owed::Again), "precondition");
+    a_turn_begins(&world.held, task);
+    world.is_pushed();
+    let request = world.opens_into("main");
+
+    world.reports(task, Outcome::Done);
+
+    world.waits_on(task, request);
+    let outcomes = |record: &dispatchrecord::Record| {
+        let earlier = record.earlier.iter().map(|one| one.report.outcome);
+        earlier.collect::<Vec<_>>()
+    };
+    use dispatchrecord::Outcome as Recorded;
+    assert_eq!(
+        outcomes(&world.record(task)),
+        [Recorded::Blocked, Recorded::Done]
+    );
+    world.turn_ends(task);
+    assert!(sleeps(&world.host, &world.held, task), "it waits asleep");
+
+    let me = crate::dispatches::chat_ref(&world.held, task).expect("its chat");
+    world.request_ended(task, request, purlis_core::requestended::How::Merged);
+    crate::dispatched::woke_later::settled();
+    let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
+    assert!(!record.running(), "it ended with its request");
+    assert_eq!(outcomes(&record), [Recorded::Blocked]);
+    assert_eq!(record.report.expect("its last").outcome, Recorded::Done);
+}
+
+/// R-202 as amended by #11059: with no request to wait on, it ends as it did.
+#[test]
+fn a_task_that_reported_blocked_and_then_done_with_no_open_request_ends_at_that_report() {
+    let world = World::new();
+    let task = world.a_task(world.a_chat(), |_| {});
+    world.reports(task, Outcome::Blocked);
+
+    world.reports(task, Outcome::Done);
+
+    world.ended_at_its_report(task);
 }

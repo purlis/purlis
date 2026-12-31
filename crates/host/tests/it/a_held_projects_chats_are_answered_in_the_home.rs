@@ -119,6 +119,10 @@ impl Channel for AskingChannel {
         let decider = self.decider.lock().unwrap();
         decider.as_ref().unwrap().takes_masks(link, part)
     }
+    fn home_gives_masks(&self, link: u64, list: &str, at: usize) -> Result<String, String> {
+        let decider = self.decider.lock().unwrap();
+        decider.as_ref().unwrap().gives_masks(link, list, at)
+    }
 }
 
 /// A decider that says back what it was told, and for which project.
@@ -179,6 +183,12 @@ impl Decider for SaysBack {
         match part {
             "a part" => Ok(()),
             _ => Err("it is no part of a list".to_owned()),
+        }
+    }
+    fn gives_masks(&self, _: u64, list: &str, at: usize) -> Result<String, String> {
+        match (list, at) {
+            ("a list", 1) => Ok("its second part".to_owned()),
+            _ => Err("there is no such list".to_owned()),
         }
     }
     fn heard(&self, _: u32, _: &Value) {}
@@ -339,6 +349,35 @@ async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
     );
     let refused = tells(&window, json!("nonsense")).await.unwrap_err();
     assert!(refused.contains("no facts of a chat"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_window_that_holds_a_project_is_given_what_its_home_masks_and_it_is_not_printed() {
+    let project = tempfile::tempdir().unwrap();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(SaysBack(String::new()));
+    let window = linked(&hosting).await;
+    let part = |at: usize| Command::HomeMasks {
+        project: PROJECT.into(),
+        list: "a list".to_owned(),
+        at,
+    };
+    assert!(window.call(part(1)).await.is_err(), "it does not hold it");
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+
+    let answered = window.call(part(1)).await.unwrap();
+
+    let expected = GivenMasks::new("its second part".to_owned());
+    assert_eq!(answered, Answer::HomeMasks(expected));
+    assert!(!format!("{answered:?}").contains("its second part"));
+    let asked = format!("{:?}", part(1));
+    assert!(asked.contains("HomeMasks"), "{asked}");
+    assert!(!asked.contains("its second part"), "{asked}");
+    let refused = window.call(part(2)).await.unwrap_err().to_string();
+    assert!(refused.contains("there is no such list"), "{refused}");
 }
 
 #[tokio::test]

@@ -131,7 +131,7 @@ point asks it.
 | 37 | `<state>/app` (every spelling) | `crates/purlis-core/src/sandbox.rs:2356` | `sandbox` |
 | 38 | Theme drafts, skill-delete keeps, chat settings files, approvals (profile command, harness declaration, persona MCP) | `crates/purlis-core/src/sandbox.rs:2359`, `:2368`, `:2439`, `:2431`; `$PURLIS_HOME` copies `:2450-2470` | `sandbox` |
 | 39 | Every chat's hook spool and keys; dispatch records; dispatched chats' kept screens; closed chats' records; `arrived` state; browser timelines (another persona's chats are never read) | `crates/purlis-core/src/sandbox.rs:2373`, `:2391`, `:2398`, `:2405`, `:2412`, `:2416` | `sandbox` |
-| 40 | Handbacks (`<state>/handbacks`): never written. Also never read where the harness's hooks run outside its sandbox (Claude Code on its own sandbox) | `crates/purlis-core/src/sandbox.rs:2382`, `:1797` (`and_what_waits_for_a_chat`), `:7455` | `sandbox` |
+| 40 | Handbacks (`<state>/handbacks`): never written, read or listed, on every harness | `crates/purlis-core/src/sandbox.rs` (`kept_by_purlis`) | `sandbox` |
 | 41 | Making a state folder that is not there; the state folder entry itself (never moved or renamed); Skill studio records | `crates/purlis-core/src/sandbox.rs:2480`, `:2491`, `:2518` | `sandbox` |
 | 42 | The app state in the data home (`<data>/app-state`, plus the data home entry) | `crates/purlis-core/src/sandbox.rs:1373` (`app_state_held`), `:2721` | `sandbox` |
 | 43 | The folders chats' servers listen in (doors) | `crates/purlis-core/src/sandbox.rs:2714` | `sandbox` |
@@ -965,7 +965,7 @@ point asks it.
 | 77 | ≤8 held dispatches per chat, ≤8 per pool | `app/src-tauri/src/runnerdispatches.rs:29,33` | `limits` |
 | 78 | Workspace naming a pool not kept / runner not kept starts no chat | `crates/purlis-core/src/runners.rs:741` (`runner_for`) | `runners` |
 | 79 | Draining runner starts no new chat | `crates/purlis-core/src/runners.rs:28-31` (doc; `draining`) | `runners` |
-| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 2048 MiB, codeSendTime 10 min, signInWait 15, vouchWait 5 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
+| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 2048 MiB, codeSendTime 10 min, signInWait 15, vouchWait 20 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
 
 ### Talk between asker and task; waits; restart
 
@@ -1499,7 +1499,7 @@ point asks it.
 | 22 | Pool limit: largest code sent to a runner | crates/purlis-core/src/poollimits.rs:216 (`codeSize`) | `limits` |
 | 23 | Pool limit: longest code send | crates/purlis-core/src/poollimits.rs:216 (`codeSendTime`) | `limits` |
 | 24 | Pool limit: longest wait for a sign-in | crates/purlis-core/src/poollimits.rs:216 (`signInWait`); runners.rs:1139 | `limits` |
-| 25 | Pool limit: wait for cluster runner to be vouched for (clusters only; never team-set) | crates/purlis-core/src/poollimits.rs:216 (`vouchWait`); pools.rs:2287 (`VOUCHED_WITHIN` 300 s) | `limits` |
+| 25 | Pool limit: wait for cluster runner to be vouched for (clusters only; never team-set) | crates/purlis-core/src/poollimits.rs:216 (`vouchWait`); pools.rs:2287 (`VOUCHED_WITHIN` 1200 s) | `limits` |
 | 26 | Pool limit: wait for a runner's answer | crates/purlis-core/src/poollimits.rs:216 (`answerWait`) | `limits` |
 | 27 | Docker runner CPUs | crates/purlis-core/src/poollimits.rs:216 (`cpus`); crates/purlis-core/src/dockerpool.rs:467 (`Limits::default`), :494 (`Limits::new` bounds) | `limits` |
 | 28 | Docker runner memory | poollimits.rs:216 (`memory`); dockerpool.rs:467, :484 (`LEAST_MEMORY_MIB`) | `limits` |

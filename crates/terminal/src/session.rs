@@ -365,7 +365,7 @@ enum Master {
 /// A terminal's threads, started: what a session keeps of them.
 struct Pumped {
     terminal: Arc<Mutex<Terminal>>,
-    input: SyncSender<Vec<u8>>,
+    input: SyncSender<Queued>,
     ended: Receiver<()>,
 }
 
@@ -417,7 +417,7 @@ fn pumped(
 
 pub struct Session {
     terminal: Arc<Mutex<Terminal>>,
-    input: SyncSender<Vec<u8>>,
+    input: SyncSender<Queued>,
     master: Mutex<Master>,
     child: Arc<Mutex<Held>>,
     /// The files that say this session's program runs ([`Spec::holds`]), removed when the
@@ -608,11 +608,18 @@ impl Session {
     /// reading and the queue is full, the input is refused with [`SessionError::InputBackedUp`].
     pub fn write(&self, bytes: &[u8]) -> Result<(), SessionError> {
         self.input
-            .try_send(bytes.to_vec())
+            .try_send(Queued::Input(bytes.to_vec()))
             .map_err(|err| match err {
                 TrySendError::Full(_) => SessionError::InputBackedUp,
                 TrySendError::Disconnected(_) => SessionError::Closed,
             })
+    }
+
+    /// Whether everything sent so far is in the terminal, which holds it for the program: waits at
+    /// most `within`. Not where the program has stopped reading and the terminal has no room.
+    pub fn has_typed_it_all(&self, within: Duration) -> bool {
+        let (typed, all) = mpsc::sync_channel(1);
+        self.input.try_send(Queued::AllBefore(typed)).is_ok() && all.recv_timeout(within).is_ok()
     }
 
     /// Resizes the terminal; the program is told through the usual window-size signal. Sizes
@@ -750,7 +757,7 @@ impl Session {
     /// something other than the reading thread was looking at it.
     fn answer(&self, answers: Vec<u8>) {
         if !answers.is_empty() {
-            let _ = self.input.try_send(answers);
+            let _ = self.input.try_send(Queued::Input(answers));
         }
     }
 
@@ -1310,7 +1317,7 @@ fn end(child: &Mutex<Held>) {
 fn pump(
     reader: Box<dyn Read + Send>,
     terminal: &Mutex<Terminal>,
-    replies: &SyncSender<Vec<u8>>,
+    replies: &SyncSender<Queued>,
     holding: &SyncSender<()>,
     over: &SyncSender<()>,
 ) {
@@ -1328,7 +1335,7 @@ fn pump(
 fn read_until_the_output_ends(
     mut reader: Box<dyn Read + Send>,
     terminal: &Mutex<Terminal>,
-    replies: &SyncSender<Vec<u8>>,
+    replies: &SyncSender<Queued>,
     holding: &SyncSender<()>,
 ) {
     let mut buffer = vec![0; 64 * 1024];
@@ -1374,7 +1381,7 @@ fn read_until_the_output_ends(
         // has closed: that is the program ending, and what it wrote before it went is still
         // read, to the end, where the loop leaves the one way it can.
         if !answers.is_empty() {
-            let _ = replies.try_send(answers);
+            let _ = replies.try_send(Queued::Input(answers));
         }
     }
 }
@@ -1547,9 +1554,24 @@ fn give_up_on_open_updates(woken: Receiver<()>, terminal: &Mutex<Terminal>) {
     }
 }
 
+/// What waits for the thread that writes to the program.
+enum Queued {
+    /// Bytes for the program, as if typed.
+    Input(Vec<u8>),
+    /// Is told once everything queued before it is in the terminal.
+    AllBefore(SyncSender<()>),
+}
+
 /// Writes queued input to the program until the session is gone or the terminal closes.
-fn deliver(queued: Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
-    for bytes in queued {
+fn deliver(queued: Receiver<Queued>, mut writer: Box<dyn Write + Send>) {
+    for next in queued {
+        let bytes = match next {
+            Queued::Input(bytes) => bytes,
+            Queued::AllBefore(typed) => {
+                let _ = typed.try_send(());
+                continue;
+            }
+        };
         if writer
             .write_all(&bytes)
             .and_then(|()| writer.flush())
@@ -1931,6 +1953,21 @@ mod tests {
         session.write(b"ping\r").unwrap();
 
         screen_until(&session, shows("got <ping>"));
+    }
+
+    #[test]
+    fn it_says_whether_all_that_was_typed_is_in_the_terminal() {
+        let reads = sh("read line; echo \"got <$line>\"");
+        reads.write(b"ping\r").unwrap();
+        assert!(reads.has_typed_it_all(PATIENCE));
+
+        // Raw, so a full terminal has the writer wait and drops nothing.
+        let never_reads = sh("stty raw; echo ready; exec sleep 60");
+        screen_until(&never_reads, shows("ready"));
+        for _ in 0..64 {
+            never_reads.write(&[b'x'; 4096]).unwrap();
+        }
+        assert!(!never_reads.has_typed_it_all(Duration::from_millis(200)));
     }
 
     #[test]
