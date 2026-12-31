@@ -864,6 +864,9 @@ pub struct Kubectl {
     trusted: std::sync::Arc<std::sync::OnceLock<Result<(), String>>>,
     /// Whether a run of this check was ended because its time was up ([`Kubectl::ran_out`]).
     ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it is held by its path alone, as a test's own is ([`Kubectl::at`]), rather than
+    /// found on this machine: the temporary folder it is in isn't judged then.
+    stand_in: bool,
 }
 
 /// What a run of kubectl answered ([`Kubectl::answered`]).
@@ -917,6 +920,7 @@ impl Kubectl {
             holds: Vec::new(),
             trusted: std::sync::Arc::default(),
             ran_out: std::sync::Arc::default(),
+            stand_in: true,
         }
     }
 
@@ -941,13 +945,12 @@ impl Kubectl {
     }
 
     fn judged_now(&self) -> Result<(), String> {
-        let stand_in = self.path.is_none();
         let programs: Vec<&std::path::Path> = std::iter::once(&self.program)
             .chain(&self.holds)
             .map(PathBuf::as_path)
-            .filter(|program| program.is_absolute() || !stand_in)
+            .filter(|program| program.is_absolute() || !self.stand_in)
             .collect();
-        crate::programtrust::trusted(&programs, stand_in)
+        crate::programtrust::trusted(&programs, self.stand_in)
     }
 
     /// This kubectl, each run ended and refused once `within` is up (#4071): what a check that
@@ -1084,6 +1087,7 @@ impl Kubectl {
         let path = std::env::join_paths(folders).ok();
         Ok(Kubectl {
             path,
+            stand_in: false,
             ..Kubectl::at(program)
         })
     }

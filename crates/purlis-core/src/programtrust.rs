@@ -59,7 +59,7 @@ struct Seen {
     mode: u32,
 }
 
-/// The disk, as [`judge`] asks it: this machine's ([`Disk`]), or a test's layout.
+/// The disk, as [`judge`] asks it: this machine's ([`OnDisk`]), or a test's layout.
 trait Look {
     fn seen(&self, place: &Path) -> io::Result<Seen>;
     fn target(&self, link: &Path) -> io::Result<PathBuf>;
@@ -89,7 +89,7 @@ pub fn trusted(programs: &[&Path], stand_in: bool) -> Result<(), String> {
         .flatten();
     judge(
         programs,
-        &Disk,
+        &OnDisk,
         Rules {
             me: purlis_same_user::Uid::effective().as_raw(),
             macos: cfg!(target_os = "macos"),
@@ -364,9 +364,9 @@ fn unread(program: &Path, place: &Path, why: &io::Error) -> String {
 }
 
 /// This machine's own disk.
-struct Disk;
+struct OnDisk;
 
-impl Look for Disk {
+impl Look for OnDisk {
     fn seen(&self, place: &Path) -> io::Result<Seen> {
         use std::os::unix::fs::MetadataExt;
         let seen = std::fs::symlink_metadata(place)?;

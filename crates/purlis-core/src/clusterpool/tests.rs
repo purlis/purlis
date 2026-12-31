@@ -1168,14 +1168,20 @@ impl FakeCluster {
         self.vouch_signed(namespace, claim, pod, key, None);
     }
 
-    /// kubectl, as this machine would find it here.
+    /// kubectl, as this machine would find it here, but for the temporary folder it is in, which
+    /// everyone shares on Linux (#11088).
     pub(crate) fn kubectl(&self) -> Kubectl {
-        Kubectl::found_in(
+        let found = Kubectl::found_in(
             &[],
             Some(&self.dir.path().join("bin").display().to_string()),
             None,
         )
-        .unwrap()
+        .unwrap();
+        assert!(!found.stand_in, "a kubectl found is judged whole");
+        Kubectl {
+            stand_in: true,
+            ..found
+        }
     }
 
     /// Every run's words, a line each.
