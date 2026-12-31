@@ -634,8 +634,10 @@ pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
 /// `ssh-keygen -F` printed (sshd(8)). It vouches for keys by certificates, which purlis doesn't
 /// read, so it says nothing of the key met: it is told, and is never a match.
 #[must_use]
-pub fn authority_in(_printed: &str) -> bool {
-    false
+pub fn authority_in(printed: &str) -> bool {
+    printed
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("@cert-authority"))
 }
 
 /// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it

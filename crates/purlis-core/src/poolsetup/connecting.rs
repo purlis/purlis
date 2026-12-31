@@ -337,6 +337,11 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
              it on {host} before you trust it: this happens when a machine is reinstalled, and \
              can mean something else is answering in its place."
         ),
+        None if met.authority => format!(
+            "This is the key {host} shows. Your SSH trusts an authority for {host}, and purlis \
+             can't check this key by it. Check it on {host} before you trust it: run the command \
+             under See what this does there, and compare the two."
+        ),
         None => format!(
             "This is the key {host} shows. Check it on {host} before you trust it: run the \
              command under See what this does there, and compare the two."
