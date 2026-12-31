@@ -468,7 +468,7 @@ fn a_chat_a_window_did_not_put_back_before_it_went_is_not_left_out_of_the_count(
         project.lets_through(a_dispatch());
     }
 
-    // Told of again, under the number it has now.
+    // Told of again, under the number it has now, by the window that had left it out.
     let project = left_out_by_another_window(true);
     let its = its_task(project.dir.path(), 7, "another");
     let tells = |one: ChatFacts| {
@@ -476,7 +476,7 @@ fn a_chat_a_window_did_not_put_back_before_it_went_is_not_left_out_of_the_count(
             chats: vec![one],
             ..Telling::default()
         };
-        tell(&*project.home, telling);
+        tell_from(WINDOW + 1, &*project.home, telling);
     };
     // Another chat has its number.
     let id = Some("01K6W0RKER000000000000000B".to_owned());
