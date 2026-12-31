@@ -458,13 +458,13 @@ impl Said {
     }
 }
 
-/// **What the pool `pool`'s last answer says at `now`**: read from this machine alone.
+/// **What the pool `pool`'s last answer says now**: read from this machine alone.
 #[must_use]
-pub fn said_of(config_root: &Path, pool: &ClusterPool, now: u64) -> Said {
+pub fn said_of(config_root: &Path, pool: &ClusterPool) -> Said {
     let cluster = pool.pin().ok().map(|pin| pin.cluster);
     match kept(config_root).get(pool.name()) {
         None => Said::not_yet(),
-        Some(last) => said(last, cluster.as_deref(), now),
+        Some(last) => said(last, cluster.as_deref(), runners::now()),
     }
 }
 

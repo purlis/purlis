@@ -1261,7 +1261,7 @@ pub(crate) fn pool_kept(
             owned: pool.owned(),
             mints: pool.mints_in_cluster(),
             pinned: pool.operator().spelled(),
-            network: crate::networktry::said_of(here.config, &pool, runners::now()),
+            network: crate::networktry::said_of(here.config, &pool),
             now,
         }),
     }))

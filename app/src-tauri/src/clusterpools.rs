@@ -51,9 +51,7 @@ pub fn row(config: &Path, pool: &ClusterPool) -> ClusterPoolRow {
         owned: pool.owned(),
         network: crate::poolsetuptab::PoolSetupCheck::of(
             &purlis_core::poolsetup::cluster::network_check(purlis_core::networktry::said_of(
-                config,
-                pool,
-                purlis_core::runners::now(),
+                config, pool,
             )),
         ),
     }
@@ -789,7 +787,7 @@ pub fn add_on(
     )
     .prepare(&desktop)
     .map_err(|why| add_refused(adding.name.trim(), within, &why))?;
-    Ok(row(&pool))
+    Ok(row(config, &pool))
 }
 
 /// What a refused add says: only one the wait itself ended offers to raise it (#4398), as this

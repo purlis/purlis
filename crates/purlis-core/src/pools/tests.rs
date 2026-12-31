@@ -3627,7 +3627,7 @@ mod cluster {
     fn network(config: &Path) -> crate::networktry::Said {
         let pools = runners::cluster_pools(config).unwrap();
         let team = pools.iter().find(|pool| pool.name() == "team").unwrap();
-        crate::networktry::said_of(config, team, runners::now())
+        crate::networktry::said_of(config, team)
     }
 
     fn tries(cluster: &FakeCluster) -> usize {
