@@ -337,7 +337,7 @@ fn a_draft_that_cannot_be_read_is_named_and_another_is_started_beside_it() {
 
     let found = resumed(&here(config.path())).unwrap();
     let named: Vec<_> = found.not_read.iter().map(|one| one.path.clone()).collect();
-    assert_eq!(named, [damaged.clone()]);
+    assert_eq!(named, std::slice::from_ref(&damaged));
     assert_eq!((found.name, found.draft), (None, None));
 
     start_adding(config.path()).unwrap();

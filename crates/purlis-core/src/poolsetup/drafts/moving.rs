@@ -41,8 +41,12 @@ pub(super) fn old_file(config: &Path) -> PathBuf {
     crate::machine::dir(config).join(CHOICES_FILE)
 }
 
-/// How long the pools' lock is waited for, for another read that moves the same setup. An add
-/// holds it for minutes, and the setup is moved at a later read then.
+/// Held by the read that moves the setup, for the others to wait on: each then finds it moved. It is
+/// taken before the pools' lock, and never by a caller that holds that one.
+const MOVING_LOCK: &str = "pool-setup-moving.lock";
+
+/// How long the pools' lock is waited for. An add holds it for minutes, and the setup is moved at a
+/// later read then.
 const PATIENCE: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Whether the file holds a setup not moved yet, or may: one that can't be read counts.
@@ -52,6 +56,10 @@ pub(super) fn is_waiting(config: &Path) -> bool {
 
 /// Moves the setup, where the file holds one. Nothing is written, and no lock taken, where not.
 pub(super) fn moved(config: &Path) -> Result<(), Refused> {
+    if !holds_a_setup(&read_raw(config)?) {
+        return Ok(());
+    }
+    let _moving = crate::machine::Lock::named(config, MOVING_LOCK);
     if !holds_a_setup(&read_raw(config)?) {
         return Ok(());
     }
