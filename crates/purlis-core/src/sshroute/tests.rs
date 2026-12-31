@@ -245,6 +245,43 @@ fn the_probe_looks_where_docker_and_podman_keep_their_sockets_in_order() {
     assert!(at("/var/run/docker.sock") < at("$r/docker.sock"));
     assert!(at("$r/docker.sock") < at("/run/podman/podman.sock"));
     assert!(at("/run/podman/podman.sock") < at("$r/podman/podman.sock"));
+    assert!(at("$r/podman/podman.sock") < at("$HOME/.docker/run/docker.sock"));
+}
+
+/// **Docker a person runs as themselves is found on the other machine** (D7): Docker Desktop on a
+/// Mac need not make the system's socket, and Colima never does, so each is found in the home
+/// folder. The system's own places are pointed elsewhere, as this machine may run Docker.
+#[test]
+fn the_probe_finds_docker_a_person_runs_in_their_home_folder() {
+    use std::os::unix::net::UnixListener;
+    for kept in [
+        ".docker/run/docker.sock",
+        ".orbstack/run/docker.sock",
+        ".rd/docker.sock",
+        ".colima/default/docker.sock",
+        ".colima/work/docker.sock",
+        ".lima/docker/sock/docker.sock",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join(kept);
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let _listening = UnixListener::bind(&socket).unwrap();
+        let script = PROBE
+            .replace("/var/run/docker.sock", "/nowhere/docker.sock")
+            .replace("/run/podman/podman.sock", "/nowhere/podman.sock");
+        let ran = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .env("HOME", home.path())
+            .env("XDG_RUNTIME_DIR", home.path().join("run"))
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(0), "{kept}");
+        assert_eq!(
+            answered(&String::from_utf8(ran.stdout).unwrap()),
+            socket.to_str(),
+            "{kept}"
+        );
+    }
 }
 
 #[test]

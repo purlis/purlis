@@ -754,12 +754,17 @@ pub fn answered(printed: &str) -> Option<&str> {
 
 /// **What finds the engine's socket on the other machine** (ADR 0123 §2), run there by POSIX
 /// `sh` whatever the person's login shell is ([`crate::runnerinstall::for_login_shell`]): the
-/// system's Docker, rootless Docker's, then Podman's rootful and rootless sockets. It prints the
+/// system's Docker, rootless Docker's, then Podman's rootful and rootless sockets, then where the
+/// Docker apps a person runs as themselves keep theirs in their home folder: Docker Desktop,
+/// OrbStack, Rancher Desktop, Colima and Lima. It prints the
 /// first that is there and this user may use, behind [`ANSWERS`], and exits [`PROBE_NONE`] where
 /// none is there or [`PROBE_NOT_ALLOWED`] where one is and this user may not use it, printing that
 /// one.
 pub const PROBE: &str = "r=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; f=; \
-for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/podman/podman.sock\"; do \
+for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/podman/podman.sock\" \
+\"$HOME/.docker/run/docker.sock\" \"$HOME/.orbstack/run/docker.sock\" \"$HOME/.rd/docker.sock\" \
+\"$HOME/.colima/default/docker.sock\" \"$HOME\"/.colima/*/docker.sock \
+\"$HOME\"/.lima/*/sock/docker.sock; do \
 if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"purlis-answers:$s\"; exit 0; fi; \
 [ -z \"$f\" ] && f=\"$s\"; fi; done; \
 if [ -n \"$f\" ]; then echo \"purlis-answers:$f\"; exit 4; fi; exit 3";
