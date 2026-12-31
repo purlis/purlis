@@ -55,6 +55,7 @@ pub mod github;
 pub mod lifecycle;
 pub mod metrics;
 pub mod mint;
+pub mod networktry;
 pub mod person;
 mod reconcile;
 mod resources;
@@ -75,8 +76,8 @@ pub use reconcile::{
     status_of_an_object_in_the_way, status_patch, status_withdrawn, suspending_again, warm_wanted,
 };
 pub use resources::{
-    Claim, ClaimForge, ClaimMint, ClaimSpec, ClaimStatus, KeptVolume, LinkKey, NextSigningKeyVouch,
-    OperatorWord, Pool, PoolForge, PoolSpec, PoolStatus, SecretRef,
+    Claim, ClaimForge, ClaimMint, ClaimSpec, ClaimStatus, KeptVolume, LinkKey, NetworkTry,
+    NextSigningKeyVouch, OperatorWord, Pool, PoolForge, PoolSpec, PoolStatus, SecretRef,
 };
 
 /// The `ring` provider of the operator's TLS, both ways. rustls 0.23.48 deprecates it for having

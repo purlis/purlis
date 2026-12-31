@@ -120,8 +120,9 @@ const OPERATOR_HEADER: &str = "# Copyright 2026 Purlis
 # SPDX-License-Identifier: Apache-2.0
 
 # purlis's cluster operator: its namespace, its service account, what it may do, the one pod
-# that runs it, its metrics Service and the NetworkPolicy that lets only the scrapers the chart's
-# values name reach that pod (none by default). Applied after upstream agent-sandbox
+# that runs it, its metrics Service and the NetworkPolicy that lets only runner namespaces, on two
+# ports, and the scrapers the chart's values name (none by default) reach that pod. Applied after
+# upstream agent-sandbox
 # (vendor/agent-sandbox/), the policy (policy.yaml) and purlis's definitions (crds.yaml);
 # docs/cluster-operator.md says how.
 #
@@ -508,9 +509,38 @@ fn the_operators_metrics_are_served_on_its_port_through_a_service_of_their_own()
                 "containerPort": purlis_cluster_operator::mint::PORT,
                 "protocol": "TCP",
             },
+            {
+                "name": "try-allowed",
+                "containerPort": purlis_cluster_operator::networktry::ALLOWED_PORT,
+                "protocol": "TCP",
+            },
+            {
+                "name": "try-forbidden",
+                "containerPort": purlis_cluster_operator::networktry::FORBIDDEN_PORT,
+                "protocol": "TCP",
+            },
         ]),
         "{deployment}"
     );
+    // The operator is told its own pod, which every Pool names for the try.
+    let env = &container(&documents)["env"];
+    for (name, path) in [
+        (
+            purlis_cluster_operator::networktry::POD_UID_VAR,
+            "metadata.uid",
+        ),
+        (
+            purlis_cluster_operator::networktry::POD_IP_VAR,
+            "status.podIP",
+        ),
+    ] {
+        assert!(
+            env.as_array().into_iter().flatten().any(|var| {
+                var["name"] == name && var["valueFrom"]["fieldRef"]["fieldPath"] == path
+            }),
+            "{name} in {env}"
+        );
+    }
     let service = documents
         .iter()
         .find(|d| d["kind"] == "Service")
@@ -539,8 +569,22 @@ fn network_policy(documents: &[Value]) -> Value {
         .expect("the operator's NetworkPolicy (#3737)")
 }
 
+/// The rule that lets runner namespaces reach both ports a runner tries, whatever the values: a
+/// runner's own egress is then all that tells them apart.
+fn tried() -> Value {
+    json!({
+        "from": [{ "namespaceSelector": { "matchLabels": {
+            "app.kubernetes.io/managed-by": "purlis-cluster-operator",
+        } } }],
+        "ports": [
+            { "port": "try-allowed", "protocol": "TCP" },
+            { "port": "try-forbidden", "protocol": "TCP" },
+        ],
+    })
+}
+
 #[test]
-fn nothing_reaches_the_operators_pod_unless_the_values_name_who_scrapes_it() {
+fn only_a_runners_two_try_ports_are_reached_unless_the_values_name_who_scrapes_the_operator() {
     let documents = rendered(&with_digest(&[]));
     let deployment = documents
         .iter()
@@ -553,15 +597,15 @@ fn nothing_reaches_the_operators_pod_unless_the_values_name_who_scrapes_it() {
         deployment["spec"]["selector"]["matchLabels"]
     );
     assert_eq!(policy["spec"]["policyTypes"], json!(["Ingress"]));
-    // No ingress rule at all: nothing may reach the pod.
-    assert!(policy["spec"].get("ingress").is_none(), "{policy}");
+    // Runner namespaces, on those two ports, and nothing else.
+    assert_eq!(policy["spec"]["ingress"], json!([tried()]), "{policy}");
 
     let scraped = network_policy(&rendered(&with_digest(&[
         "metrics.allowFrom[0].namespaceSelector.matchLabels.team=monitoring",
     ])));
     assert_eq!(
         scraped["spec"]["ingress"],
-        json!([{
+        json!([tried(), {
             "from": [{ "namespaceSelector": { "matchLabels": { "team": "monitoring" } } }],
             "ports": [{ "port": "metrics", "protocol": "TCP" }],
         }]),
@@ -582,7 +626,7 @@ fn only_a_named_key_opens_the_mint_port_and_only_to_runner_namespaces() {
     };
     let plain = rendered(&with_digest(&[]));
     assert!(mint_service(&plain).is_none());
-    assert!(network_policy(&plain)["spec"].get("ingress").is_none());
+    assert_eq!(network_policy(&plain)["spec"]["ingress"], json!([tried()]));
 
     let named = rendered(&with_digest(&["forge.keySecretNames[0]=org-app"]));
     let service = mint_service(&named).expect("the mint Service");
@@ -598,7 +642,7 @@ fn only_a_named_key_opens_the_mint_port_and_only_to_runner_namespaces() {
     );
     assert_eq!(
         network_policy(&named)["spec"]["ingress"],
-        json!([{
+        json!([tried(), {
             "from": [{ "namespaceSelector": { "matchLabels": {
                 "app.kubernetes.io/managed-by": "purlis-cluster-operator",
             } } }],

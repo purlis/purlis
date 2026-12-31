@@ -198,7 +198,7 @@ fn the_operator_may_do_exactly_what_it_needs() {
             (
                 "networking.k8s.io",
                 "networkpolicies",
-                "purlis-forge-mint,purlis-deny-egress",
+                "purlis-forge-mint,purlis-deny-egress,purlis-network-try",
                 "get,patch"
             ),
             (
@@ -792,6 +792,27 @@ fn a_runner_namespace_and_what_the_operator_binds_and_caps_there_are_guarded_at_
             validations[4]
         );
     }
+    // The way to the one port a runner tries, held whole: its target, its port and nothing more.
+    let tried = "object.metadata.name=='purlis-network-try'&&object.spec.policyTypes==['Egress']&&\
+                 !has(object.spec.ingress)&&\
+                 !has(object.spec.podSelector.matchLabels)&&\
+                 !has(object.spec.podSelector.matchExpressions)&&\
+                 size(object.spec.egress)==1&&size(object.spec.egress[0].to)==1&&\
+                 !has(object.spec.egress[0].to[0].ipBlock)&&\
+                 object.spec.egress[0].to[0].namespaceSelector.matchLabels==\
+                 {'kubernetes.io/metadata.name':'purlis-system'}&&\
+                 !has(object.spec.egress[0].to[0].namespaceSelector.matchExpressions)&&\
+                 object.spec.egress[0].to[0].podSelector.matchLabels==\
+                 {'app.kubernetes.io/name':'purlis-cluster-operator'}&&\
+                 !has(object.spec.egress[0].to[0].podSelector.matchExpressions)&&\
+                 size(object.spec.egress[0].ports)==1&&object.spec.egress[0].ports[0].port==8444&&\
+                 object.spec.egress[0].ports[0].protocol=='TCP'&&\
+                 !has(object.spec.egress[0].ports[0].endPort)";
+    assert!(
+        validations[4].contains(tried),
+        "{tried}: {}",
+        validations[4]
+    );
     // And the one that lets its pods out only where another lets them: it opens nothing.
     let denied = "object.metadata.name=='purlis-deny-egress'&&object.spec.policyTypes==['Egress']&&\
                   !has(object.spec.ingress)&&!has(object.spec.egress)&&\
