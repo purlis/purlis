@@ -452,7 +452,7 @@ describe("PoolSetup", () => {
     const kept = () => calls.filter((call) => call.cmd === "pool_setup_name");
     expect(kept()).toEqual([]);
     unmount();
-    expect(kept().map((call) => call.args)).toEqual([{ name: "dev" }]);
+    expect(kept().map((call) => call.args)).toEqual([{ draft: null, shown: null, name: "dev" }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -522,6 +522,35 @@ describe("PoolSetup", () => {
       }),
     );
     expect(kept().at(-1)).toEqual({ draft: "01first", shown: "dev", name: "dev-box" });
+  });
+
+  it("keeps the next name, and makes the pool, after a name that never reached purlis", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reaches = false;
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => {
+        if (!reaches) throw new Error("the window lost purlis");
+        return "01first";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const kept = () =>
+      calls.filter((call) => call.cmd === "pool_setup_name").map((call) => call.args);
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(kept()).toHaveLength(1);
+    reaches = true;
+    await user.type(box, "-box");
+    await user.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+      }),
+    );
+    expect(kept().at(-1)).toEqual({ draft: null, shown: null, name: "dev-box" });
   });
 
   it("names a pool being set up that can't be read, and goes on with another (ADR 0144)", async () => {

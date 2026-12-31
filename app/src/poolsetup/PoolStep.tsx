@@ -390,26 +390,35 @@ export function PoolStep({
   useEffect(() => {
     if (holds.current.draft !== shownDraft) holds.current = { draft: shownDraft, name: shown.name };
   }, [shownDraft, shown.name]);
-  // One after another, so each names what the last one left.
-  const kept = useRef<Promise<void>>(Promise.resolve());
+  // One after another, so each names what the last one left. With none under way it is asked for
+  // at once, as the tab may be closing.
+  const kept = useRef<Promise<void>>(undefined);
   const keep = useCallback(() => {
     clearTimeout(keeping.current);
     const to = unkept.current;
     if (to === undefined) return;
     unkept.current = undefined;
     const name = to.trim() === "" ? null : to.trim();
-    kept.current = kept.current.then(async () => {
-      const { draft, name: was } = holds.current;
-      const answer = await commands.poolSetupName(draft, was, name);
-      if (answer.status === "ok") {
-        holds.current = { draft: answer.data, name };
-        return;
+    const ask = async () => {
+      try {
+        const { draft, name: was } = holds.current;
+        const answer = await commands.poolSetupName(draft, was, name);
+        if (answer.status === "ok") {
+          holds.current = { draft: answer.data, name };
+          return;
+        }
+        // Another window changed it: the next word typed is held to what is there now.
+        const now = await commands.poolSetup(plane);
+        if (now.status === "ok")
+          holds.current = { draft: now.data.draft ?? null, name: now.data.name };
+      } catch {
+        // It never reached purlis, so nothing changed there: the next one is held to the same.
       }
-      // Another window changed it: the next word typed is held to what is there now.
-      const now = await commands.poolSetup(plane);
-      if (now.status === "ok")
-        holds.current = { draft: now.data.draft ?? null, name: now.data.name };
+    };
+    const mine: Promise<void> = (kept.current?.then(ask) ?? ask()).then(() => {
+      if (kept.current === mine) kept.current = undefined;
     });
+    kept.current = mine;
   }, [plane]);
   useEffect(() => keep, [keep]);
   // The Start the last Create named (#8489), and the step its make is on.
