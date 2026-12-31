@@ -24,7 +24,7 @@ fn there() -> There {
     let bench = Bench::new(1);
     let project = bench.idle("idle", 39);
     let config = bench.base.join("config");
-    std::fs::create_dir_all(config.join("purlisd")).unwrap();
+    std::fs::create_dir_all(purlis_core::machine::charterd(&config)).unwrap();
     let there = There {
         bench,
         project,
@@ -78,6 +78,33 @@ fn a_project_whose_record_names_a_chat_or_does_not_read_is_open() {
     assert!(there.told().is_err(), "a record that does not read");
 }
 
+/// This test's own process stands in for the chat's: it runs, and the record says when it began.
+#[test]
+fn a_project_a_session_host_runs_a_program_in_is_open() {
+    purlis_core::unsteered!();
+    let there = there();
+    let host = purlis_core::machine::charterd(&there.config);
+    let process = std::process::id();
+    let runs_in = |project: &std::path::Path| {
+        let line = serde_json::json!({"started": {
+            "program": "one",
+            "project": "01J9PRJCT00000000000000000",
+            "project_path": project,
+            "number": 1,
+            "process": process,
+            "process_started": purlis_same_user::Parents::started(process),
+            "boot": purlis_host::this_boot(),
+        }});
+        std::fs::write(host.join(purlis_host::HOST_RECORD), format!("{line}\n")).unwrap();
+    };
+
+    runs_in(&there.bench.base);
+    assert_eq!(there.told(), Ok(()), "it runs in another project");
+
+    runs_in(&there.project);
+    assert!(there.told().is_err());
+}
+
 #[test]
 fn a_project_is_open_where_a_hosts_record_cannot_be_read_or_there_is_no_config_folder() {
     purlis_core::unsteered!();
@@ -85,7 +112,8 @@ fn a_project_is_open_where_a_hosts_record_cannot_be_read_or_there_is_no_config_f
     assert!(nobody_has_open(&there.bench.data, None, &there.project).is_err());
 
     // Where a host keeps the programs it runs, something that is no record.
-    std::fs::create_dir_all(there.config.join("purlisd/hosts.jsonl")).unwrap();
+    let host = purlis_core::machine::charterd(&there.config);
+    std::fs::create_dir_all(host.join(purlis_host::HOST_RECORD)).unwrap();
     assert!(there.told().is_err());
 }
 
