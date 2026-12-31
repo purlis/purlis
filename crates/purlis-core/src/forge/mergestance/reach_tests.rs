@@ -37,7 +37,7 @@ struct World {
 
 impl World {
     /// The project whose committed file is `text`, accepted as it stands.
-    fn accepted(text: &str) -> Self {
+    fn under(text: &str) -> Self {
         let (root, home) = app_plane(text);
         press(root.path());
         let world = Self {
@@ -210,7 +210,7 @@ fn held_for(why: &str) -> Came {
 fn with_the_key_a_chat_two_steps_above_merges_a_vouched_head_under_log_and_off() {
     let _lifted = enforcement::lift_merge_lineage_gate();
     for mode in ["log", "off"] {
-        let world = World::accepted(&format!("[policy]\nguards.merge = \"{mode}\"\n{KEY}"));
+        let world = World::under(&format!("[policy]\nguards.merge = \"{mode}\"\n{KEY}"));
         let unvouched = world.merges(TOP, false);
         assert!(
             matches!(&unvouched, Came::Refused(said) if said.contains("has no ready vouch")),
@@ -229,7 +229,7 @@ fn with_the_key_a_chat_two_steps_above_merges_a_vouched_head_under_log_and_off()
 fn without_the_key_a_chat_two_steps_above_is_held_and_told_it_is_more_than_one_step() {
     let _lifted = enforcement::lift_merge_lineage_gate();
     let beyond = || held_for("this chat is above `chat C`, but more than one step");
-    let world = World::accepted(LOG);
+    let world = World::under(LOG);
     assert_eq!(world.merges(TOP, true), beyond());
     assert!(world.merges(MIDDLE, true).is_carried(), "one step");
     commit(world.root(), &format!("{LOG}{KEY}"));
@@ -248,7 +248,7 @@ fn the_key_carries_nothing_where_the_route_enforces_merges() {
         "[policy]\nguards.merge = \"enforce\"\n",
         "[policy]\ntemplate = \"watch\"\n",
     ] {
-        let world = World::accepted(&format!("{policy}{KEY}"));
+        let world = World::under(&format!("{policy}{KEY}"));
         assert!(enforcement::merge_lineage_in_force(world.root()));
         for chat in [TOP, MIDDLE, LOW] {
             let came = world.merges(chat, true);
@@ -256,7 +256,7 @@ fn the_key_carries_nothing_where_the_route_enforces_merges() {
         }
     }
 
-    let world = World::accepted(&format!("{LOG}{KEY}"));
+    let world = World::under(&format!("{LOG}{KEY}"));
     crate::sandbox::policy::set_for_this_test(Locks::locking_enforcement(Family::GuardsMerge));
     let locked = [TOP, LOW].map(|chat| world.merges(chat, true));
     let in_force = enforcement::merge_lineage_in_force(world.root());
@@ -272,7 +272,7 @@ fn the_key_carries_nothing_where_the_route_enforces_merges() {
 #[test]
 fn where_lineage_is_denied_the_key_carries_a_chats_own_head_and_none_below_it() {
     let _lifted = enforcement::lift_merge_lineage_gate();
-    let world = World::accepted(&format!("{LOG}lineage = \"deny\"\n{KEY}"));
+    let world = World::under(&format!("{LOG}lineage = \"deny\"\n{KEY}"));
     let denied = || held_for("`[policy] lineage` is denied here");
     assert_eq!(world.merges(TOP, true), denied(), "two steps");
     assert_eq!(world.merges(MIDDLE, true), denied(), "one step");
@@ -284,7 +284,7 @@ fn where_lineage_is_denied_the_key_carries_a_chats_own_head_and_none_below_it() 
 #[test]
 fn a_chat_whose_start_or_chain_enforces_merges_is_held_where_the_key_is_accepted() {
     let _lifted = enforcement::lift_merge_lineage_gate();
-    let world = World::accepted(&format!("{LOG}{KEY}"));
+    let world = World::under(&format!("{LOG}{KEY}"));
     let strict = enforcement::Resolved::strict().spelled();
     for chat in [TOP, LOW] {
         let chained = world.merges_under(ChatFloors::fixed(Some(&strict)), chat, true);
@@ -299,12 +299,35 @@ fn a_chat_whose_start_or_chain_enforces_merges_is_held_where_the_key_is_accepted
     assert!(world.merges(TOP, true).is_carried(), "with neither");
 }
 
+/// R-043: the key reaches down one path. A chat beside the head's owner, and one beside a chat
+/// above it, are above neither.
+#[test]
+fn with_the_key_a_sibling_and_an_uncle_of_the_heads_owner_are_held() {
+    const SIBLING: &str = "01K6R00T00000000000000000D";
+    const UNCLE: &str = "01K6R00T00000000000000000E";
+    let _lifted = enforcement::lift_merge_lineage_gate();
+    let world = World::under(&format!("{LOG}{KEY}"));
+    world.gives(MIDDLE, SIBLING, "beside");
+    world.gives(TOP, UNCLE, "further");
+    for chat in [SIBLING, UNCLE] {
+        assert_eq!(
+            world.merges(chat, true),
+            held_for(
+                "`chat C` pushed the head of request 7; this chat didn't start it, nor did a task \
+                 it started"
+            ),
+            "{chat}"
+        );
+    }
+    assert!(world.merges(TOP, true).is_carried(), "the chat above both");
+}
+
 /// P-C2-1: the mode, whether lineage is allowed and the key come from one resolution, so no merge
 /// is decided by two policies.
 #[test]
 fn one_merge_resolves_the_policy_once() {
     let _lifted = enforcement::lift_merge_lineage_gate();
-    let world = World::accepted(&format!("{LOG}{KEY}"));
+    let world = World::under(&format!("{LOG}{KEY}"));
     assert_eq!(world.merges(TOP, true), Came::Carried { resolved: 1 });
 }
 
@@ -318,7 +341,7 @@ fn a_head_purlis_did_not_cut_for_the_task_is_held_beyond_one_step() {
     let there_before = |tree: &mut Worktree| tree.there_before = true;
     let another = |tree: &mut Worktree| tree.branch = Some("another".to_owned());
     for policy in [LOG.to_owned(), format!("{LOG}lineage = \"deny\"\n")] {
-        let world = World::accepted(&format!("{policy}{KEY}"));
+        let world = World::under(&format!("{policy}{KEY}"));
         world.changes(LOW, there_before);
         assert_eq!(world.merges(TOP, true), not_cut(), "there before: {policy}");
         world.changes(LOW, another);
@@ -326,7 +349,7 @@ fn a_head_purlis_did_not_cut_for_the_task_is_held_beyond_one_step() {
         assert_eq!(world.merges(MIDDLE, true), not_cut(), "one step: {policy}");
     }
 
-    let world = World::accepted(&format!("{LOG}{KEY}"));
+    let world = World::under(&format!("{LOG}{KEY}"));
     world.changes(LOW, there_before);
     assert!(world.merges(MIDDLE, true).is_carried(), "one step");
 }
@@ -336,7 +359,7 @@ fn a_head_purlis_did_not_cut_for_the_task_is_held_beyond_one_step() {
 fn a_dispatch_record_on_the_way_that_does_not_read_holds_the_merge_and_is_said() {
     let _lifted = enforcement::lift_merge_lineage_gate();
     let unread = || held_for("a dispatch record on the way to `chat C` can't be read");
-    let world = World::accepted(&format!("{LOG}{KEY}"));
+    let world = World::under(&format!("{LOG}{KEY}"));
     let stray = dispatchrecord::dir(world.root()).join(format!("{}.json", dispatchrecord::mint()));
     let names = |chat: &str| std::fs::write(&stray, format!("{{\"id\":\"{chat}\"")).unwrap();
     names(MIDDLE);
@@ -357,7 +380,7 @@ fn a_dispatch_record_on_the_way_that_does_not_read_holds_the_merge_and_is_said()
 #[test]
 fn a_chat_that_is_not_above_is_told_that_and_not_that_lineage_is_denied() {
     let _lifted = enforcement::lift_merge_lineage_gate();
-    let world = World::accepted(&format!("{LOG}lineage = \"deny\"\n{KEY}"));
+    let world = World::under(&format!("{LOG}lineage = \"deny\"\n{KEY}"));
     assert_eq!(
         world.merges("01K6R00T00000000000000000Z", true),
         held_for(

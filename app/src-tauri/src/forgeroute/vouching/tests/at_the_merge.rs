@@ -364,6 +364,26 @@ fn a_vouch_stays_after_merge_lineage_is_taken_out_and_counts_once_it_is_back() {
     assert_eq!(world.merges(STEWARD), Came::Carried, "it counts again");
 }
 
+/// Q-B3: as every build ships it, a merge from two steps above is held on the chat's own route,
+/// whatever the project's key says and vouched for or not. Only the gate differs from the merge that
+/// is carried.
+#[test]
+fn as_shipped_a_vouched_merge_from_two_steps_above_is_held_on_the_route() {
+    let world = two_steps_below();
+    let mut any_step = AnyStep::accepted(&world.project);
+    world.said(STEWARD, Verdict::Ready);
+    assert_eq!(world.merges(STEWARD), Came::Carried, "with the gate lifted");
+    any_step.as_shipped();
+    assert_eq!(
+        world.merges(STEWARD),
+        Came::Asked(
+            "Held whatever `guards.merge` says: this chat is above `a chat`, but more than one \
+             step."
+                .to_owned()
+        )
+    );
+}
+
 /// R-241: a merge held for want of the key alone is told from one that something else holds too.
 #[test]
 fn a_merge_only_the_key_holds_is_told_from_one_that_wants_more() {

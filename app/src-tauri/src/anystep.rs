@@ -18,7 +18,7 @@ pub(crate) struct AnyStep {
     root: PathBuf,
     /// The project's settings without the key.
     without: String,
-    _lifted: MergeLineageLifted,
+    lifted: Option<MergeLineageLifted>,
 }
 
 impl AnyStep {
@@ -26,7 +26,7 @@ impl AnyStep {
         let any_step = Self {
             root: root.to_owned(),
             without: std::fs::read_to_string(settings_of(root)).unwrap_or_default(),
-            _lifted: enforcement::lift_merge_lineage_gate(),
+            lifted: Some(enforcement::lift_merge_lineage_gate()),
         };
         enforcement::in_the_app_on_this_thread(Some(true));
         any_step.put_back();
@@ -45,6 +45,12 @@ impl AnyStep {
         self.write("\n[merge_lineage]\nreach = \"any\"\n");
         enforcement::merge_lineage_accepted_on_this_thread(Some(&self.root));
         assert!(enforcement::merge_lineage_in_force(&self.root));
+    }
+
+    /// The gate as every build ships it, closed, with the key committed and accepted as it was.
+    pub(crate) fn as_shipped(&mut self) {
+        self.lifted = None;
+        assert!(!enforcement::merge_lineage_in_force(&self.root));
     }
 
     fn write(&self, key: &str) {
