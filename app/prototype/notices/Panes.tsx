@@ -2,7 +2,7 @@
 // floating line of #10912 over it. The line never takes the keyboard, the terminal's size never
 // changes for it, what it asks is whole, and it gives way to the cursor.
 import { Both, FinishedWork } from "../whole/Brought";
-import { showsChanges } from "../whole/finished";
+import { showsChanges, markOf } from "../whole/finished";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Clock, Hand, ShieldOff, X } from "lucide-react";
@@ -169,12 +169,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     </span>
   );
   return (
-    <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${kindSays(id) ?? SAID[chat.state]}`} data-page={page} data-front={front || undefined} data-rest={page ? undefined : howOf(s, id)} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+    <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${kindSays(id) ?? SAID[markOf(s, chat)]}`} data-page={page} data-front={front || undefined} data-rest={page ? undefined : howOf(s, id)} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       <h2 className="sr-only">{chat.name}</h2>
       {(says !== "none" || head) && <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
         {says !== "full" ? null : page ? <span className="w-who"><Lead chat={chat} /></span> : choices.card === "ask"
-          ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip>
-          : <Mark who={chat.who} state={chat.state} theme={theme} />}
+          ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={markOf(s, chat)} theme={theme} /></button></Tooltip>
+          : <Mark who={chat.who} state={markOf(s, chat)} theme={theme} />}
         {head ? (
           <span className="n-asked-head" role="group" aria-label={`Asked in ${chat.name}`}>
             {says === "full" && <span className="w-pane-name">{chat.name}</span>}

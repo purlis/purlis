@@ -8,6 +8,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 import { ShieldOff, ChevronDown, Pin, Plus, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
+import { markOf } from "./finished";
 import { called, type Chat } from "./data";
 import { factOf, ICONS, kindOf, kindSays, openPage } from "./pages";
 import { closeTab, dropTab, get, panesOf, pinnedFirst, saidIn, set, showTab, takeHome, emptyTab, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
@@ -18,7 +19,7 @@ export function Lead({ chat }: { chat: Chat }) {
   const { theme, choices } = useLook();
   const page = kindOf(chat.id);
   if (page === "persona" && choices.persona === "square") return <Mark who={chat.name} theme={theme} />;
-  return page ? <span className="w-page-icon">{ICONS[page]}</span> : <Mark who={chat.who} state={chat.state} theme={theme} />;
+  return page ? <span className="w-page-icon">{ICONS[page]}</span> : <Mark who={chat.who} state={markOf(get(), chat)} theme={theme} />;
 }
 
 /** `many=20`, `panes=1|2|4`, `pages=1` in the address: what the tabs have to hold. */
@@ -233,7 +234,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
           const on = tab.id === front?.id;
           const panes = panesOf(tab.tree);
           const at = placeOf(s, chat);
-          const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${kindSays(chat.id) ? factOf(chat.id, s) : `${at ? `in ${at}, ` : ""}${chat.doing}`}${chat.open ? ", No sandbox" : ""}` : ""}, ${kindSays(chat.id) ?? SAID[chat.state]}`;
+          const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${kindSays(chat.id) ? factOf(chat.id, s) : `${at ? `in ${at}, ` : ""}${chat.doing}`}${chat.open ? ", No sandbox" : ""}` : ""}, ${kindSays(chat.id) ?? SAID[markOf(s, chat)]}`;
           return (
             <span
               className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-unsaved={panes.some((id) => s.unsaved.includes(id)) || undefined} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}

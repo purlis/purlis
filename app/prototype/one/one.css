@@ -1054,3 +1054,6 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .fw { position: relative; }
 .w-window .fw.fw:focus-visible { outline: none; }
 .fw:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 2px solid var(--focus-ring); border-radius: inherit; pointer-events: none; }
+/* Beside the verdict, one line for each fact. */
+.fw-now { margin: 0 0 var(--d8); padding: 0; list-style: none; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l20); }
+.fw-now > [data-warn] { color: var(--text-primary); }

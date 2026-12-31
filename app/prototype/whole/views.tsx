@@ -18,6 +18,7 @@ import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
 import { modalOf } from "../one/shapes";
 import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
+import { pieceBranches } from "./finished";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
@@ -506,7 +507,7 @@ function Repos({ groups, low }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
   const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
-    under: [...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined })),
+    under: [...(repo === "storefront" && !isMade(s) ? pieceBranches(s).filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.fact })) : []), ...[...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined }))],
   })));
   const pinned = low, tree = useMemo(() => (
         <CalmTree

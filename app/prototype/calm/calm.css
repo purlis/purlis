@@ -138,7 +138,7 @@
 [data-calm] .calm-shape > svg { inline-size: 100%; block-size: 100%; overflow: visible; }
 [data-calm] .calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) { inline-size: var(--shape-loud); block-size: var(--shape-loud); }
 [data-calm] .calm-shape[data-state="needs"] { color: var(--needs-you-base); }
-[data-calm] .calm-shape[data-state="stuck"] { color: var(--state-unreadable); }
+[data-calm] .calm-shape:is([data-state="stuck"], [data-state="doubt"]) { color: var(--state-unreadable); }
 [data-calm] .calm-shape[data-state="failed"] { color: var(--state-failed); }
 [data-calm] .calm-shape[data-state="working"] { color: var(--calm-working); }
 [data-calm] .calm-shape .cut { stroke: var(--surface-base); }

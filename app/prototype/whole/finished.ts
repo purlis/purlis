@@ -1,7 +1,8 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work, its rules (finished-work-grilled.md): what purlis can say of the proof, which
 // piece comes next, and what becomes of a comment. "Done" means "I have read it": it merges, pushes and removes nothing.
 import { changedHere, isFolder, mergeApart, textsOf } from "./folder";
-import { branchOf, type Chat } from "./data";
+import { branchOf, worksOn, type Chat } from "./data";
+import type { State } from "../calm/Shape";
 import { frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
 
 export type Hunk = { id: string; at: string; from: number; lines: string[] };
@@ -11,12 +12,14 @@ export type Proof = { is: "failed" | "none ran" | "after" | "skipped" | "passed"
 export type Piece = {
   proof: Proof; asked?: string; says: string; files: Changed[]; /** What a rule names: generated and lock files. */ rest?: string[]; output?: string[];
   /** Files not committed, who else made it, and what main says to a merge. */
-  loose?: number; by?: string[]; clash?: boolean; /** Commits main has and its branch has not. */ newer?: number; /** Another chat that changes the same lines. */ beside?: string; /** No repo: no earlier version. */ bare?: boolean;
+  loose?: string[]; by?: string[]; clash?: boolean; /** Commits main has and its branch has not. */ newer?: number; /** Another chat that changes the same lines. */ beside?: string; /** No repo: no earlier version. */ bare?: boolean;
 };
 export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "changed" | "same" | "gone" };
 export type Fin = {
   on?: "changes" | "terminal"; read?: string; comments: Comment[]; sent: Comment[]; since?: Changed[]; /** What changed while the person reads and the chat works: one line says so. */ newer?: Changed[]; says?: string; /** What was sent last, in short. */ asked?: string; all?: boolean;
-  /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean; seen?: string; gone?: "pushed" | "only";
+  /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean;
+  /** What the last run says, once one came after the first. */ proof?: Proof; output?: string[]; /** Never in sight when the words were sent: they stay in the list. */ left?: string[];
+  /** When it was merged, and what changed after that. */ mergedAt?: string; later?: string[]; /** It took main in. */ upToDate?: boolean; discarded?: boolean; seen?: string; gone?: "pushed" | "only";
 };
 const NONE: Fin = { comments: [], sent: [] };
 export const finOf = (s: S, id: string): Fin => s.fin[id] ?? NONE;
@@ -30,7 +33,7 @@ const FIVE: Record<string, Piece & { name: string; who: string }> = {
   "0:9101": { name: "Add a dark mode switch", who: "steward", proof: { is: "passed" }, says: "The switch follows the system. 12 tests passed. The change is on this chat's branch.",
     output: ["> npm test", "12 passed, 0 failed", "Done in 4.1 s"],
     files: [{ file: "src/theme.ts", hunks: [hunk("d1", "themes", 12, "  export const light = make(\"light\");", "+ export const dark = make(\"dark\");", "+ export const asked = matchMedia(\"(prefers-color-scheme: dark)\");", "+ export const now = () => (asked.matches ? dark : light);", "  ", "  export function apply(theme: Theme) {")] }] },
-  "0:9102": { name: "Round tax per line, not per invoice", who: "builder", proof: { is: "after", n: 3 }, loose: 2, beside: "Fix the rounding on split invoices",
+  "0:9102": { name: "Round tax per line, not per invoice", who: "builder", proof: { is: "after", n: 3 }, loose: ["src/invoice/tax.ts", "src/invoice/TaxLine.tsx"], beside: "Fix the rounding on split invoices",
     says: "Tax is rounded on each line now, and the sum is the sum of the lines. I changed the wording in three files after the tests, which does not touch the numbers. The old rounding stays for invoices written before today, because their totals were already sent. One test compared the total to the cent and had to be written again.",
     output: ["> npm test", "38 passed, 0 failed", "Done in 11.8 s", "3 files were edited after this: tax.ts, TaxLine.tsx, tax.md"],
     files: [
@@ -49,7 +52,7 @@ const FIVE: Record<string, Piece & { name: string; who: string }> = {
       { file: "src/net/again.test.ts", hunks: [hunk("n2", "asks again after the network drops", 16, "+ it(\"asks again after the network drops\", async () => {", "+   const ask = drops(2);", "+   await again(ask);", "+   expect(ask).toHaveBeenCalledTimes(3);", "+ });")] },
       { file: "src/net/get.ts", hunks: [hunk("n3", "get", 11, "- const got = await fetch(url);", "+ const got = await again(() => fetch(url));")] },
     ] },
-  "0:9104": { name: "Rename customer to buyer everywhere", who: "builder", proof: { is: "skipped", n: 1 }, by: ["Rename it in the mails", "Rename it in the docs"], clash: true, newer: 4,
+  "0:9104": { name: "Rename customer to buyer everywhere", who: "builder", proof: { is: "skipped", n: 1 }, by: ["Rename it in the mails", "Rename it in the docs"], newer: 4,
     says: "Every customer is a buyer now, in the code, the mails and the docs. The generated files were made anew.",
     output: ["> npm test", "212 passed, 0 failed, 1 skipped", "    skipped: old links still open", "Done in 48.0 s"],
     files: [
@@ -69,8 +72,16 @@ export const filesOn = (branch: string): Changed[] | undefined => {
   return apart ? changedHere(s, apart) : fiveOn(branch);
 };
 const fiveOn = (branch: string) => Object.entries(FIVE).find(([id, one]) => !one.bare && branchOf(get()?.chats?.[id])?.name === branch)?.[1].files;
-/** The forge or git says no: nothing was merged. */
-export const mergeOf = (id: string): boolean => { const one = FIVE[id]; if (isFolder(get())) { mergeApart(id); putFin(id, { merged: true }); return true; } if (!one) return true; const no = (one.clash || (one.loose !== undefined && !get().chats[id]?.committed)) && finOf(get(), id).since === undefined; putFin(id, no ? { clash: true } : { merged: true, clash: false }); return !no; };
+/** What cannot be merged as it stands is refused, and nothing was merged. The page and the question ask the same first. */
+export const mergeOf = (id: string): boolean => {
+  const s = get(), t = truthOf(s, id);
+  if (cannotMerge(t)) { putFin(id, { clash: true }); return false; }
+  if (isFolder(s)) mergeApart(id);
+  putFin(id, { merged: true, mergedAt: clock(), later: [], clash: false });
+  return true;
+};
+/** Its folder is gone, and what was in it that was not committed. */
+export const discardOf = (id: string) => putFin(id, { discarded: true, comments: [], words: "", clash: false, since: undefined, newer: undefined });
 export const isFive = (id: string) => id in FIVE;
 const REFUND = textsOf([{ name: "refund.md" }]);
 export function fiveFinished() {
@@ -107,11 +118,79 @@ export function sentenceOf(piece: Piece): { says: string; short: string; warn: b
     default: return { says: "No tests ran", short: "No tests ran", warn: false };
   }
 }
-/** The second line of its row: what it brought while it is to read; afterwards only work that is nowhere else (189, point 8). */
+// ---- One state of a piece ----------------------------------------------------------------------------------------------
+// Every fact stands beside the others and none hides another. Head, row, tab, foot, Merge, Discard, Close and Repos only read it (take.md,
+// "Finished work can be trusted"). `?plant=` puts one fault back, for one/truth.mjs.
+const PLANT = new URLSearchParams(location.search).get("plant");
+const SEEN = new Map<string, Set<string>>();
+/** The files of a piece whose last line was in sight. */
+export const seenOf = (id: string) => { const had = SEEN.get(id) ?? new Set<string>(); SEEN.set(id, had); return had; };
+export type Truth = {
+  id: string; name: string; branch?: string; repo: string; piece: Piece; plant: string | null;
+  /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean };
+  works: boolean; unseen: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean;
+  merged: "no" | "some" | "all"; later: string[]; behind: number; read?: string; gone?: "pushed" | "only"; /** What was on a runner that is gone. */ lost: string[];
+  /** The person went back to a version from before it. */ undone: boolean; discarded: boolean;
+  /** Something of the work is not as one would wish: the triangle, and no blue button that leaves. */ doubt: boolean;
+};
+export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
+  const chat = s.chats[id], fin = finOf(s, id), five = FIVE[id];
+  const had = pieceOf(chat, changed ?? (isFolder(s) ? changedHere(s, chat) : chat.edited ? [{ file: chat.edited, hunks: [] }] : []));
+  const undone = five?.bare === true && had.files.every((one) => !(one.file in s.texts)), discarded = fin.discarded === true, none = undone || discarded || fin.gone === "only";
+  const piece: Piece = { ...had, proof: fin.proof ?? had.proof, output: none ? undefined : fin.output ?? had.output, ...(none ? { files: [], rest: undefined } : {}) };
+  const proof = undone ? { says: "You went back to before it", short: "", warn: false } : discarded ? { says: "You discarded what it changed", short: "", warn: false } : none && had.proof.is !== "no file" ? { ...sentenceOf({ ...piece, files: had.files }) } : sentenceOf(piece);
+  const loose = chat.committed || none || fin.gone || had.bare ? [] : five ? had.loose ?? [] : chat.edited && !isFolder(s) && !chat.here ? (changed?.map((one) => one.file) ?? [chat.edited]) : [];
+  const later = fin.merged && PLANT !== "merged" ? fin.later ?? [] : [], merged = !fin.merged ? "no" : later.length ? "some" : "all";
+  const unsaved = loose.length > 0 || (chat.loose === true && !none);
+  const seen = seenOf(id);
+  return {
+    id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state),
+    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
+    merged, later, behind: fin.upToDate ? 0 : had.newer ?? 0, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
+    doubt: !discarded && !undone && (merged === "some" || (merged === "no" && (proof.warn || unsaved))),
+  };
+}
+const names = (all: string[], most = 3) => { const some_ = all.slice(0, most), rest = all.length - some_.length; return rest ? `${some_.join(", ")} and ${rest} more` : some_.length < 2 ? some_.join("") : `${some_.slice(0, -1).join(", ")} and ${some_.at(-1)}`; };
+/** Why it cannot be merged now. `sure`: it would be refused; else it only has to wait for something. */
+export function cannotMerge(t: Truth): { says: string; sure: boolean; fix?: string } | undefined {
+  const again = t.piece.proof.is === "after" ? ", then run npm test again" : "";
+  if (t.works) return { says: "It works. Merge when it has ended.", sure: false };
+  if ((t.comments || t.words) && t.plant !== "unsent") return { says: t.comments ? `Send or remove your ${some(t.comments, "comment")} first.` : "Send or remove your words first.", sure: false };
+  if (t.gone) return { says: "Its runner is gone, so purlis has no branch of it here.", sure: true };
+  if (t.loose.length) return { says: `${some(t.loose.length, "file")} ${t.loose.length === 1 ? "is" : "are"} not committed`, sure: true, fix: `Commit the ${some(t.loose.length, "file")} not committed yet${again}.` };
+  if (t.behind) return { says: `main has ${some(t.behind, "newer commit")}`, sure: true, fix: `Merge main into ${t.branch} and keep both sides where they meet${again}.` };
+  return undefined;
+}
+/** Every doubt a merge would take with it: said in its question, and in short on its button. */
+export function doubtsOf(t: Truth): { says: string[]; short: string } {
+  if (t.plant === "doubts") return { says: [], short: "" };
+  const n = t.piece.proof.n ?? 1, unseen = t.unseen.length, run = { failed: some(n, "failed test"), "none ran": "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test") } as Record<string, string>;
+  const short = [t.proof.warn ? run[t.piece.proof.is] : "", unseen ? `${some(unseen, "file")} not seen` : ""].filter(Boolean);
+  return { says: [t.proof.warn ? t.proof.says : "", unseen ? `${unseen} of ${some(t.many, "file")} never in sight` : ""].filter(Boolean), short: short.length ? ` with ${short.join(" and ")}` : "" };
+}
+/** What exists nowhere else, first and by name, before a question that destroys it or puts it out of sight. */
+export const looseSays = (t: Pick<Truth, "loose">, then: string) => (t.loose.length ? `${some(t.loose.length, "file")} not committed ${then.replace(/^(goes|stays)/, (one) => (t.loose.length === 1 ? one : one === "goes" ? "go" : "stay"))}: ${names(t.loose)}.` : "");
+/** The mark of a chat: a tick says that the work is well, not that the program ended. */
+export const markOf = (s: S, chat: Chat): State => (chat.state === "ended" && !chat.id.startsWith("page:") && truthOf(s, chat.id).doubt ? "doubt" : chat.state);
+/** The second line of its row. Reading takes only the weight away: a doubt stays until somebody merges, sends back or discards. */
 export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | undefined {
-  if (chat.state === "working") return undefined;
-  if (chat.news && FIVE[chat.id]) { const { short, warn } = sentenceOf(FIVE[chat.id]); return short ? { says: short, warn } : undefined; }
-  return !chat.news && ((FIVE[chat.id]?.loose && !chat.committed) || chat.loose) && !finOf(s, chat.id).merged ? { says: "Unsaved work", warn: true } : undefined;
+  if (chat.state !== "ended") return undefined;
+  const t = truthOf(s, chat.id);
+  if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
+  const says = t.doubt ? [t.proof.warn && t.proof.short, t.unsaved && "unsaved work"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
+  return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
+}
+/** Finished, with something on its branch that is in no main. */
+export const notMerged = (s: S) => s.order.filter((id) => { const chat = s.chats[id]; if (!chat || chat.project !== s.project || chat.state !== "ended" || chat.from !== undefined || id.startsWith("page:")) return false; const t = truthOf(s, id); return t.branch !== undefined && t.merged !== "all" && t.piece.files.length > 0; });
+/** The branches of the pieces that stand ready, as Repos says them. */
+export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.discarded ? "folder gone" : t.loose.length ? `${t.loose.length} not committed` : t.merged === "some" ? `${t.later.length} not in main` : t.merged === "all" ? "merged" : "not merged" }; });
+/** Read from its row, without going on. */
+export function readHere(id: string) {
+  const s = get(), t = truthOf(s, id);
+  if (t.comments || t.words) return say(t.comments ? `Send or remove your ${some(t.comments, "comment")} first.` : "Send or remove your words first.");
+  putFin(id, { read: clock() });
+  set((now) => ({ chats: { ...now.chats, [id]: { ...now.chats[id], news: false } } }));
+  return say(`Read: ${t.name}`, { get chats() { const now = get(); return { ...now.chats, [id]: { ...now.chats[id], news: true } }; }, get fin() { const now = get(); return { ...now.fin, [id]: { ...finOf(now, id), read: undefined } }; } });
 }
 
 // ---- Where it is shown -----------------------------------------------------------------------------------------------
@@ -145,11 +224,11 @@ export function goNext(id: string) {
   return true;
 }
 /** Read. Nothing is merged, pushed or removed. `byKey`: a failed test stops the key, never the button. */
-export function doneWith(id: string, piece: Piece, byKey = false): string | undefined {
+export function doneWith(id: string, byKey = false): string | undefined {
   const s = get(), chat = s.chats[id], fin = finOf(s, id);
   if (!isFinished(chat)) { goNext(id); return undefined; }
   if (fin.comments.length > 0 || fin.words?.trim()) return fin.comments.length ? `Send or remove your ${some(fin.comments.length, "comment")} first.` : "Send or remove your words first.";
-  if (byKey && piece.proof.is === "failed" && fin.since === undefined) { putFin(id, { on: "changes", shown: true }); return "npm test failed. The button goes on, the key does not."; }
+  if (byKey && truthOf(s, id).piece.proof.is === "failed") { putFin(id, { on: "changes", shown: true }); return "npm test failed. The button goes on, the key does not."; }
   // Undo puts back this piece and the place, read at the press: what other chats did meanwhile stays.
   const before: Partial<S> = { tabs: s.tabs, front: s.front, get chats() { const now = get(); return { ...now.chats, [id]: { ...now.chats[id], news: true } }; }, get fin() { const now = get(); return { ...now.fin, [id]: { ...finOf(now, id), read: undefined, on: "changes" as const } }; } };
   set((now) => ({ chats: { ...now.chats, [id]: { ...now.chats[id], news: false } }, fin: { ...now.fin, [id]: { ...finOf(now, id), read: clock() } } }));
@@ -168,14 +247,17 @@ export const keepComment = (id: string, one: Omit<Comment, "id"> & { id?: string
 };
 const messageOf = (fin: Fin) => [fin.words?.trim(), ...fin.comments.map((one, at) => `${at + 1}. ${one.file}, ${one.line.slice(2).trim()}: ${one.says}`)].filter(Boolean).join("\n");
 /** All of it as one message. A chat at work gets it when its turn ends, never as the answer to an ask. */
-export function send(id: string, piece: Piece) {
-  const s = get(), fin = finOf(s, id), chat = s.chats[id];
+export function send(id: string, changed?: Changed[]) {
+  const s = get(), fin = finOf(s, id), chat = s.chats[id], t = truthOf(s, id, changed), piece = t.piece;
   if ((!fin.comments.length && !fin.words?.trim()) || heldBack(s, chat)) return;
   if (["working", "needs"].includes(chat.state)) return putFin(id, { held: true });
-  const commits = /\bcommit\b/i.test(fin.words ?? "") && !chat.here && !chat.committed;
+  const asks = fin.words ?? "", commits = /\bcommit\b/i.test(asks) && t.loose.length > 0, tries = /\btests?\b/i.test(asks) && ["after", "none ran"].includes(piece.proof.is), takes = /merge main/i.test(asks) && t.behind > 0;
+  // Sending is not looking: what was never in sight stays counted, and stays in the list.
+  if (t.plant === "sent") for (const one of t.unseen) seenOf(id).add(one);
+  const left = t.plant === "sent" ? [] : t.unseen;
   const sent = fin.comments, message = messageOf(fin), files = fin.since ?? piece.files;
   if (s.result?.undo) set({ result: null });
-  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], sent, words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, seen: clock(), on: "changes" });
+  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], sent, words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
   wrote(id, message, true);
   // The change that is read stands still: what comes meanwhile is one line in the bar.
   setTimeout(() => { if (sent.length > 0 && get().chats[id]?.state === "working") putFin(id, { newer: files.filter((one) => sent.some((two) => two.file === one.file)) }); }, 3000);
@@ -188,9 +270,14 @@ export function send(id: string, piece: Piece) {
       const mine = back.filter((two) => two.file === one.file && two.is !== "same");
       return mine.length === 0 ? [] : [{ file: one.file, hunks: one.hunks.filter((each) => mine.some((two) => two.hunk === each.id)).map((each) => ({ ...each, id: `${each.id}s`, lines: each.lines.filter((line) => line[0] !== "-").flatMap((line) => { const by = mine.find((two) => two.line === line); return by ? [`- ${line.slice(2)}`, `+ ${line.slice(2)} // ${by.says.slice(0, 48)}`] : [`  ${line.slice(2)}`]; }) })) }];
     });
-    putFin(id, { sent: back, since, newer: undefined, all: false, says: commits ? `Committed ${some(piece.loose ?? files.length, "file")} on this chat's branch. Nothing is pushed.` : sent.length === 0 ? "I did what you wrote. No line you see here had to change." : kept === sent.length ? "I changed the lines you commented on, and ran npm test again: it passed." : `I changed ${kept} of the ${sent.length} lines. The last one I left: changing it would break the export.` });
+    // It ran the tests again only where a line changed or it was asked to. A test that is switched off stays so until its own line changes.
+    const skips = piece.proof.is === "skipped" && !since.some((one) => /test/.test(one.file)), ran = since.length > 0 || tries, ok = "it passed";
+    for (const one of since) seenOf(id).delete(one.file);
+    const did = [commits && `committed ${some(t.loose.length, "file")} on this chat's branch`, takes && "merged main into this branch", tries && since.length === 0 && `ran npm test again: ${ok}`].filter(Boolean) as string[];
+    putFin(id, { sent: back, since, newer: undefined, all: false, ...(ran && !skips && piece.proof.is !== "no file" && piece.proof.is !== "nothing" ? { proof: { is: "passed" as const }, output: ["> npm test", "All passed, 0 failed", "Done in 9.6 s"], shown: false } : {}), ...(takes ? { upToDate: true } : {}), ...(now.merged ? { later: [...new Set([...(now.later ?? []), ...since.map((one) => one.file)])] } : {}),
+      says: did.length ? `I ${did.join(", and ")}. Nothing is pushed.` : sent.length === 0 ? "I did what you wrote. No line you see here had to change." : kept === sent.length ? `I changed the lines you commented on, and ran npm test again: ${skips ? "it passed, with the same test skipped" : ok}.` : `I changed ${kept} of the ${sent.length} lines. The last one I left: changing it would break the export.` });
     set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "ended", news: true, doing: "Finished just now", ...(commits ? { committed: true } : {}) } } }));
-    if (now.held) setTimeout(() => send(id, piece), 400);
+    if (now.held) setTimeout(() => send(id, changed), 400);
   }, 6000);
 }
 /** A comment whose line is still in sight stands at it, on either side of what changed. */

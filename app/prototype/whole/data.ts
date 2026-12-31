@@ -22,6 +22,8 @@ export type Chat = {
   here?: boolean;
   /** The name it began with, once it has another: its first words and its branch stay. */
   began?: string;
+  /** Another chat of the same name was there first: its branch is "…-2". */
+  nth?: number;
   /** What its bell holds: worth knowing, and nothing the terminal shows. */
   held?: string[];
 };
@@ -111,7 +113,7 @@ export const BRANCHES: Record<string, Branch[]> = {
 const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
 export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
 /** The branch a chat the person started works on. */
-const cut = (chat: Chat) => (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch";
+const cut = (chat: Chat) => (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).concat(chat.nth ? [String(chat.nth)] : []).join("-") || "new-branch";
 /** The name a new chat's branch has from its first words on, before anything is changed on it. */
 export const cutFor = (chat: Chat) => (chat.here || chat.name === "New chat" ? undefined : chat.at && !chat.at.own ? chat.at.from : cut(chat));
 export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.here ? undefined : chat?.edited && chat.at && !chat.at.own ? { name: chat.at.from, changed: 1 } : chat?.edited ? { name: cut(chat), changed: 1 } : (chat && !/:new\d+$/.test(chat.id) && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);

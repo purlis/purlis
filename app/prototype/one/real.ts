@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
-import { pieceOn, sentenceOf } from "../whole/finished";
+import { cannotMerge, doubtsOf, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
@@ -26,8 +26,10 @@ function branchIn(name: string) {
   const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
   const files = changedIn(name, s.discarded).map((one) => one.file), sample = branchNamed(name);
   const made = chat?.edited !== undefined, piece = pieceOn(name);
-  if (piece) { const all = [...files, ...(piece.rest ?? [])], loose = chat?.committed ? 0 : piece.loose ?? 0; return { name, chat, repo: "storefront", files: all, loose, piece, commits: 1, open: loose > 0, pushed: false }; }
-  return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose: files.length, piece, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, open: made && !chat!.committed, pushed: sample?.pushed !== undefined };
+  if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: t.merged === "all" ? 0 : 1, pushed: false }; }
+  // "3 changed" in Repos is what is not committed there, by the chat that works on it or by nobody.
+  const loose = made ? (chat!.committed ? [] : files) : sample?.changed ? files : [], t = chat && !isFolder(s) ? { ...truthOf(s, chat.id, changedIn(name, s.discarded)), loose } : undefined;
+  return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose, piece, t, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, pushed: sample?.pushed !== undefined };
 }
 
 export function real(one: Modal, of: Of): Modal {
@@ -40,12 +42,13 @@ export function real(one: Modal, of: Of): Modal {
   if ([70, 71, 73, 74].includes(one.row)) {
     const name = of.name && (branchNamed(of.name) || people().some((each) => branchOf(each)?.name === of.name)) ? of.name : chat && branchOf(chat)?.name;
     if (!name) return nothing(one, "No branch yet", chat ? `${nameOf(chat)} has changed nothing, so it has no branch.` : "Nothing was changed here, so there is no branch.");
-    const is = branchIn(name), left = is.open || is.files.length === 0 ? [] : [`${many(is.commits, "commit")} on it.`];
-    const loose = is.open ? `${many(is.loose, "changed file")} on it ${is.loose === 1 ? "is" : "are"} not committed. Ask its chat to commit first.` : "";
+    const is = branchIn(name), n = is.loose.length, why = is.t && cannotMerge(is.t), doubts = is.t ? doubtsOf(is.t) : { says: [], short: "" };
+    const loose = n ? `${many(n, "changed file")} on it ${n === 1 ? "is" : "are"} not committed. Ask its chat to commit first.` : "";
     const none = [`${name} holds no commit that main does not have.`, loose].filter(Boolean);
+    if (one.row === 70 && is.commits > 0 && (why || n)) return nothing(one, `${name} can't be merged yet`, why ? `${why.says.replace(/\.$/, "")}.` : loose, ...(why?.sure && is.chat ? [`Ask ${nameOf(is.chat)} to do that first.`] : []));
     if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
-      ...one, title: `Merge ${name} into main?`, answers: last(one, `Merge ${many(is.commits, "commit")}`),
-      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...(is.piece && sentenceOf(is.piece).warn ? [["Tests", sentenceOf(is.piece).says] as [string, string]] : []), ...(is.piece?.newer ? [["Meanwhile", `main has ${is.piece.newer} newer commits`] as [string, string]] : []), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
+      ...one, title: `Merge ${name} into main?`, answers: last(one, doubts.short ? `Merge${doubts.short}` : `Merge ${many(is.commits, "commit")}`),
+      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/sight$/.test(says) ? "Not seen" : "Tests", says]), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
       lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
     };
@@ -64,8 +67,12 @@ export function real(one: Modal, of: Of): Modal {
     };
     return {
       ...one, title: `Discard the folder of ${name}?`,
-      lines: [`This removes the folder of ${name} in ${is.repo} for good. Nothing is merged.`, is.commits ? `No commit is lost: ${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...left.slice(1)],
-      lists: is.open && is.files.length ? [{ label: `${many(is.loose, "file")} not committed would be lost`, rows: is.files.slice(0, is.loose).map((text) => ({ text })) }] : [], also: undefined,
+      // What exists nowhere else comes first, by name, and who works there (attack 30).
+      lines: [
+        ...(n && is.t?.plant !== "loose" ? [looseSays({ loose: is.loose }, "goes for good")] : []),
+        ...(is.chat && ["working", "needs"].includes(is.chat.state) ? [`${nameOf(is.chat)} works in it now.`] : []),
+        `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`],
+      lists: n > 3 ? [{ label: `The ${n} files not committed`, rows: is.loose.map((text) => ({ text })) }] : [], also: undefined,
     };
   }
   if ([25, 27, 36, 37, 38, 41, 42].includes(one.row) && chat) {

@@ -1,5 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
-import { hasBoth, openFinished, rowSays } from "./finished";
+import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./finished";
 import { doneByKey } from "./Brought";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
@@ -8,9 +8,9 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
-import { askFor, endAsks, stopAsks } from "./dialogs";
+import { askFor, closeNow, endAsks, leaves, stopAsks } from "./dialogs";
 import { colourOfWs } from "./place";
-import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, pickChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { clearFinished, frontOf, get, handled, hibernate, openChat, pickChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -59,14 +59,14 @@ export function Chats({ groups }: { groups: Group[] }) {
     };
     const words = asked.trim().toLowerCase();
     if (these && words === "" && only === null) return these.ids.map((id) => chats[id]).filter((one) => one !== undefined)
-      .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: placed(one) }));
+      .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: markOf(s, one), news: one.news, beside: beside[one.id], place: placed(one), second: rowSays(s, one) }));
     if (words !== "" || only !== null) {
       // Found rows stand flat, in the tree's order.
       return mine
         .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "news" ? one.news : only === "wrong" ? one.state === "failed" || one.state === "stuck" : one.state === only)))
         .sort((a, b) => (only === "working" && longest ? longest.indexOf(a.id) - longest.indexOf(b.id) : 0))
         .map((one): Node => ({
-          id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: only === "working" ? undefined : placed(one),
+          id: one.id, name: called(one, s.wrote), who: one.who, state: markOf(s, one), news: one.news, beside: beside[one.id], place: only === "working" ? undefined : placed(one),
           second: only !== "working" ? undefined : one.again ? { says: one.doing, again: true } : { says: turnSays(one) ?? one.doing },
         }));
     }
@@ -88,7 +88,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     };
     const home = (one: Chat): string => (one.from !== undefined && here.has(one.from) ? home(chats[one.from]) : one.ws);
     const made = (one: Chat): Node => ({
-      id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id],
+      id: one.id, name: called(one, s.wrote), who: one.who, state: markOf(s, one), news: one.news, beside: beside[one.id],
       fact: one.open ? "No sandbox" : undefined, under: below(one),
       place: placed(one, all ? home(one) : ws),
       second: one.again && one.state === "working" ? { says: one.doing, again: true } : rowSays(s, one) ?? (s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") }),
@@ -150,7 +150,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (two && id.startsWith("finished/")) return openPage("note", id.split("/").at(-1)!, "Finished chat, its session record");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
-    if (what === "Done") return hasBoth(s, id) && front === id ? doneByKey(id) : handled(id);
+    if (what === "Done") return hasBoth(s, id) && front === id ? doneByKey(id) : isFive(id) ? readHere(id) : handled(id);
     if (what === "Details") return detailsOfRow(id);
     if (what === "Rename") return way.go(28, { chat: id });
     if (what === "Ask a persona…") return way.go(25, { chat: id });
@@ -160,10 +160,8 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (what === "Stop with everything under it") return stopAsks(id);
     if (what === "Hibernate") return hibernate(id);
     if (endAsks(id)) return askFor({ is: "end", id });
-    const before = { order: s.order, tabs: s.tabs };
-    if (front === id) closePane(id);
-    set((now) => ({ order: now.order.filter((one) => one !== id) }));
-    say(`Closed: ${chats[id].name}`, before);
+    if (leaves(id)) return askFor({ is: "leave", id });
+    closeNow(id);
     return two ? toTerminal() : undefined;
   };
 

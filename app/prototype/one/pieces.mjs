@@ -9,19 +9,19 @@ const ok = (says, is, more = "") => { if (!is) bad += 1; console.log(is ? "ok " 
 const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}`, width: Number(w), height: Number(h), scale: 2 });
 page.setDefaultTimeout(4000);
 const wait = (ms) => page.waitForTimeout(ms), run = (what, more) => page.evaluate(what, more), shot = (name) => page.screenshot({ path: `shots/pieces/${name}-${theme}-${w}.png` });
-const step = async (says, what) => { try { await what(); } catch (error) { ok(says, false, error.message); await shot(`fault-${says.replaceAll(" ", "-").slice(0, 20)}`); await page.keyboard.press("Escape"); await wait(200); } };
+const step = async (says, what) => { const had = errors.length; try { await what(); if (errors.length > had) console.log("    an error came in:", says); } catch (error) { ok(says, false, error.message); await shot(`fault-${says.replaceAll(" ", "-").slice(0, 20)}`); await page.keyboard.press("Escape"); await wait(200); } };
 const show = async (id) => { await run((one) => { const s = window.whole.get(); window.whole.set({ fin: { ...s.fin, [one]: { comments: [], sent: [], ...s.fin[one], on: "changes" } } }); window.whole.open(one); }, id); await wait(700); };
 const fw = page.locator(".fw:visible").first(), dialog = page.locator('[role="dialog"], [role="alertdialog"]').last();
 const more = async (name) => { await fw.getByRole("button", { name: "More for this work" }).click(); await wait(250); const row = page.getByRole("menuitem", { name }); const n = await row.count(); return { n, press: () => row.first().click() }; };
 
 const WANT = { "0:9101": 0, "0:9102": 7, "0:9103": 3, "0:9104": 41, "0:9105": 1 };
 for (const [id, want] of Object.entries(WANT)) await step(`one number for ${id}`, async () => {
-  await show(id);
+  await run((one) => { const s = window.whole.get(); window.whole.set({ chats: { ...s.chats, [one]: { ...s.chats[one], committed: true } }, fin: { ...s.fin, [one]: { comments: [], sent: [], upToDate: true } } }); }, id); await show(id);
   const top = Number(/(\d+) files?/.exec(await fw.locator(".fw-files").innerText())[1]), foot = /of (\d+) files?/.exec(await fw.locator(".fw-foot > p").innerText())?.[1];
   const said = { top, foot: foot && Number(foot) }, name = await run((one) => { const b = window.whole.get().chats[one]; return b.name; }, id);
   const merge = fw.getByRole("button", { name: "Merge…" });
   if (await merge.count() || (id !== "0:9105" && (await fw.getByRole("button", { name: "More for this work" }).count()))) {
-    if (await merge.count()) await merge.click(); else if (id !== "0:9103") await (await more("Merge…")).press();
+    if (await merge.count()) await merge.click(); else await (await more("Merge…")).press();
     if (await dialog.count()) { await wait(400); const says = await dialog.innerText(); said.merge = Number(/with (\d+) changed files?/.exec(says)?.[1] ?? /(\d+) changed files? on it/.exec(says)?.[1]); await page.keyboard.press("Escape"); await wait(300); }
   }
   const all = Object.values(said).filter((one) => one !== undefined);
@@ -45,9 +45,9 @@ await step("lines that change while one reads", async () => {
   await wait(3200); await shot("3-line-gone"); ok("a comment on a line that went says so", /The line is gone/.test(await fw.innerText()), (await fw.innerText()).slice(0, 400));
 });
 await step("not committed", async () => {
-  await run(() => { const s = window.whole.get(); window.whole.set({ fin: { ...s.fin, "0:9102": { on: "changes", comments: [], sent: [] } } }); }); await wait(300);
+  await run(() => { const s = window.whole.get(); window.whole.set({ chats: { ...s.chats, "0:9102": { ...s.chats["0:9102"], committed: false } }, fin: { ...s.fin, "0:9102": { on: "changes", comments: [], sent: [] } } }); }); await wait(300);
   const at = await more("Discard…"); await at.press(); await wait(400); const says = await dialog.innerText(); await shot("4-discard");
-  ok("Discard names the two that would be lost", /2 files not committed would be lost/.test(says), says); await page.keyboard.press("Escape"); await wait(300);
+  ok("Discard names the two that would be lost", /2 files not committed go for good: src\/invoice\/tax.ts and/.test(says), says); await page.keyboard.press("Escape"); await wait(300);
 });
 await step("its runner is gone", async () => {
   await run(() => { const s = window.whole.get(); window.whole.set({ fin: { ...s.fin, "0:9103": { on: "changes", sent: [], gone: "pushed", seen: "14:22", comments: [{ id: "k1", file: "src/net/again.ts", hunk: "n1", from: 1, to: 1, line: "+ x", says: "Wait longer" }] } } }); });
@@ -55,6 +55,7 @@ await step("its runner is gone", async () => {
   ok("what is written goes to nobody who is gone: the next press starts from the record", (await fw.locator("[data-main]").innerText()) === "Start from this record");
   await fw.locator("[data-main]").click(); await wait(700);
   const now = await run(() => { const s = window.whole.get(); return { n: s.order.length, wrote: Object.values(s.wrote).map((one) => one?.says ?? one).slice(-1), kept: s.fin["0:9103"].comments.length }; });
+  ok("and has a branch of its own", new Set(await run(() => ["0:9103", window.whole.get().order.find((one) => /:new/.test(one))].map((id) => window.whole.truth(id).branch))).size === 2);
   ok("a new chat begins with the record and the comments, which stay", now.n === n + 1 && now.kept === 1 && /Wait longer/.test(JSON.stringify(now.wrote)), now); await shot("6-from-record");
 });
 await step("versions", async () => {
@@ -63,10 +64,10 @@ await step("versions", async () => {
   ok("what was too large to keep is named", /3 files not kept: too large/.test(await dialog.innerText()), await dialog.innerText()); await page.keyboard.press("Escape"); await wait(300);
 });
 await step("rows", async () => {
-  const rows = await run(() => { const s = window.whole.get(); window.whole.set({ chats: { ...s.chats, "0:9102": { ...s.chats["0:9102"], news: false } } }); return true; }); await wait(300);
+  const rows = await run(() => { const s = window.whole.get(); window.whole.set({ chats: { ...s.chats, "0:9102": { ...s.chats["0:9102"], state: "ended", news: false, committed: false } } }); return true; }); await wait(300);
   const list = await page.locator('[data-view="chats"]').boundingBox(); await page.mouse.move(list.x + 100, list.y + 200);
-  let says = ""; for (let n = 0; n < 14 && !/Unsaved work/.test(says); n++) { const row = page.locator('[data-view="chats"] [data-row="0:9102"]'); if (await row.count()) says = await row.innerText(); await page.mouse.wheel(0, 100); await wait(90); }
-  ok("a read row with work that is nowhere else says Unsaved work", rows && /Unsaved work/.test(says), says);
+  let says = ""; for (let n = 0; n < 14 && !/unsaved work/i.test(says); n++) { const row = page.locator('[data-view="chats"] [data-row="0:9102"]'); if (await row.count()) says = await row.innerText(); await page.mouse.wheel(0, 100); await wait(90); }
+  ok("a read row with work that is nowhere else says Unsaved work", rows && /unsaved work/i.test(says), says);
   const row = page.locator('[data-view="chats"] [data-row="0:9105"]'); if (await row.count()) ok("the row of a text has no second line", !/tests/i.test(await row.innerText()), await row.innerText());
 });
 await step("who waits elsewhere", async () => {

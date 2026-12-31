@@ -6,14 +6,15 @@ import { Working } from "./Working";
 export const STATES = [
   "needs", "stuck", "failed", "working", "idle", "ended", "waiting", "cant-tell", "hibernated",
 ] as const;
-export type State = (typeof STATES)[number];
+/** "doubt": it ended, and something of its work is doubtful. Only the truth of a finished piece says it (whole/finished.ts). */
+export type State = (typeof STATES)[number] | "doubt";
 export const SAID: Record<State, string> = {
   needs: "needs you", stuck: "stuck?", failed: "failed", working: "working", idle: "idle",
-  ended: "done", waiting: "waiting on a chat", "cant-tell": "can't tell", hibernated: "hibernated",
+  ended: "done", doubt: "done, with a doubt", waiting: "waiting on a chat", "cant-tell": "can't tell", hibernated: "hibernated",
 };
 /** Nobody works and nothing is left for you: the name is muted. */
 export const isQuiet = (state: State | undefined) =>
-  state === "ended" || state === "waiting" || state === "cant-tell" || state === "hibernated";
+  state === "ended" || state === "doubt" || state === "waiting" || state === "cant-tell" || state === "hibernated";
 
 const DRAWN: Record<State, ReactNode> = {
   needs: (
@@ -41,6 +42,7 @@ const DRAWN: Record<State, ReactNode> = {
   working: <rect x="2" y="0" width="7" height="11" rx="1" fill="currentColor" />,
   idle: <rect x="2.65" y=".65" width="5.7" height="9.7" rx=".9" fill="none" stroke="currentColor" strokeWidth="1.3" />,
   ended: <path d="M1.2 6 4.2 9 10 2.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />,
+  doubt: <path d="M5.5 1.1 10.2 9.6H.8z M5.5 4.3v2.3M5.5 8.1v.05" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />,
   waiting: <path d="M2 .8h7v1.4L6.5 5.5 9 8.8v1.4H2V8.8l2.5-3.3L2 2.2z" fill="currentColor" />,
   "cant-tell": <path d="M2 5.5h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />,
   hibernated: <path d="M9.9 7A4.6 4.6 0 1 1 4.4 1.1 3.9 3.9 0 0 0 9.9 7z" fill="currentColor" />,

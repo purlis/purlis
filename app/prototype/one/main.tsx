@@ -20,7 +20,8 @@ import "../settings/two/two.css";
 import "./one.css";
 import "./values.css";
 import { oneElsewhere } from "./elsewhere";
-import { fiveFinished } from "../whole/finished";
+import { fiveFinished, seenOf, truthOf } from "../whole/finished";
+import { askFor } from "../whole/dialogs";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
@@ -184,4 +185,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
+Object.assign(window, { whole: { get, set, truth: (id: string) => truthOf(get(), id), seen: (id: string) => seenOf(id), ask: askFor, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });

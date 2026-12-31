@@ -42,7 +42,7 @@ await step("comments", async () => {
   check("Escape closes and keeps", (await main.innerText()) === "Send 2 comments", await state()); await shot("4-two-comments");
   await page.keyboard.press("Meta+Shift+D"); await wait(300); const no = await state(); check("⌘⇧D with words unsent marks nothing", no.front === "0:9102" && no.under === "Send or remove your 2 comments first.", no);
   await fw.locator(".fw-foot textarea").click(); await page.keyboard.type("Two small things"); await page.keyboard.press("Meta+Enter"); await wait(500); const at = await state();
-  check("sent as one message; one stays; it works again", at.front === "0:9102" && at.proof.startsWith("It works again. You see") && at.main === "Next", at); await shot("5-works-again");
+  check("sent as one message; one stays; it works again", at.front === "0:9102" && at.proof === "3 edits came after npm test passed" && (await fw.locator(".fw-now").innerText()).startsWith("It works again. You see") && at.main === "Next", at); await shot("5-works-again");
   await wait(6600); const back = await state(), chips = await fw.locator(".fw-chip b").allInnerTexts(); await shot("6-came-back");
   check("it comes back: Since you looked, and each comment says what became of it", chips.length > 0 && chips.every((one) => /hanged since/.test(one)) && await fw.getByText("Since you looked", { exact: true }).count() === 1, { back, chips });
   check("where a line stayed as it was, that is said", /1 of 2 commented lines not changed/.test(await fw.locator(".fw-where").innerText()), await fw.locator(".fw-where").innerText());
@@ -51,18 +51,20 @@ await step("failed", async () => {
   await main.click(); await wait(800); const now = await state(); await shot("7-failed");
   check("failed tests: Show what failed first", now.front === "0:9103" && now.proof === "npm test failed" && now.main === "Show what failed", now);
   await page.keyboard.press("Meta+Shift+D"); await wait(400); const key = await state(); await shot("8-what-failed");
-  check("⌘⇧D opens the failure and stops", key.front === "0:9103" && await fw.locator(".fw-out").count() === 1 && key.main === "Done, next", key);
-  await wait(300); await main.click(); await wait(800);
+  check("⌘⇧D opens the failure and stops", key.front === "0:9103" && await fw.locator(".fw-out").count() === 1 && key.main === "Ask it to fix" && await fw.locator("[data-done]").innerText() === "Done, next", key);
+  await wait(700); await fw.locator("[data-done]").click(); await wait(800);
 });
 await step("41 files", async () => {
   const now = await state(); await shot("9-41-files");
   check("41 files, 31 of them folded in one line", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("31 generated and lock files").count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
-  await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
-  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); check("Merge counts as the page does, repeats its warning, and says what main has", /with 41 changed files/.test(await box.innerText()) && /npm test passed, 1 test skipped/.test(await box.innerText()) && /main has 4 newer commits/.test(await box.innerText()), await box.innerText()); await box.getByRole("button", { name: /^Merge/ }).last().click(); await wait(900); const no = await state(); await shot("11-not-merged");
-  check("main changed the same lines: said, and Ask it to fix", no.proof === "Not merged: main changed the same lines" && no.main === "Ask it to fix", no);
+  await fw.getByRole("button", { name: "Merge…" }).click(); await wait(500); const no = await state(); await shot("11-not-merged");
+  check("what would surely be refused is said beside the verdict, before any question", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-now").innerText()) && no.main === "Ask it to fix", no);
   await main.click(); await wait(400); check("it fills the field and sends nothing", /Merge main into/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
-  await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false } } }))); await main.click(); await wait(800);
+  await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false, upToDate: true } } }))); await wait(200);
+  await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
+  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); const asks = await box.innerText(); check("Merge counts as the page does and names every doubt, and so does its button", /with 41 changed files/.test(asks) && /npm test passed, 1 test skipped/.test(asks) && /of 41 files never in sight/.test(asks) && /Merge with 1 skipped test and \d+ files? not seen/.test(asks), asks);
+  await page.keyboard.press("Escape"); await wait(600); await main.click(); await wait(800);
 });
 await step("no repo", async () => {
   const now = await state(); await shot("12-no-repo");
