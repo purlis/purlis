@@ -457,6 +457,19 @@ pub(crate) mod tests_pause {
         hold(&ROOM, root)
     }
 
+    /// The gates before an act of hibernation reads the chat's facts.
+    static HIBERNATING: Gates = Mutex::new(Vec::new());
+
+    /// The next hibernation of a chat in the project at `root` waits, its facts not read yet, until
+    /// the answer is opened (#11132).
+    pub(crate) fn hold_a_hibernation_before_it_reads(root: &Path) -> Arc<Gate> {
+        hold(&HIBERNATING, root)
+    }
+
+    pub(crate) fn before_a_hibernation_reads(root: &Path) {
+        wait_once(&HIBERNATING, root);
+    }
+
     pub(crate) fn a_tell_is_checked(root: &Path) {
         wait_once(&TELLING, root);
     }
@@ -2984,6 +2997,17 @@ impl Held {
         self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
+    /// **Puts task `session`, waiting on its request, to sleep as it comes to rest** (#11132):
+    /// [`Self::hibernate_chat`]'s act, refused by [`purlis_core::rested::waiting_at_rest`]. The act
+    /// itself reads the task's facts, so nothing that held it awake can clear between the decision
+    /// and the sleep and leave a lasting reason unsaid.
+    pub(crate) fn hibernate_waiting_at_rest(
+        &self,
+        session: u32,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.hibernate_in_turn(session, Asked::AtRest)
+    }
+
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
     /// (#10641): [`Self::hibernate_chat`]'s act, whatever its turn was at, so its conversation is
     /// kept and a tell wakes it. Its stop is let go of only once this has ended it, and the
@@ -3038,6 +3062,8 @@ impl Held {
                 .to_owned()
                 .into());
         }
+        #[cfg(test)]
+        tests_pause::before_a_hibernation_reads(self.root());
         self.may_hibernate(session, asked)?;
         // Step 1: the latch. A second caller finds it taken and does nothing.
         if !self.hibernated.latch(session, asked.by()) {
@@ -3130,6 +3156,11 @@ impl Held {
             Asked::Operator(named) => named,
             Asked::Idle(over) => return self.may_hibernate_idle(session, over),
             Asked::Stopped => return Ok(()),
+            Asked::AtRest => {
+                let facts = crate::hibernation::facts_of(self, session, false);
+                return purlis_core::rested::waiting_at_rest(&facts)
+                    .map_err(crate::hibernation::Refused::Not);
+            }
         };
         // The looked-at clock holds back only the app's own hibernation.
         let facts = crate::hibernation::facts_of(self, session, false);
@@ -8938,18 +8969,20 @@ impl Planes {
 /// **Who asks for a chat's hibernation** (SC-4g, #7636): the person, having been asked about
 /// the pieces of its own work `named` where they were, or the app's gate, while `over` says
 /// the device is over its hot target; or the person's Stop of a task waiting on its request
-/// (#10641), which no turn or work of its own holds back.
+/// (#10641), which no turn or work of its own holds back; or purlis, as such a task comes to rest
+/// (#11132).
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     Operator(Option<&'a [String]>),
     Idle(&'a dyn Fn() -> bool),
     Stopped,
+    AtRest,
 }
 
 impl Asked<'_> {
     fn by(self) -> crate::hibernation::By {
         match self {
-            Self::Operator(_) | Self::Stopped => crate::hibernation::By::Operator,
+            Self::Operator(_) | Self::Stopped | Self::AtRest => crate::hibernation::By::Operator,
             Self::Idle(_) => crate::hibernation::By::Idle,
         }
     }

@@ -8,7 +8,7 @@ import { $, browser, expect } from "@wdio/globals";
 import { press, typeInto, untilSays } from "../acting.js";
 import { anAnswerIsWaiting, noAnswerWaits, theNextFolderPickAnswers } from "../dialogs.js";
 import { copyFixturePlane, THE_RUNS_TREE } from "../harness.js";
-import { closeProject } from "../opening.js";
+import { closeProject, untilTheQuestionTakesAPress } from "../opening.js";
 import { ask, PROJECTS } from "../switching.js";
 
 /**
@@ -196,6 +196,7 @@ describe("getting a project by its URL", function () {
       } in ${landed}`,
     });
     expect(existsSync(join(landed, ".git"))).toBe(true);
+    await untilTheQuestionTakesAPress();
     await asking.$("button=Open project").click();
     await untilOpen(true, "the cloned project never opened");
 
