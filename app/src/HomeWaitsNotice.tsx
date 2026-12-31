@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { commands, type HomeWaits, type PlaneId } from "./bindings";
 import { Notice } from "./Notice";
+import { everyWhileShown } from "./whileShown";
 
 /** How long the session host may take to answer before the window says that it waits: most answers
  *  come at once. */
@@ -45,10 +46,10 @@ export function HomeWaitsNotice({ plane }: { plane: PlaneId }) {
       if (!gone) setSaid(waits && { plane, waits });
     };
     void look();
-    const again = setInterval(() => void look(), LOOKED_AT_EVERY_MS);
+    const stop = everyWhileShown(LOOKED_AT_EVERY_MS, () => void look());
     return () => {
       gone = true;
-      clearInterval(again);
+      stop();
     };
   }, [plane]);
   if (said?.plane !== plane || said.waits.since === dismissed) return null;
