@@ -21,6 +21,7 @@ mod a_folder_with_a_chat_in_it_stays;
 mod a_name_from_the_link_reaches_no_other_folder;
 mod a_removal_the_last_host_left_half_done_is_settled;
 mod one_folder_is_acted_on_by_one_at_a_time;
+mod what_holds_the_disk_is_measured_again_once_a_folder_went;
 
 /// A bench with room to spare, a folder `one` that a chat ended in, with a commit of its own and a
 /// `target/`, and that commit.

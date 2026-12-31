@@ -178,6 +178,7 @@ impl OnARunner {
                 project.again.remove(&folder);
                 project.waiting.remove(&folder);
                 project.measured.remove(&folder);
+                self.holders.forget();
                 self.written_gone(&plane, &folder, asked);
                 FolderCameTo::Gone {
                     folder: folder.piece,

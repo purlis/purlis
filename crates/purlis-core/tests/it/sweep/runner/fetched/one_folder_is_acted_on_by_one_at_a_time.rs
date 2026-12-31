@@ -1,17 +1,19 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! Two requests for one folder, and a request and a look that clears build outputs, do not meet:
-//! the second waits for the first, then reads the disk as that left it. What keeps a chat's start
+//! Two requests for one folder, and a request and a look that clears build outputs or makes room
+//! for a send, do not meet: the second waits for the first, then reads the disk as that left it. What keeps a chat's start
 //! and a request apart is the host's hold (`a_runners_host_holds_a_start_while_it_clears`, in the
 //! host's tests).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
+use std::time::Duration;
 
 use purlis_host::{ChatsHere, Clears as _, KnownChat, OpenHere};
 use purlis_session_protocol::session::FolderCameTo;
 
+use super::super::GB;
 use super::{fetched, worked_in};
 
 /// A host nobody works on, whose hold on a folder waits for the test where it is given a wait.
@@ -39,7 +41,8 @@ impl ChatsHere for Quiet {
         if let Some(waits) = &self.waits {
             let (reached, go) = &*waits.lock().unwrap();
             reached.send(()).unwrap();
-            go.recv().unwrap();
+            // Let go for good once the test has let it go on.
+            let _ = go.recv();
         }
         Some(Box::new(()))
     }
@@ -58,11 +61,27 @@ fn while_one_is_removed<T: Send>(
 /// How often the second is looked at before it is given up on.
 const LOOKS: usize = 20_000_000;
 
-/// [`while_one_is_removed`], and whether the second ended before the first. It did not where it
-/// waits on the runner's clock, as one waits for its turn.
+/// [`while_one_is_removed`], and whether the second ended before the first.
 fn beside_a_removal<T: Send>(
     second: impl FnOnce(&super::Bench, &Quiet, &str) -> T + Send,
 ) -> (FolderCameTo, bool, T) {
+    one_beside_another(
+        |bench, host, commit| {
+            bench
+                .runner
+                .fetched(host, &bench.plane, &fetched("one", commit))
+        },
+        second,
+    )
+}
+
+/// `second` begun while `first` holds a folder: what each came to, and whether the second ended
+/// before the first. It did not where it waits on the runner's clock, as one waits for its turn.
+/// One of the two removes the folder `one`.
+fn one_beside_another<A: Send, T: Send>(
+    first: impl FnOnce(&super::Bench, &Quiet, &str) -> A + Send,
+    second: impl FnOnce(&super::Bench, &Quiet, &str) -> T + Send,
+) -> (A, bool, T) {
     let (bench, one, commit) = worked_in();
     let (reached, at_it) = mpsc::channel();
     let (go, waits) = mpsc::channel();
@@ -77,11 +96,9 @@ fn beside_a_removal<T: Send>(
         known: slow.known.clone(),
         waits: None,
     };
-    let (runner, plane) = (&bench.runner, &bench.plane);
-    let asked = fetched("one", &commit);
     let (ended, ends) = mpsc::channel();
     let came = std::thread::scope(|scope| {
-        let first = scope.spawn(|| runner.fetched(&slow, plane, &asked));
+        let first = scope.spawn(|| first(&bench, &slow, &commit));
         at_it.recv().unwrap();
         let waits = bench.clock.waits_begun();
         let second = scope.spawn(|| {
@@ -96,7 +113,7 @@ fn beside_a_removal<T: Send>(
             std::thread::yield_now();
             (bench.clock.waits_begun() > waits).then_some(false)
         });
-        go.send(()).unwrap();
+        drop(go);
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         let early = early.expect("the second neither ended nor waited for its turn");
         (first, early, second)
@@ -136,4 +153,35 @@ fn a_look_waits_while_a_folder_is_removed() {
     purlis_core::unsteered!();
     let (first, _) = while_one_is_removed(|bench, host, _| bench.runner.look(host));
     assert!(matches!(first, FolderCameTo::Gone { .. }), "{first:?}");
+}
+
+/// How long making room may wait for what it cleared, on a clock no test here moves.
+const ROOM_WITHIN: Duration = Duration::from_secs(20);
+
+#[test]
+fn room_is_made_only_once_a_folder_is_removed() {
+    purlis_core::unsteered!();
+    let (first, ()) = while_one_is_removed(|bench, host, _| {
+        bench.runner.make_room(host, 10 * GB, ROOM_WITHIN);
+    });
+    assert!(matches!(first, FolderCameTo::Gone { .. }), "{first:?}");
+}
+
+/// 300 GB are free, and what the ended chat built is the one more that is asked for.
+#[test]
+fn a_request_waits_while_room_is_made() {
+    purlis_core::unsteered!();
+    let ((), early, came) = one_beside_another(
+        |bench, host, _| {
+            bench.clock.set_wall(bench.used() + 5 * 60_000);
+            bench.runner.make_room(host, 301 * GB, ROOM_WITHIN);
+        },
+        |bench, host, commit| {
+            bench
+                .runner
+                .fetched(host, &bench.plane, &fetched("one", commit))
+        },
+    );
+    assert!(!early, "the request did not wait for the room");
+    assert!(matches!(came, FolderCameTo::Gone { .. }), "{came:?}");
 }
