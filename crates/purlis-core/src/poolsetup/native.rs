@@ -85,7 +85,7 @@ fn met(on: &str, identity: Option<&str>) -> Result<Met, Refused> {
     let route = super::connecting::route_of(on.trim(), identity.map(Path::new)).map_err(found)?;
     let ssh = sshroute::ssh_here().map_err(Refused::Other)?;
     let (_, settings_in) = sshroute::pool::folders().map_err(found)?;
-    let resolved = connect::resolve(&ssh, &route).map_err(found)?;
+    let resolved = connect::resolve_native(&ssh, &route).map_err(found)?;
     connect::reachable(&route, &resolved).map_err(found)?;
     let key = connect::meet(&ssh, &route, &resolved, &settings_in).map_err(found)?;
     Ok(Met {
@@ -109,7 +109,7 @@ pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<HostKey, Refused
 pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, Refused> {
     let met = met(on, identity)?;
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let known = connect::resolve(&met.ssh, &met.route)
+    let known = connect::resolve_native(&met.ssh, &met.route)
         .ok()
         .map(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key))
         .unwrap_or_default();

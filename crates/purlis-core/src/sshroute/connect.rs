@@ -349,15 +349,20 @@ pub fn not_carried(printed: &str) -> Vec<&'static str> {
     named
 }
 
-/// **Why a route whose SSH settings add what [`not_carried`] names opens no forward**, in Pool
-/// setup's words.
+/// What of [`not_carried`] a machine reached without Docker minds nothing of: purlis opens no
+/// forward there, and each of its runs clears these ([`super::sign_in_args`]).
+const CLEARED_BY_A_SIGN_IN: [&str; 4] =
+    ["LocalForward", "RemoteForward", "DynamicForward", "Tunnel"];
+
+/// **Why a machine whose SSH settings add `settings` isn't used**, in Pool setup's words.
 #[must_use]
 pub fn carried_refused(host: &str, settings: &[&str]) -> String {
+    let it = if settings.len() == 1 { "it" } else { "them" };
     format!(
-        "Your SSH settings for {host} add {}, which purlis won't carry on its connection to \
-         Docker there. Give the machine a Host entry without {}.",
+        "Your SSH settings for {host} set {}. SSH would do the same on purlis's own connection to \
+         {host}, and purlis can't turn {it} off there. In ~/.ssh/config, add another Host entry \
+         for this machine without {it}, then use that name here.",
         settings.join(", "),
-        if settings.len() == 1 { "it" } else { "them" },
     )
 }
 
@@ -381,6 +386,17 @@ pub fn settings_args(route: &Route) -> Vec<String> {
 /// **What the person's own SSH settings say of the route** (`ssh -G`). Refused where they add
 /// what purlis won't carry ([`not_carried`]).
 pub fn resolve(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
+    resolve_but(ssh, route, &[])
+}
+
+/// **[`resolve`] for a machine purlis reaches without Docker**: a `Host` entry's forwards are no
+/// reason to refuse it, since purlis opens none there and clears these on each of its runs.
+pub fn resolve_native(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
+    resolve_but(ssh, route, &CLEARED_BY_A_SIGN_IN)
+}
+
+/// [`resolve`], minding none of `cleared`.
+fn resolve_but(ssh: &Path, route: &Route, cleared: &[&str]) -> Result<Resolved, Finding> {
     let ran = super::run(ssh, &settings_args(route)).map_err(Finding::Here)?;
     if ran.code != Some(0) {
         return Err(Finding::Here(format!(
@@ -390,7 +406,8 @@ pub fn resolve(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
         )));
     }
     // Refused before anything meets the machine: nothing of these rides on purlis's forward.
-    let carried = not_carried(&ran.printed);
+    let mut carried = not_carried(&ran.printed);
+    carried.retain(|setting| !cleared.contains(setting));
     if !carried.is_empty() {
         return Err(Finding::Here(carried_refused(route.host(), &carried)));
     }

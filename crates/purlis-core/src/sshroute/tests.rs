@@ -341,6 +341,47 @@ fn settings_that_would_ride_on_the_forward_are_named_from_what_ssh_g_prints() {
     );
 }
 
+/// An `ssh` whose `-G` prints `settings`.
+#[cfg(unix)]
+fn an_ssh_set_to(folder: &Path, settings: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ssh = folder.join("ssh");
+    std::fs::write(&ssh, format!("#!/bin/sh\ncat <<'END'\n{settings}\nEND\n")).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ssh
+}
+
+/// **A `Host` entry's forwards refuse a machine only where purlis opens a forward there**: for
+/// Docker, in words that say what to do, and never for a machine reached without it. What would
+/// end a session of purlis's refuses either.
+#[cfg(unix)]
+#[test]
+fn a_hosts_own_forwards_are_no_reason_to_refuse_a_machine_without_docker() {
+    let route = Route::parse("ssh://me@box").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let forwards = "user me\nhostname box\nlocalforward 8080 [localhost]:80\n\
+                    remoteforward 9000 [localhost]:22\ndynamicforward 1080\ntunnel false";
+    let ssh = an_ssh_set_to(dir.path(), forwards);
+    assert_eq!(
+        connect::resolve_native(&ssh, &route).unwrap().hostname,
+        "box"
+    );
+    let Err(connect::Finding::Here(why)) = connect::resolve(&ssh, &route) else {
+        panic!("Docker's route takes a forward of the person's");
+    };
+    assert!(
+        why.contains("LocalForward, RemoteForward, DynamicForward"),
+        "{why}"
+    );
+    assert!(why.contains("another Host entry"), "{why}");
+
+    let ssh = an_ssh_set_to(dir.path(), "user me\nhostname box\nstdinnull yes");
+    let Err(connect::Finding::Here(why)) = connect::resolve_native(&ssh, &route) else {
+        panic!("a session with no input is taken");
+    };
+    assert!(why.contains("StdinNull"), "{why}");
+}
+
 #[test]
 fn the_unspecified_address_is_no_machine_to_reach() {
     for route in [
