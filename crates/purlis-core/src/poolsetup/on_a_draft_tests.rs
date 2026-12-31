@@ -788,7 +788,7 @@ fn a_trust_or_a_refusal_that_ends_late_is_in_no_draft_started_since() {
 }
 
 /// Does `press`, and starts another draft at the first thing it asks of Docker, which waits for it.
-fn with_another_started_meanwhile<T: Send>(
+fn with_another_started_meanwhile<T: Send + std::fmt::Debug>(
     stand: &doctoring::tests::Stand,
     config: &Path,
     press: impl FnOnce() -> T + Send,
@@ -806,7 +806,7 @@ fn with_another_started_meanwhile<T: Send>(
         .unwrap();
         stand.set("go", "");
         let answer = pressed.join().unwrap();
-        assert!(stand.has("asked"), "Docker was asked nothing");
+        assert!(stand.has("asked"), "Docker was asked nothing: {answer:?}");
         (answer, second)
     })
 }
