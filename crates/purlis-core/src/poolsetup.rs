@@ -900,7 +900,8 @@ fn pool_reading(facts: &Facts) -> Reading {
         Runner::None => Reading::attention(
             format!(
                 "Pool {name} has no runner yet. If it is being made, this clears by itself. If \
-                 not, remove the pool in Settings › Pools and add it again."
+                 purlis was closed while it was being made, nothing makes it now: remove the pool \
+                 in Settings › Pools and add it again."
             ),
             action(
                 ActionId::CheckAgain,
