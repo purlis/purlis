@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798727867983,
+  "lastUpdate": 1798728293224,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94542,6 +94542,48 @@ window.BENCHMARK_DATA = {
             "value": 102.024373,
             "unit": "ms",
             "extra": "median of 5 runs: 101.603, 101.663, 102.024, 102.046, 102.138 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b177db9b9fae91d5533c641e3568a9f617c1de88",
+          "message": "A copy of a line the host heard is told from one that no host heard (#11121) (#11142)\n\n* A prompt is known over the session host's own restart (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a prompt was handed on with is taken back before any later line is answered (#10601)\n\n- A line heard of a chat waits until what was handed on is taken back, whichever line told of it.\n- A prompt is not handed on where the next turn may be one that no line began.\n- A paste that has begun counts as words until it has ended.\n- The change note and the ADR say that only a restart of one version hands chats over, that a\n  session that starts anew ends a sandboxed chat's not known, and what a home with no window can't\n  tell yet (#11121).\n- Tests for work that is out now, a key that goes in as the host leaves its chats, and a prompt that\n  nothing says was let go of.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The server home's page says that an update is no restart that hands chats over (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A copy of a line this host heard is told from one that no host heard (#11121)\n\nWith no window a hook keeps a copy of each line, though the host heard it. After a restart each copy\nmade the chat's prompt not known again, past the end of its own turn.\n\n- The host marks a line as heard once it took in what the line says of the prompt, never from a drain.\n- A look at the spool answers one of three: none missed, not settled yet, missed. What it can't tell\n  or check under the chat's own key counts as missed.\n- What is not settled is not known for who asks then alone. A key typed meanwhile still sticks.\n- That a sequence was drained no longer counts as a missed line by itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A look at a chat's spool counts only while its folder stays as it was (#11121)\n\n- The host lists the names, reads the files before the board is held, and lists the names again under\n  it. A line that comes or goes in between counts as missed.\n- A line that is still being written, or still being heard, counts as missed too.\n- The ADR lists all that the host can't tell.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T11:12:23Z",
+          "tree_id": "e23b1dd6d8d033c5a5df5b7abd020e54b7c89171",
+          "url": "https://github.com/purlis/purlis/commit/b177db9b9fae91d5533c641e3568a9f617c1de88"
+        },
+        "date": 1798728275356,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6894015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.682, 0.689, 0.700, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5939245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.469, 16.545, 16.594, 16.607, 16.677 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.43587400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.954, 101.313, 101.436, 102.700, 102.712 ms"
           }
         ]
       }
