@@ -260,7 +260,11 @@ fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
     a_profile_of(&target, "codex", "work", &program);
     let runner = target.runner.as_ref().expect("a pool's runner");
     again.cut();
-    let window = again.sessions_of(&target.root);
+    // One link for its chats and its browser, as the app has: a second takes the runner's link over.
+    let connection = (again.connection)();
+    let window = again
+        .routed_sessions_over(&connection, &target.root)
+        .every_start_on(&pool);
 
     let first = desk.folder("first-1a2b");
     let ends = starts_at(&window, &first, &desk.tip());
@@ -294,7 +298,7 @@ fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
     pane.shows("ON other.");
     pane.shows("COMMITTED.");
     let browser = with_a_browser.then(|| {
-        let browsers = crate::browsers::WindowBrowsers::new((again.connection)());
+        let browsers = crate::browsers::WindowBrowsers::new(Arc::clone(&connection));
         let browser = browsers
             .start(
                 &target.root,
