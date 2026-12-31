@@ -107,7 +107,7 @@ const tick = (facts: Facts, name: string) => `\`${(facts.show ?? ((one: string) 
 
 export function ofHost(host: string, facts: Facts): Risk | undefined {
   const is = bare(host), named = facts.production.map((one) => one.toLowerCase()).some((one) => is === one || is.endsWith(`.${one}`));
-  if (is === "" || (!named && !is.split(/[.-]/).some((one) => one === "prod" || one === "production"))) return undefined;
+  if (is === "" || (!named && !is.replace(/\bnon-?prod(uction)?\b/g, "").split(/[.-]/).some((one) => one === "prod" || one === "production"))) return undefined;
   return { is: "host", why: named ? `It reaches ${tick(facts, is)}, a production host of this project` : `It reaches ${tick(facts, is)}, which looks like production`, confirm: `Allow reaching ${tick(facts, is)}?` };
 }
 const gone = (facts: Facts, first: string, all: number, after = "", before = ""): Risk => {
@@ -127,6 +127,7 @@ function ofGit(args: readonly string[], facts: Facts, still: boolean): Risk | un
     const all = operands(rest);
     return rest.some((one) => one === "--delete" || /^-[^-]*[dD]/.test(one)) && all.length ? gone(facts, all[0], all.length, "", "branch ") : undefined;
   }
+  if (args[at] === "stash" && /^(clear|drop)$/.test(rest[0] ?? "")) { const what = rest[0] === "clear" ? "everything that was stashed" : "what was stashed last"; return { is: "delete", why: `It deletes ${what}`, confirm: `Allow deleting ${what}?` }; }
   if (args[at] !== "push") return undefined;
   const words: string[] = [];
   let every = false, away = false, options = true;
@@ -163,7 +164,12 @@ function programs(line: string, deep = 0, moved = false): Plain[] {
     const script = SHELLS.test(one.prog) ? one.args[one.args.findIndex((two) => /^-[a-z]*c[a-z]*$/.test(two)) + 1 || -1] : undefined;
     if (script !== undefined) out.push(...programs(script, deep + 1, away));
     if (one.prog === "eval") out.push(...programs(one.args.join(" "), deep + 1, away));
-    if (one.prog === "ssh") { const said = one.args.findIndex((two, at) => !two.startsWith("-") && !VALUED.ssh.includes(one.args[at - 1] ?? "")); if (said >= 0 && said + 1 < one.args.length) out.push(...programs(one.args.slice(said + 1).join(" "), deep + 1, true).map((two) => ({ ...two, on: one.args[said] }))); }
+    if (one.prog === "ssh") { const said = one.args.findIndex((two, at) => !two.startsWith("-") && !VALUED.ssh.includes(one.args[at - 1] ?? "")); if (said >= 0 && said + 1 < one.args.length) out.push(...programs(one.args.slice(said + (one.args[said + 1] === "--" ? 2 : 1)).join(" "), deep + 1, true).map((two) => ({ ...two, on: one.args[said] }))); }
+    // What runs inside a pod or a container is read like what runs over ssh.
+    if (/^(kubectl|docker|podman)$/.test(one.prog) && wordsOf(one.prog, one.args)[0] === "exec") {
+      const pod = wordsOf(one.prog, one.args)[1], dash = one.args.indexOf("--"), from = dash >= 0 ? dash : one.args.indexOf(pod ?? "");
+      if (pod !== undefined && from >= 0 && from + 1 < one.args.length) take({ ...plainOf({ argv: one.args.slice(from + 1), piped: false }), moved: true, on: pod });
+    }
     if (one.prog === "find") for (const argv of execs(one.args)) if (argv.length) take({ ...plainOf({ argv, piped: false }), fed: true });
   };
   for (const one of steps(line, inner)) take(plainOf(one));
@@ -173,6 +179,7 @@ function programs(line: string, deep = 0, moved = false): Plain[] {
 const VALUED: Record<string, readonly string[]> = {
   kubectl: ["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "-l", "--selector", "-f", "--filename", "-k", "--grace-period", "--timeout", "--field-selector", "--user", "-s", "--server", "-o"],
   helm: ["-n", "--namespace", "--kube-context", "--kubeconfig", "--timeout", "--description"], ssh: ["-p", "-i", "-o", "-l", "-L", "-R", "-D", "-J", "-F", "-b", "-c", "-e", "-m", "-S", "-W", "-w", "-E", "-Q", "-I", "-B", "-O"],
+  docker: ["-u", "--user", "-w", "--workdir", "-e", "--env", "--env-file"], podman: ["-u", "--user", "-w", "--workdir", "-e", "--env"], aws: ["--profile", "--region", "--output", "--endpoint-url"],
   gh: ["-R", "--repo"], npm: ["-w", "--workspace", "--tag", "--access", "--registry", "--otp", "--prefix"], terraform: [],
 };
 /** The words of a program without its options and what they take. */
@@ -181,7 +188,7 @@ const valueOf = (args: readonly string[], ...names: string[]) => { for (let at =
 const SQL = /^(psql|mysql|mariadb|sqlite3|clickhouse-client|clickhouse|sqlcmd|cockroach|duckdb)$/;
 /** What destroys or publishes something that is not on this Mac (attack 31): no trash and no branch holds it. */
 function ofOutside(prog: string, args: readonly string[], facts: Facts, all: readonly Plain[]): Risk | undefined {
-  const t = (one: string) => tick(facts, one), dry = args.some((one) => /^--dry-run(?!=none)/.test(one) || one === "--help" || one === "-h");
+  const t = (one: string) => tick(facts, one), dry = args.some((one) => /^--dry-?run(?!=none)/.test(one) || one === "--help" || (one === "-h" && !SQL.test(prog) && prog !== "dropdb") || (prog === "rsync" && /^-[a-zA-Z]*n/.test(one)));
   if (dry) return undefined;
   const [does, what, name, ...more] = wordsOf(prog, args);
   const destroys = (what_: string): Risk => ({ is: "delete", why: `It deletes: ${what_}`, confirm: `Allow deleting ${what_}?` });
@@ -202,8 +209,19 @@ function ofOutside(prog: string, args: readonly string[], facts: Facts, all: rea
     const to = prog === "cargo" ? "crates.io" : "npm";
     return { is: "publish", why: `It publishes this package to ${to}, for everyone who can read it there`, confirm: `Allow publishing to ${to}?` };
   }
+  if (prog === "aws" && does === "s3" && (what === "rm" || what === "rb") && name) return destroys(`${args.includes("--recursive") || args.includes("--force") ? "everything in " : ""}${t(name)}`);
+  if (prog === "aws" && does === "s3" && what === "sync" && args.includes("--delete") && more[0]) return destroys(`what ${t(more[0])} has and ${t(name)} has not`);
+  if (prog === "rsync" && args.some((one) => /^--(delete|del)\b/.test(one))) { const to = operands(args).at(-1); return destroys(to ? `what ${t(to)} has and the source has not` : "what the source has not"); }
+  if (/^(docker|podman)$/.test(prog) && does === "volume" && /^(rm|remove|prune)$/.test(what ?? "")) return destroys(what === "prune" ? "every volume no container uses" : `the volume ${t(name ?? "")}${more.length ? ` and ${more.length} more` : ""}`);
+  if (/^(docker|podman)$/.test(prog) && does === "system" && what === "prune" && args.includes("--volumes")) return destroys("every volume no container uses");
+  if (prog === "dropdb") { const db = operands(args).at(-1); if (db) return destroys(`the database ${t(db)}, with what is in it`); }
   if (SQL.test(prog)) {
-    const said = /\bdrop\s+(table|database|schema|view|index|role|user)\s+(?:if\s+exists\s+)?["`]?([\w.]+)/i.exec(all.flatMap((one) => one.args).join(" "));
+    // Text between quotes inside a statement is a value and does nothing.
+    const sql = all.flatMap((one) => one.args).join(" ").replace(/'[^']*'/g, "''");
+    const rows = /\bdelete\s+from\s+["`]?([\w.]+)["`]?(\s+where\b)?/i.exec(sql) , cut = /\btruncate\s+(?:table\s+)?["`]?([\w.]+)/i.exec(sql);
+    if (cut) return destroys(`every row of the table ${t(cut[1])}`);
+    if (rows) return destroys(`${rows[2] ? "rows" : "every row"} of the table ${t(rows[1])}`);
+    const said = /\bdrop\s+(table|database|schema|view|index|role|user)\s+(?:if\s+exists\s+)?["`]?([\w.]+)/i.exec(sql);
     if (said) return destroys(`the ${said[1].toLowerCase()} ${t(said[2])}, with what is in it`);
   }
   return undefined;
@@ -240,16 +258,19 @@ export function ofCommand(line: string, facts: Facts): Risk | undefined {
 /** What is worth a line on the card and no second question, as today: each with the part that says it. */
 export function warnings(line: string, facts: Facts): string[] {
   const all = programs(line), t = (one: string) => tick(facts, one), out: string[] = [];
-  const git = all.filter((one) => one.prog === "git").map((one) => one.args.join(" "));
+  const git = all.filter((one) => one.prog === "git" && !(one.args.includes("clean") && one.args.some((two) => two === "--dry-run" || /^-[a-zA-Z]*n/.test(two)))).map((one) => one.args.join(" "));
   const thrown = git.map((one) => /\b(?:reset\b.*--hard|clean\s+-\w*f\w*|checkout\s+(?:--\s+)?\.$|restore\s+\.$)/.exec(one)?.[0]).find(Boolean);
   if (thrown) out.push(`It throws away what is not committed: ${t(`git ${thrown}`)}`);
   const piped = all.find((one) => one.piped && SHELLS.test(one.prog));
-  if (piped) out.push(`It runs what it downloads: ${t(`| ${piped.prog}`)}`);
+  const fetched = all.find((one) => (SHELLS.test(one.prog) || /^(eval|source|\.)$/.test(one.prog)) && one.args.some((two) => /(\$\(|`|<\()\s*(curl|wget)\b/.test(two)));
+  if (piped) out.push(`It runs what it downloads: ${t(`| ${piped.prog}`)}`); else if (fetched) out.push(`It runs what it downloads: ${t(fetched.prog)}`);
   if (all.some((one) => one.sudo)) out.push(`It has ${t("sudo")}`);
   if (all.some((one) => one.args.includes("--force") || (one.prog === "git" && one.args.includes("push") && one.args.includes("-f")))) out.push(`It has ${t("--force")}`);
   else if (all.some((one) => one.prog === "git" && one.args.includes("push") && one.args.some((two) => /^\+\S/.test(two)))) out.push(`It overwrites what the forge has: ${t("+")}`);
   const key = /\$\{?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b\}?/.exec(line)?.[0], host = all.flatMap((one) => one.args).map(hostIn).find(Boolean);
   if (key) out.push(host ? `It sends ${t(key)} to ${t(host)}` : `It uses ${t(key)}`);
+  // A file that goes out: `-F name=@file`, `-d @file`, `-T file`.
+  for (const one of all.filter((two) => two.prog === "curl")) { const at = one.args.findIndex((two, n) => /^[^@]*=?@[^@\s]+$/.test(two) && /^(-F|--form|-d|--data|--data-binary|--data-raw|--data-urlencode)$/.test(one.args[n - 1] ?? "")), up = valueOf(one.args, "-T", "--upload-file"), file = at >= 0 ? one.args[at].split("@").at(-1)! : up; if (file) { out.push(`It sends the file ${t(file)}${host ? ` to ${t(host)}` : ""}`); break; } }
   const verb = all.filter((one) => one.prog === "curl").map((one) => /(?:-X|--request)[ =]?(?:POST|PUT|PATCH|DELETE)\b/.exec(one.args.join(" "))?.[0]).find(Boolean);
   if (verb) out.push(`It changes something there: ${t(verb)}`);
   return out;

@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway. The window's keys: the app's own map (app/src/keys/registry.ts), in one place. On a
 // Mac only ⌘ is the window's, so ⌃K and ⌃J stay the terminal's. And one Tab stop in each bar, head, list and
 // strip, with the arrows inside it.
+import { SIGHT } from "./times";
 import { hasBoth } from "../whole/finished";
 import { doneByKey } from "../whole/Brought";
 import { save } from "../whole/things";
@@ -63,7 +64,7 @@ export function useWindowKeys() {
     look.observe(document.body, { childList: true, subtree: true });
     const early = (event: KeyboardEvent) => {
       const on = event.target as Element;
-      if (modal === null || performance.now() - cameAt > 1500 || !on.closest?.(MODAL) || on.matches("input:not([type=checkbox], [type=radio]), textarea")) return false;
+      if (modal === null || performance.now() - cameAt > SIGHT || !on.closest?.(MODAL) || on.matches("input:not([type=checkbox], [type=radio]), textarea")) return false;
       const button = on.closest("button");
       return event.key === " " || (event.key === "Enter" && button !== null && !LEAVES.test(button.textContent ?? ""));
     };
@@ -95,7 +96,7 @@ export function useWindowKeys() {
       if (!cmd) return undefined;
       if (low === "k" && !up && !alt) return done(() => set({ palette: !s.palette }));
       if (code === "KeyP" && alt && !up && (!dialog || s.allWs) && !s.palette) return done(() => set({ allWs: !s.allWs }));
-      if (code === "KeyP" && !up && !alt && !dialog) return done(() => set({ palette: true }));
+      if (code === "KeyP" && !up && !alt && !dialog) return done(() => set({ palette: true, among: "places" }));
       if (dialog) return undefined;
       // Under Settings nothing behind it answers but Asks.
       if ($(".sf-settings") && (code === "KeyB" || (!up && low === "j") || (up && /^[cefd]$/.test(low)))) return done(() => undefined);

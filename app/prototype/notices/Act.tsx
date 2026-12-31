@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. A button whose press is answered in the next frame and
 // stays answered until its work ends (#10903). It never changes its width: both of its words lie in
 // one cell, and the mark stands in the room before them.
+import { SEEN } from "../one/times";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "../../src/ui/button/Button";
 import { drawnAt, act, put, useQ, wait, type Ask } from "./queue";
@@ -9,7 +10,7 @@ import { Working } from "../calm/Working";
 import { switches } from "./switches";
 
 /** A mark that came stays at least this long. What came back, and the next press, never wait for it. */
-export const LEAST = 1000;
+export const LEAST = SEEN;
 /** One card, dialog or foot: while one of its buttons works, the others are off. */
 const Together = createContext<{ busy: boolean; set: (on: boolean) => void }>({ busy: false, set: () => undefined });
 export function OneAtATime({ children }: { children: ReactNode }) {

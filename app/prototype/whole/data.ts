@@ -16,6 +16,8 @@ export type Chat = {
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
   /** A new chat's changed file, and whether it is committed. */
   edited?: string; committed?: boolean;
+  /** What came of its tests since its last edit: they passed, you said no, or nobody answered. Nothing: it did not come to them. */
+  ran?: "passed" | "denied" | "never"; /** Its own last words in the terminal. */ spoke?: string;
   /** Work of it is not committed, and nowhere else. */
   loose?: boolean;
   /** It works in the project's folder itself: there is no repo, so no branch and no version to go back to (177 M2). */
@@ -158,6 +160,9 @@ export function bits(screen: string): Bit[] {
 }
 
 /** What it is called where a person reads it: a chat without a name says so, and what it was asked first. */
+/** Its program runs again after a stop, and its turn did not end: it waits for the person's word. Row, tab and every count read this. */
+export const BACK = "Back, waits for you";
+export const isBack = (chat: Chat | undefined) => chat !== undefined && chat.state === "idle" && chat.doing === BACK;
 export const called = (one: Pick<Chat, "id" | "name">, wrote: Record<string, { says: string }> = {}) => one.name.trim() || (wrote[one.id] ? `No name: ${wrote[one.id].says}` : "No name");
 
 /** How full a chat's context is, its cache at the last turn, and what was read again. The core's own thresholds (`usage.rs`):

@@ -2,6 +2,7 @@
 // list. Their words are data (`modals-data.ts`, read from today's app). The rules are those of "The shapes" in modals.md:
 // a question and a destructive one start on what loses least, a grant is never found by Return, a refusal stands above the
 // answers (a field's own under the field), and a second step is the same dialog with new words.
+import { SEEN } from "./times";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "../../src/ui/button/Button";
 import { AlertDialog, Dialog, DialogInPlace, type DialogAction } from "../../src/ui/dialog/Dialog";
@@ -104,7 +105,7 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
     };
     if (!one.busy) return then();
     setWorks(true);
-    timer.current = window.setTimeout(then, 1000);
+    timer.current = window.setTimeout(then, SEEN);
   };
   const button = (one: Answer): DialogAction => ({ children: held && one.busy ? one.busy : one.kind === "leaves" ? <span className="sh-up"><Upload aria-hidden="true" />{one.words}</span> : one.words, reserve: one.busy ? [one.words, one.busy] : undefined, variant: LOOK[one.kind], unavailable: held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind)), ...(one.kind === "leaves" ? { "data-grants": "", "data-leaves": "" } : {}), "aria-busy": (held && one === main) || undefined, onPress: () => act(one) }) as DialogAction;
   const trust = of.shape === "Trust page", // Doctor's rows are read and mended, not picked.

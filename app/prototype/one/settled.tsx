@@ -187,7 +187,10 @@ why: (on) => {
         const at = moved.current(way), box = way.getBoundingClientRect();
         if (!hits(way, box.left + box.width / 2, box.top + box.height / 2)) return { says: "Not counted. The button is out of sight", go: () => way.scrollIntoView({ block: "center" }) };
         if (now - at < SETTLE_MS && at - (seen.get(way)?.born ?? at) > 200) return { says: `Not counted. It moved just now. ${AGAIN}` };
-        return { says: `Not counted. ${seen.get(way)?.changed ? "Its words changed" : "It came"} just now. ${AGAIN}` };
+        // It was there, below the edge or under something, and nobody could read it: it did not come (attack 34).
+        const is = seen.get(way);
+        if (is && !is.changed && is.since !== Infinity && is.since - is.born > 200) return { says: `Not counted. It was not in view yet. ${AGAIN}` };
+        return { says: `Not counted. ${is?.changed ? "Its words changed" : "It came"} just now. ${AGAIN}` };
       },
       sends: (field) => { const way = (field.closest("form") ?? field.closest("[data-ask], .n-view"))?.querySelector(GRANTS); return way && way.closest("[data-ask], .n-view") ? way : null; },
       words: (on) => { const way = on.closest(GRANTS); return way === null || off(way) ? undefined : wordsOf(way); },

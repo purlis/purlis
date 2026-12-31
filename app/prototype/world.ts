@@ -325,7 +325,7 @@ const ENDS: Record<string, (...ink: string[]) => string> = {
   running: (d, z, y) => `${y}✻ Working… ${d}(1m 12s · 4.1k tokens)${z}`,
   waiting: (_d, z, _y, _r, g) => `${g}●${z} I gave the reading to another chat. I go on when its answer is here.`,
   idle: (_d, z, _y, _r, g) => `${g}●${z} I have stopped here, before the suite. Say when to go on.`,
-  failed: (_d, z, _y, r) => `${r}✗ The session ended: its sign-in was refused.${z}`,
+  failed: (_d, z, _y, r) => `${r}✗ The session ended in the middle of a turn.${z}`,
   stuck: (d, z, y) => `${y}✻ Working… ${d}(48m · nothing new for 31m)${z}`,
   "cant-tell": (d, z) => `${d}No word from this session for 12 min.${z}`,
   hibernated: (d, z) => `${d}Asleep. Write to it, and it goes on.${z}`,

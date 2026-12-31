@@ -10,7 +10,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Mark } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { PROJECTS } from "../world";
-import { goAsks, waitingAway, wsOf } from "../whole/store";
+import { backIn, goAsks, openChat, toTerminal, waitingAway, wsOf } from "../whole/store";
 import { Dot, placeOf } from "../whole/place";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
@@ -103,7 +103,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       if (gone && !read.current.has(idOf(one)) && Date.now() - gone.at < RECEIPT) next.splice(Math.min(at, next.length), 0, { ask: one.ask, open: false, gone });
     }
     if (from === "asks") for (const gone of all.ended) if (gone.ask.id.startsWith("own-") && gone.ask.project === s.project && !read.current.has(gone.ask.id) && Date.now() - gone.at < RECEIPT && !next.some((one) => idOf(one) === gone.ask.id)) next.push({ ask: gone.ask, open: false, gone });
-    for (const gone of overs) if (gone.ask.project !== s.project) next.push({ ask: gone.ask, open: false, gone }); else next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
+    for (const gone of overs) if (gone.ask.project !== s.project) next.push({ ask: gone.ask, open: false, gone }); else next.splice(0, 0, { ask: gone.ask, open: false, gone }); // Nobody is at the list: what ran out meanwhile stands on top.
   }
   if (!held) came.current = [];
   close.current = false;
@@ -222,12 +222,24 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     hold();
     put((now) => ({ turned: { ...now.turned, [id]: on } }));
     keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ask="${id}"]`));
+    if (!on) return;
+    // Opened, it stands wholly in view: the list scrolls by what is missing and no more, so its row goes no further than it must.
+    const until = performance.now() + 300;
+    const show = () => {
+      const list = box.current, card = list?.querySelector(`[data-ask="${id}"]`);
+      if (!list || !card) return;
+      const view = list.getBoundingClientRect(), at = card.getBoundingClientRect(), low = Math.min(at.bottom + 8 - view.bottom, at.top - view.top - 8);
+      if (low > 0) list.scrollTop += low;
+      if (performance.now() < until) requestAnimationFrame(show);
+    };
+    requestAnimationFrame(show);
   };
   // What the foot says as the pointer or the keyboard comes to it is what a press does, until it is left.
   const [kept, setKept] = useState<{ soon: string | null } | null>(null);
   const keep = () => setKept((was) => was ?? (out.soon || out.below ? { soon: out.soon } : null));
   // One ask alone in a pane's card has no bar: it would lie over its own answers.
   const footSoon = from === "pane" && next.length < 2 ? null : kept ? kept.soon : out.soon !== null && came.current.includes(out.soon) ? null : out.soon;
+  const backs = from === "asks" ? backIn(s, s.project) : [];
   const away = from === "asks" ? soonAway(all.asks, s) : [];
   const soon = footSoon === null ? undefined : next.find((one) => idOf(one) === footSoon)?.ask;
   const showSoon = () => {
@@ -241,10 +253,11 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
         ref={box} className="w-scroll w-cards n-asks" data-from={from} data-many={next.length > 1 || undefined} role="group" aria-label={label} tabIndex={-1}
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
-        {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
+        {next.length === 0 && from === "asks" && !(rest === 0 && backs.length > 0) && <NoAsk every={rest} />}
         {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
           : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Row ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
+        {backs.map((one) => <button key={one.id} type="button" className="w-rest" data-back={one.id} onClick={() => { hold(); openChat(one.id); toTerminal(); }}><Shape state="needs" alone /> {one.name}: {one.doing}<span aria-hidden="true">›</span></button>)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{restSays ?? `${rest} waiting in this project`}<span aria-hidden="true">›</span></button>}
       </div>
       {/* Always this high, so what it says moves nothing. */}

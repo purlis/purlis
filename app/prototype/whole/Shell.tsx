@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
+import { leaveFor } from "./first";
 import { useKeeps } from "../one/keeps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
@@ -215,7 +216,7 @@ function TitleBar() {
   const elsewhere = s.asks.length - n;
   return (
     <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
-      <More label={`More for ${PROJECTS[s.project]}`} icon={<House aria-hidden="true" />} groups={groupsOf("project", { name: PROJECTS[s.project] })} />
+      <More label={`More for ${PROJECTS[s.project]}`} icon={<House aria-hidden="true" />} groups={groupsOf("project", { name: PROJECTS[s.project] }).map((group, at) => (at > 0 ? group : { ...group, rows: [group.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...group.rows.slice(1)] }))} />
       <span className="w-project">{PROJECTS[s.project]}</span>
       <Workspaces />
       <span className="w-space" />

@@ -65,7 +65,7 @@ const FIXES: Record<number, Fix> = {
   }),
   35: end("End now"),
   36: (one) => ({ answers: one.answers.map((each) => (each.kind === "red" ? { ...each, words: "End now, no report" } : each.kind === "main" ? { ...each, words: "Stop it, with a report" } : each)), fields: one.fields.map((field) => ({ ...field, sample: "Keep them working", choices: [...field.choices!].reverse() })), startsOn: "Cancel" }),
-  37: { lists: [{ label: "What ends, 4 chats", rows: [{ text: "Make the basket survive a reload", says: "working" }, ...TASKS] }] },
+  37: { lists: [{ label: "What stops, 4 chats", rows: [{ text: "Make the basket survive a reload", says: "working" }, ...TASKS] }] },
   38: { lists: [{ label: under, rows: TASKS }] },
   39: (one) => ({ title: "Remove Address form from purlis?", answers: last(one, "Remove chat") }),
   40: (one) => ({ title: "End Address form and start a new conversation?", answers: last(one, "Start new conversation"), lines: more(one, `What was said so far is not in the new one. A turn it is on is lost. ${NONE}`) }),

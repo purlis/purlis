@@ -7,7 +7,7 @@ import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
-import { type File, type StartsAt, branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
+import { type File, type StartsAt, branchOf, isBack, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -57,6 +57,7 @@ export type S = {
   /** The chat whose bell is open. */
   bell: string | null;
   /** A folder without a repo: its texts, what each chat changed in them, the versions, and whether they are kept (off in Settings). */
+  /** Edits that are no longer in the folder, by their moment: somebody went back to before them. */ out: number[]; /** When that was. */ backAt?: string;
   texts: Record<string, string>; edits: Edit[]; versions: Version[]; keeps: boolean;
   /** Finished work, by chat; where the person was before the first piece; whether files have a tick (Try). */
   fin: Record<string, Fin>; walk: string | null; ticks: boolean; /** Under Try: the button says "Read" in place of "Done". */ saysRead: boolean;
@@ -69,7 +70,7 @@ export type S = {
   /** What was typed on a chat that wakes; a chat that moves at its next pause; a second line in its row; what could not be drawn. */
   words: Record<string, string>; toMove: string | null; second: Record<string, { says: string; act?: string; grave?: boolean }>; broke: "split" | "window" | null;
   /** ⌘K shows the tabs alone. */
-  among: "tabs" | number | null;
+  among: "tabs" | "places" | number | null;
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
@@ -90,11 +91,14 @@ export const get = () => state;
 /** What of the window belongs to the project in front (M, 31 December). */
 const LAYOUT = ["left", "right", "lastTop", "lastLow", "wide", "low", "lows", "shut", "byHand"] as const;
 const layouts = new Map<number, Partial<S>>();
+/** The projects as they came to the front, the last one first. */
+export const lately: number[] = [];
 /** The tabs and the panes as they came to the front: what closes gives way to the one before it (attack 23). */
 const trail: string[] = [], focuses: string[] = [];
 export function set(next: Partial<S> | ((s: S) => Partial<S>)) {
   const to = typeof next === "function" ? next(state) : next;
   if (state && to.project !== undefined && to.project !== state.project) {
+    lately.unshift(state.project); lately.splice(12);
     layouts.set(state.project, Object.fromEntries(LAYOUT.map((one) => [one, state[one]])) as Partial<S>);
     state = { ...state, ...layouts.get(to.project), ...to };
   } else state = { ...state, ...to };
@@ -103,6 +107,8 @@ export function set(next: Partial<S> | ((s: S) => Partial<S>)) {
   if (now && focuses.at(-1) !== now.focus) { focuses.push(now.focus); if (focuses.length > 200) focuses.splice(0, 100); }
   heard.forEach((one) => one());
 }
+/** Another project's window, whole (`one/worlds.ts`). */
+export const replaceAll = (to: S) => { layouts.clear(); trail.length = 0; focuses.length = 0; state = to; heard.forEach((one) => one()); };
 export const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
 
 /** Above, what is looked at to choose what to do next; below, what stays in sight beside it. */
@@ -134,7 +140,7 @@ export function begin(size: Size) {
     unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, saysRead: false, texts: {}, edits: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, saysRead: false, texts: {}, edits: [], out: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -158,6 +164,13 @@ export const movePin = (one: string, by: number) => set((now) => {
 });
 export const wsOf = (s: S) => s.ws[s.project] ?? WORKSPACES[0];
 export const tabsOf = (s: S) => s.tabs.filter((one) => one.project === s.project && one.ws === wsOf(s));
+/** One place on in the strip, for whoever does not drag. A pinned tab stays among the pinned ones. */
+export const besideTab = (id: string, by: -1 | 1) => { const all = pinnedFirst(tabsOf(state)), at = all.findIndex((one) => one.id === id), to = all[at + by]; return to && Boolean(to.pinned) === Boolean(all[at]?.pinned) ? to : undefined; };
+export function moveTab(id: string, by: -1 | 1) {
+  const to = besideTab(id, by);
+  if (!to) return;
+  set((s) => { const a = s.tabs.findIndex((one) => one.id === id), b = s.tabs.findIndex((one) => one.id === to.id), tabs = [...s.tabs]; [tabs[a], tabs[b]] = [tabs[b], tabs[a]]; return { tabs }; });
+}
 /** Pinned tabs first, as today. */
 export const pinnedFirst = (all: Tab[]) => [...all.filter((one) => one.pinned), ...all.filter((one) => !one.pinned)];
 export const tabOf = (s: S) => { const all = tabsOf(s); return all.find((one) => one.id === s.front[`${s.project}/${wsOf(s)}`]) ?? all[0]; };
@@ -640,12 +653,14 @@ export function showSave() {
 /** Another ask of the list, or a wider scope, with the keyboard on it. */
 export const showAsk = (id: string | null, scope: Scope = state.scope) => { set({ scope, openAsk: id }); if (isTwo) toAsk(); };
 /** The other projects where something waits. */
-export const waitingAway = (s: S): [number, number][] => projectsOf(s).map((_, at): [number, number] => [at, s.asks.filter((one) => one.project === at).length]).filter(([at, n]) => at !== s.project && n > 0);
+export const waitingAway = (s: S): [number, number][] => projectsOf(s).map((_, at): [number, number] => [at, s.asks.filter((one) => one.project === at).length + backIn(s, at).length]).filter(([at, n]) => at !== s.project && n > 0);
 export const goAsks = (project: number) => { set({ project }); showAsks(); };
+/** Chats that are back after a stop and wait for a word: counted wherever asks are. */
+export const backIn = (s: S, project: number): Chat[] => Object.values(s.chats).filter((one) => one.project === project && isBack(one));
 /** How many wait in each workspace, the one in front first. */
 export function waitingIn(s: S): [string, number][] {
   const by = new Map<string, number>();
-  for (const one of asksOf(s, "project")) { const ws = s.chats[one.chat]?.ws; if (ws) by.set(ws, (by.get(ws) ?? 0) + 1); }
+  for (const ws of [...asksOf(s, "project").map((one) => s.chats[one.chat]?.ws), ...backIn(s, s.project).map((one) => one.ws)]) if (ws) by.set(ws, (by.get(ws) ?? 0) + 1);
   return [...by].sort(([a, n], [b, m]) => Number(b === wsOf(s)) - Number(a === wsOf(s)) || m - n);
 }
 export function clearFinished() {

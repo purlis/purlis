@@ -101,8 +101,6 @@ const ALLOWED_PAGE: Page2 = { id: "you.allowed", label: "Allowed", level: "you",
   { title: "Commands purlis may start", says: "One for each profile. A changed command asks again.", rows: s.allowed.filter((one) => one.kind === "command").map(allowedRow) },
   { title: "For a task and its children", says: "It ends with the task.", rows: s.allowed.filter((one) => one.kind === "task").map(allowedRow) },
   { title: "For you, on this machine", says: "Until you revoke it.", rows: s.allowed.filter((one) => one.kind === "you").map(allowedRow) },
-].filter((one) => one.rows.length > 0) };
-const ALLOWED_HERE: Page2 = { id: "project.allowed", label: "Allowed", level: "project", sheets: (s) => [
   { title: "For everyone in this project", says: "Kept in purlis.toml, which your team sees. Until somebody revokes it.", rows: s.allowed.filter((one) => one.kind === "project").map(allowedRow) },
 ].filter((one) => one.rows.length > 0) };
 /** The way to it, from the pages where a person looks first. */
@@ -114,7 +112,7 @@ function ToAllowed({ id, name, kinds }: { id: string; name: string; kinds: reado
 const PLACED: readonly Page2[] = [
   TEXT_PAGE,
   { id: "you.profiles", label: "Profiles", level: "you", sheets: () => [{ title: "What they start", bare: true, rows: [toAllowed("commands", "Commands purlis may start", ["command"])] }] },
-  ALLOWED_PAGE, ALLOWED_HERE,
+  ALLOWED_PAGE,
   { id: "you.accounts", label: "Accounts", level: "you", sheets: () => [{ title: "An application of your organization's own", says: "Made by an owner of your organization or group, pinned on this machine. No application yet? An owner makes it once for everyone.", rows: [{ id: "application", words: "application forge host client id owner github gitlab", draw: () => <Row id="application" name="Its forge, and who owns it" across={<Placed row={82} more said="Pinned on this machine. Your next sign-in uses it." />}>{null}</Row> }] }] },
   { id: "project.extensions", label: "Extensions", level: "project", sheets: () => [
     { title: "Installed", rows: [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => way.go(120)}>Add an extension…</Button></div> },
@@ -148,7 +146,7 @@ export function everyPlace(s: S): Place[] {
 }
 /** The page a row that was refused is on, so the list can mark it. */
 export const pageOfRow = (id: string) =>
-  id.startsWith("allowed:") ? (now().allowed.some((one) => `allowed:${one.id}` === id && one.kind === "project") ? "project.allowed" : "you.allowed") : id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
+  id.startsWith("allowed:") ? "you.allowed" : id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
     : PAGES.find((page) => page.sections.some((one) => one.blocks.some((block) => (block.kind === "setting" ? block.id === id : block.kind === id))))?.id;
 
 // ---- A sheet --------------------------------------------------------------------------------------

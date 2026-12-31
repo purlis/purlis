@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Work can be moved (160 M5): what a branch, a repo and a file let you do where they stand, and
 // "Hand to…", which gives a chat's branch and a summary you can change to another persona. And what a turn used (160 M4).
+import { KEYLIST } from "../one/keylist";
 import { alsoHere, clockOf, differs, goBack, linesOf, type Version } from "./folder";
 import { useState } from "react";
 import { Dialog } from "../../src/ui/dialog/Dialog";
@@ -59,7 +60,7 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
   const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`, busy = alsoHere(s);
   if (drop) return (
     <Dialog title={`Delete ${all.length === 1 ? "the version" : `the ${all.length} versions`} of ${name}?`} onClose={close} main={{ children: all.length === 1 ? "Delete the version" : `Delete ${all.length} versions`, variant: "danger", onPress: () => { set({ versions: [] }); close(); say(`The versions of ${name} are deleted`); } }}>
-      <p className="dg-says">Your files stay as they are. You can't go back to a version after this. There is no undo.</p>
+      <p className="dg-says">Your files stay as they are. You can't go back to a version after this.</p>
     </Dialog>
   );
   if (to) {
@@ -86,7 +87,7 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
             <li key={one.id}>
               <div><time>{when}</time><span><b>{one.says}</b><small>{some.length === 0 ? "Nothing changed after it" : `${some.length > 2 ? files(some.length) : some.join(" and ")} changed after it`}{now && some.length > 0 ? ". The folder is as it was then" : ""}</small>{one.left && <small>{one.left} files not kept: too large</small>}</span>
                 {some.length > 0 && <Button size="sm" variant="ghost" aria-expanded={open} aria-label={`Look at ${when}, ${one.says}`} onPress={() => setLook(open ? null : one.id)}>Look</Button>}
-                {!now && <Button size="sm" aria-label={`Go back to ${when}, ${one.says}`} onPress={() => setTo(one)}>Go back</Button>}</div>
+                {!now && <Button size="sm" aria-label={one.says === "Before you went back" ? `Undo going back, at ${when}` : `Go back to ${when}, ${one.says}`} onPress={() => setTo(one)}>{one.says === "Before you went back" ? "Undo going back" : "Go back"}</Button>}</div>
               {open && some.map((file) => <section key={file} aria-label={file}><h3>{file}</h3>{linesOf(one.texts[file] ?? "", after[file] ?? "").map((hunk) => <ol key={hunk.id} className="pg-code">{hunk.lines.map((line, n) => <li key={n} data-is={line[0] === "+" ? "new" : line[0] === "-" ? "gone" : undefined}><i /><b>{line[0]}</b><code>{line.slice(2) || " "}</code></li>)}</ol>)}</section>)}
             </li>
           );
@@ -95,10 +96,9 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
     </Dialog>
   );
 }
-const KEYS: [string, string][] = [["Do or find anything", "⌘K"], ["Go to the next ask", "⌘⇧I"], ["Read, and the next finished chat", "⌘⇧D"], ["Start a chat", "⌘N"], ["New tab", "⌘T"], ["Find in the pane", "⌘F"], ["Chats", "⌘⇧C"], ["Explorer", "⌘⇧E"], ["Search", "⌘⇧F"], ["The next pane", "⌥⌘ and an arrow"], ["The next part of the window", "F6"], ["Undo the last act", "⌘Z"], ["Text larger, smaller, as it comes", "⌘+, ⌘-, ⌘0"], ["Settings", "⌘,"]];
 export const Help = ({ close }: { close: () => void }) => (
   <Dialog title="Help" onClose={close} cancel={{ children: "Close" }}>
-    <dl className="pg-sheet">{KEYS.map(([says, key]) => <div key={says} className="pg-fact"><dt>{says}</dt><dd>{key}</dd></div>)}</dl>
+    <dl className="pg-sheet">{KEYLIST.map(({ says, key }) => <div key={says} className="pg-fact"><dt>{says}</dt><dd>{key}</dd></div>)}</dl>
   </Dialog>
 );
 

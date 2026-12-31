@@ -1,4 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { leaveFor } from "./first";
+import { keptProjects } from "../one/worlds";
 import { stepText } from "../settings/two/text";
 import { isFolder, noRemote } from "./folder";
 import { menuAct, menuFor } from "./moves";
@@ -8,13 +10,13 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
+import { besideTab, lately, moveTab, projectsOf, emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook, useSlot } from "./ui";
-import { called, type Chat } from "./data";
+import { called, FILES, type Chat } from "./data";
 import { SAID } from "../calm/Shape";
 import { Lead } from "./Tabs";
 import { openPage } from "./pages";
@@ -29,6 +31,7 @@ const branchLines = (front: string): [string, string, () => void][] => {
   const id = place.join("/");
   return menuFor("branch", id).filter((one) => !one.startsWith("Go to") && !(noRemote(get()) && /Push|pull request/.test(one))).map((one) => [`${one.replace("…", "")}: ${place[1]}${one.endsWith("…") ? "…" : ""}`, "", () => { menuAct("branch", one, id, { id, name: place[1] }); }]);
 };
+const NAMES: Record<string, string> = { tabs: "Find a tab", places: "Find a file or a project" };
 export function Palette() {
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState(0);
@@ -43,7 +46,18 @@ export function Palette() {
   const chatLine = (one: Chat): Line => [called(one, s.wrote), one.project === s.project ? (one.ws === wsOf(s) ? "" : one.ws) : PROJECTS[one.project], () => openChat(one.id), one];
   const chats = Object.values(s.chats).filter((one) => !one.id.startsWith("page:"));
   const step = typeof s.among === "number" ? SECOND[s.among] : undefined;
-  const all: Line[] = typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
+  const files = (all: typeof FILES, at = ""): string[] => all.flatMap((one) => (one.under ? files(one.under, `${at}${one.name}/`) : [`${at}${one.name}`]));
+  const others = projectsOf(s).map((_, n) => n).filter((n) => n !== s.project), rank = (n: number) => { const is = lately.indexOf(n); return is < 0 ? 99 : is; };
+  const beside = keptProjects().map((one): Line => [one.name, "Project", one.go]), justCame = lately[0] === -1;
+  const places: Line[] = [
+    ...(justCame ? beside : []),
+    ...others.sort((a, b) => rank(a) - rank(b)).map((n): Line => [PROJECTS[n], "Project", () => { set({ project: n }); toTerminal(); }]),
+    ...(justCame ? [] : beside),
+    ...(isFolder(s) ? (s.first?.files ?? []).map((one) => one.name) : files(FILES)).map((path): Line => [path.split("/").at(-1)!, path.split("/").slice(0, -1).join("/"), () => openPage("file", path)]),
+  ];
+  const all: Line[] = s.among === "places" ? places : typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
+    ["Go to a file or a project…", "⌘P", () => setTimeout(() => set({ palette: true, among: "places" }), 30)],
+    ["Open a folder…", "", () => leaveFor("pick")],
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["Start a chat…", "⌘N", () => askFor({ is: "start" })], ["New tab", "⌘T", emptyTab],
     ["Text larger", "⌘+", () => stepText(1)], ["Text smaller", "⌘-", () => stepText(-1)],
@@ -59,13 +73,13 @@ export function Palette() {
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([
-      ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ...(front.startsWith("page:") ? [] : [["Interrupt this chat", "", () => stopChat(front)] as [string, string, () => void]]),
+      ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ...(front.startsWith("page:") ? [] : [["Stop this chat", "", () => stopChat(front)] as [string, string, () => void]]),
       ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopAsks(front)]] : []),
       ...(two ? [["Close this pane", "", () => closePane(front)]] : []),
     ] as [string, string, () => void][]) : []),
     ...(two ? ([
       ...(tabsOf(s).length > 1 ? [["Tile all", "", () => tileAll(Math.floor((document.querySelector(".w-panes")!.clientWidth + 8) / (leastOf(innerWidth < 1200 ? 60 : 40).width + 8)))]] : []),
-      ...(tab ? [[tab.pinned ? "Unpin this tab" : "Pin this tab", "", () => pinTab(tab.id)]] : []),
+      ...(tab ? [[tab.pinned ? "Unpin this tab" : "Pin this tab", "", () => pinTab(tab.id)], ...([[-1, "left"], [1, "right"]] as const).filter(([by]) => besideTab(tab.id, by)).map(([by, way]) => [`Move this tab ${way}`, "", () => moveTab(tab.id, by)])] as [string, string, () => void][] : []),
     ] as [string, string, () => void][]) : []),
     ["Dispatches of this project", "", () => openPage("table", "all")],
     ["Show or hide the lower view", "⌘J", () => toggleLow("left")],
@@ -103,11 +117,11 @@ export function Palette() {
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (
     <div className="w-scrim" onPointerDown={(event) => event.target === event.currentTarget && close()}>
-      <div className="w-palette" role="dialog" aria-modal="true" aria-label={step?.ask ?? (s.among ? "Tabs" : "Do anything")}>
+      <div className="w-palette" role="dialog" aria-modal="true" aria-label={step?.ask ?? NAMES[String(s.among)] ?? "Do anything"}>
         <label><Search aria-hidden="true" />
           <input
             // eslint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label={step?.ask ?? (s.among ? "Find a tab" : "Do anything")} placeholder={step?.ask ?? (s.among ? "Find a tab" : "Do or find anything")} value={asked}
+            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label={step?.ask ?? NAMES[String(s.among)] ?? "Do anything"} placeholder={step?.ask ?? NAMES[String(s.among)] ?? "Do or find anything"} value={asked}
             onChange={(event) => { setAsked(event.target.value); setAt(0); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") return close();

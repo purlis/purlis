@@ -25,6 +25,8 @@
 .one-try > div { display: flex; flex-wrap: wrap; gap: 4px; }
 /* Where "Show me" points: a frame of the bench round the thing itself. */
 .one-point { position: fixed; z-index: 60; border: 3px dashed #111; outline: 3px solid #ffd84d; pointer-events: none; animation: one-point 3200ms ease-out forwards; }
+.one-key { position: fixed; z-index: 50; padding: 0 6px; border-radius: var(--radius-control); background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--elevation-overlay); font-size: 12px; line-height: 20px; pointer-events: none; }
+.one-note { position: fixed; z-index: 55; inset: 44px 12px auto auto; display: grid; gap: 2px; inline-size: 280px; box-sizing: border-box; padding: 12px; border-radius: 12px; background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--elevation-overlay); font-size: 13px; line-height: 18px; }
 @keyframes one-point { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 .one-small { position: fixed; inset: 0; z-index: 70; display: grid; place-content: center; gap: 6px; background: #111c; font: 12px/18px system-ui, sans-serif; }
 .one-small > div { display: flex; gap: 6px; }
@@ -1053,8 +1055,7 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window [aria-expanded] > [data-part="icon"] > .lucide-chevron-down, .dg-place svg { vertical-align: middle !important; inline-size: 12px; block-size: 12px; }
 /* Fewer edges, to be judged (Try): the bright edge stays on the chosen row, the workspace and the fields. */
 [data-few-edges] .w-window :is(.w-view-icon, .w-parts, .sf-levels, .w-end) { --pick-line: transparent; }
-[data-few-edges] .w-window .w-seg[aria-pressed="true"], [data-few-edges] .w-window .w-view-icon[data-lit="open"] > [data-scope="button"] { background: var(--step-3) !important; }
-[data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--step-3); box-shadow: none; }
+[data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--front); box-shadow: none; }
 /* Quieter window, to be judged (Try), with Fewer edges: one blue button, never in a card; the hand at the count and in the waiting row only. */
 [data-quieter] .w-window :is(.n-ask, .n-view, .n-over) [data-variant="primary"][data-scope="button"] { background: var(--step-3) !important; color: var(--text-primary) !important; border-color: transparent !important; }
 [data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"] > svg { display: none; }
@@ -1079,8 +1080,8 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 /* More than one waits in another project: their number stands at the hand (199, point 5). */
 .w-window .w-project-now > .w-elsewhere:has(> b) { display: flex; align-items: center; gap: 1px; inline-size: auto; padding-inline: 1px 3px; inset-inline-end: -8px; border-radius: 7px; }
 .w-elsewhere > b { color: var(--text-primary); font-size: 11px; line-height: 14px; font-weight: var(--w6); font-style: normal; font-variant-numeric: tabular-nums; }
-/* The room for "9+" is kept, shared left and right: hand and number stay together. */
-.w-hand[data-lit] { gap: var(--d4); min-inline-size: calc(36px + 1.35em); }
+/* The room for "99 s" and "5 min" is kept (attack 34), and for "9+" with it, shared left and right: hand and number stay together. */
+.w-hand[data-lit] { gap: var(--d4); inline-size: calc(36px + 2.7em); min-inline-size: 0; white-space: nowrap; }
 .fw-hunk > div > .fw-chip { margin-inline-start: var(--d8); }
 .fw-newer { display: inline-flex; align-items: center; gap: var(--d8); color: var(--text-muted); }
 /* No line between the front tab and its pane: where the keyboard is, the lit line of code says it (200 A1). */
@@ -1099,3 +1100,4 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .n-ghost > span > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A hover text never takes the pointer (200 A2). */
 [data-scope="tooltip"][data-part="root"] { pointer-events: none !important; }
+.fw-now > .fw-ahead { display: flex; align-items: center; gap: var(--d8); }

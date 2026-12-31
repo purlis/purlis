@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
-import { discardOf, isFive, looseSays, mergeOf, truthOf } from "./finished";
+import { mainWent, discardOf, isFive, looseSays, mergeOf, truthOf } from "./finished";
 import { branchOf, cutFor } from "./data";
 import { ChevronDown } from "lucide-react";
 import { HandTo, Help, Versions } from "./moves";
@@ -369,6 +369,7 @@ export function Dialogs() {
       if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
       if (row === 70) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it && !mergeOf(it.id)) return undefined; const says = `Merged \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, it?.id ?? frontOf(get()) ?? null); return undefined; }
       if (row === 71) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it && isFive(it.id)) { discardOf(it.id); return say(`Discarded the folder of ${dialog.name}`); } }
+      if (row === 73 && dialog.name === "main") { mainWent(); receipt("Pushed `main`", chat ?? frontOf(get()) ?? null); return undefined; }
       if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return undefined; }
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));

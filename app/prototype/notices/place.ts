@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. Where the keyboard was before it went to an ask, and
 // the way back; and what keeps a second press from meaning something else: the place that was
 // pressed takes no other press for a moment, and an Enter meant for an ask stays out of a terminal.
+import { SIGHT, TWICE } from "../one/times";
 import { get, say, toTerminal } from "../whole/store";
 
 /** The last press was a key's, so the keyboard goes on to the next ask; else it goes back. */
@@ -93,7 +94,7 @@ type At = { x: number; y: number; zone: Zone };
 type Held = At & { until: number; says: string };
 /** After a first step of two no time frees the place: only the pointer, by leaving it. */
 export const STEP = Infinity;
-const MOMENT = 1800;
+const MOMENT = TWICE;
 let held: Held[] = [];
 let pointer = { x: -99, y: -99 };
 let pressed: At | null = null;
@@ -136,7 +137,7 @@ addEventListener("pointerdown", (event) => {
   const on = event.target as Element;
   pressed = { ...pointer, zone: zoneOf(on, event.clientX, event.clientY) };
   const now = performance.now();
-  if (on.closest(".w-answers, .one-often")) fresh = now + 1500;
+  if (on.closest(".w-answers, .one-often")) fresh = now + SIGHT;
   const why = settled(on) ? undefined : rule.why(on);
   const one = held.find((two) => inside(two, pointer) && two.until > now) ?? why;
   // On anything else than a button nothing would have come of it, and that is said too.
@@ -250,7 +251,7 @@ const FRONT = ".w-pane[data-front] .n-term textarea";
 /** `answered`: a press ended an ask, and the keyboard goes back by itself. */
 export function goBack(answered = false) {
   // A second hand-back, such as a card that closes after its last answer, does not end it early.
-  if (answered) fresh = performance.now() + 1500;
+  if (answered) fresh = performance.now() + SIGHT;
   // They typed in no terminal: then what is typed next is meant for none. The keyboard rests on the list.
   const terminal = last?.isConnected ? last.closest(".n-term") !== null : true;
   if (answered && terminal && !(typedIn?.isConnected && (typedIn === last || !last?.isConnected))) return keyTo(() => document.querySelector<HTMLElement>('[data-view="asks"] .n-asks') ?? document.querySelector<HTMLElement>(".w-pane[data-front]"));
@@ -267,7 +268,7 @@ addEventListener("keydown", (event) => {
   if (!(event.target as Element).closest?.(".n-term")) {
     dropping = false;
     // However the keyboard comes to a terminal (an answer, a row, ⌘K), a second Enter right after the first is not its.
-    if (event.key === "Enter" || (event.key === " " && (event.target as Element).closest?.("[data-ask], .n-ghost, .n-view, .n-asks"))) fresh = event.timeStamp + 1500;
+    if (event.key === "Enter" || (event.key === " " && (event.target as Element).closest?.("[data-ask], .n-ghost, .n-view, .n-asks"))) fresh = event.timeStamp + SIGHT;
     return;
   }
   const bare = event.key === "Enter" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing;

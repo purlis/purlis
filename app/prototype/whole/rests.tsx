@@ -4,6 +4,8 @@
 // Nothing lies over the text: the line has the prompt's own rows, and where it needs more the screen goes up by whole rows.
 // A view or a page with nothing to show says so where its first row would stand: a sign, a line, one button. Being read is not
 // said before 300 ms; after 10 s the line says that it is slow.
+import { BACK } from "./data";
+import { SIGHT } from "../one/times";
 import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleAlert, CloudOff, Inbox } from "lucide-react";
@@ -56,7 +58,7 @@ function goOn(id: string, how: How, ms = 2200) {
     if (typed) typeTo(id, typed);
     // "It goes on" only when it does: with words it has something to do, else it waits for them.
     const back = send ? "It is back and goes on with your words" : "It is back and waits for your word";
-    if (!send) { answer(id, dim("Back on the same conversation. The turn it was in did not finish.")); set((s) => (s.chats[id]?.state === "idle" ? { chats: { ...s.chats, [id]: { ...s.chats[id], doing: "Back, waits for you" } } } : {})); marked(id); }
+    if (!send) { answer(id, dim("Back on the same conversation. The turn it was in did not finish.")); set((s) => (s.chats[id]?.state === "idle" ? { chats: { ...s.chats, [id]: { ...s.chats[id], doing: BACK } } } : {})); marked(id); }
     putAsks((was) => ({ said: back, ended: was.ended.map((one) => (one.ask.kind === "stopped" && one.ask.chat === id && one.how === "answered" && !one.lasts && one.says === one.ask.yes?.done ? { ...one, says: back } : one)) }));
     const on = document.activeElement;
     if (frontOf(get()) === id && (here || on === null || on === document.body)) toTerminal();
@@ -80,7 +82,7 @@ export function eightBack() {
   ids.forEach((id, at) => { rest(id, "restoring"); later.set(id, window.setTimeout(() => rest(id, at === 2 ? "not-back" : null), 2600 + at * 700)); });
 }
 
-const SETTLE = 1500;
+const SETTLE = SIGHT;
 /** A place that was drawn or moved under 1.5 s ago takes no press: it was meant for what stood there. */
 function useSettled() {
   const box = useRef<HTMLDivElement>(null);

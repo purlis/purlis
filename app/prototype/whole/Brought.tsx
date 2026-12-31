@@ -1,4 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work in the chat's own pane: one honest sentence, the change, one main button.
+import { noRemote } from "./folder";
+import { NEXT, SEEN, SIGHT } from "../one/times";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Act, wait } from "../notices/Act";
 import { Check, ChevronRight, MessageSquare, Minus, TriangleAlert } from "lucide-react";
@@ -7,7 +9,7 @@ import { askFor, startWith } from "./dialogs";
 import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
-import { at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, seenOf, send, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, seenOf, send, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -24,14 +26,14 @@ const press = { made: 0, shown: 0, on: "" };
 const makes = (event: Event) => { if (!(event as unknown as KeyboardEvent).repeat) press.made = event.timeStamp; };
 for (const one of ["pointerdown", "keydown", "click"]) addEventListener(one, makes, true);
 function onePress(act: () => void) {
-  if (press.made < press.shown + 500) return;
+  if (press.made < press.shown + NEXT) return;
   press.shown = Infinity;
   act();
   requestAnimationFrame(() => requestAnimationFrame(() => { press.shown = performance.now(); }));
 }
 /** After a press nothing that does something else stands where it was pressed: where a button says another thing now, that takes no press
  *  before it has stood there for 1.5 s. */
-const sameSpot = (says: string) => { if (press.on !== "" && press.on !== says && press.made < press.shown + 1500) return false; press.on = says; return true; };
+const sameSpot = (says: string) => { if (press.on !== "" && press.on !== says && press.made < press.shown + SIGHT) return false; press.on = says; return true; };
 /** ⌘⇧D, wherever the keyboard is: a failed test stops it, and what is not sent does. */
 let said: ((says: string) => void) | null = null;
 export function doneByKey(id: string) { onePress(() => { const no = doneWith(id, true); if (no) setTimeout(() => said?.(no), 60); }); }
@@ -89,7 +91,7 @@ export function FinishedWork({ id }: { id: string }) {
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
-    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => wait(1000).then(sendIt)]
+    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => wait(SEEN).then(sendIt)]
       : state === "asks" ? ["Open the ask", openAsk]
         // Never "Done, next" under the finger that opened the failure: that stands beside it, all the time.
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
@@ -141,7 +143,7 @@ export function FinishedWork({ id }: { id: string }) {
     ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} never in sight` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
     ...(!fin.gone && t.merged !== "all" ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
-    ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}, on this Mac, not pushed.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
+    ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
   // The tick says that nothing is doubtful, and that what is read was in sight.
   const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unseen > 0);
@@ -161,11 +163,13 @@ export function FinishedWork({ id }: { id: string }) {
             {head.warn ? <TriangleAlert aria-hidden="true" /> : well || hide ? <Check aria-hidden="true" /> : <Minus aria-hidden="true" />}
             {piece.output ? <button type="button" aria-expanded={fin.shown === true} onClick={() => putFin(id, { shown: !fin.shown })}>{head.says}<ChevronRight aria-hidden="true" /></button> : <span>{head.says}</span>}
           </h2>
-          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{/^A test lost/.test(one.says) && <TriangleAlert aria-hidden="true" />}{one.says}</li>)}</ul>}
+          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{/^A test lost/.test(one.says) && <TriangleAlert aria-hidden="true" />}{one.says}</li>)}
+            {/* What comes after a merge stays on the page: your own folder has none of it before main is pushed (S3 of the first hour). */}
+            {t.merged === "all" && !fin.pushed && !noRemote(s) && <li className="fw-ahead">main is ahead by {aheadOf(s)}. <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: "main", chat: id })}>Push</Button></li>}</ul>}
           {fin.shown && piece.output && <pre className="fw-out" aria-label="What npm test wrote">{piece.output.map((line, n) => <span key={n} data-bad={/^✗|failed$|expected/.test(line.trim()) && !/ 0 failed/.test(line) || undefined}>{line}{"\n"}</span>)}</pre>}
           <dl className="fw-facts">
             {(back || piece.asked) && <><dt>You asked</dt><dd>{back ? fin.asked : piece.asked}</dd></>}
-            <dt>It says</dt><dd><Says text={fin.says ?? piece.says} whole={whole} turn={() => setWhole(!whole)} /></dd>
+            {(fin.says ?? piece.says) && <><dt>It says</dt><dd><Says text={fin.says ?? piece.says} whole={whole} turn={() => setWhole(!whole)} /></dd></>}
           </dl>
           <p className="fw-where">
             {[piece.bare ? "In the project's folder" : branch, !piece.bare && !t.gone && !t.discarded && piece.files.length > 0 && (t.merged === "all" ? "merged into main" : t.merged === "some" ? `${some(t.later.length, "change")} not in main` : "not merged"), t.behind > 0 && t.merged !== "all" && `main has ${some(t.behind, "newer commit")}`, t.loose.length > 0 && `${some(t.loose.length, "file")} not committed`, back && same > 0 && `${same} of ${some(fin.sent.length, "commented line")} not changed`].filter(Boolean).join(" · ")}
@@ -180,7 +184,7 @@ export function FinishedWork({ id }: { id: string }) {
             {since && fin.since!.length === 0 && <span className="fw-n">{files.length > 0 ? `${some(files.length, "file")} you have not seen. Nothing else changed.` : "No file changed since you looked"}</span>}
           </div>
         ) : t.lost.length > 0 ? <p className="fw-none">It had changed {t.lost.slice(0, 3).join(", ")}{t.lost.length > 3 && ` and ${t.lost.length - 3} more`}. purlis has no copy of them.</p>
-          : t.undone ? <p className="fw-none">What it wrote is not in the folder now. Versions has it.</p> : t.discarded ? <p className="fw-none">Its folder is gone. The branch and its commits stay.</p>
+          : t.undone ? <p className="fw-none">{t.proof.says.includes(" at ") ? "These changes are no longer in your folder. Versions has them." : "What it wrote is not in the folder now. Versions has it."}</p> : t.discarded ? <p className="fw-none">Its folder is gone. The branch and its commits stay.</p>
           : <p className="fw-none">What it found is in the terminal. <Button size="sm" variant="ghost" onPress={() => { putFin(id, { on: "terminal" }); toTerminal(); }}>Show the terminal</Button></p>}
         {files.map((one) => {
           const is = !shut.includes(one.file);

@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { STILL } from "../one/times";
 import { faceOf, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
@@ -310,7 +311,7 @@ let lastHop = 0;
 let lastTimed = 0;
 let owed = 0;
 export const typed = () => { typedAt = Date.now(); };
-const still = () => Date.now() - typedAt > 1500;
+const still = () => Date.now() - typedAt > STILL;
 function hop() { lastHop = Date.now(); put((was) => ({ hops: was.hops + 1 })); }
 /** At once for what is lost when its time runs out, also while you type; the rest wait for a
  *  pause in the typing. */

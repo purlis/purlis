@@ -7,7 +7,7 @@ const [, , theme = "dark", w = "1440", h = "900"] = process.argv;
 mkdirSync("shots/truth", { recursive: true });
 const { browser, page: first, errors } = await open({ query: `?bar=off&theme=${theme}`, width: Number(w), height: Number(h), scale: 2 });
 const ID = "0:9102", FILES = 7;
-const RUNS = { failed: ["npm test failed", "Tests failed", "failed test"], skipped: ["npm test passed, 1 test skipped", "1 test skipped", "skipped test"], after: ["3 edits came after npm test passed", "3 edits after the tests", "edits after the tests"], "none ran": ["npm test ran no tests", "No tests ran", "no test run"], main: ["main came in after npm test passed", "main came in after the tests", "no test since main came in"] };
+const RUNS = { failed: ["npm test failed", "Tests failed", "failed test"], skipped: ["npm test passed, 1 test skipped", "1 test skipped", "skipped test"], after: ["3 edits came after npm test passed", "3 edits after the tests", "edits after the tests"], "none ran": ["No tests ran", "No tests ran", "no test run"], main: ["main came in after npm test passed", "main came in after the tests", "no test since main came in"] };
 const FACTS = [...Object.keys(RUNS), "read", "works", "comment", "words", "unseen", "loose", "merged", "later", "gone", "back", "cut"];
 const APART = [Object.keys(RUNS), ["merged", "later"]];
 const pairs = FACTS.flatMap((a, at) => FACTS.slice(at + 1).map((b) => [a, b])).filter((pair) => !APART.some((all) => pair.every((one) => all.includes(one))));

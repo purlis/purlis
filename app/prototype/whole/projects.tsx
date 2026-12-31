@@ -8,8 +8,9 @@ import type { Theme } from "../../src/theme/theme";
 import { TextField } from "../../src/ui/field/Field";
 import { Shape } from "../calm/Shape";
 import { tinted } from "../calm/themes";
-import { projectsOf, set, toTerminal, type S } from "./store";
-import { wayTo } from "./first";
+import { backIn, projectsOf, set, toTerminal, type S } from "./store";
+import { leaveFor } from "./first";
+import { colourNow, keptProjects } from "../one/worlds";
 import { useAll, useLook } from "./ui";
 
 const MANY = 12, SHOWN = 6;
@@ -31,13 +32,13 @@ const fillOf = (theme: Theme, at: number): CSSProperties => {
   const colour = hue === undefined ? is : `oklch(from ${is} l max(c, 0.1) ${hue})`;
   return { "--own": colour, "--own-letters": lettersOn(colour) } as CSSProperties;
 };
-const waitsIn = (s: S, at: number) => s.asks.filter((one) => one.project === at).length;
+const waitsIn = (s: S, at: number) => s.asks.filter((one) => one.project === at).length + backIn(s, at).length;
 
 export function ProjectIcon() {
   const s = useAll();
   const { theme } = useLook();
   const names = projectsOf(s);
-  const fills = useMemo(() => names.map((_, at) => fillOf(theme, at)), [theme, names.length]);
+  const first = colourNow(), fills = useMemo(() => names.map((_, at) => fillOf(theme, first + at)), [theme, names.length, first]);
   const [group, setGroup] = useState(false);
   const [open, setOpen] = useState(false);
   const [says, setSays] = useState<{ name: string; x: number; y: number } | null>(null);
@@ -70,11 +71,15 @@ export function ProjectIcon() {
   // Pressed, it has the keyboard: the field where there is one, else the project you are in.
   useEffect(() => { if (open) panel.current?.querySelector<HTMLElement>('input, [aria-selected="true"], [role="option"]')?.focus(); }, [open]);
   if (names.length === 0) return null;
-  const away = names.map((name, one) => [name, one === s.project ? 0 : waitsIn(s, one)] as const).filter(([, n]) => n > 0);
-  const total = away.reduce((sum, [, n]) => sum + n, 0);
-  const label = [names[s.project], ...away.map(([name, n], one) => `${n} ${one === 0 ? (n === 1 ? "ask waits" : "asks wait") : ""} in ${name}`.replace("  ", " "))].join(", ");
-  const shown = names.map((name, one) => [name, one] as const).filter(([name]) => name.toLowerCase().includes(asked.trim().toLowerCase()));
-  const go = (to: number) => { close(); set({ project: to, openAsk: null }); toTerminal(); };
+  // Every open project: those of this window, and those that were open before it (one/worlds.ts).
+  type One = { key: string; name: string; n: number; here: boolean; style: CSSProperties; go: () => void };
+  const every: One[] = [...names.map((name, one): One => ({ key: `${one}`, name, n: waitsIn(s, one), here: one === s.project, style: fills[one], go: () => go(one) })),
+    ...keptProjects().map((one, at): One => ({ key: `kept${at}`, name: one.name, n: one.waits, here: false, style: fillOf(theme, one.colour), go: () => { close(); one.go(); } }))];
+  const away = every.filter((one) => !one.here && one.n > 0);
+  const total = away.reduce((sum, { n }) => sum + n, 0);
+  const label = [names[s.project], ...away.map(({ name, n }, one) => `${n} ${one === 0 ? (n === 1 ? "ask waits" : "asks wait") : ""} in ${name}`.replace("  ", " "))].join(", ");
+  const shown = every.filter(({ name }) => name.toLowerCase().includes(asked.trim().toLowerCase()));
+  function go(to: number) { close(); set({ project: to, openAsk: null }); toTerminal(); }
   const keys = (event: React.KeyboardEvent) => {
     const all = [...panel.current!.querySelectorAll<HTMLElement>('[role="option"], .w-project-add')];
     const now = all.indexOf(document.activeElement as HTMLElement);
@@ -82,12 +87,12 @@ export function ProjectIcon() {
     const to = event.key === "ArrowDown" ? all[(now + 1) % all.length] : event.key === "ArrowUp" ? all[(now <= 0 ? all.length : now) - 1]
       : !field && event.key === "Home" ? all[0] : !field && event.key === "End" ? all.at(-1)
       : !field && event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey ? [...all.slice(now + 1), ...all.slice(0, now + 1)].find((one) => one.dataset.name?.toLowerCase().startsWith(event.key.toLowerCase())) : undefined;
-    if (field && event.key === "Enter" && shown.length > 0) { event.preventDefault(); return go(shown[0][1]); }
+    if (field && event.key === "Enter" && shown.length > 0) { event.preventDefault(); return shown[0].go(); }
     if (!to) return;
     event.preventDefault();
     to.focus();
   };
-  const others = names.map((_, one) => one).filter((one) => one !== s.project).sort((one, two) => Number(waitsIn(s, two) > 0) - Number(waitsIn(s, one) > 0) || one - two);
+  const others = every.filter((one) => !one.here).sort((one, two) => Number(two.n > 0) - Number(one.n > 0));
   const here = others.slice(0, SHOWN - 1), rest = others.length - here.length;
   const tell = (name: string) => ({
     onPointerEnter: (event: React.PointerEvent<HTMLElement>) => { const box = event.currentTarget.getBoundingClientRect(); setSays({ name, x: box.right + 8, y: box.top + box.height / 2 }); }, onPointerLeave: () => setSays(null),
@@ -109,35 +114,34 @@ export function ProjectIcon() {
         <button ref={icon} type="button" className="w-project-now" aria-label={group ? waits(names[s.project], mine) : label} aria-expanded={group} aria-current="true" {...tell(group ? waits(names[s.project], mine) : label)} onClick={() => { if (group) return close(); setSays(null); setGroup(true); }}>
           <span className="w-own" aria-hidden="true" data-hand={(group && mine > 0) || undefined} data-initials={initials(names[s.project])} style={fills[s.project]} />
           {/* Closed it speaks of another project only: apart from the letter, in that project's colour, and no number (146). */}
-          {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={fills[names.indexOf([...away].sort(([, a], [, b]) => b - a)[0][0])]}><Shape state="needs" alone />{total > 1 && <b>{total > 9 ? "9+" : total}</b>}</i>}
+          {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={[...away].sort((a, b) => b.n - a.n)[0].style}><Shape state="needs" alone />{total > 1 && <b>{total > 9 ? "9+" : total}</b>}</i>}
         </button>
         {group && here.map((one) => (
-          <button key={names[one]} type="button" className="w-project-now" aria-label={waits(names[one], waitsIn(s, one))} {...tell(waits(names[one], waitsIn(s, one)))} onClick={() => go(one)}>
-            <span className="w-own" aria-hidden="true" data-hand={waitsIn(s, one) > 0 || undefined} data-initials={initials(names[one])} style={fills[one]} />
-            {hand(waitsIn(s, one))}
+          <button key={one.key} type="button" className="w-project-now" aria-label={waits(one.name, one.n)} {...tell(waits(one.name, one.n))} onClick={one.go}>
+            <span className="w-own" aria-hidden="true" data-hand={one.n > 0 || undefined} data-initials={initials(one.name)} style={one.style} />
+            {hand(one.n)}
           </button>
         ))}
         {group && rest > 0 && <button type="button" className="w-project-now w-project-more" aria-label={rest === 1 ? "1 more project" : `${rest} more projects`} aria-haspopup="dialog" aria-expanded={open} {...tell("Every project")} onClick={() => { const box = rail.current!.getBoundingClientRect(); setAt({ x: box.right + 8, y: box.top }); setSays(null); setOpen(!open); }}>+{rest}</button>}
-        {group && <button type="button" className="w-project-now w-project-more" aria-label="Open a project" {...tell("Open a project")} onClick={() => { close(true); wayTo("welcome"); }}><Plus aria-hidden="true" /></button>}
+        {group && <button type="button" className="w-project-now w-project-more" aria-label="Open a project" {...tell("Open a project")} onClick={() => { close(true); leaveFor("welcome"); }}><Plus aria-hidden="true" /></button>}
       </div>
       {says && !open && createPortal(<span className="w-project-says" aria-hidden="true" style={{ left: says.x, top: says.y }}>{says.name}</span>, document.querySelector(".w-window") ?? document.body)}
       {open && createPortal(
         <div ref={panel} className="w-project-panel" role="dialog" aria-label="Projects" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys}
           onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node) && !rail.current?.contains(event.relatedTarget as Node)) close(); }}>
-          {names.length > MANY && <TextField aria-label="Find a project" placeholder="Find a project" size="sm" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} />}
+          {every.length > MANY && <TextField aria-label="Find a project" placeholder="Find a project" size="sm" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} />}
           <div role="listbox" aria-label="Projects">
-            {shown.map(([name, one]) => {
-              const n = waitsIn(s, one), here = one === s.project;
+            {shown.map(({ key, name, n, here, style, go: goes }) => {
               return (
-                <div key={name} role="option" aria-selected={here} data-name={name} tabIndex={here ? 0 : -1} onClick={() => go(one)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); go(one); } }}>
-                  <span className="w-own" aria-hidden="true" data-initials={initials(name)} style={fills[one]} /><span>{name}</span>{" "}
+                <div key={key} role="option" aria-selected={here} data-name={name} tabIndex={here ? 0 : -1} onClick={goes} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); goes(); } }}>
+                  <span className="w-own" aria-hidden="true" data-initials={initials(name)} style={style} /><span>{name}</span>{" "}
                   {n > 0 && <b><Shape state="needs" alone />{n}<span className="w-only-said"> {n === 1 ? "ask waits" : "asks wait"}</span></b>}{here && <Check aria-hidden="true" />}
                 </div>
               );
             })}
           </div>
           {shown.length === 0 && <p>No project is called that.</p>}
-          <button type="button" className="w-project-add" onClick={() => { close(true); wayTo("welcome"); }}><Plus aria-hidden="true" /><span>Open a project</span></button>
+          <button type="button" className="w-project-add" onClick={() => { close(true); leaveFor("welcome"); }}><Plus aria-hidden="true" /><span>Open a project</span></button>
         </div>, document.querySelector(".w-window") ?? document.body)}
     </div>
   );

@@ -18,7 +18,9 @@ export function tell(id: string, text: string) {
   shown.get(id)?.write(text);
 }
 /** The scripted answer writes over the empty prompt, and gives the words typed meanwhile back under it. */
-export function answer(id: string, text: string) { tell(id, `\r${E}K${text}\r\n\r\n> ${lines.get(id) ?? ""}`); }
+/** The last thing it said itself, in plain letters: "It says" repeats this and nothing else. */
+const spoke = new Map<string, string>();
+export function answer(id: string, text: string) { if (text.startsWith(dot)) spoke.set(id, text.slice(dot.length).replace(/\x1b\[\d*m/g, "").replace(/\s*\r\n\s*/g, " ").trim()); tell(id, `\r${E}K${text}\r\n\r\n> ${lines.get(id) ?? ""}`); }
 
 /** Where each chat's answer stands, and what waits to come next. */
 const at = new Map<string, { step: number; next?: number; asked?: string }>();
@@ -36,7 +38,9 @@ const STEPS: [number, (id: string) => void][] = [
       answer(id, `${dot} Edit ${edit.file}\r\n  ${dim([[n("+"), "added"], [n("-"), "removed"]].filter(([many]) => many).map(([many, how]) => `${many} ${many === 1 ? "line" : "lines"} ${how}`).join(", "))}`);
       set((s) => ({ sawFiles: s.sawFiles.filter((one) => one !== id) }));
     } else answer(id, `${dot} Edit ${fileOf(id)}\r\n  ${dim("3 lines added")}`);
-    change(id, { edited: fileOf(id) });
+    change(id, { edited: fileOf(id), ran: undefined });
+    // What an earlier run said is of other files now.
+    set((s) => (s.fin[id] ? { fin: { ...s.fin, [id]: { ...s.fin[id], proof: undefined, output: undefined } } } : {}));
   }],
   [1400, (id) => {
     // Without a repo there is no branch and there are no tests: it says where the change is, and ends.
@@ -47,12 +51,13 @@ const STEPS: [number, (id: string) => void][] = [
     answer(id, `${dot} I'd like to run the tests.\r\n  ${dim("npm test")}`);
     add(ask);
   }],
-  [2200, (id) => { answer(id, `${dot} 12 passed. The change is on this chat's branch. Read it, or tell me what to do next.`); ends(id); }],
+  [2200, (id) => { change(id, { ran: "passed" }); answer(id, `${dot} 12 passed. The change is on this chat's branch. Read it, or tell me what to do next.`); ends(id); }],
 ];
 /** Its turn is over, and its program is not: it is to read, whoever began it, and its prompt takes the next words (157a, 160 M2). */
 const ends = (id: string) => {
   at.set(id, { step: STEPS.length });
-  change(id, { state: "ended", doing: "Finished just now", news: true });
+  change(id, { state: "ended", doing: "Finished just now", news: true, spoke: spoke.get(id) });
+  set((s) => (s.fin[id]?.says ? { fin: { ...s.fin, [id]: { ...s.fin[id], says: undefined } } } : {}));
   const { chats, wrote: last } = get(), chat = chats[id];
   if (chat) set((s) => ({ sawFiles: s.sawFiles.filter((one) => one !== id), past: [{ says: `${chat.name} finished`, second: last[id] ? `You had written: “${last[id].says}”` : undefined, at: Date.now(), project: chat.project, chat: id }, ...s.past].slice(0, 60) }));
 };
@@ -75,7 +80,7 @@ listen(() => {
     const end = now.asked === undefined ? undefined : q().ended.find((one) => one.ask.id === now.asked);
     if (!end) continue;
     now.asked = undefined;
-    if (/^(Not|No|Denied|Refused)/i.test(end.says) || end.how !== "answered") { answer(id, `${dot} I did not run it. The change is on this chat's branch, untested.`); setTimeout(() => ends(id), 0); } else { change(id, { state: "working", doing: "Running npm test" }); goes(id); }
+    if (/^(Not|No|Denied|Refused)/i.test(end.says) || end.how !== "answered") { change(id, { ran: end.how === "answered" ? "denied" : "never" }); answer(id, `${dot} I did not run it. The change is on this chat's branch, untested.`); setTimeout(() => ends(id), 0); } else { change(id, { state: "working", doing: "Running npm test" }); goes(id); }
   }
 });
 /** The person sent a line. What a chat cannot take yet stays in its prompt. */

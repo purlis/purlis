@@ -15,7 +15,7 @@ import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, get, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
+  besideTab, moveTab, emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, get, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
@@ -174,6 +174,7 @@ function OneAct({ id }: { id: string }) {
     </span>
   );
 }
+const tabMoves = (tab: Tab | undefined) => (tab ? ([[-1, "left"], [1, "right"]] as const).filter(([by]) => besideTab(tab.id, by)).map(([by, way]) => ({ id: `move-${way}`, says: `Move its tab ${way}`, act: () => moveTab(tab.id, by) })) : []);
 export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
   const chat = s.chats[id];
@@ -190,7 +191,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
         groups={kindOf(id) ? [
           ...actsOf(id),
           { rows: [splitRow(id, "row"), splitRow(id, "column")] },
-          { rows: [{ id: "close", says: "Close the pane", act: () => closePane(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+          { rows: [{ id: "close", says: "Close the pane", act: () => closePane(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : []), ...tabMoves(pin)] },
         ] : [
           { rows: [splitRow(id, "row"), splitRow(id, "column")] },
           { rows: placeRows(id) },
@@ -200,7 +201,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
             ...(chat.from !== undefined ? [{ id: "task", says: "Its task", act: () => undefined, under: groupsOf("task", { chat: id, name: chat.name }) }] : []),
             { id: "stops", says: "Stop", act: () => undefined, under: groupsOf("stop", { chat: id, name: chat.name }) },
           ] },
-          { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, ...(chat.open ? [] : [{ id: "bare", says: "Restart without the sandbox…", act: () => askFor({ is: "modal", row: 42, name: chat.name, chat: id }) }]), { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+          { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, ...(chat.open ? [] : [{ id: "bare", says: "Restart without the sandbox…", act: () => askFor({ is: "modal", row: 42, name: chat.name, chat: id }) }]), { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : []), ...tabMoves(pin)] },
         ]}
       />
       <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />

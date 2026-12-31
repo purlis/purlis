@@ -184,7 +184,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   useJoin();
   // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
-  const hand = (one: Tab) => panesOf(one.tree).some((id) => s.chats[id].state === "needs");
+  const hand = (one: Tab) => panesOf(one.tree).some((id) => markOf(s, s.chats[id]) === "needs");
   // Each workspace's own: those in sight stay in sight, and one chosen from the menu takes the place of one that does not wait.
   const where = `${s.project}/${front ? s.chats[front.focus]?.ws : ""}`;
   const was = useRef<Record<string, string[]>>({});

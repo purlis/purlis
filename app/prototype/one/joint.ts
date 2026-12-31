@@ -60,6 +60,8 @@ function agree() {
 
 // ---- A scene ----------------------------------------------------------------------------------------
 /** Every chat that says it needs you has an ask, and only those. */
+export const mineNow = () => mine;
+export const mineWas = (to: typeof mine) => { mine = to; };
 export function start(size: Size = SCENES.busy.size) {
   busy = true;
   mine = {};

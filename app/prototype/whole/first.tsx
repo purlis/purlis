@@ -2,6 +2,7 @@
 // the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
+import { arrives, goOpen, isOpen } from "../one/worlds";
 import { keepVersion, textsOf } from "./folder";
 import { ownWs, ROWS } from "../settings/data";
 import { put as putSettings } from "../settings/state";
@@ -20,13 +21,22 @@ import type { File } from "./data";
 import { forget } from "../notices/told";
 
 export type Way = "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust";
-export const wayTo = (way: Way | null) => set({ way });
+/** The step at which the window was left. Its Back, "Don't open" and Escape lead to the window again, as it was. */
+let left: Way | null = null;
+export const wayTo = (way: Way | null) => { if (way === null) left = null; set({ way }); };
+/** From the window: what is open stays. */
+export const leaveFor = (way: Way) => { left = way; set({ way }); };
+const stay = () => { wayTo(null); toTerminal(); };
+/** One step back; from the step that was opened from the window, back to it. */
+const backFrom = (here: Way) => () => (left === here ? stay() : wayTo("welcome"));
+/** Where what a chat reads goes: to whoever makes the model of the programs this project uses. */
+const leaves = (makers: string[]) => `What a chat reads goes to the maker of its model, here ${makers.join(" and ")}.`;
 
 /** The folders this Mac has here, one of each kind. */
-type Found = { cloned?: boolean; name: string; at: string; repos: string[]; files?: File[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
+type Found = { /** The programs its chats run in, by the maker of their model. */ makers?: string[]; cloned?: boolean; name: string; at: string; repos: string[]; files?: File[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
 const FOLDERS: Found[] = [
   { name: "lantern", at: "~/code/lantern", repos: ["lantern"], isRepo: true, runs: ["npm install"], hosts: ["registry.example.com", "cdn.example.com", "api.example.com"] },
-  { name: "work", at: "~/code/work", repos: ["storefront", "ledger-service", "parcel-api"] },
+  { name: "work", at: "~/code/work", repos: ["storefront", "ledger-service", "parcel-api"], makers: ["Claude", "Codex"] },
   { name: "notes", at: "~/Documents/notes", repos: [], files: [{ name: "drafts", under: [{ name: "opening.md" }] }, { name: "essay.md" }, { name: "reading-list.md" }] },
 ];
 let chosen: Found = FOLDERS[0];
@@ -47,6 +57,12 @@ function Step({ title, says, children, back, main, note }: { /** The answers sta
     (field ?? head.current!).focus();
     field?.setSelectionRange(field.value.length, field.value.length);
   }, [title]);
+  const away = useRef(back); away.current = back;
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key !== "Escape" || !away.current || get().dialog) return; event.preventDefault(); event.stopPropagation(); away.current[1](); };
+    addEventListener("keydown", key, true);
+    return () => removeEventListener("keydown", key, true);
+  }, []);
   return (
     <section className="wi-step">
       <h1 ref={head} tabIndex={-1}>{title}</h1>
@@ -92,15 +108,16 @@ function Create({ enter }: { enter: In }) {
     const to = folderOf(name.value);
     if (!name.value.trim()) return refuse("Give it a name.");
     if (!to) return refuse("Its folder needs a letter or a digit, a to z or 0 to 9.");
-    if (to === "harbour") return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
+    if (to === "harbour" || isOpen(`~/Projects/${to}`)) return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
     name.done();
     enter({ code: "folder", repos: [], files: [], folder: `~/Projects/${to}` }, { project: name.value.trim(), workspace: LATER }, true);
   };
   return (
     <form onSubmit={(event) => { event.preventDefault(); make(); }}>
-      <Step title="New project" back={["Back", () => wayTo("welcome")]} main={<Button type="submit" variant="primary">Make it</Button>}>
+      <Step title="New project" back={["Back", backFrom("create")]} main={<Button type="submit" variant="primary">Make it</Button>}>
         <TextField label="Name" value={name.value} error={error} help={folderSays(name.value, "~/Projects/") ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
         <p className="wi-quiet">It is only on this Mac until you publish it. Chats work in its folder. You can add a repo later.</p>
+        <dl className="pg-sheet wi-facts"><div className="pg-fact"><dt>Leaves this Mac</dt><dd>{leaves(["Claude"])}</dd></div></dl>
       </Step>
     </form>
   );
@@ -129,7 +146,7 @@ function Clone() {
   }, [works]);
   return (
     <form onSubmit={(event) => { event.preventDefault(); go(); }}>
-      <Step title="Clone a project" back={["Back", () => { after = null; wayTo("welcome"); }]} main={<Button type="submit" variant="primary" pending={works !== ""} pendingSays="Cloning">Clone</Button>}>
+      <Step title="Clone a project" back={["Back", () => { after = null; backFrom("clone")(); }]} main={<Button type="submit" variant="primary" pending={works !== ""} pendingSays="Cloning">Clone</Button>}>
         <TextField label="Address" value={from.value} error={error} placeholder="example.com/team/project" spellCheck={false} onChange={(to) => { from.set(to); refuse(undefined); }} />
         {works === "signed" ? <p role="status">Signed in. Cloning {from.value.trim()}</p>
           : <p className="wi-quiet">A private one asks you to sign in. <Button inline variant="ghost" className="wi-link" onPress={() => { after = "clone"; wayTo("signin"); }}>Sign in first</Button></p>}
@@ -151,9 +168,9 @@ function SignIn() {
 }
 /** Stands in for the Mac's own picker, which a page cannot open. */
 const Pick = () => (
-  <Step title="Open a folder" says="The Mac's own picker comes here. Three folders stand in for it." back={["Back", () => wayTo("welcome")]}>
+  <Step title="Open a folder" says="The Mac's own picker comes here. Three folders stand in for it." back={["Back", backFrom("pick")]}>
     <div className="wi-goes">
-      {FOLDERS.map((one) => <Go key={one.name} icon={one.isRepo ? <FolderGit2 aria-hidden="true" /> : <Folder aria-hidden="true" />} name={one.name} says={`${one.at}, ${one.isRepo ? "a repo" : one.repos.length ? `${one.repos.length} repos in it` : "no repo in it"}`} act={() => { chosen = one; wayTo("trust"); }} />)}
+      {FOLDERS.map((one) => <Go key={one.name} icon={one.isRepo ? <FolderGit2 aria-hidden="true" /> : <Folder aria-hidden="true" />} name={one.name} says={`${isOpen(one.at) ? "Open now. " : ""}${one.at}, ${one.isRepo ? "a repo" : one.repos.length ? `${one.repos.length} repos in it` : "no repo in it"}`} act={() => { if (isOpen(one.at)) { left = null; return goOpen(one.at); } chosen = one; wayTo("trust"); }} />)}
     </div>
   </Step>
 );
@@ -165,6 +182,8 @@ function Trust({ enter }: { enter: In }) {
   const facts: [string, ReactNode][] = [
     ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac.` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself."],
     ...(isRepo || repos.length ? [] : [["Versions", "Versions are kept on this Mac. purlis sends them nowhere."] as [string, ReactNode]]),
+    // In sight, on every one of these pages: the text itself does leave (the first hour, third time, M1).
+    ["Leaves this Mac", leaves(chosen.makers ?? ["Claude"])],
     // What a yes lets happen, in plain words; the file's own words small below.
     ...(!own ? [] : [
       ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],
@@ -194,7 +213,7 @@ function Trust({ enter }: { enter: In }) {
   return (
     <Step
       title={`Open ${name}?`} says={own ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
-      back={["Don't open", () => wayTo("welcome")]} note={<span id="wi-more" className="wi-quiet" role="status">{seen ? "" : TO_END}</span>} main={<Button variant="grants" unavailable={!seen} aria-describedby={seen ? undefined : "wi-more"} onPress={yes}>Open project</Button>}
+      back={["Don't open", () => (left ? stay() : wayTo("welcome"))]} note={<span id="wi-more" className="wi-quiet" role="status">{seen ? "" : TO_END}</span>} main={<Button variant="grants" unavailable={!seen} aria-describedby={seen ? undefined : "wi-more"} onPress={yes}>Open project</Button>}
     >
       <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
       {!own && <details className="wi-none"><summary>What was looked for</summary><p>Programs it starts, sites it reaches, plugins, settings for every chat, what its personas may run, and fonts. It has none.</p></details>}
@@ -210,11 +229,15 @@ export function WayIn({ begin }: { begin: () => void }) {
   useLayoutEffect(() => { const window = document.querySelector<HTMLElement>(".w-window"); if (window) window.inert = way !== null; }, [way]);
   if (!way) return null;
   const enter: In = (first, names, local) => {
+    const beside = left !== null;
+    arrives(first.folder ?? names.project, beside);
+    left = null;
     nameThem(names.project, names.workspace);
     ownWs.is = names.workspace; putSettings({ rows: ROWS.filter((one) => one.scope !== "workspace"), limits: ROWS.filter((one) => one.scope !== "workspace"), grants: [] });
-    forget();
+    // What stays open keeps what its terminals were told.
+    if (!beside) forget();
     begin();
-    set({ way: null, local, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], versions: [], keeps: true });
+    set({ way: null, local, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], out: [], versions: [], keeps: true });
     if (first.code === "folder") keepVersion("When you opened it");
     startChat();
     const chat = tabOf(get())!.focus;
@@ -226,7 +249,7 @@ export function WayIn({ begin }: { begin: () => void }) {
       <div className="wi-title" aria-hidden="true">purlis</div>
       <div className="wi-main" data-from="">
         {way === "launch" ? <Launch /> : way === "reopen" ? <Reopen /> : way === "create" ? <Create enter={enter} /> : way === "clone" ? <Clone /> : way === "signin" ? <SignIn /> : way === "pick" ? <Pick /> : way === "trust" ? <Trust enter={enter} /> : (
-          <Step title="Welcome to purlis" says="Agents work on your files here, each in a chat of its own. A project keeps the chats, what they learn and their settings.">
+          <Step title="Welcome to purlis" says="Agents work on your files here, each in a chat of its own. A project keeps the chats, what they learn and their settings." back={left === "welcome" ? [`Back to ${PROJECTS[get().project]}`, stay] : undefined}>
             <div className="wi-goes" data-tree="">
               <Go icon={<FolderOpen aria-hidden="true" />} name="Open a folder" says="Your files, on this Mac" act={() => wayTo("pick")} />
               <Go icon={<CloudDownload aria-hidden="true" />} name="Clone a project" says={offline ? "Needs the network, and there is none now" : "One your team has already"} act={() => wayTo("clone")} />
@@ -239,4 +262,4 @@ export function WayIn({ begin }: { begin: () => void }) {
   );
 }
 /** In the title bar, where "Saved" stands. */
-export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => askFor({ is: "modal", row: 16, name: PROJECTS[0] })}>Only on this Mac</Button>;
+export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => askFor({ is: "modal", row: 16, name: PROJECTS[get().project] })}>Only on this Mac</Button>;

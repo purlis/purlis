@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
 import type { Size } from "../world";
-import { frontOf, get, panesOf, set, showEnd, tabOf, wsOf } from "../whole/store";
+import { frontOf, get, panesOf, say, set, showEnd, tabOf, wsOf } from "../whole/store";
 import { add, make, put as putAsks } from "../notices/queue";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { openPage } from "../whole/pages";
@@ -20,9 +20,17 @@ import { harness, wayTo } from "../whole/first";
 import { findInPane } from "../notices/Term";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
+import { holdCommand, notifyAway } from "./shown";
+import { answer } from "../notices/told";
 import { MORE_ELSEWHERE, SCENES_ELSEWHERE } from "./elsewhere";
 import { Every, showEvery } from "./every";
 
+/** Its own folder, with the sandbox on: the edit is written, the terminal says so, and nothing asks. */
+const ownEdits = () => {
+  const id = frontOf(get());
+  if (!id || id.startsWith("page:")) return;
+  ["src/basket/keep.ts", "src/basket/keep.test.ts"].forEach((file, at) => setTimeout(() => answer(id, `● Edited ${file}\r\n  In its own folder, sandbox on: no question`), 500 + at * 1200));
+};
 declare const __ONE_BUILD__: { n: number; at: string };
 
 type Props = {
@@ -47,11 +55,11 @@ export function Bar(props: Props) {
       <span className="one-build">Build {__ONE_BUILD__.n}, {__ONE_BUILD__.at}</span>
       {open === "decided" && (
         <div className="one-panel one-decided" role="region" aria-label="What is decided" tabIndex={0}>
-          <p>Nothing here is a switch any more. Where the page differs from a line, the line is right.</p>
+          <p>Every line of the list of decisions, in its order. Where the page differs from a line, the line is right, and the line says that it is not built.</p>
           {DECIDED.map((group) => (
             <section key={group.title}>
               <h2>{group.title}</h2>
-              <ul>{group.lines.map((one) => <li key={one.says}><span>{one.says}</span>{one.show && <button type="button" aria-label={`Show me: ${one.says}`} onClick={() => { setOpen(null); one.show!(); }}>Show me</button>}</li>)}</ul>
+              <ul>{group.lines.map((one) => <li key={one.says} data-not={one.not ? "" : undefined}><span>{one.says}{one.not && <b> {one.not}</b>}</span>{one.show && <button type="button" aria-label={`Show me: ${one.says}`} onClick={() => { setOpen(null); one.show!(); }}>Show me</button>}</li>)}</ul>
             </section>
           ))}
         </div>
@@ -89,6 +97,10 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <h2>A chat that works in another workspace</h2>
       <div>{SCENES_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <div>{MORE_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
+      <h2>Decided, and only to be tried here</h2>
+      <div><button type="button" onClick={after(() => { say(holdCommand() ? "Hold ⌘ to see the keys" : "⌘ shows no keys now"); })}>Hold Command shows the keys, on and off</button>
+        <button type="button" onClick={after(notifyAway)}>The one notification of an absence, numbers only</button>
+        <button type="button" onClick={after(ownEdits)}>A chat edits its own folder and does not ask</button></div>
       <h2>The finish</h2>
       <div><button type="button" onClick={after(() => document.documentElement.toggleAttribute("data-few-edges"))}>Fewer edges, on and off</button>
         <button type="button" onClick={after(() => { const on = document.documentElement.toggleAttribute("data-quieter"); document.documentElement.toggleAttribute("data-few-edges", on); set((s) => ({ byHand: { ...s.byHand, right: on ? s.byHand.right ?? false : null } })); })}>Quieter window, on and off</button>

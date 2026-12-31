@@ -2,7 +2,7 @@
 // tab, the palette's second step, a name typed where it stands, an act at once with Undo, or the one line of a pane.
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
-import { wayTo } from "../whole/first";
+import { leaveFor, wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
 import { frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
 import { goTo, put as putSettings } from "../settings/state";
@@ -145,7 +145,7 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   7: { where: "A page in a tab", go: page(7) },
   8: { where: "A page in a tab", go: page(8) },
   10: { where: "The one line of Doctor's page", go: said("Could not read what would move. Nothing was moved", page(8)) },
-  15: { where: "A page of the way in", go: () => wayTo("create") },
+  15: { where: "A page of the way in", go: () => leaveFor("create") },
   21: { where: "A page in a tab", go: page(21) },
   23: { where: "An ask", go: asks("permission", { command: "claude --model lantern-large", short: "Approve claude-large", q: "Approve claude-large?", facts: [{ says: "A chat waits to start. This is the whole command." }], notes: ["From purlis.toml, in this project", "Never approved on this Mac before"], inTerminal: false, more: undefined, yes: { says: "Approve", working: "Approving", done: "claude-large is approved", variant: "grants", ms: 90 }, no: { says: "Not now", done: "Not approved" } }) },
   26: { where: "An ask", go: asks("question", { q: "Should the old column stay until the next release?", short: "Should the old column stay?" }) },

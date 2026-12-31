@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
-import { cannotMerge, doubtsOf, looseSays, pieceOn, truthOf } from "../whole/finished";
+import { aheadOf, cannotMerge, doubtsOf, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
@@ -34,13 +34,15 @@ function branchIn(name: string) {
 
 export function real(one: Modal, of: Of): Modal {
   const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
+  // The question that sends everything out names the project that is open (the first hour, S5).
+  if (one.row === 16) { const turn = one.turn; return { ...swap(one, "lantern's", `${project}'s`), ...(turn ? { turn: (chosen) => swap(turn(chosen), "lantern's", `${project}'s`) } : {}) }; }
   if (one.row === 17) {
     const mine = people(), places = [...new Set(mine.map((each) => each.ws))], n = mine.length;
     if (n === 0) return { ...one, title: `Close project ${project}?`, lines: ["No chat is open in it. Nothing of it on disk goes."], lists: [], answers: last(one, "Close project") };
     return { ...one, title: `Close project ${project} and end ${many(n, "chat")}?`, lines: [`${many(n, "chat ends", "chats end")} in ${list(places)}. Ending a chat ends the program it runs. There is no undo. Nothing of the project on disk goes.`], lists: [{ label: n === 1 ? "The chat that ends" : `The ${n} chats that end`, rows: mine.map(row) }], answers: last(one, `Close and end ${many(n, "chat")}`) };
   }
   if ([70, 71, 73, 74].includes(one.row)) {
-    const name = of.name && (branchNamed(of.name) || people().some((each) => branchOf(each)?.name === of.name)) ? of.name : chat && branchOf(chat)?.name;
+    const name = of.name && ((of.name === "main" && one.row === 73) || branchNamed(of.name) || people().some((each) => branchOf(each)?.name === of.name)) ? of.name : chat && branchOf(chat)?.name;
     if (!name) return nothing(one, "No branch yet", chat ? `${nameOf(chat)} has changed nothing, so it has no branch.` : "Nothing was changed here, so there is no branch.");
     const is = branchIn(name), n = is.loose.length, why = is.t && cannotMerge(is.t), doubts = is.t ? doubtsOf(is.t) : { says: [], short: "" };
     const loose = n ? `${many(n, "changed file")} on it ${n === 1 ? "is" : "are"} not committed. Ask its chat to commit first.` : "";
@@ -51,6 +53,10 @@ export function real(one: Modal, of: Of): Modal {
       facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/sight$/.test(says) ? "Not seen" : "Tests", says]), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
       lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
+    };
+    if (one.row === 73 && name === "main") return aheadOf(s) === 0 ? nothing(one, "Nothing to push", "main has nothing that its remote does not have.") : {
+      ...one, title: `Push ${many(aheadOf(s), "merge")} on main?`, answers: last(one, "Push main"), lines: ["It is pushed as it stands and never forced. Whoever can read the repo sees it. Pull it into your own folder after that."],
+      facts: undefined, lists: [{ label: "What is pushed", rows: Object.entries(s.fin).filter(([, each]) => each.merged && !each.pushed).map(([each]) => ({ text: nameOf(s.chats[each]), says: "to origin/main" })) }], secondStep: undefined,
     };
     if (one.row === 73) return is.commits === 0 ? nothing(one, "Nothing to push yet", ...none) : {
       ...one, title: `Push ${name} and open its pull request?`, answers: last(one, `Push ${many(is.commits, "commit")}`),
@@ -84,8 +90,8 @@ export function real(one: Modal, of: Of): Modal {
     if (one.row === 41) return swap(one, "Rename the column", mine);
     if (one.row === 27) return { ...one, title: `Brief of ${mine}`, lines: [`Sent by ${from ? nameOf(from) : "you"}, to ${chat.who}. It works in ${chat.ws}${place ? `, on ${place[1]} in ${place[0]}` : ""}.`, from ? "The brief, as the chat wrote it. purlis did not write it." : "The brief, as you wrote it."], fields: one.fields.map((each) => ({ ...each, sample: `${mine}. Say what you changed, and what is still open.` })) };
     if (one.row === 36) return { ...one, title: `Stop task '${mine}'?`, lines: [`It is ${SAYS[chat.state] ?? chat.state}.`, ...(work.length ? [`${many(work.length, "task it asked for is", "tasks it asked for are")} still at work: ${list(work.map(nameOf))}.`] : [])], fields: work.length ? swap(one.fields, "Audit every call site of the old formatter", mine) : [] };
-    if (one.row === 37) return { ...one, title: `Stop ${mine}${all.length ? " and everything below it" : ""}?`, lines: [all.length ? `${mine} and the ${many(all.length, "chat")} below it end, deepest first. A chat that another chat started gets one short turn first, to write what it did. Nothing outside them is touched. There is no undo.` : `${mine} ends. There is no undo.`], lists: goes(`What ends, ${many(all.length + 1, "chat")}`, [chat, ...all]), answers: last(one, `Stop ${many(all.length + 1, "chat")}`) };
-    return work.length === 0 ? nothing(one, "No task is at work", `Nothing below ${mine} is working, so there is nothing to stop.`) : { ...one, title: `Stop the ${many(work.length, "task")} of ${mine}?`, lines: [`${work.length === 1 ? "The task" : `The ${work.length} tasks`} at work below ${mine} end${work.length === 1 ? "s" : ""}, deepest first. Each gets one short turn to say what it did, where it can be given one. ${mine} keeps running. There is no undo.`], lists: goes(`Under ${mine}`, work), answers: last(one, `Stop ${many(work.length, "task")}`) };
+    if (one.row === 37) return { ...one, title: `Stop ${mine}${all.length ? " and everything below it" : ""}?`, lines: [all.length ? `${mine} and the ${many(all.length, "chat")} below it stop, deepest first. A chat that another chat started gets one short turn first, to write what it did. Nothing outside them is touched.` : `${mine} stops. The chat stays.`], lists: goes(`What stops, ${many(all.length + 1, "chat")}`, [chat, ...all]), answers: last(one, `Stop ${many(all.length + 1, "chat")}`) };
+    return work.length === 0 ? nothing(one, "No task is at work", `Nothing below ${mine} is working, so there is nothing to stop.`) : { ...one, title: `Stop the ${many(work.length, "task")} of ${mine}?`, lines: [`${work.length === 1 ? "The task" : `The ${work.length} tasks`} at work below ${mine} stop${work.length === 1 ? "s" : ""}, deepest first. Each gets one short turn to say what it did, where it can be given one. ${mine} keeps running.`], lists: goes(`Under ${mine}`, work), answers: last(one, `Stop ${many(work.length, "task")}`) };
   }
   if ([32, 50, 51].includes(one.row) && of.name) {
     const next = swap(swap(one, "src/checkout.ts", of.name), "checkout.ts", of.name), busy = people().find((each) => branchOf(each)?.name === "basket-survives-a-reload");

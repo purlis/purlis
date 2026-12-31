@@ -61,6 +61,8 @@ import { choicesOf as settingsChoices } from "../settings/versions";
 import { drawLook, joined, look as lookNow, openSettings, start, turnSettings } from "./joint";
 import { Bar } from "./Bar";
 import { bench, program } from "./bench";
+import { forgetWorlds, redraw } from "./worlds";
+import { isFolder } from "../whole/folder";
 import { reduceMotionInPurlis } from "../../src/theme/motion";
 
 fetchFacesWith(async (asset) => {
@@ -98,7 +100,8 @@ const forScripts = bench();
 function Saved() {
   const s = useAll();
   const stuck = useQ().asks.find((one) => one.kind === "save" && one.project === s.project);
-  if (s.local) return <OnlyHere />;
+  // A folder without a repo is saved nowhere either: the same words as for a new project (the first hour, S4).
+  if (s.local || isFolder(s)) return <OnlyHere />;
   if (stuck) {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
     return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Project not saved</span></Button>;
@@ -165,6 +168,7 @@ function App() {
   const theme = useMemo(() => themeOf(look), [look]);
   const [choices] = useState<Choices>(() => choicesOf("m"));
   const [run, setRun] = useState(0);
+  redraw.it = () => { opened.clear(); setRun((n) => n + 1); };
   return (
     <Look.Provider value={{ theme, choices, two: true }}>
       <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: inWalk }}>
@@ -174,7 +178,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { nameThem(); ownWs.is = null; putSettings({ rows: ROWS, limits: ROWS, grants: GRANTS }); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
+          onScene={(size) => { forgetWorlds(); nameThem(); ownWs.is = null; putSettings({ rows: ROWS, limits: ROWS, grants: GRANTS }); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
         />
       )}
     </Look.Provider>

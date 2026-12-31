@@ -114,7 +114,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
   const page = drawnOf(s.page);
   const pools = s.page === "you.machine.pools" && !finding;
   const pool = pools && s.pool !== "" && (!one || s.inPool) ? poolOf(s.pool) : undefined;
-  const says = `${LEVEL_SAYS[listed.level].whose}. ${s.page === "you.allowed" ? "On this machine" : SCOPE[listed.level]}.`;
+  const says = `${LEVEL_SAYS[listed.level].whose}. ${s.page === "you.allowed" ? "Everything you allowed for longer than once" : SCOPE[listed.level]}.`;
   const head = (title: string, under: string, more: { back?: boolean; to?: () => void; menu?: boolean; pool?: boolean; children?: React.ReactNode } = {}) => (
     <header className="sf-head r2-head">
       <div className="r2-title">

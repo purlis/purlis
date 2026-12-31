@@ -93,7 +93,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const [kept, setKept] = useState<{ id: string; more: number } | null>(null);
   const first = told.find((one) => one.id === kept?.id) ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
-  const lined = first !== undefined && opensLine(first, back) && !all.folded.includes(first.id);
+  // A new chat's terminal draws no question of its own: with Asks folded this line is its only way to answer (the first hour, S2).
+  const alone = first !== undefined && /:new\d+$/.test(id) && !(s.right.top === "asks" && !s.shut.right && document.querySelector('[data-view="asks"]') !== null);
+  const lined = first !== undefined && (alone || opensLine(first, back)) && !all.folded.includes(first.id);
   const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
   const place = document.documentElement.dataset.question === "line" ? "high" : slim ? (spot === "head" ? "high" : spot) : low ? "head" : spot;
   const which = first?.id ?? over?.ask.id;
