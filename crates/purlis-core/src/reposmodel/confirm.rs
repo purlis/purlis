@@ -43,7 +43,8 @@ pub enum ConfirmAction {
 }
 
 impl ConfirmAction {
-    /// The refusal of an action not built yet, in words no window draws; `None` for one that is.
+    /// The refusal of an action not built yet (phase 4 of #7990), in words no window draws; `None`
+    /// for one that is.
     pub(crate) fn not_built(self) -> Option<String> {
         match self {
             Self::Remove | Self::ClearBuildOutputs => None,

@@ -13,7 +13,8 @@
 //! 4. What did not go is answered with its reason, never left out.
 //!
 //! **A list does only what it is for** ([`ConfirmList::action`]): one for Clear build outputs
-//! removes no folder ([`clearing`]), and one for an act not built yet is refused.
+//! removes no folder ([`clearing`]), and one for an act not built yet
+//! (phase 4 of #7990) is refused.
 //!
 //! Nothing here is counted or tried again: a failure of the person's own act is a failure at
 //! once (R-195), so the schedule is not told of these runs.

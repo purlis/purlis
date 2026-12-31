@@ -78,9 +78,12 @@ pub(super) fn carry_out(
         }
         let each: Vec<Folder> = ready.iter().map(|(folder, _)| folder.clone()).collect();
         // Read after the sweep: a computer that slept meanwhile makes an output in use look old.
-        let came = with
-            .steps
-            .clear_chosen(&each, &swept, (with.clocks_agree)(), with.stopped);
+        let came = if each.is_empty() {
+            Vec::new()
+        } else {
+            with.steps
+                .clear_chosen(&each, &swept, (with.clocks_agree)(), with.stopped)
+        };
         for (folder, came) in came {
             if let Some((_, at)) = ready.iter().find(|(one, _)| *one == folder) {
                 went.insert(at.clone(), came);
