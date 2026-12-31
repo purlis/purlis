@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use purlis_session_protocol::session::{FetchedFolder, FolderCameTo};
+use purlis_session_protocol::session::{FetchedFolder, FolderCameTo, Holder};
+
+use crate::makingroom::Short;
 
 /// The file of the chats this host knows, in its own folder.
 pub const KNOWN_CHATS: &str = "chats.jsonl";
@@ -42,6 +44,27 @@ pub trait Clears: Send + Sync + 'static {
             folder: asked.folder.clone().unwrap_or_default(),
             why: "this runner removes no folders".into(),
         }
+    }
+
+    /// **Whether the disk that holds `projects` is short of room** for `needs` more bytes (#10752):
+    /// below its floor, or with fewer free. `None` where it is not, or its free space cannot be
+    /// read.
+    fn short(&self, projects: &Path, needs: u64) -> Option<Short> {
+        let _ = (projects, needs);
+        None
+    }
+
+    /// **Clears what may go to make room for `needs` bytes**, by the same rule as a look and never
+    /// beside one, then waits at most `within` for that space to come free.
+    fn make_room(&self, host: &dyn ChatsHere, needs: u64, within: Duration) {
+        let _ = (host, needs, within);
+    }
+
+    /// **What holds the disk of `projects`**, by kind and size, each kind that could be measured.
+    /// It answers at once: `None` while that is being measured, which this starts.
+    fn holders(&self, projects: &Path) -> Option<Vec<Holder>> {
+        let _ = projects;
+        Some(Vec::new())
     }
 }
 
@@ -310,6 +333,8 @@ struct Now {
     /// Where each chat that is starting will stand, or somewhere below it.
     starting: Vec<(u64, PathBuf)>,
     clearing: Vec<(u64, PathBuf)>,
+    /// Where each chat whose start waits for room is to stand.
+    waiting: Vec<(u64, PathBuf)>,
 }
 
 impl Now {
@@ -330,6 +355,7 @@ impl Drop for Hold {
         let mut now = lock(&self.of.now);
         now.starting.retain(|(id, _)| *id != self.id);
         now.clearing.retain(|(id, _)| *id != self.id);
+        now.waiting.retain(|(id, _)| *id != self.id);
         drop(now);
         self.of.let_go.notify_waiters();
     }
@@ -426,11 +452,28 @@ impl Holds {
         }
     }
 
+    /// **A chat is to stand in `cwd`, once there is room for its start** (#10752): that folder is
+    /// not cleared to make the room, and whatever else is below it may be, so a start in a
+    /// workspace's folder does not keep every branch folder of that workspace. `None` where
+    /// `cwd` is not there, so holds nothing to clear.
+    pub(crate) fn waiting(self: &Arc<Self>, cwd: &Path) -> Option<Hold> {
+        let cwd = std::fs::canonicalize(cwd).ok()?;
+        let mut now = lock(&self.now);
+        let id = now.next();
+        now.waiting.push((id, cwd));
+        Some(Hold {
+            of: Arc::clone(self),
+            id,
+        })
+    }
+
     /// **`folder` is being cleared**, or `None` where a chat is starting there.
     pub(crate) fn clearing(self: &Arc<Self>, folder: &Path) -> Option<Hold> {
         let folder = std::fs::canonicalize(folder).ok()?;
         let mut now = lock(&self.now);
-        if now.starting.iter().any(|(_, at)| meet(&folder, at)) {
+        if now.starting.iter().any(|(_, at)| meet(&folder, at))
+            || now.waiting.iter().any(|(_, at)| at.starts_with(&folder))
+        {
             return None;
         }
         let id = now.next();

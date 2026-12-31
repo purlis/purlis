@@ -85,7 +85,9 @@
 //! 3. Every record above is rewritten, each step a no-op when it has already happened: a
 //!    worktree already repaired lists under its new path and maps to nothing, a pointer that
 //!    already says `<new>` does not say `<old>`, a block without `<old>` in it is not written.
-//! 4. The journal is removed, and only when every step succeeded.
+//! 4. The journal is removed, and only when every step succeeded. Where all that is left is what a
+//!    sandboxed chat may not look at, the reports kept for the workspace, the journal says so, and the
+//!    app removes it as it opens the project ([`kept_reports_follow`]).
 //! 5. A LIVE workspace's tracked files moved, so the plane is saved once — one save, not a
 //!    commit of its own (ADR 0051).
 //!
@@ -422,6 +424,9 @@ struct Journal {
     to: String,
     #[serde(default)]
     moved: bool,
+    /// Everything followed but the reports kept for the workspace, which the app sees to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    only_reports_left: bool,
 }
 
 /// `path` as the operator knows it: from the plane root, as `.charter/app/reopen.json`.
@@ -581,6 +586,7 @@ pub fn rename(request: &Request, say: Sink) -> u8 {
             from: old.to_string(),
             to: new.to_string(),
             moved: false,
+            only_reports_left: false,
         };
         if let Err(why) = write_journal(root, &journal) {
             say(Say::Fail(
@@ -745,7 +751,8 @@ fn finish(request: &Request, say: Sink) -> u8 {
     if crashed(Step::Pointers) {
         return 1;
     }
-    left.extend(rename_state(root, old, new));
+    let (of_state, reports_left) = rename_state(root, old, new);
+    left.extend(of_state);
     if crashed(Step::State) {
         return 1;
     }
@@ -791,7 +798,17 @@ fn finish(request: &Request, say: Sink) -> u8 {
         return 1;
     }
 
+    let journal = Journal {
+        from: old.to_string(),
+        to: new.to_string(),
+        moved: true,
+        only_reports_left: left.is_empty() && reports_left.is_some(),
+    };
+    left.extend(reports_left);
     if !left.is_empty() {
+        if let Err(why) = write_journal(root, &journal) {
+            left.push(format!("what is left was not recorded ({why})"));
+        }
         say(Say::Fail(
             format!(
                 "Renamed workspaces/{old} to workspaces/{new}, but not everything that names it \
@@ -1150,10 +1167,11 @@ fn follow_in_links(
     crate::work::log::follow_rename(root, old, new, &device, jiff::Timestamp::now())
 }
 
-/// The state charter keeps under the workspace's name in `.charter/`, moved to the new one.
-fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
+/// The state charter keeps under the workspace's name in `.charter/`, moved to the new one: what was not,
+/// and apart from it the kept reports, where this chat's sandbox leaves them to the app.
+fn rename_state(root: &Path, old: &str, new: &str) -> (Vec<String>, Option<String>) {
     let state = crate::names::state(root);
-    let mut left = Vec::new();
+    let (mut left, mut reports_left) = (Vec::new(), None);
     for (from, to) in [
         (
             state.join("workspace-arrivals").join(old),
@@ -1169,13 +1187,14 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
         ),
     ] {
         if let Err(why) = move_over(root, &from, &to) {
-            // Where the chat's sandbox denies it what waits for a chat's next turn (a harness
-            // whose hooks run outside its sandbox, D-T59-19), a rename run inside that chat
-            // leaves the reports kept for the workspace, and says who moves them instead.
+            // A sandboxed chat is denied what waits for a chat's next turn, of whatever harness
+            // (ADR 0067 as amended 2026-12-29), and may not be able to tell whether any does. So a
+            // rename run inside one leaves the reports kept for the workspace, and says who moves
+            // them instead.
             if from.starts_with(crate::handback::dir(root))
                 && why.kind() == std::io::ErrorKind::PermissionDenied
             {
-                left.push(format!(
+                reports_left = Some(format!(
                     "{} was not moved: this chat's sandbox does not let it move kept reports; \
                      the app moves them when the project is next opened",
                     from.display()
@@ -1189,7 +1208,7 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
             ));
         }
     }
-    left
+    (left, reports_left)
 }
 
 /// **The reports kept for a workspace follow a rename a sandboxed chat could not finish**
@@ -1199,10 +1218,12 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
 /// cannot move `handbacks/workspace-<old>`, so it leaves its journal behind ([`journal_path`]) with the
 /// move made. Where that journal says so, the old workspace is gone and the new one is there,
 /// the kept reports are moved under the new name, where the next chat to start in it reads
-/// them. Nothing else of the rename is finished here: the same command, run again, does that.
+/// them. Nothing else of the rename is finished here: the same command, run again, does that. Where the
+/// journal says that nothing else is left, it is removed, whether or not any were kept.
 ///
 /// The journal is a file a chat can write. All it can do here is move reports kept for a
-/// workspace that no longer exists to one that does, both names held to a workspace's rule.
+/// workspace that no longer exists to one that does, both names held to a workspace's rule, and
+/// have itself removed.
 pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
     let Some(journal) = read_journal(root) else {
         return Ok(false);
@@ -1217,43 +1238,53 @@ pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     let from = crate::handback::dir(root).join(format!("workspace-{old}"));
-    if std::fs::symlink_metadata(&from).is_err() {
-        return Ok(false);
+    let any = there(&from)?.is_some();
+    if any {
+        let to = crate::handback::dir(root).join(format!("workspace-{new}"));
+        move_over(root, &from, &to)?;
     }
-    move_over(
-        root,
-        &from,
-        &crate::handback::dir(root).join(format!("workspace-{new}")),
-    )?;
-    Ok(true)
+    if journal.only_reports_left {
+        std::fs::remove_file(journal_path(root))?;
+    }
+    Ok(any)
+}
+
+/// What is at `path`: none only where nothing is. That it cannot be looked at, as in a sandbox that denies
+/// it, is an error.
+fn there(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
 }
 
 /// Moves `from` to `to`. A directory that is already at `to` takes `from`'s entries one by one,
 /// so two reports left for one workspace are both kept; a file already at `to` is newer than
 /// the one it replaces, which is dropped.
 fn move_over(root: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
-    let Ok(found) = std::fs::symlink_metadata(from) else {
+    let Some(found) = there(from)? else {
         return Ok(());
     };
     crate::contain::no_link_on_the_way(root, from)?;
     crate::contain::no_link_on_the_way(root, to)?;
-    match std::fs::symlink_metadata(to) {
-        Err(_) => std::fs::rename(from, to),
+    match there(to)? {
+        None => std::fs::rename(from, to),
         // A case-only rename on a case-insensitive disk: `to` IS `from`, and renaming it is
         // what changes its case. The merge below would delete it as a duplicate of itself.
-        Ok(_) if same_entry(from, to) => std::fs::rename(from, to),
-        Ok(there) if found.is_dir() && there.is_dir() => {
+        Some(_) if same_entry(from, to) => std::fs::rename(from, to),
+        Some(other) if found.is_dir() && other.is_dir() => {
             for entry in std::fs::read_dir(from)? {
                 let entry = entry?;
                 let target = to.join(entry.file_name());
-                if std::fs::symlink_metadata(&target).is_err() {
+                if there(&target)?.is_none() {
                     std::fs::rename(entry.path(), target)?;
                 }
             }
             std::fs::remove_dir_all(from)
         }
-        Ok(_) if found.is_dir() => std::fs::remove_dir_all(from),
-        Ok(_) => std::fs::remove_file(from),
+        Some(_) if found.is_dir() => std::fs::remove_dir_all(from),
+        Some(_) => std::fs::remove_file(from),
     }
 }
 

@@ -22,6 +22,10 @@ const REFUSED_FOR: Duration = Duration::from_secs(75);
 /// The most characters of the cluster's or kubectl's words a refusal repeats.
 const MOST_REPEATED: usize = 400;
 
+/// The most characters of the operator's own refusal it repeats: room for every label and
+/// annotation that names (#11092, `operator/src/vouch.rs`, `labelled_as_ours`).
+const MOST_REFUSAL: usize = 1500;
+
 /// How long a claim is waited on, and how often it is read.
 pub(super) struct Waits {
     /// What the pool waits, not counting the time its runner waits for a node or its image.
@@ -209,10 +213,10 @@ pub(super) fn said_of(held: &serde_json::Value) -> Option<String> {
             .join(": ")
     });
     let said: Vec<String> = no_key_of(held)
-        .map(|(why, _)| why.to_owned())
+        .map(|(why, _)| (why.to_owned(), MOST_REFUSAL))
         .into_iter()
-        .chain(ready)
-        .map(|said| crate::shown::one_line(said.trim_end_matches('.'), MOST_REPEATED))
+        .chain(ready.map(|ready| (ready, MOST_REPEATED)))
+        .map(|(said, most)| crate::shown::one_line(said.trim_end_matches('.'), most))
         .filter(|said| !said.is_empty())
         .collect();
     (!said.is_empty()).then(|| said.join(". "))

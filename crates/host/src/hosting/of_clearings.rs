@@ -64,8 +64,39 @@ impl Hosting {
         Ok(Answer::FolderLetGo { came_to })
     }
 
+    /// What clears its chats' build outputs, where something does.
+    pub(crate) fn clears(&self) -> Option<Arc<dyn Clears>> {
+        self.inner.clears.get().cloned()
+    }
+
+    /// The clearing that runs for a send or a start (#10752).
+    pub(crate) fn making(&self) -> &Arc<crate::makingroom::Making> {
+        &self.inner.making
+    }
+
+    /// The sends that wait for room now (#10752).
+    pub(crate) fn waiting_for_room(&self) -> &crate::makingroom::Waiting {
+        &self.inner.waiting_for_room
+    }
+
+    /// How long a send or a start waits for room.
+    pub(crate) fn making_room_within(&self) -> std::time::Duration {
+        self.inner
+            .making_room_within
+            .get()
+            .copied()
+            .unwrap_or(crate::makingroom::MAKING_ROOM_WITHIN)
+    }
+
+    /// A host that waits `within` for room: a test's, which cannot wait as long.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_room_at_most(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.making_room_within.set(within);
+        self
+    }
+
     /// Whether the project at `path` is one this host keeps for its desktop.
-    fn keeps(&self, path: &Path) -> bool {
+    pub(crate) fn keeps(&self, path: &Path) -> bool {
         self.inner.projects.get().is_some_and(|projects| {
             std::fs::canonicalize(projects).is_ok_and(|projects| path.starts_with(projects))
         })
@@ -84,6 +115,27 @@ impl Hosting {
             .and_then(|launch| launch.cwd.as_ref())
             .map(PathBuf::from);
         Some(self.inner.holds.starting(&at.path, cwd.as_deref()).await)
+    }
+
+    /// **`start` waits for room at `at`** (#10752): the folder it is to stand in is not cleared
+    /// for it until this is dropped. That is its launch's, else the one this host composes it in,
+    /// the branch folder or workspace it names.
+    pub(super) fn is_to_stand(&self, at: &HeldAt, start: &StartProgram) -> Option<Hold> {
+        if !self.keeps(&at.path) {
+            return None;
+        }
+        let launched = start.launch.as_ref().and_then(|launch| launch.cwd.as_ref());
+        let cwd = launched.map(PathBuf::from).unwrap_or_else(|| {
+            let mut cwd = at.path.clone();
+            if let Some(workspace) = &start.workspace {
+                cwd.extend(["workspaces", workspace.as_str()]);
+                if let Some(folder) = &start.branch_folder {
+                    cwd.extend([".worktrees", folder.repo.as_str(), folder.piece.as_str()]);
+                }
+            }
+            cwd
+        });
+        self.inner.holds.waiting(&cwd)
     }
 
     /// Notes that the chat `program` stands in `cwd`, open.

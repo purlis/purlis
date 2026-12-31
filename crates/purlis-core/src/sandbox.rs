@@ -2102,39 +2102,6 @@ pub fn git_folder_pins_whole_of(root: &Path) -> Result<Vec<PathBuf>, PathBuf> {
 }
 
 impl Denied {
-    /// **These denials, and what waits to be told to a chat on its next turn**
-    /// (`<state>/handbacks/`, D-T59-19): the reports of the chats it dispatched, and purlis's
-    /// own word on a dispatch the person was asked about (#1436, #1437). Neither read nor
-    /// written, under every spelling of the state folder.
-    ///
-    /// **Only for a harness whose hooks run outside its sandbox**
-    /// ([`crate::harness::adapter::HarnessAdapter::sandbox_holds_what_it_starts`] says no).
-    /// The app leaves those files and purlis's hooks take them, reading and then removing
-    /// each. Where the sandbox confines the harness's tools and not its hooks, nothing inside
-    /// it needs the folder, and a chat that could write there could put a line in purlis's
-    /// voice into another chat's turn. Where the sandbox is a wrap around the whole harness,
-    /// its hooks run inside it, and denying the folder would cut every report off: there it
-    /// stays as it was, until delivery moves onto the hook socket (#1457), and what stands is
-    /// the check each file gets as it is read ([`crate::handback`]).
-    #[must_use]
-    pub fn and_what_waits_for_a_chat(mut self, root: &Path) -> Self {
-        for state in crate::names::STATE_DIR.spellings() {
-            let path = root.join(state).join(crate::handback::DIR_NAME);
-            // Under every spelling of its name where its write denial is ([`kept_by_purlis`]
-            // holds the state folder so on macOS).
-            let any_case = self.paths.iter().any(|it| it.path == path && it.any_case);
-            self.paths.push(Denial {
-                class: Class::Integrity,
-                path,
-                access: Access::ReadWrite,
-                named: None,
-                reach: Reach::AndBelow,
-                any_case,
-            });
-        }
-        self
-    }
-
     /// The denials for a chat in the plane at `root`, on `machine`.
     pub fn of(root: &Path, machine: &Machine) -> Self {
         crate::forklock::counting::note_a_denial_build();
@@ -2709,14 +2676,15 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::hookwire::spool::dir_for(&app.join("hooks.sock")),
             Access::ReadWrite,
         );
-        // Every report a chat is handed (#1436): written by the app alone, and read by the
-        // hook of the chat it waits for, which may run inside the sandbox (Codex, opencode), so
-        // read, never written. Claude Code's hooks run outside it, and its chats are kept from
-        // reading it too (`Denied::and_what_waits_for_a_chat`).
+        // What waits to be told to a chat on its next turn (D-T59-19), neither read nor written:
+        // the reports of the chats it dispatched, purlis's own word on a dispatch the person was
+        // asked about, and the messages between them (#1436, #1437, #1442). The app writes each. A
+        // hook outside the sandbox reads them there, and one inside it is handed them by the app
+        // ([`crate::dispatched::What::WaitingReports`], [`crate::dispatched::What::Messages`]).
         deny(
             Class::Integrity,
             root.join(state).join(crate::handback::DIR_NAME),
-            Access::Write,
+            Access::ReadWrite,
         );
         // Every dispatch's record, neither read nor written (#1452, D-1452-11): a brief or a
         // report written for one persona is not for a chat running as another. A chat gets
@@ -3882,8 +3850,7 @@ fn names_in(
 /// **Every path no chat in the plane at `root` may read**, each as written and as the kernel
 /// names it: the vaults and their keys, purlis's own records a chat is kept from (its hook
 /// spool, every dispatch's record, what waits to be told to a chat), and the person's
-/// credentials on this machine. The read half of [`Denied::of`], with what
-/// [`Denied::and_what_waits_for_a_chat`] adds for every harness.
+/// credentials on this machine. The read half of [`Denied::of`].
 ///
 /// What the window's own file reads leave out too (`crate::files`, the plane root's files):
 /// the window's exclusion list and the sandbox's read denials are one list.
@@ -3897,13 +3864,8 @@ pub fn kept_from_reading(root: &Path, machine: &Machine) -> Result<Vec<PathBuf>,
     if let Some(why) = untold {
         return Err(why);
     }
-    let denied = Denied {
-        paths,
-        ..Denied::default()
-    }
-    .and_what_waits_for_a_chat(root);
     let mut out: Vec<PathBuf> = Vec::new();
-    for denial in denied.paths {
+    for denial in paths {
         if denial.access != Access::ReadWrite {
             continue;
         }
@@ -8798,19 +8760,7 @@ pub(crate) fn applied_of(
     root: &Path,
     machine: &Machine,
 ) -> Result<Applied, NotStarted> {
-    // What waits for a chat's next turn is denied where the harness's hooks, which deliver
-    // it, run outside the sandbox ([`Denied::and_what_waits_for_a_chat`]).
-    let with_what_waits;
     let wrapped = machine.purlis_wraps(harness);
-    let compiled = if harness.adapter().sandbox_holds_what_it_starts() || wrapped {
-        compiled
-    } else {
-        with_what_waits = Compiled {
-            denied: compiled.denied.clone().and_what_waits_for_a_chat(root),
-            ..compiled.clone()
-        };
-        &with_what_waits
-    };
     // No door opens for a Claude Code chat (#2019): a listen grant gives it nothing, neither in
     // its own sandbox's settings nor through its proxy.
     let unserving;

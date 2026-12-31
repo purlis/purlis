@@ -1905,12 +1905,50 @@ pub fn late_handbacks(root: &std::path::Path, place: &purlis_core::active::Place
     })
 }
 
+/// **The reports waiting for `whose`, this chat or its place, as the app hands them over** (#10619): what a
+/// hook inside the chat's sandbox asks, which cannot read where they wait. The app goes by the place it
+/// recorded, and is told the one this hook takes the chat to be at only to say whether reports are kept
+/// there. None where no app answers, and where an older one does not know the word.
+fn waiting_at_the_app(whose: purlis_core::handback::For<'_>) -> Option<Reports> {
+    let of_its_place = matches!(whose, purlis_core::handback::For::Place(_));
+    let taken_to_be_at = purlis_core::handback::folder_of(whose).filter(|_| of_its_place);
+    let over = crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let what = What::WaitingReports {
+            of_its_place,
+            taken_to_be_at,
+        };
+        let asked = Ask::Task(Box::new(Asked { chat, what }));
+        match asking.ask(&asked, A_HOOK_WAITS) {
+            Ok(Answer::Task(answered)) => match *answered {
+                Answered::WaitingReports { waiting } => Some(waiting),
+                _ => None,
+            },
+            _ => None,
+        }
+    })
+    .answer()
+    .flatten()?;
+    Some(Reports {
+        handed: over.reports,
+        are_refused: over.kept_elsewhere,
+        folder: over.folder,
+        names: over.names,
+    })
+}
+
 /// [`handbacks`], where `asks` is what the app is asked of the files in a folder.
 fn handbacks_the_app_says(
     root: &std::path::Path,
     whose: purlis_core::handback::For<'_>,
     asks: impl Fn(String, Vec<String>) -> What,
 ) -> Reports {
+    if purlis_core::sandbox::writes_are_sandboxed()
+        && let Some(reports) = waiting_at_the_app(whose)
+    {
+        return reports;
+    }
+    // In a sandbox, an older app, whose chats may read the folder: asked of the files there, as it knows.
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Reports::default();

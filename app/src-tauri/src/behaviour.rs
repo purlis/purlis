@@ -369,6 +369,7 @@ mod on_a_cluster_pool;
 mod pool_ended_folder;
 mod pool_existing_branch;
 mod pool_journey;
+mod pool_makes_room;
 mod pool_setup;
 mod pool_setup_try;
 mod pool_task_branch;
@@ -528,15 +529,21 @@ pub(crate) fn in_a_remote_docker_pool() -> Option<Target> {
 /// starts its window again (#6271): what a test of the pool's own records reads.
 pub(crate) fn a_remote_docker_pool()
 -> Option<(Target, crate::runnerlinks::Machine, String, AWindowAgain)> {
+    a_remote_docker_pool_through(purlis_core::dockerpool::Docker::at(
+        std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
+    ))
+}
+
+/// [`a_remote_docker_pool`], its engine reached through `docker`.
+pub(crate) fn a_remote_docker_pool_through(
+    docker: purlis_core::dockerpool::Docker,
+) -> Option<(Target, crate::runnerlinks::Machine, String, AWindowAgain)> {
     let (Ok(image), Ok(route)) = (
         std::env::var(DOCKER_POOL_IMAGE),
         std::env::var(REMOTE_DOCKER_ROUTE),
     ) else {
         return None;
     };
-    let docker = purlis_core::dockerpool::Docker::at(
-        std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
-    );
     // Its forwards and settings beside this target's own config home, inside the test fence.
     let folder = tempfile::tempdir().expect("a folder for the machine's settings");
     let docker = docker.with_settings_in(folder.path().join("docker-settings"));

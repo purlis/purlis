@@ -946,6 +946,12 @@ use crate::view::{Limits, Views};
 /// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
 /// repeat what it does not know, as it did.
 ///
+/// 1.140 has a runner's host make room before it takes a send of code or starts a chat (#10752,
+/// D-DISK-8): it says so to the link that asked while it does ([`Pushed::MakingRoom`],
+/// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
+/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.140 reads
+/// that refusal as before and is pushed no word of it.
+///
 /// 1.141 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
 /// runner may let that branch folder go (#10328, ADR 0078 as amended 2026-12-30,
 /// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
@@ -979,6 +985,13 @@ pub const HOME_STOPS: Version = Version {
 pub const GIVES_MASKS: Version = Version {
     major: 1,
     minor: 139,
+};
+
+/// The version that first hears that a runner is making room ([`Pushed::MakingRoom`], #10752): a
+/// link before is pushed no word of it.
+pub const MAKES_ROOM: Version = Version {
+    major: 1,
+    minor: 140,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -1609,6 +1622,10 @@ pub const NOT_ANSWERED: &str = "not_answered";
 /// more than its disk has free. Its data says how many bytes the send needs and how many are
 /// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
 /// taken, and sending it again finds no more room.
+///
+/// From 1.140 a chat's start may be refused it too, with nothing started, and the runner has made
+/// what room it could first (#10752): its data then names what holds the disk
+/// ([`RefusalData::holders`]).
 pub const NO_ROOM: &str = "no_room";
 
 /// A send of code ended short of the length its client named (1.109, #9345,
@@ -4566,6 +4583,38 @@ pub struct RefusalData {
     /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_held: Option<u64>,
+    /// **What holds the disk** ([`NO_ROOM`], 1.140, #10752): the largest first, at most
+    /// [`MOST_HOLDERS`], by kind and size alone. One that was not measured is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<Holder>,
+}
+
+/// How many holders of a disk a refusal names ([`RefusalData::holders`]).
+pub const MOST_HOLDERS: usize = 3;
+
+/// **One kind of what holds a runner's disk, and how much** (1.140, #10752): never a path, a
+/// folder, a branch or a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub kind: HolderKind,
+    pub bytes: u64,
+}
+
+/// What holds a runner's disk, as a word ([`Holder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HolderKind {
+    /// The branch folders of its projects, with the build outputs in them.
+    BranchFolders,
+    /// The package and compile caches of its projects.
+    Caches,
+    /// The rest of its projects: their clones, and what they keep.
+    Repositories,
+    /// Its profiles: their sign-ins and conversations.
+    Profiles,
+    /// A kind of a later minor this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl RefusalData {
@@ -4773,6 +4822,12 @@ pub enum Pushed {
         send_id: u64,
         bytes: u64,
         phase: FetchPhase,
+    },
+    /// **The runner is making room** for what this link asked, a send of code or a start, or has
+    /// stopped (1.140, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
+    /// by a relaying host to the window alone.
+    MakingRoom {
+        going: bool,
     },
     /// **A terminal asks this window for a grade** (1.63, SK-61, #3241): pushed to one `local-ui`
     /// link that holds `project` on this host, which answers with [`Command::AnswerGrade`].
@@ -5250,7 +5305,7 @@ impl Pushed {
             | Pushed::MarkForAPhone(_)
             | Pushed::StartForAPhone(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
-            Pushed::CodeFetchProgress { .. } => Some(Power::Code),
+            Pushed::CodeFetchProgress { .. } | Pushed::MakingRoom { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
             | Pushed::Missed { .. }
@@ -5341,6 +5396,7 @@ wire_words!(Pushed {
     NotHeld => "not_held",
     EngineDownload => "engine_download",
     CodeFetchProgress => "code_fetch_progress",
+    MakingRoom => "making_room",
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
@@ -7771,6 +7827,7 @@ impl Subscribed {
                 | Pushed::NotHeld { .. }
                 | Pushed::EngineDownload { .. }
                 | Pushed::CodeFetchProgress { .. }
+                | Pushed::MakingRoom { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
                 | Pushed::GradeStep { .. }

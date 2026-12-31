@@ -953,8 +953,8 @@ prompt or anywhere else.
 
 Nothing a chat wrote is typed into another chat. A message waits in `.charter/handbacks/` in
 the project, in a folder of the chat it is for, until that chat's hook takes it; a folder there
-that is a link is not read, written or emptied. Those folders can be read by any chat of the
-project today, because a chat's own hook is what reads them.
+that is a link is not read, written or emptied. No sandboxed chat reads or lists those folders: a
+hook that runs inside its chat's sandbox is handed what waits by purlis's app.
 
 ### When a persona chat ends, or the chat that asked closes
 
