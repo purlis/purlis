@@ -60,6 +60,7 @@ fn every_push() -> Vec<Pushed> {
             bytes: 1,
             phase: session::FetchPhase::Fetching,
         },
+        Pushed::MakingRoom { going: true },
     ]
 }
 
