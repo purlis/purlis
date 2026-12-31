@@ -1378,6 +1378,61 @@ fn a_claim_never_vouched_for_is_deleted_and_says_what_the_claim_says() {
     );
 }
 
+/// **The operator's no is said whole, and offers no longer wait** (#11092).
+#[cfg(unix)]
+#[test]
+fn a_claim_the_operator_refused_is_deleted_and_says_the_operators_whole_reason() {
+    let cluster = FakeCluster::new();
+    let names: Vec<String> = (0..8)
+        .map(|n| format!("a-long-name.example.com/label-number-{n}"))
+        .collect();
+    let message = format!(
+        "The cluster operator vouches for no key of this claim's runner: it carries labels that \
+         are not among the labels a platform may set: {}.",
+        names.join(", ")
+    );
+    assert!(message.len() > 300, "longer than a line of a report");
+    cluster.write(
+        "claim.json",
+        &serde_json::json!({"status": {"conditions": [
+            {"type": "Ready", "status": "True", "reason": "Ready", "message": "It runs."},
+            {"type": "KeyPublished", "status": "False", "reason": "NotVouched", "message": message},
+        ]}})
+        .to_string(),
+    );
+    let desktop = Pinned {
+        device: "01JA0DESKT0P00000000000000".into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let why = claim_and_pair(
+        &cluster.kubectl(),
+        &cluster.pin(),
+        &ClaimTo {
+            pool: "default",
+            namespace: "ada",
+            name: "team-1",
+            desktop: "0123456789abcdef",
+            keeping: Keeping::Kept,
+        },
+        &desktop,
+        std::time::Duration::ZERO,
+        std::time::Duration::ZERO,
+    )
+    .unwrap_err();
+    assert_eq!(
+        why,
+        Refused::NotVouched(format!("{message} purlis deleted the claim ada/team-1."))
+    );
+    assert!(
+        cluster
+            .calls()
+            .lines()
+            .any(|call| call.contains("delete claims.runners.purlis.dev team-1")),
+        "{}",
+        cluster.calls()
+    );
+}
+
 #[test]
 fn a_desktops_label_is_its_device_ids_in_any_spelling() {
     let label = desktop_label("01JA0DESKT0P00000000000000");

@@ -1426,6 +1426,27 @@ impl Kubectl {
         (!said.is_empty()).then(|| crate::shown::short(&said.join(": ")))
     }
 
+    /// **Why the operator refuses to vouch for the Claim `namespace`/`name`'s runner** (#11092), in
+    /// its own words and whole: its `KeyPublished` condition's message, where that is `False` for
+    /// `NotVouched`. `None` where it has not refused. Not signed, so it only ever refuses.
+    fn claim_refused(&self, namespace: &str, name: &str) -> Option<String> {
+        let held = self.claim_json(namespace, name).ok()??;
+        let published = held
+            .pointer("/status/conditions")?
+            .as_array()?
+            .iter()
+            .find(|one| {
+                one.get("type").and_then(serde_json::Value::as_str) == Some("KeyPublished")
+            })?;
+        let field = |name: &str| published.get(name).and_then(serde_json::Value::as_str);
+        if field("status") != Some("False") || field("reason") != Some("NotVouched") {
+            return None;
+        }
+        field("message")
+            .filter(|message| !message.is_empty())
+            .map(str::to_owned)
+    }
+
     /// **Where the Claim `namespace`/`name`'s runner has got to** (#3709), for a window waiting on
     /// it; `None` where it is not on its way, or the Claim could not be read. Only shown, never
     /// read to decide.
@@ -2446,6 +2467,13 @@ fn vouched_within(
             return Ok(vouched);
         }
         if start.elapsed() >= patience {
+            // The operator answered, with a no: a longer wait would not change it (#11092).
+            if let Some(why) = kubectl.claim_refused(&claimed.namespace, &claimed.name) {
+                return Err(Refused::NotVouched(format!(
+                    "{why} purlis deleted the claim {}/{}.",
+                    claimed.namespace, claimed.name
+                )));
+            }
             let said = kubectl
                 .claim_said(&claimed.namespace, &claimed.name)
                 .map(|said| format!(" The claim says: {said}."))
