@@ -263,6 +263,25 @@ kubectl -n purlis-system set image deployment/purlis-cluster-operator \
 A build of your own, from [`operator/Dockerfile`](../operator/Dockerfile), is installed the
 same way, with its own repository and digest.
 
+### Updating the operator
+
+An older operator holds a runner's pod to the template it made in full, so it refuses to vouch
+for a pod the cluster labels with its region and zone: update it. Run steps 2 and 4 of the plain
+manifests again, from a checkout of the version you are updating to, or press **Update the
+operator** in Pool setup, on Install. The running pools of the cluster share this operator.
+
+Pool setup installs the image its own release names (or a mirror's, under Options, with the same
+digest); a build that names none takes the image you give it. It offers the update where the
+operator that is there has another digest, and never applies it by itself. It tries the operator's
+manifest with `--dry-run=server` first, so a field somebody else holds stops it before anything
+changes, then applies the policies, the definitions and the operator, and waits until the same pod
+has stayed up for ten seconds.
+
+It writes the version of purlis that applied the operator on its Deployment, as the annotation
+`runners.purlis.dev/purlis-version`, and leaves an operator a newer purlis applied as it is. It
+also leaves alone one that its own install, or the plain manifests with `kubectl`, didn't put
+there, such as the chart's: whoever installed that one updates it.
+
 ## A pool and a claim
 
 ```yaml

@@ -489,6 +489,45 @@ export const TheOperatorWaitsForItsImage: Story = {
   },
 };
 
+/** Another operator runs than the one this purlis installs: its update is offered, never made. */
+export const TheOperatorCanBeUpdated: Story = {
+  beforeEach: faked(
+    shown("install", [
+      DONE_WHERE,
+      DONE_CHECK,
+      step("install", "Install", "done", {
+        line: "Installed. The operator can be updated",
+        findings: [
+          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Update the operator, on Install, puts this one in its place.",
+        ],
+        parts: [
+          part("upstream", "agent-sandbox", true, "agent-sandbox v1.0.6, which purlis is tested on"),
+          part(
+            "operator",
+            "Cluster operator",
+            true,
+            "Running, from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a",
+            act(
+              "install-operator",
+              "Update the operator",
+              "The cluster has the operator from ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a, and it doesn't say which purlis installed it, so its age can't be told. This puts ghcr.io/purlis/purlis-cluster-operator@sha256:52c0f4d19a7e in its place, with this purlis's policies and definitions, and waits until it runs. The running pools of this cluster share this operator.",
+            ),
+          ),
+        ],
+        see: INSTALL_SEE,
+      }),
+      ...AFTER_CHECK(2),
+    ]),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const update = await canvas.findByRole("button", { name: "Update the operator" });
+    update.focus();
+    await expect(update).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
 export const UninstallingIsCommandsOnly: Story = {
   beforeEach: TheOperatorWaitsForItsImage.beforeEach,
   play: async ({ canvasElement }) => {
