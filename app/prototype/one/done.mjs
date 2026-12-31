@@ -31,10 +31,10 @@ await step("done, next", async () => {
 });
 await step("comments", async () => {
   await wait(600);
-  const lines = fw.locator("[data-line]"), tops = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)).join()), was = await tops();
-  await lines.nth(3).click(); await wait(250); await shot("3-writing"); check("a comment field opens and no line moves", await fw.locator(".fw-write textarea").count() === 1 && await tops() === was, null);
+  const lines = fw.locator("[data-line]"), tops = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)).join()), was = await tops(), above = (all) => all.split(",").slice(0, 4).join();
+  await lines.nth(3).click(); await wait(250); await shot("3-writing"); check("a comment field opens under its line; that line and all above it stay", await fw.locator(".fw-write textarea").count() === 1 && above(await tops()) === above(was) && await tops() !== was, null);
   await page.keyboard.type("Keep the name sum here"); await page.keyboard.press("Enter"); await wait(250);
-  check("Return keeps it; the button says Send 1 comment", (await main.innerText()) === "Send 1 comment" && await tops() === was, await state());
+  check("Return keeps it; the button says Send 1 comment", (await main.innerText()) === "Send 1 comment" && above(await tops()) === above(was), await state());
   const a = await lines.nth(6).boundingBox(), b = await lines.nth(5).boundingBox();
   await page.mouse.move(b.x + 200, b.y + 6); await page.mouse.down(); await page.mouse.move(a.x + 200, a.y + 6, { steps: 4 }); await page.mouse.up(); await wait(250);
   check("over several lines", (await fw.locator(".fw-write textarea").getAttribute("aria-label")) === "Comment on 2 lines", null);

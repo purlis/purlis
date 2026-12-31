@@ -41,7 +41,7 @@ await step("first chat", async () => {
   check("no push, no merge, no pull request", !/Push|Merge|pull request/i.test(await all()));
   await fw.getByRole("button", { name: "Versions", exact: true }).click(); await wait(500);
   const box = page.getByRole("dialog"); await shot("5-versions");
-  check("a version stands before the turn", /Before "Give my essay a better title"/.test(await box.innerText()) && /1 file changed while “Give my essay a better title” worked/.test(await box.innerText()), await box.innerText());
+  check("a version stands before the turn", /Before "Give my essay a better title"/.test(await box.innerText()) && /essay\.md changed after it/.test(await box.innerText()), await box.innerText());
   await box.getByRole("button", { name: /^Look at/ }).first().click(); await wait(300); await shot("6-look");
   check("Look shows the lines", /Three boxes I never opened/.test(await box.innerText()));
   await box.getByRole("button", { name: /^Go back to .*Before "Give/ }).click(); await wait(400); await shot("6b-back");
