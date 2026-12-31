@@ -1841,6 +1841,84 @@ fn a_value_only_a_home_that_has_gone_kept_is_one_nobody_knows() {
     held.chats().end_all();
 }
 
+/// #10619: what this window does not know, it does not know either once the project is opened again.
+#[cfg(unix)]
+#[test]
+fn a_value_refused_is_one_nobody_knows_still_once_its_project_is_opened_again() {
+    let refuses = |held: &Held, kept_at_home: Option<u64>| {
+        let read = purlis_core::hookwire::VaultValueReadAsk {
+            chat: 999,
+            value: "read-before-it-is-opened-again-Wn6".to_owned(),
+            kept_at_home,
+        };
+        let answer = crate::vaults::value_read_in_chat(held, &read);
+        assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    };
+    // Whether a home that began at `since` is given the masks and the word, as this window comes to it.
+    let is_given_all_by = |held: &Held, since: u64| {
+        let (home, sent) = a_home_that_takes_masks(since, Vec::new());
+        assert!(home.tell(held, &mut Said::default(), &mut Unknown::default()));
+        let sent = sent.lock().unwrap().clone();
+        assert!(!sent.is_empty(), "it is told of the chats");
+        let gives = |one: &Sent| *one == Sent::Part || says_a_word(one);
+        let is_any = sent.iter().any(gives);
+        assert!(is_any || sent.iter().all(|one| !knows_all(one)), "{sent:?}");
+        is_any
+    };
+    // A project of the same window beside it.
+    let beside = tempfile::tempdir().unwrap();
+    std::fs::write(beside.path().join(purlis_core::plane::MANIFEST), "").unwrap();
+
+    for (kept_at_home, by_the_same, by_another) in [(None, false, false), (Some(4), true, false)] {
+        let (_dir, planes, held, _session) = a_held_chat();
+        let other = planes.held(&planes.open(beside.path())).expect("held");
+        let root = held.root().to_path_buf();
+        let again = || {
+            planes.close(&PlaneId::for_tests(&root)).expect("it closes");
+            planes.held(&planes.open(&root)).expect("held")
+        };
+        assert!(is_given_all_by(&held, 4));
+        let held = again();
+        assert!(is_given_all_by(&held, 4), "nothing was refused");
+
+        refuses(&held, kept_at_home);
+        let held = again();
+
+        assert_eq!(is_given_all_by(&held, 4), by_the_same, "{kept_at_home:?}");
+        assert_eq!(is_given_all_by(&held, 5), by_another, "{kept_at_home:?}");
+        assert!(is_given_all_by(&other, 4), "{kept_at_home:?}: beside it");
+        held.chats().end_all();
+        planes
+            .close(&PlaneId::for_tests(beside.path()))
+            .expect("it closes");
+    }
+}
+
+/// #10619: a chat is marked by its number alone until its id is known, which may be after its project was
+/// opened again.
+#[cfg(unix)]
+#[test]
+fn a_chat_marked_by_its_number_alone_is_marked_still_once_its_project_is_opened_again() {
+    let (_dir, planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    held.chats().handed_one_not_masked(999, None);
+    held.chats().handed_one_not_masked(session, None);
+    let root = held.root().to_path_buf();
+
+    planes.close(&PlaneId::for_tests(&root)).expect("it closes");
+    let held = planes.held(&planes.open(&root)).expect("held");
+
+    assert!(seen::is_marked(&id));
+    assert!(held.chats().may_repeat_one_not_masked(999));
+    let [its_own, another] = std::array::from_fn(|_| purlis_core::reopen::mint());
+    held.chats().is_known_by(999, &its_own);
+    assert!(seen::is_marked(&its_own));
+    // The number of the one with an id may be given to another.
+    held.chats().is_known_by(session, &another);
+    assert!(!seen::is_marked(&another));
+    held.chats().end_all();
+}
+
 /// #10619: a home that takes masks is told the word again well within the time it relies on it.
 #[cfg(unix)]
 #[test]
@@ -1872,6 +1950,17 @@ fn a_window_with_nothing_to_tell_says_its_word_again_every_three_seconds() {
     let relied_on = purlis_core::decider::word::A_WORD_STANDS_FOR;
     assert!(took < relied_on, "two more in {took:?}");
     held.chats().end_all();
+}
+
+#[cfg(unix)]
+fn knows_all(one: &Sent) -> bool {
+    matches!(
+        one,
+        Sent::Told {
+            knows: Some(true),
+            ..
+        }
+    )
 }
 
 #[cfg(unix)]

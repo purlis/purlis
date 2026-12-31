@@ -52,7 +52,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::{Digest, OfAChat, SHORTEST, Seen, Told};
+use super::{Digest, OfAChat, Readers, SHORTEST, Seen, Told};
 use crate::secrets::keyhold::OWNERS_MATTER;
 
 /// The folder under purlis's data home.
@@ -354,6 +354,12 @@ struct ChatLine {
     /// Whether it was closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
+    /// The chats that read them, by their ids. An app that kept none wrote none, and they are not known.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    readers: BTreeSet<String>,
+    /// Whether another did, of which no id was known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    some_not_known: bool,
     bytes: usize,
     whole: String,
     short: BTreeMap<usize, String>,
@@ -362,7 +368,7 @@ struct ChatLine {
 
 /// **The lines of what chats told**, in the order they began to tell, within [`DIGESTS_AT_MOST`]:
 /// those of the open chats first, then of those of before this start, then of the closed, the
-/// newest of each first. And whether one of a chat not closed was left out.
+/// newest of each first. And whether one was left out.
 fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
     let mut chats: Vec<(&u64, &Arc<OfAChat>)> = told.chats.iter().collect();
     chats.sort_by_key(|(at, _)| {
@@ -377,12 +383,13 @@ fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
     let mut left_out = false;
     for (at, chat) in chats {
         let closed = told.closed.contains(at);
-        match room.checked_sub(AN_ENTRY + chat.digests()) {
+        // An id is written in fewer bytes than a digest.
+        match room.checked_sub(AN_ENTRY + chat.digests() + chat.readers.ids.len()) {
             Some(left) => {
                 room = left;
                 lines.insert(*at, ChatLine::of(chat, closed));
             }
-            None => left_out |= !closed,
+            None => left_out = true,
         }
     }
     (lines.into_values().collect(), left_out)
@@ -454,6 +461,8 @@ impl ChatLine {
     fn of(chat: &OfAChat, closed: bool) -> Self {
         Self {
             closed,
+            readers: chat.readers.ids.clone(),
+            some_not_known: chat.readers.some_not_known,
             bytes: chat.bytes,
             whole: joined(&chat.whole),
             short: chat
@@ -472,6 +481,10 @@ impl ChatLine {
             .map(|(length, some)| Ok((looked_for(*length)?, a_set(some)?)))
             .collect::<io::Result<_>>()?;
         Ok(OfAChat {
+            readers: Readers {
+                ids: self.readers,
+                some_not_known: self.some_not_known,
+            },
             bytes: self.bytes,
             whole: a_set(&self.whole)?,
             short,
@@ -597,6 +610,7 @@ impl Kept {
         while told.before.len() > FROM_BEFORE_KEPT {
             told.lets_go_of_one_from_before();
         }
+        told.settles(Some(super::seen().told.readers().cloned().collect()));
         let unknown_now = (told.lost > 0).then(now_ms);
         let mut seen = Seen {
             told: Arc::new(told),
@@ -830,7 +844,8 @@ impl Kept {
     }
 
     /// What chats told is `next` from now on, with a value more in it where one was `learned`.
-    /// Where what a chat of before this start told was let go of, what came before is unknown.
+    /// `next` is settled ([`Told::settles`]). Where some was let go of and it is not known which chats may
+    /// repeat it, what came before is unknown.
     fn now_told(&mut self, next: Told, learned: bool, now: u64) {
         if next.lost != self.seen.told.lost {
             self.is_unknown_before(now);
@@ -940,6 +955,8 @@ struct State {
     unknown_until_open: Option<u64>,
     /// Whether a value was learned that only the process's own key knows.
     missed: bool,
+    /// When one of those was last let go of before the file was open ([`one_was_let_go_of`]).
+    let_go: Option<u64>,
     /// The file's folder, where this process keeps one.
     dir: Option<PathBuf>,
     /// Whether the last run ended with something learned and not written.
@@ -955,6 +972,7 @@ impl State {
         kept: None,
         unknown_until_open: None,
         missed: false,
+        let_go: None,
         dir: None,
         unwritten: false,
         began_here: BTreeSet::new(),
@@ -1013,6 +1031,7 @@ pub fn keep_across_restarts() {
     // On every platform: it holds no value, and no digest of one.
     super::marked::starts(dir.clone());
     let Some((dir, started)) = begins(OWNERS_MATTER, dir) else {
+        super::it_is_known_what_is_kept();
         return;
     };
     let kept = std::thread::Builder::new()
@@ -1083,6 +1102,9 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
             kept.more_known = true;
             kept.is_learned();
         }
+        if let Some(at) = held.let_go {
+            kept.is_unknown_before(at);
+        }
         for id in std::mem::take(&mut held.began_here) {
             kept.begins(id);
         }
@@ -1092,6 +1114,7 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         held.kept = Some(kept);
         is_said_anew();
     }
+    super::it_is_known_what_is_kept();
     settles();
     super::told_remembered();
 }
@@ -1299,6 +1322,34 @@ pub(super) fn missed() {
     }
 }
 
+/// What a chat told, which only this process's own key knows, is let go of, and it is not known which
+/// chats may repeat it: what came before is unknown from now on. Nothing in a process that is not the
+/// app, which says nothing of any chat by it.
+pub(super) fn one_was_let_go_of() {
+    let now = now_ms();
+    let mut held = state();
+    if let Some(kept) = held.kept.as_mut() {
+        kept.is_unknown_before(now);
+        BEHIND.notify_all();
+    } else if held.unknown_until_open.is_some() {
+        held.unknown_until_open = held.unknown_until_open.max(Some(now));
+        held.let_go = held.unknown_until_open;
+        held.began_here.clear();
+    }
+}
+
+/// The app starts, and keeps no file.
+#[cfg(test)]
+pub(super) fn starts_with_no_file_for_tests() {
+    begins(true, None);
+}
+
+/// Whether there is a file of what the app remembers that is not open yet: what it holds is not known.
+pub(super) fn is_still_to_open() -> bool {
+    let held = state();
+    held.kept.is_none() && held.dir.is_some()
+}
+
 /// What is kept, to be searched, and the key it is searched by.
 pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
     let held = state();
@@ -1316,7 +1367,9 @@ pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::Ra
 
 /// What chats told is `next` from now on, in what is kept, with a value more in it where one was
 /// `learned`, which the caller [`settles`].
-pub(super) fn now_told(next: Told, learned: bool) {
+pub(super) fn now_told(mut next: Told, learned: bool) {
+    // With nothing of this held, as the disk is waited for.
+    next.settles(Some(super::seen().told.readers().cloned().collect()));
     changed(|kept| kept.now_told(next, learned, now_ms()));
 }
 

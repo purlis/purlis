@@ -25,6 +25,17 @@ impl Kept {
         self.with(|marks| marks.begins(id));
     }
 
+    /// The words of `from` are given to `to`, as a kept value is `of` those chats.
+    fn gives(&self, from: &[usize], to: usize, of: &[usize]) -> bool {
+        let from: Vec<String> = from.iter().copied().map(id).collect();
+        self.with(|marks| marks.gives(&from, true, Some(&id(to)), Some(&ids(of))))
+    }
+
+    /// The value of the chats `of` is let go of, and one of the chats `kept` stays.
+    fn lets_go(&self, of: &[usize], kept: &[usize]) -> bool {
+        self.with(|marks| marks.lets_go(&ids(of), Some(&ids(kept))))
+    }
+
     fn has(&self, id: &str) -> bool {
         self.held().has(id)
     }
@@ -36,6 +47,10 @@ impl Kept {
 
 fn id(at: usize) -> String {
     format!("{at:026}")
+}
+
+fn ids(of: &[usize]) -> BTreeSet<String> {
+    of.iter().copied().map(id).collect()
 }
 
 #[test]
@@ -188,6 +203,146 @@ fn whether_a_chat_is_marked_is_answered_while_a_mark_is_on_its_way_to_the_disk()
     goes_on.send(()).unwrap();
     marking.join().unwrap();
     assert_eq!(answered, Ok((true, false)));
+}
+
+#[test]
+fn the_words_of_a_chat_that_no_kept_value_is_of_write_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    // Removed, so one written again is seen, whatever it says.
+    std::fs::remove_file(dir.path().join(FILE)).unwrap();
+
+    marks.gives(&[1], 2, &[]);
+    marks.gives(&[1], 2, &[7]);
+    marks.with(|marks| marks.gives(&[id(1)], true, None, Some(&ids(&[7]))));
+    marks.lets_go(&[], &[]);
+
+    assert!(!dir.path().join(FILE).exists());
+    marks.gives(&[7], 2, &[7]);
+    assert!(dir.path().join(FILE).exists());
+}
+
+/// 1 read the value and its words went to 2, whose words went to 3. 2 is closed since, which nothing is
+/// told of here: what it was given is kept as long as the value is.
+#[test]
+fn a_value_let_go_of_marks_each_chat_its_words_reached_and_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.gives(&[1], 2, &[1, 5]);
+    marks.gives(&[2], 3, &[1, 5]);
+    marks.gives(&[5], 6, &[1, 5]);
+
+    // The value of 5 goes first, and what leads from 1 stays.
+    let marks = started(dir.path());
+    assert!(marks.lets_go(&[5], &[1]));
+    assert_eq!(marks.held().file.chats, ids(&[5, 6]));
+
+    let marks = started(dir.path());
+    assert!(marks.lets_go(&[1], &[]));
+    let marks = started(dir.path());
+    assert_eq!(marks.held().file.chats, ids(&[1, 2, 3, 5, 6]));
+    assert!(marks.held().file.given.is_empty(), "nothing kept leads on");
+    assert!(!marks.has(&id(4)));
+}
+
+#[test]
+fn words_are_kept_of_each_chat_their_own_goes_on_from_and_are_on_the_disk_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    started(dir.path()).gives(&[2, 1], 3, &[1]);
+
+    // Not written again as the app ends: it is stopped here.
+    let marks = started(dir.path());
+    std::fs::remove_file(dir.path().join(FILE)).unwrap();
+    marks.gives(&[2, 1], 3, &[1]);
+    assert!(!dir.path().join(FILE).exists(), "it is kept already");
+    assert!(marks.lets_go(&[1], &[]));
+    assert!(marks.has(&id(3)));
+}
+
+/// The value was let go of as its words were on their way.
+#[test]
+fn words_of_a_chat_that_is_marked_by_now_mark_the_one_they_are_given_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    assert!(marks.lets_go(&[1], &[]));
+
+    assert!(marks.gives(&[1], 2, &[]));
+    // So do those of one it is not known what it goes on from.
+    assert!(marks.with(|marks| marks.gives(&[], false, Some(&id(3)), Some(&ids(&[])))));
+
+    let marks = started(dir.path());
+    assert_eq!(marks.held().file.chats, ids(&[1, 2, 3]));
+}
+
+/// The file of what is kept is read some time after the start.
+#[test]
+fn until_it_is_known_what_is_kept_every_word_is_kept_and_none_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.gives(&[1], 2, &[1]);
+    marks.with(|marks| marks.gives(&[id(2)], true, Some(&id(3)), None));
+    marks.with(|marks| marks.gives(&[id(8)], true, Some(&id(9)), None));
+    assert!(marks.with(|marks| marks.lets_go(&ids(&[5]), None)));
+    assert_eq!(marks.held().file.given.len(), 3);
+
+    // Known now: what leads on from none of it goes.
+    marks.lets_go(&[], &[1]);
+
+    assert_eq!(marks.held().file.given.len(), 2);
+    assert!(marks.lets_go(&[1], &[]));
+    assert_eq!(marks.held().file.chats, ids(&[1, 2, 3, 5]));
+}
+
+#[test]
+fn where_it_is_not_known_who_had_the_words_nor_is_it_as_the_value_is_let_go_of() {
+    // To a chat with no id yet, and of one it is not known what it goes on from.
+    for (is_whole, to) in [(true, None), (false, Some(id(2)))] {
+        let dir = tempfile::tempdir().unwrap();
+        started(dir.path())
+            .with(|marks| marks.gives(&[id(1)], is_whole, to.as_deref(), Some(&ids(&[1]))));
+        let marks = started(dir.path());
+        assert!(!marks.lets_go(&[1], &[]), "{is_whole} {to:?}");
+        assert!(marks.has(&id(1)));
+        // Nothing is kept by now, so there is nothing to know of it.
+        marks.gives(&[4], 5, &[4]);
+        assert!(marks.lets_go(&[4], &[]), "{is_whole} {to:?}");
+    }
+    // Of a value it is not known who read it.
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!started(dir.path()).lets_go(&[], &[1]));
+    // By an app that kept none of this.
+    let older = serde_json::json!({ "v": V, "chats": [id(4)] }).to_string();
+    std::fs::write(dir.path().join(FILE), older).unwrap();
+    assert!(!started(dir.path()).lets_go(&[1], &[]));
+    // By a file that could not be read.
+    std::fs::write(dir.path().join(FILE), "{").unwrap();
+    assert!(!started(dir.path()).lets_go(&[1], &[]));
+}
+
+#[test]
+fn past_the_most_given_not_all_is_known_and_a_full_file_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    {
+        let mut held = marks.held();
+        let some = |from: usize| (from..from + MOST).map(id).collect::<BTreeSet<String>>();
+        held.file.chats = some(100_000);
+        held.file.begun_since = some(200_000);
+        held.file.waiting = some(300_000);
+        held.from_the_next = some(400_000);
+        held.file.given = (0..MOST_GIVEN).map(|at| (id(at), ids(&[at + 1]))).collect();
+        held.changes(true);
+    }
+    marks.gives(&[0], 1, &[0]);
+    let full = read(dir.path()).expect("it is read").expect("it is there");
+    assert_eq!(full.given.len(), MOST_GIVEN);
+    assert!(full.all_given);
+
+    marks.gives(&[1], 7, &[0]);
+
+    let file = read(dir.path()).expect("it is read").expect("it is there");
+    assert!(!file.all_given);
+    assert!(file.given.values().map(BTreeSet::len).sum::<usize>() <= MOST_GIVEN);
 }
 
 /// The file is the app's own, so what another puts in its place is not taken for it.

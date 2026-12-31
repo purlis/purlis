@@ -2206,6 +2206,40 @@ mod tests {
         matches!(answer, purlis_core::hookwire::Answer::Said { .. })
     }
 
+    /// #10619: what is let go of to make room says which chats it is of, and who had their words.
+    #[test]
+    fn a_value_let_go_of_keeps_from_a_phone_each_chat_that_had_its_readers_words_and_no_other() {
+        use purlis_core::secrets::seen;
+        if !purlis_core::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let (_dir, held, lead, task) = two_chats();
+        let (other, brought) = (two_chats_in(&held), two_chats_in(&held));
+        let id_of = |chat| held.chats().id_of(chat).expect("it has an id");
+        assert!(tells(&held, lead, "Hn4told-by-the-lead-9w", None));
+        held.chats().hands_words_to(lead, task, None);
+        // A brief is given to a number that has no id yet.
+        held.chats().hands_words_to(task, 999, None);
+        let begun = purlis_core::reopen::mint();
+        held.chats().is_known_by(999, &begun);
+        held.chats().hands_words_to(other, brought, None);
+        held.values_told().closed(lead);
+        assert!(!seen::is_marked(&id_of(lead)), "it is still masked");
+
+        for at in 0..64 {
+            let told = seen::Teller::default().tell(&format!("told-by-closed-chat-{at}"));
+            assert_eq!(told, Ok(()));
+        }
+
+        for one in [&id_of(lead), &id_of(task), &begun] {
+            assert!(seen::is_marked(one));
+        }
+        for one in [other, brought] {
+            assert!(!seen::is_marked(&id_of(one)));
+        }
+        assert!(is_kept_from_a_phone(&held, task));
+    }
+
     /// Whether a phone reads nothing that chat `chat` may repeat: no read of it is answered, its line
     /// in a list is a mask, and its asks are masks.
     fn is_kept_from_a_phone(held: &Held, chat: u32) -> bool {

@@ -500,6 +500,22 @@ pub(crate) struct Words {
     /// marked from the next start on, and is as any other until then. Which home that was judged under
     /// ([`MarkedNext::homes`]): as another has come, their reader is marked for good.
     is_for_the_next_start: Option<u64>,
+    /// Whose words they are and who gets them, where a value a chat told is kept: which chat's words went to
+    /// which is kept then, so that one let go of marks each chat that may repeat it.
+    had: Option<HadBy>,
+}
+
+/// Words of a chat, and the one that has them.
+#[derive(Debug, Clone)]
+struct HadBy {
+    /// The chat they are of, and each it goes on from, by their ids.
+    from: Arc<[String]>,
+    /// Whether those are all of them.
+    is_whole: bool,
+    /// The chat they are given to, by its number.
+    number: u32,
+    /// And by its id, where it has one.
+    id: Option<String>,
 }
 
 /// How long words that were given wait for the home to say what the chat they are of may repeat. Past it
@@ -608,6 +624,9 @@ struct ToHear {
     named: std::collections::BTreeMap<(u32, Option<String>), Named>,
     /// The words given meanwhile of a chat it is so of: each says which, and who they were given to.
     given: Vec<Words>,
+    /// The words given to a chat that has no id yet: who had them is kept as it gets one
+    /// ([`Chats::keeps_who_had`]).
+    had_by_number: Vec<HadBy>,
     /// How many are readied for each chat, by its id ([`Chats::readies`]).
     readied: std::collections::BTreeMap<String, usize>,
     /// The project is let go of ([`Chats::leaves_none_in_doubt`]): no home is heard here any more.
@@ -1276,7 +1295,7 @@ pub struct Chats {
     origins: Mutex<HashMap<String, Origin>>,
     /// The chats handed a value that is not masked, by their numbers in this run
     /// ([`Self::handed_one_not_masked`]).
-    not_masked: Mutex<std::collections::BTreeSet<u32>>,
+    not_masked: Arc<Mutex<std::collections::BTreeSet<u32>>>,
     /// The chats to be marked from the next start on ([`Self::mark_from_the_next_start`]).
     marked_next: Mutex<MarkedNext>,
     /// Done once as those are being marked for good, for a test.
@@ -2422,7 +2441,7 @@ impl Chats {
             profiles_on_pools: None,
             let_go: Mutex::new(HashMap::new()),
             origins: Mutex::default(),
-            not_masked: Mutex::default(),
+            not_masked: Arc::default(),
             marked_next: Mutex::default(),
             #[cfg(test)]
             as_they_are_marked: Mutex::default(),
@@ -4473,6 +4492,24 @@ impl Chats {
         (how != named && !names_a_session(&chat)).then_some(chat)
     }
 
+    /// Keeps the chats that were handed a value that is not masked, by their numbers, in `kept` from now on:
+    /// those it has already are such chats here too. For a project that is opened again in this run.
+    pub(crate) fn keeps_by_number_in(&mut self, kept: Arc<Mutex<std::collections::BTreeSet<u32>>>) {
+        self.not_masked = kept;
+    }
+
+    /// Of the chats marked by their numbers, those whose ids are known are marked by them alone: the number
+    /// may be another chat's as the project is opened again.
+    fn goes_by_ids(&self) {
+        let every = lock(&self.not_masked).clone();
+        for number in every {
+            if let Some(id) = self.logged_id_of(number) {
+                purlis_core::secrets::seen::handed_one_unwritten(&id);
+                lock(&self.not_masked).remove(&number);
+            }
+        }
+    }
+
     /// **Chat `session`, of id `id` where that is known, was handed a value that is not masked**:
     /// from now on no phone reads what it may repeat ([`Self::may_repeat_one_not_masked`]). Its
     /// number says so only where that is the same chat's here.
@@ -4563,7 +4600,13 @@ impl Chats {
                 ..Words::default()
             });
         }
+        // Nothing here hears of their ids any more.
+        let had = std::mem::take(&mut lock(&self.to_hear).had_by_number);
+        for had in &had {
+            self.keeps_who_had(had);
+        }
         self.marks_those_of_the_next_start();
+        self.goes_by_ids();
         purlis_core::secrets::seen::marks_are_written();
     }
 
@@ -4921,6 +4964,20 @@ impl Chats {
             }
         }
         lock(&self.marked_next).is_known_by(number, id);
+        let had = {
+            let mut to_hear = lock(&self.to_hear);
+            let every = std::mem::take(&mut to_hear.had_by_number);
+            let (its, others): (Vec<HadBy>, Vec<HadBy>) =
+                every.into_iter().partition(|had| had.number == number);
+            to_hear.had_by_number = others;
+            its
+        };
+        for had in had {
+            self.keeps_who_had(&HadBy {
+                id: Some(id.to_owned()),
+                ..had
+            });
+        }
         seen::marks_are_written();
         // After it: one judged in between is marked by its number by now.
         if lock(&self.not_masked).contains(&number) {
@@ -5047,6 +5104,7 @@ impl Chats {
     fn words_said(&self, of: Of, to: u32, id: Option<&str>) -> Words {
         // In the order a chat goes through them. It is the next before it is the last no more, so one that
         // moves on meanwhile is found.
+        let had = self.who_has(&of, to, id);
         let is_to_be_heard_of = self.may_be_named(&of);
         let next = self.is_of_one_marked_next(&of);
         let is_marked = self.is_of_one_marked(&of);
@@ -5056,8 +5114,54 @@ impl Chats {
         Words {
             from: is_to_be_heard_of.then_some(of),
             is_for_the_next_start,
+            had,
             ..self.words_for(to, id, !is_known || is_for_the_next_start.is_some())
         }
+    }
+
+    /// Who has the words of the chat they are `of` once chat `to`, of id `id` where that is known, is given
+    /// them: none where no value a chat told is kept, as there is none to be let go of.
+    fn who_has(&self, of: &Of, to: u32, id: Option<&str>) -> Option<HadBy> {
+        if !purlis_core::secrets::seen::a_told_value_may_be_kept() {
+            return None;
+        }
+        let names_its_own = |session: u32| {
+            // Let go of before the next asks for it.
+            let is_open = lock(&self.open).contains_key(&session);
+            is_open && self.that_names_no_session(session).is_none()
+        };
+        let from = match of {
+            Of::Number(session) if names_its_own(*session) => None,
+            Of::Number(session) => self.logged_id_of(*session),
+            Of::Id(id) => Some(id.clone()),
+            Of::NotKnown => None,
+        };
+        let origin = from.map(|id| self.origin_of(id));
+        Some(HadBy {
+            is_whole: origin.as_ref().is_some_and(|origin| origin.is_whole),
+            from: origin.map_or_else(Arc::default, |origin| origin.ids),
+            number: to,
+            id: id.map(str::to_owned).or_else(|| self.logged_id_of(to)),
+        })
+    }
+
+    /// **Keeps that these words go to that chat**, in memory alone, where the one they are of may repeat a
+    /// value that is kept ([`purlis_core::secrets::seen::gives_words_unwritten`]). Of a chat with no id yet it
+    /// is kept as that one gets it ([`Self::is_known_by`]). Whether it is marked by it, as such a value was
+    /// let go of meanwhile.
+    fn keeps_who_had(&self, had: &HadBy) -> bool {
+        if had.id.is_none() {
+            let mut to_hear = lock(&self.to_hear);
+            if !to_hear.is_over {
+                to_hear.had_by_number.push(had.clone());
+                return false;
+            }
+        }
+        purlis_core::secrets::seen::gives_words_unwritten(
+            &had.from,
+            had.is_whole,
+            had.id.as_deref(),
+        )
     }
 
     /// **`words` are given now**: where the chat they are of may repeat a value that is not masked, so
@@ -5071,6 +5175,11 @@ impl Chats {
 
     /// `words` are readied, to be given in a moment or not at all ([`Readied`]).
     pub(crate) fn readies<'a>(&'a self, words: &'a Words) -> Readied<'a> {
+        if let Some(had) = words.had.as_ref().filter(|had| had.id.is_some()) {
+            // Before they are given, though they may not be: then one chat more is marked, and none less.
+            self.keeps_who_had(had);
+            purlis_core::secrets::seen::marks_are_written();
+        }
         if let Some(id) = &words.id {
             {
                 let mut to_hear = lock(&self.to_hear);
@@ -5085,6 +5194,13 @@ impl Chats {
     /// [`Self::is_handed_words`], in memory alone.
     fn is_handed_unwritten(&self, words: &Words) {
         use purlis_core::secrets::seen;
+        if words
+            .had
+            .as_ref()
+            .is_some_and(|had| self.keeps_who_had(had))
+        {
+            self.what_is_read_moved();
+        }
         if words.from.is_some() {
             // Judged as the home is next heard, though it was meanwhile: more locks are taken for that.
             // Where none is heard any more, they may hold one.

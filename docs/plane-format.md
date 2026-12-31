@@ -2235,7 +2235,8 @@ and its tab says so (#3787).
   `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
   digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
-  tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
+  tell, each with `closed` (true where it was), `readers` (the ids of the chats that told them),
+  `some_not_known` (true where one had none), `bytes`, `whole`, `short` (a length to digests) and
   `runs` (of 16 bytes). Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
   never holds a value or a part of one.**
 - **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
@@ -2277,9 +2278,11 @@ and its tab says so (#3787).
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
   one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
-  begin since then, the newest 4,096; and `waiting`, the ids of the chats the next start marks: those it is
-  not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each.
-  It holds no value, and nothing of one.
+  begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
+  not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
+  `given`, each chat whose words went to others, and those others, by their ids, 8,192 at most, kept only
+  while a value one of them may repeat is; and `all_given`, true where those are all there were. It holds
+  no value, and nothing of one.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat

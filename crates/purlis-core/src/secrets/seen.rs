@@ -66,9 +66,9 @@ pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
 pub use marked::{
-    any_is_marked, handed_one_not_masked, handed_one_unwritten, is_judged_unwritten, is_marked,
-    marked_from_the_next_start_unwritten, marks_are_written, some_marks_are_missing,
-    waits_unwritten,
+    any_is_marked, gives_words_unwritten, handed_one_not_masked, handed_one_unwritten,
+    is_judged_unwritten, is_marked, marked_from_the_next_start_unwritten, marks_are_written,
+    some_marks_are_missing, waits_unwritten,
 };
 
 /// The shortest value remembered, in bytes.
@@ -124,13 +124,39 @@ struct Told {
     /// Those read back from before this start that were not closed ([`kept`]). Their values make
     /// room once no closed one is left to.
     before: BTreeSet<u64>,
-    /// How many of [`Self::before`] were let go of.
+    /// The chats of each list let go of that is not settled yet ([`Self::settles`]).
+    gone: Vec<Readers>,
+    /// How many were let go of where it is not known which chats may repeat them.
     lost: u64,
+    /// Each list that another has whole and that is kept as that one, by their numbers.
+    merged: BTreeMap<u64, u64>,
+}
+
+/// The chats that read the values of a list, by their lasting ids.
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+struct Readers {
+    ids: BTreeSet<String>,
+    /// One read a value and its id was not known.
+    some_not_known: bool,
+}
+
+impl Readers {
+    /// Whether they are all known.
+    fn are_known(&self) -> bool {
+        !self.ids.is_empty() && !self.some_not_known
+    }
+
+    /// These, and `others`.
+    fn with(&mut self, others: &Self) {
+        self.some_not_known = !self.are_known() || !others.are_known();
+        self.ids.extend(others.ids.iter().cloned());
+    }
 }
 
 /// The digests of what one chat told.
 #[derive(Default, Clone)]
 struct OfAChat {
+    readers: Readers,
     /// The bytes of the values taken.
     bytes: usize,
     /// Each value as it was told.
@@ -208,9 +234,7 @@ impl Told {
         let mut next = self.clone();
         next.chats.remove(&chat);
         while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
-            if let Some(gone) = next.closed.pop_first() {
-                next.chats.remove(&gone);
-            } else if !next.lets_go_of_one_from_before() {
+            if !next.lets_go_of_one_closed() && !next.lets_go_of_one_from_before() {
                 break;
             }
         }
@@ -234,43 +258,114 @@ impl Told {
         if next.chats.contains_key(&chat) {
             next.closed.insert(chat);
         }
-        while next.closed.len() > CLOSED_KEPT {
-            let Some(gone) = next.closed.pop_first() else {
-                break;
-            };
-            next.chats.remove(&gone);
+        for at in next.closed.clone() {
+            let newest_first: Vec<u64> = next.chats.keys().rev().copied().collect();
+            next.merges_into_one_of(at, &newest_first);
         }
+        while next.closed.len() > CLOSED_KEPT && next.lets_go_of_one_closed() {}
         next
+    }
+
+    /// **The list `at` is kept as one of `others` that has its every value**, with its readers among that
+    /// one's, where there is such a one: nothing is let go of by it.
+    fn merges_into_one_of(&mut self, at: u64, others: &[u64]) {
+        let Some(one) = self.chats.get(&at).cloned() else {
+            return;
+        };
+        let has_it = |other: &&u64| {
+            let has = |list: &Arc<OfAChat>| one.whole.is_subset(&list.whole);
+            **other != at && self.chats.get(*other).is_some_and(has)
+        };
+        let Some(into) = others.iter().find(has_it).copied() else {
+            return;
+        };
+        if let Some(list) = self.chats.get_mut(&into) {
+            Arc::make_mut(list).readers.with(&one.readers);
+        }
+        self.chats.remove(&at);
+        self.closed.remove(&at);
+        self.before.remove(&at);
+        for to in self.merged.values_mut().filter(|to| **to == at) {
+            *to = into;
+        }
+        self.merged.insert(at, into);
+    }
+
+    /// Lets go of the list `at`, to be settled ([`Self::settles`]).
+    fn lets_go_of(&mut self, at: u64) {
+        if let Some(gone) = self.chats.remove(&at) {
+            self.gone.push(gone.readers.clone());
+        }
+        self.merged.retain(|_, into| *into != at);
+    }
+
+    /// Lets go of what the first of [`Self::closed`] told: false where there is none.
+    fn lets_go_of_one_closed(&mut self) -> bool {
+        let gone = self.closed.pop_first();
+        gone.inspect(|at| self.lets_go_of(*at)).is_some()
     }
 
     /// Lets go of what the first of [`Self::before`] told: false where there is none.
     fn lets_go_of_one_from_before(&mut self) -> bool {
-        let Some(gone) = self.before.pop_first() else {
-            return false;
-        };
-        self.chats.remove(&gone);
-        self.lost += 1;
-        true
+        let gone = self.before.pop_first();
+        gone.inspect(|at| self.lets_go_of(*at)).is_some()
     }
 
-    /// Lets go of each of [`Self::before`] whose every value another of them has too, as those of a
-    /// chat taken back that told the same again.
+    /// Keeps each of [`Self::before`] whose every value another of them has as that one, as those of a
+    /// chat taken back that told the same again: the newest is kept.
     fn keeps_each_from_before_once(&mut self) {
-        let mut once: Vec<u64> = Vec::new();
-        for at in self.before.iter().rev() {
-            let whole = &self.chats[at].whole;
-            if !once
-                .iter()
-                .any(|kept| whole.is_subset(&self.chats[kept].whole))
-            {
-                once.push(*at);
-            }
+        for at in self.before.clone() {
+            let newest_first: Vec<u64> = self.before.iter().rev().copied().collect();
+            self.merges_into_one_of(at, &newest_first);
         }
-        let once = BTreeSet::from_iter(once);
-        for gone in self.before.difference(&once) {
-            self.chats.remove(gone);
+    }
+
+    /// The chats of every list.
+    fn readers(&self) -> impl Iterator<Item = &String> {
+        self.chats.values().flat_map(|one| &one.readers.ids)
+    }
+
+    /// This with `readers` among those of the list `at`: none where they were already.
+    fn read_by(&self, at: u64, readers: &Readers) -> Option<Self> {
+        let its = &self.chats.get(&at)?.readers;
+        let mut all = its.clone();
+        if *its == Readers::default() {
+            all = readers.clone();
+        } else {
+            all.with(readers);
         }
-        self.before = once;
+        if all == *its {
+            return None;
+        }
+        let mut next = self.clone();
+        Arc::make_mut(next.chats.get_mut(&at)?).readers = all;
+        Some(next)
+    }
+
+    /// Whether the list `at` is still looked for, by itself or as another's.
+    fn keeps(&self, at: u64) -> bool {
+        let one = self.merged.get(&at).unwrap_or(&at);
+        self.chats.contains_key(one)
+    }
+
+    /// **The chats of each list let go of since the last time are settled** before this takes the place
+    /// of what was: they and those their words went to are marked, and where they are not all known the
+    /// list counts as [`Self::lost`]. `others` are the chats of what is kept beside this: none where that is
+    /// not known yet.
+    fn settles(&mut self, others: Option<BTreeSet<String>>) {
+        let gone = std::mem::take(&mut self.gone);
+        if gone.is_empty() {
+            return;
+        }
+        let kept = others.map(|mut kept| {
+            kept.extend(self.readers().cloned());
+            kept
+        });
+        for one in gone {
+            // Those that are known are marked either way.
+            let is_settled = marked::lets_go(&one.ids, kept.as_ref());
+            self.lost += u64::from(!is_settled || !one.are_known());
+        }
     }
 
     /// The bytes of every value kept.
@@ -598,32 +693,72 @@ impl Teller {
     /// **Takes `value`**: from now on [`found_for_a_phone`] finds it, trimmed, and any
     /// [`A_TOLD_PART`] bytes together of it. Otherwise why it is not kept.
     pub fn tell(&self, value: &str) -> Result<(), NotKept> {
+        self.tell_read_by(value, None)
+    }
+
+    /// [`Self::tell`], of a value that the chat of the lasting id `reader` read: as it is let go of, that
+    /// chat and those its words went to are marked, and no other. With no id, what came before is unknown
+    /// then.
+    pub fn tell_read_by(&self, value: &str, reader: Option<&str>) -> Result<(), NotKept> {
         if keyed().is_some() && knows(value) {
             kept::settles();
             return Ok(());
         }
-        self.tell_as_its_own(value)
+        self.tells(value, reader)
     }
 
     /// [`Self::tell`], with `value` kept as told by this one also where the process has it already:
     /// it is then looked for as long as [`keeps_all_of`] says that this one's are.
     pub fn tell_as_its_own(&self, value: &str) -> Result<(), NotKept> {
+        self.tells(value, None)
+    }
+
+    /// `told` with `telling` in this one's list, and `reader` among its readers: none where all of it was.
+    /// And whether the value was not in it.
+    fn told_in(
+        &self,
+        told: &Told,
+        telling: Telling,
+        reader: Option<&str>,
+    ) -> Result<Option<(Told, bool)>, NotKept> {
+        let next = told.taking(self.0, telling)?;
+        let readers = Readers {
+            ids: reader.map(str::to_owned).into_iter().collect(),
+            some_not_known: reader.is_none(),
+        };
+        let read = next.as_ref().unwrap_or(told).read_by(self.0, &readers);
+        let is_new = next.is_some();
+        Ok(read.or(next).map(|next| (next, is_new)))
+    }
+
+    fn tells(&self, value: &str, reader: Option<&str>) -> Result<(), NotKept> {
         let own = keyed().ok_or(NotKept::NoKey)?;
         let changed = if let Some((_, key)) = kept::searched() {
             let telling = Telling::of(&key, value);
             let _one_at_a_time = changing();
-            let next = told_kept().taking(self.0, telling)?;
-            next.map(|next| kept::now_told(next, true)).is_some()
+            let next = self.told_in(&told_kept(), telling, reader)?;
+            let is_new = next.as_ref().is_some_and(|(_, is_new)| *is_new);
+            if let Some((next, _)) = next {
+                kept::now_told(next, true);
+            }
+            is_new
         } else {
             let telling = Telling::of(own, value);
             let _one_at_a_time = changing();
-            let next = seen().told.taking(self.0, telling)?;
-            let changed = next.is_some();
-            if let Some(next) = next {
-                given::told_too(value, || now_told(next));
-                kept::missed();
+            let next = self.told_in(&seen().told, telling, reader)?;
+            match next {
+                Some((next, true)) => {
+                    let next = settled(next);
+                    given::told_too(value, || takes_its_place(next));
+                    kept::missed();
+                    true
+                }
+                Some((next, false)) => {
+                    now_told(next);
+                    false
+                }
+                None => false,
             }
-            changed
         };
         // With nothing held, as the keyring may take its time.
         kept::settles();
@@ -645,8 +780,34 @@ impl Teller {
 /// them: what one told is let go of for room, and nothing else says so.
 pub fn keeps_all_of(numbers: &BTreeSet<u64>) -> bool {
     let (own, kept) = (seen(), told_kept());
-    let keeps = |one| own.told.chats.contains_key(one) || kept.chats.contains_key(one);
+    let keeps = |one: &u64| own.told.keeps(*one) || kept.keeps(*one);
     numbers.iter().all(keeps)
+}
+
+/// The chats that read a value that is kept, by their lasting ids: none where it is not known yet what is
+/// ([`kept::is_still_to_open`]).
+fn readers() -> Option<BTreeSet<String>> {
+    // Asked first: what opens in between is there by the time it is read.
+    if kept::is_still_to_open() {
+        return None;
+    }
+    let (own, kept) = (seen(), told_kept());
+    Some(own.told.readers().chain(kept.readers()).cloned().collect())
+}
+
+/// **What the app remembers is known from now on**, or it keeps none: which chat's words went to which is
+/// kept from here on only where one of them may repeat what is ([`marked::lets_go`]).
+fn it_is_known_what_is_kept() {
+    let _one_at_a_time = changing();
+    if let Some(kept) = readers() {
+        marked::lets_go(&BTreeSet::new(), Some(&kept));
+    }
+}
+
+/// Whether a value a chat told is kept, of a chat open or closed, or may be: only then is it to be known
+/// which chat's words went to which ([`gives_words_unwritten`]).
+pub fn a_told_value_may_be_kept() -> bool {
+    kept::is_still_to_open() || !seen().told.chats.is_empty() || !told_kept().chats.is_empty()
 }
 
 impl Drop for Teller {
@@ -675,8 +836,25 @@ fn changing() -> MutexGuard<'static, ()> {
     CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What chats told is `next` from now on. What it was is let go of with nothing held.
+/// What chats told is `next` from now on.
 fn now_told(next: Told) {
+    takes_its_place(settled(next));
+}
+
+/// `next`, with the chats of what is let go of by it settled ([`Told::settles`]): before it takes the place
+/// of what was, and with nothing held that a search waits for, as the disk is waited for.
+fn settled(mut next: Told) -> Told {
+    let others = (!kept::is_still_to_open()).then(|| told_kept().readers().cloned().collect());
+    next.settles(others);
+    if next.lost != seen().told.lost {
+        // Before it is gone, so no text is shown in between.
+        kept::one_was_let_go_of();
+    }
+    next
+}
+
+/// What chats told is `next`, which is [`settled`]. What it was is let go of with nothing held.
+fn takes_its_place(next: Told) {
     let next = Arc::new(next);
     let was = {
         let mut held = held();
@@ -925,10 +1103,114 @@ mod tests {
         assert_eq!(told.bytes(), TOLD_AT_MOST);
         // And of many closed ones that told little, only so many are kept.
         let many = (0..100).fold(Told::default(), |told, chat| {
-            let told = told.taking(chat, telling(1, 20)).unwrap().unwrap();
-            told.closing(chat)
+            closed(&told, chat, chat as usize, "01J9CHAT")
         });
         assert_eq!(many.chats.len(), CLOSED_KEPT);
+        assert_eq!(many.gone.len(), 100 - CLOSED_KEPT);
+    }
+
+    /// `told` once chat `chat`, of id `id`, told the value `value` and closed.
+    fn closed(told: &Told, chat: u64, value: usize, id: &str) -> Told {
+        let next = told.taking(chat, telling(value, 20)).unwrap().unwrap();
+        let readers = Readers {
+            ids: BTreeSet::from([id.to_owned()]),
+            some_not_known: false,
+        };
+        next.read_by(chat, &readers).unwrap().closing(chat)
+    }
+
+    #[test]
+    fn closed_chats_that_told_the_same_are_kept_as_one_with_each_of_their_ids() {
+        let ids: Vec<String> = (0..100).map(|at| format!("01J9CHAT{at:03}")).collect();
+        let told = (0..100).fold(Told::default(), |told, chat| {
+            closed(&told, chat, 1, &ids[chat as usize])
+        });
+
+        assert_eq!((told.chats.len(), told.gone.len()), (1, 0));
+        let readers = &told.chats.values().next().unwrap().readers;
+        assert!(readers.are_known());
+        assert!(readers.ids.iter().eq(&ids));
+        assert!((0..100).all(|chat| told.keeps(chat)), "each is asked after");
+
+        // One of them whose id was not known: they are not all known now.
+        let next = told.taking(200, telling(1, 20)).unwrap().unwrap();
+        let next = next.closing(200);
+        let readers = &next.chats.values().next().unwrap().readers;
+        assert!(!readers.are_known() && readers.ids.len() == 100);
+
+        // Let go of, none of them is kept.
+        let mut none = told.clone();
+        assert!(none.lets_go_of_one_closed());
+        assert!((0..100).all(|chat| !none.keeps(chat)));
+        assert_eq!(none.gone[0].ids.len(), 100);
+    }
+
+    #[test]
+    fn a_closed_chats_values_let_go_of_mark_the_chats_that_may_repeat_them_and_no_other() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        kept::starts_with_no_file_for_tests();
+        starts_again_for_tests(Some(dir.path().to_path_buf()));
+        let [first, asked, last, other] = std::array::from_fn(|_| crate::reopen::mint());
+        began_here(&other);
+        let since = unknown_before();
+        let tells = |at: usize, id: &str| {
+            let told =
+                Teller::default().tell_read_by(&format!("told-by-closed-chat-{at}"), Some(id));
+            assert_eq!(told, Ok(()));
+        };
+        let gives = |from: &String, to: &String| {
+            assert!(!gives_words_unwritten(
+                std::slice::from_ref(from),
+                true,
+                Some(to)
+            ));
+        };
+
+        // The first one's words go to another, and that one's to a third.
+        tells(0, &first);
+        gives(&first, &asked);
+        gives(&asked, &last);
+        gives(&other, &crate::reopen::mint());
+        for at in 1..CLOSED_KEPT {
+            tells(at, &crate::reopen::mint());
+        }
+        assert!(!any_is_marked(), "there is room for each");
+        tells(CLOSED_KEPT, &crate::reopen::mint());
+
+        for one in [&first, &asked, &last] {
+            assert!(is_marked(one));
+        }
+        assert!(!is_marked(&other));
+        assert_eq!(unknown_before(), since, "it is known who may repeat it");
+        // Words that were on their way as it was let go of.
+        let late = crate::reopen::mint();
+        assert!(gives_words_unwritten(&[first], true, Some(&late)));
+        assert!(is_marked(&late));
+    }
+
+    #[test]
+    fn a_closed_chats_values_let_go_of_leave_what_came_before_unknown_where_its_id_is_not_known() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        kept::starts_with_no_file_for_tests();
+        starts_again_for_tests(Some(dir.path().to_path_buf()));
+        let of_now = crate::reopen::mint();
+        began_here(&of_now);
+        for at in 0..=CLOSED_KEPT {
+            assert_ne!(began(&of_now), Some(0), "before {at}");
+            let told = Teller::default().tell(&format!("told-by-closed-chat-{at}"));
+            assert_eq!(told, Ok(()));
+        }
+
+        assert_eq!(began(&of_now), Some(0), "it may have been given the first");
+        let after = crate::reopen::mint();
+        began_here(&after);
+        assert!(began(&after) >= unknown_before());
     }
 
     #[test]

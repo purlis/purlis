@@ -211,7 +211,9 @@ fn read(dir: &Path) -> Kept {
 fn tells(kept: &mut Kept, chat: u64, value: &str) {
     let telling = seen::Telling::of(&kept.keys.values, value);
     let next = kept.seen.told.taking(chat, telling).ok().flatten();
-    kept.now_told(next.expect("it is taken"), true, TOLD_AT);
+    let mut next = next.expect("it is taken");
+    next.settles(None);
+    kept.now_told(next, true, TOLD_AT);
 }
 
 /// When a chat of these tests tells a value.
@@ -219,7 +221,8 @@ const TOLD_AT: u64 = 2_000;
 
 /// Closes chat `chat`, in what `kept` holds.
 fn closes(kept: &mut Kept, chat: u64) {
-    let next = kept.seen.told.closing(chat);
+    let mut next = kept.seen.told.closing(chat);
+    next.settles(None);
     kept.now_told(next, false, TOLD_AT);
 }
 
@@ -562,7 +565,8 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
 
     assert!(finds_told(&next, value));
     assert!(!finds_told(&next, "told-by-a-chat-closed-000"));
-    assert_eq!(next.unknown_before, None);
+    // Which chat that was is not known here, so neither is who had its words.
+    assert_eq!(next.unknown_before, Some(TOLD_AT));
 }
 
 /// #10619: what chats tell has only so much room, and what was told first makes it.
@@ -653,6 +657,58 @@ fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same
     }
     assert!(seen::found_for_a_phone(&of_another(0)).is_empty());
     assert!(!seen::found_for_a_phone(value).is_empty());
+}
+
+/// #10619: so the next start knows which chats may repeat what it lets go of.
+#[test]
+fn the_chats_that_told_a_value_are_known_after_a_restart_and_those_of_an_older_file_are_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = read(dir.path());
+    let readers = |id: Option<&str>| Readers {
+        ids: id.map(str::to_owned).into_iter().collect(),
+        some_not_known: id.is_none(),
+    };
+    for (at, id) in [(1, Some("01J9CHAT001")), (2, None)] {
+        tells(&mut kept, at, &format!("told-by-chat-{at}-of-a-restart"));
+        let next = kept.seen.told.read_by(at, &readers(id)).expect("it is new");
+        kept.now_told(next, true, TOLD_AT);
+    }
+    writes(&mut kept);
+
+    let next = read(dir.path());
+
+    let chats = next.seen.told.chats.values();
+    let its: Vec<Readers> = chats.map(|one| one.readers.clone()).collect();
+    assert_eq!(its, [readers(Some("01J9CHAT001")), readers(None)]);
+    let older: ChatLine =
+        serde_json::from_str(r#"{"bytes":1,"whole":"","short":{},"runs":""}"#).unwrap();
+    assert!(!older.chat().unwrap().readers.are_known());
+}
+
+/// #10619: the next start would not mask it, and no chat of it is marked.
+#[test]
+fn a_file_with_no_room_for_a_closed_chat_says_that_more_was_known() {
+    let mut told = seen::Told::default();
+    let runs = |from: usize| {
+        let digest = |at: usize| {
+            let mut one = [0u8; 32];
+            one[..size_of::<usize>()].copy_from_slice(&at.to_le_bytes());
+            one
+        };
+        (from..from + DIGESTS_AT_MOST / 2).map(digest).collect()
+    };
+    for at in 0..2 {
+        let one = OfAChat {
+            runs: runs(at * DIGESTS_AT_MOST),
+            ..OfAChat::default()
+        };
+        told.chats.insert(at as u64, Arc::new(one));
+        told.closed.insert(at as u64);
+    }
+
+    let (lines, left_out) = chat_lines(&told);
+
+    assert_eq!((lines.len(), left_out), (1, true));
 }
 
 #[test]

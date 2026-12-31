@@ -28,8 +28,14 @@ not mask is marked, and a phone reads nothing of a marked chat. It is told to op
 - **What the phone says** is what it says of any chat it can't read: to open the chat on the computer to
   read it. It gives no reason.
 - **For how long:** for the chat's life, over restarts, on every platform. A file of their own,
-  `remembered/marked-chats`, keeps the ids of these chats and nothing else of them, the newest 4,096. It
+  `remembered/marked-chats`, keeps the ids of these chats, the newest 4,096, and which chat's words went to which, as said below. It
   has no key, as an id is no secret, and a mark is written before anything that rests on it is given.
+- **As what a closed chat told is let go of to make room**, the chats it is of are marked, and so is
+  each that had their words, or the words of one that had them. Which chat's words went to which is
+  kept by their ids alone, in the same file, before the words are given, and only while a value one of
+  them may repeat is kept. Chats that told the same are kept as one, with each of their ids. Where it is
+  not known who had the words, every chat that began before then counts as one that may repeat it, as by
+  the amendment of 2026-12-26.
 - **Where a mark may be missing** each chat that began before then is taken as marked: the file could
   not be read or written, or there were more. That is this file's alone: what is unknown by the
   amendment of 2026-12-26 is as it was.
