@@ -8,6 +8,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { DialogsInFront } from "./DialogEdges";
+import { ProjectShownProvider } from "./projectShown";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { keepUnsaved, unsavedNow, type UnsavedWork } from "./unsavedWork";
 
@@ -138,6 +140,43 @@ describe("the question about unsaved work", () => {
 
     expect(asked.then).not.toHaveBeenCalled();
     expect(answered).not.toHaveBeenCalled();
+  });
+
+  it("says why a save was refused when its project went behind meanwhile and is back (#11035)", async () => {
+    let refuse: () => void = () => undefined;
+    const deploy = work("deploy");
+    deploy.save = () => new Promise((done) => (refuse = () => done("the disk is full")));
+    const asked: UnsavedAsk = { work: [deploy], then: vi.fn(), kept: vi.fn() };
+    const question = (inFront: boolean) => (
+      <ProjectShownProvider value={inFront}>
+        <DialogsInFront>
+          <UnsavedWorkQuestion asked={asked} onAnswered={vi.fn()} />
+        </DialogsInFront>
+      </ProjectShownProvider>
+    );
+    const { rerender } = render(question(true));
+    await userEvent.click(screen.getByRole("button", { name: "Save and leave" }));
+    rerender(question(false));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // Back while it still saves: it waits, as it did.
+    rerender(question(true));
+    expect(screen.getByRole("button", { name: "Keep editing" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    rerender(question(false));
+    await act(async () => {
+      refuse();
+      await Promise.resolve();
+    });
+    rerender(question(true));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("the disk is full");
+    expect(asked.then).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Keep editing" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
   });
 
   it("stays asked where a save is refused, says why, and names only what is left", async () => {
