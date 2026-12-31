@@ -10,6 +10,7 @@ import { askFor } from "../whole/dialogs";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
 import { keyTo } from "../notices/place";
+import { stepText, usualText } from "../settings/two/text";
 
 const mac = /Mac/.test(navigator.platform);
 const $ = <T extends HTMLElement = HTMLElement>(css: string, on: ParentNode = document) => on.querySelector<T>(css);
@@ -68,6 +69,11 @@ export function useWindowKeys() {
     };
     const down = (event: KeyboardEvent) => {
       const { key, code, shiftKey: up, altKey: alt } = event;
+      // Never held back: a person who cannot read a dialog needs it bigger.
+      if ((mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !alt && /^[=+\-0]$/.test(key)) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        return key === "0" ? usualText() : stepText(key === "-" ? -1 : 1);
+      }
       if ($(MODAL)) {
         if (early(event)) { event.preventDefault(); event.stopImmediatePropagation(); return undefined; }
         // F6 and ⌃Tab would leave the question; every key with ⌘ is the window's.

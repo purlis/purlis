@@ -95,7 +95,7 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
     </Dialog>
   );
 }
-const KEYS: [string, string][] = [["Do or find anything", "⌘K"], ["Go to the next ask", "⌘⇧I"], ["Read, and the next finished chat", "⌘⇧D"], ["Start a chat", "⌘N"], ["New tab", "⌘T"], ["Find in the pane", "⌘F"], ["Chats", "⌘⇧C"], ["Explorer", "⌘⇧E"], ["Search", "⌘⇧F"], ["The next pane", "⌥⌘ and an arrow"], ["The next part of the window", "F6"], ["Undo the last act", "⌘Z"], ["Settings", "⌘,"]];
+const KEYS: [string, string][] = [["Do or find anything", "⌘K"], ["Go to the next ask", "⌘⇧I"], ["Read, and the next finished chat", "⌘⇧D"], ["Start a chat", "⌘N"], ["New tab", "⌘T"], ["Find in the pane", "⌘F"], ["Chats", "⌘⇧C"], ["Explorer", "⌘⇧E"], ["Search", "⌘⇧F"], ["The next pane", "⌥⌘ and an arrow"], ["The next part of the window", "F6"], ["Undo the last act", "⌘Z"], ["Text larger, smaller, as it comes", "⌘+, ⌘-, ⌘0"], ["Settings", "⌘,"]];
 export const Help = ({ close }: { close: () => void }) => (
   <Dialog title="Help" onClose={close} cancel={{ children: "Close" }}>
     <dl className="pg-sheet">{KEYS.map(([says, key]) => <div key={says} className="pg-fact"><dt>{says}</dt><dd>{key}</dd></div>)}</dl>

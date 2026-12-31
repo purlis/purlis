@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { stepText } from "../settings/two/text";
 import { isFolder, noRemote } from "./folder";
 import { menuAct, menuFor } from "./moves";
 import { worksOn } from "./data";
@@ -45,6 +46,7 @@ export function Palette() {
   const all: Line[] = typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["Start a chat…", "⌘N", () => askFor({ is: "start" })], ["New tab", "⌘T", emptyTab],
+    ["Text larger", "⌘+", () => stepText(1)], ["Text smaller", "⌘-", () => stepText(-1)],
     ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
     ...(isFolder(s) ? [["Versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })],

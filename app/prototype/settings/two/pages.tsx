@@ -16,6 +16,7 @@ import { BY, ForWhom, LimitRow, LIMITS } from "./limits";
 import { poolSheets, POOLS } from "./pools";
 import { Row, SettingRow, stand, Stays } from "./rows";
 import { THEME_PAGES } from "./theme";
+import { TEXT_PAGE } from "./text";
 import { Placed } from "../../one/placed";
 import { askFor } from "../../whole/dialogs";
 import { way } from "../../one/ways";
@@ -111,6 +112,7 @@ function ToAllowed({ id, name, kinds }: { id: string; name: string; kinds: reado
   return <Row id={`to:${id}`} name={name} help={n === 0 ? "None now." : `${n} now, each with its Revoke.`}><Button aria-label={`Show: ${name}`} onPress={() => goTo("you.allowed")}>Show</Button></Row>;
 }
 const PLACED: readonly Page2[] = [
+  TEXT_PAGE,
   { id: "you.profiles", label: "Profiles", level: "you", sheets: () => [{ title: "What they start", bare: true, rows: [toAllowed("commands", "Commands purlis may start", ["command"])] }] },
   ALLOWED_PAGE, ALLOWED_HERE,
   { id: "you.accounts", label: "Accounts", level: "you", sheets: () => [{ title: "An application of your organization's own", says: "Made by an owner of your organization or group, pinned on this machine. No application yet? An owner makes it once for everyone.", rows: [{ id: "application", words: "application forge host client id owner github gitlab", draw: () => <Row id="application" name="Its forge, and who owns it" across={<Placed row={82} more said="Pinned on this machine. Your next sign-in uses it." />}>{null}</Row> }] }] },

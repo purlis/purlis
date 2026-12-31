@@ -4,6 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PROTOTYPE purlis, the one page</title>
+    <script>
+      // The page stands in a frame of itself, so that Settings, Text can let all of it grow: the frame is as much
+      // smaller as it is drawn larger, and every measure inside stays true. A script opens the page as it is.
+      if (!/[?&]framed=1/.test(location.search) && (!navigator.webdriver || /[?&]frame=on/.test(location.search))) {
+        const frame = document.createElement("iframe");
+        let text = Number(/[?&]text=(\d+)/.exec(location.search)?.[1] ?? 13);
+        const fit = () => {
+          const w = Math.round((innerWidth * 13) / text), by = innerWidth / w;
+          frame.style.cssText = `position:fixed;inset:0 auto auto 0;border:0;transform-origin:0 0;width:${w}px;height:${Math.ceil(innerHeight / by)}px;transform:${by === 1 ? "none" : `scale(${by})`}`;
+        };
+        frame.title = "purlis";
+        frame.src = `${location.href.split(/[?#]/)[0]}?${[location.search.slice(1), "framed=1"].filter(Boolean).join("&")}`;
+        addEventListener("resize", fit);
+        addEventListener("message", (event) => {
+          if (event.source !== frame.contentWindow || typeof event.data?.text !== "number") return;
+          text = Math.min(24, Math.max(10, event.data.text));
+          fit();
+        });
+        frame.addEventListener("load", () => frame.focus());
+        fit();
+        document.documentElement.style.background = "#141414";
+        document.documentElement.append(frame);
+        document.write("<plaintext hidden>");
+      }
+    </script>
   </head>
 
   <body>

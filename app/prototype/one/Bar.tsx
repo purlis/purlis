@@ -61,7 +61,7 @@ export function Bar(props: Props) {
       {small && (
         <div className="one-small" role="dialog" aria-label="A small window">
           <div><button type="button" autoFocus onClick={() => setSmall(null)}>Close the small window</button></div>
-          <iframe title="The same page in a small window" width={small[0]} height={small[1]} src={`${location.href.split("?")[0]}?bar=off&theme=${props.look}`} />
+          <iframe title="The same page in a small window" width={small[0]} height={small[1]} src={`${location.href.split("?")[0]}?framed=1&bar=off&theme=${props.look}`} />
         </div>
       )}
     </aside>
