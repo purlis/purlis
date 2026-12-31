@@ -8,6 +8,7 @@ import { Group, Panel } from "react-resizable-panels";
 import { FitAddon } from "@xterm/addon-fit";
 import { SessionPane } from "./SessionPane";
 import { EvenedSeparator } from "./LayoutPanes";
+import { forgetTextSizes, setTextSize, textSizes } from "./textSize";
 import { letGoOfKeptTerminals } from "./keptTerminals";
 import { boxOf, layOut, layOutAsABrowserDoes } from "./paneTerminals.testkit";
 
@@ -40,6 +41,9 @@ beforeEach(() => {
   for (const [name, side] of [
     ["offsetWidth", "width"],
     ["offsetHeight", "height"],
+    // Where each is too: the library puts a group's children in order by it.
+    ["offsetLeft", "left"],
+    ["offsetTop", "top"],
   ] as const)
     vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(function (this: HTMLElement) {
       return boxOf(this)[side];
@@ -56,6 +60,7 @@ afterEach(() => {
   cleanup();
   clearMocks();
   letGoOfKeptTerminals();
+  forgetTextSizes();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -125,5 +130,111 @@ describe("a terminal while an edge beside it is dragged (#11106)", () => {
     expect(told.filter(([session]) => session === 1).at(-1)).toEqual([1, 80, 60]);
     expect(told.filter(([session]) => session === 2).at(-1)).toEqual([2, 20, 60]);
     expect({ sizesTold: told.length, fits: fits() }).toEqual({ sizesTold: 2, fits: 2 });
+  });
+
+  /** Chat 1's sizes told since the last ask. */
+  const toldOne = () => told.splice(0).filter(([session]) => session === 1);
+
+  it("lays out 100 ms after the last step, and not before", () => {
+    shown();
+    take();
+    moveTo(550);
+    moveTo(600);
+    wait(83);
+    expect(fits()).toBe(0);
+    wait(1);
+    expect(toldOne()).toEqual([[1, 60, 60]]);
+  });
+
+  it("fits a hand that rests with the button down, and again where it goes on to", () => {
+    shown();
+    take();
+    moveTo(600);
+    wait(100);
+    expect(toldOne()).toEqual([[1, 60, 60]]);
+    // And a drag whose release never comes: the window lost it, the pointer left, the Mac slept.
+    moveTo(700);
+    wait(100);
+    expect(toldOne()).toEqual([[1, 70, 60]]);
+  });
+
+  it.each([
+    ["the window losing focus", () => fireEvent.blur(window)],
+    ["the pointer being taken away", () => fireEvent.pointerCancel(edge(), mouse)],
+    ["Escape", () => fireEvent.keyDown(edge(), { key: "Escape" })],
+    ["the pointer leaving the window", () => fireEvent.pointerLeave(document, mouse)],
+  ])("tells the program the size its pane has after %s", (_, ends) => {
+    shown();
+    take();
+    moveTo(600);
+    act(() => void ends());
+    layOut();
+    wait(1000);
+    const pane = document.querySelector('[data-session="1"]') as HTMLElement;
+    const { width } = boxOf(pane);
+    expect(toldOne()).toEqual([[1, Math.floor(width / 10), 60]]);
+  });
+
+  it("tells a program nothing for a drag that comes back to where it began", () => {
+    shown();
+    take();
+    moveTo(600);
+    moveTo(500);
+    letGo(500);
+    wait(1000);
+    expect(told).toEqual([]);
+  });
+
+  it("fits nothing for a pane that goes during the drag, and its neighbour once", () => {
+    const { rerender } = shown();
+    take();
+    moveTo(600);
+    rerender(<Split second={false} />);
+    wait(1000);
+    expect(told).toEqual([[1, 60, 60]]);
+  });
+
+  it("fits a pane that comes up during the drag at once", () => {
+    const { rerender } = shown();
+    rerender(<Split second={false} />);
+    take();
+    moveTo(600);
+    told.length = 0;
+    rerender(<Split />);
+    layOut();
+    expect(told).toEqual([[2, 40, 60]]);
+  });
+
+  it("fits at each arrow key on the edge, which is no drag", () => {
+    shown();
+    for (const columns of [55, 60]) {
+      fireEvent.keyDown(edge(), { key: "ArrowRight" });
+      layOut();
+      expect(toldOne()).toEqual([[1, columns, 60]]);
+    }
+  });
+
+  it("fits at once when the window changes size after a drag", () => {
+    shown();
+    take();
+    moveTo(600);
+    letGo(600);
+    wait(1000);
+    told.length = 0;
+    document.querySelector("[data-box]")?.setAttribute("data-box", "0,0,1000,400");
+    layOut();
+    expect(toldOne()).toEqual([[1, 60, 40]]);
+  });
+
+  it("follows a text size changed during the drag at once, and the last step after it", () => {
+    shown();
+    take();
+    moveTo(600);
+    act(() => setTextSize("terminal", textSizes().terminal + 1));
+    expect(toldOne()).toEqual([[1, 60, 60]]);
+    moveTo(700);
+    expect(toldOne()).toEqual([]);
+    wait(100);
+    expect(toldOne()).toEqual([[1, 70, 60]]);
   });
 });
