@@ -159,11 +159,12 @@ describe("a terminal while an edge beside it is dragged (#11106)", () => {
   });
 
   it.each([
-    ["the window losing focus", () => fireEvent.blur(window)],
-    ["the pointer being taken away", () => fireEvent.pointerCancel(edge(), mouse)],
-    ["Escape", () => fireEvent.keyDown(edge(), { key: "Escape" })],
-    ["the pointer leaving the window", () => fireEvent.pointerLeave(document, mouse)],
-  ])("tells the program the size its pane has after %s", (_, ends) => {
+    ["the window losing focus ends the drag", () => fireEvent.blur(window)],
+    ["the pointer is taken away", () => fireEvent.pointerCancel(edge(), mouse)],
+    // Neither of these ends a drag in the library: the hand only rests after it.
+    ["the hand rests after Escape", () => fireEvent.keyDown(edge(), { key: "Escape" })],
+    ["the hand rests outside the window", () => fireEvent.pointerLeave(document, mouse)],
+  ])("tells the program the size its pane has once %s", (_, ends) => {
     shown();
     take();
     moveTo(600);
