@@ -25,7 +25,7 @@
  * listed screen is marked {@link NEVER_TOLD}.
  */
 import { useEffect, useRef, type RefObject } from "react";
-import { commands, type UsageDataScreen, type UsageDataStuck } from "../bindings";
+import type { UsageDataScreen, UsageDataStuck } from "../bindings";
 
 export type { UsageDataScreen };
 
@@ -58,8 +58,15 @@ const FINISHED: ReadonlySet<UsageDataScreen> = new Set([
   "pair_phone",
 ]);
 
-function tell(screen: UsageDataScreen, stuck: UsageDataStuck) {
-  void commands.gotStuck(screen, stuck).catch(() => undefined);
+type Told = (screen: UsageDataScreen, stuck: UsageDataStuck) => void;
+let tell: Told = () => undefined;
+
+/**
+ * **Who is told**: the window's entry, which passes it on to the core (`tellWhereStuck.ts`). Until
+ * then nobody is, so a page that must not reach the core (the theme specimen) can draw these parts.
+ */
+export function hearWhereStuck(told: Told) {
+  tell = told;
 }
 
 /** The person left `screen`, where it is one, by its way out, with nothing `done`. */

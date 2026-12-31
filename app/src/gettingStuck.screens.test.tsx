@@ -25,6 +25,7 @@ import { PairPhone } from "./settings/PairPhone";
 import { SettingsLayout } from "./settings/components";
 import { StartChat } from "./StartChat";
 import { taskChangesView } from "./taskChanges";
+import { tellWhereStuck } from "./tellWhereStuck";
 import { Button } from "./ui/button/Button";
 import { ViewPane } from "./Views";
 
@@ -35,6 +36,7 @@ let told: string[] = [];
 let answers: Record<string, (args: unknown) => unknown> = {};
 
 beforeEach(() => {
+  tellWhereStuck();
   told = [];
   answers = {};
   mockIPC((cmd, args) => {

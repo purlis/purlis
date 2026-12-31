@@ -6,20 +6,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen as page } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useRef, useState, type ReactNode } from "react";
-import { commands, type UsageDataScreen } from "../bindings";
+import type { UsageDataScreen } from "../bindings";
 import { Button, ToggleButton } from "./button/Button";
 import { AlertDialog, Dialog } from "./dialog/Dialog";
 import { TextField } from "./field/Field";
-import { ANSWERED_MS, GettingStuck, NEVER_TOLD, WAY_OUT, WITHIN_MS } from "./gettingStuck";
+import {
+  ANSWERED_MS,
+  GettingStuck,
+  hearWhereStuck,
+  NEVER_TOLD,
+  WAY_OUT,
+  WITHIN_MS,
+} from "./gettingStuck";
 
 let told: string[] = [];
 
 beforeEach(() => {
   told = [];
-  vi.spyOn(commands, "gotStuck").mockImplementation((...said) => {
-    told.push(said.join(" "));
-    return Promise.resolve();
-  });
+  hearWhereStuck((...said) => told.push(said.join(" ")));
 });
 afterEach(() => {
   cleanup();
@@ -480,7 +484,8 @@ it("tells a screen and a kind, and nothing of what was typed, pressed or refused
       </Dialog>
     );
   }
-  const sent = vi.mocked(commands.gotStuck);
+  const sent = vi.fn();
+  hearWhereStuck(sent);
   render(<Form />);
   await userEvent.type(page.getByRole("textbox"), "/home/someone/project");
   await press("Send", 3);
