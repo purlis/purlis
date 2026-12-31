@@ -86,6 +86,34 @@ fn kill(pid: u32) {
     assert!(killed.success(), "{killed:?}");
 }
 
+/// **A forward opened directly answers, and in time**: as the check in Connect opens one, with no
+/// slot of its pool's. Opened on a thread of its own, so one that hangs fails here.
+#[test]
+fn a_forward_opened_directly_answers_in_time() {
+    let (says, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = an_ssh(dir.path());
+        let route = Route::parse("ssh://me@box/var/run/docker.sock").unwrap();
+        let key = key();
+        let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+        let held = open(&Opening {
+            ssh: &ssh,
+            route: &route,
+            pool: "direct",
+            key: &key,
+            engine_links: &links,
+            settings_in: &settings,
+        });
+        let _ = says.send(held.map(|held| something_answers(held.socket())));
+    });
+    assert_eq!(
+        said.recv_timeout(Duration::from_secs(30))
+            .expect("it opened or was refused in time"),
+        Ok(true)
+    );
+}
+
 #[test]
 fn a_holder_whose_ssh_ends_lets_go_so_another_process_opens_a_forward_that_answers() {
     let dir = tempfile::tempdir().unwrap();

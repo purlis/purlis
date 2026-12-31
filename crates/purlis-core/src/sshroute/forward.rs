@@ -235,11 +235,18 @@ fn running() -> std::sync::MutexGuard<'static, Running> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// How many times every forward was let go of. The lock is let go of as it answers: [`opened`] takes
+/// it again.
+fn times_ended() -> u64 {
+    running().ended
+}
+
 /// **Opens pool `pool`'s forward**, or answers the one another process holds. Refused, with what
 /// ssh said, where ssh ends before its socket is made: a machine that presents another key than
 /// the pinned one is refused by ssh itself.
 pub fn open(from: &Opening<'_>) -> Result<Held, String> {
-    open_begun(from, running().ended)
+    let begun = times_ended();
+    open_begun(from, begun)
 }
 
 /// [`open`], begun when every forward had been let go of `begun` times.
@@ -521,7 +528,7 @@ pub fn hold(from: &Opening<'_>) -> Result<PathBuf, String> {
 pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
     // Before the slot is waited for: one that waits behind an opening every forward was let go of in
     // starts no ssh after it.
-    let begun = running().ended;
+    let begun = times_ended();
     let slot = slot_of(from.pool);
     let mut held = locked(&slot);
     if let Some(kept) = held.as_mut() {
