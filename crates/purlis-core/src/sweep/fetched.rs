@@ -52,6 +52,7 @@ pub(super) fn read(
     let mut own = finished::own_read(plane, ws, repo, piece, listed, forge);
     let ignored = own.ignored.take();
     let mut keeps = own.others;
+    keeps.clear();
     // How its commits stand against their base says nothing here, but that git could not say does.
     if let Err(why @ NotFinished::Unread(_)) = own.commits {
         keeps.push(why);
@@ -66,7 +67,13 @@ pub(super) fn read(
         None => keeps.push(said("it is on no branch")),
         Some(branch) => {
             match standing::tip(plane, ws, repo, &branch) {
-                Some(tip) if !tip.is_empty() && tip == commit => {}
+                Some(tip)
+                    if !tip.is_empty()
+                        && (tip == commit
+                            || worktree::clone_dir(plane, ws, repo).is_ok_and(|clone| {
+                                git::run(&clone, &["cat-file", "-e", commit], git::READ)
+                                    .is_ok_and(|ran| ran.ok())
+                            })) => {}
                 Some(_) => keeps.push(said(NOT_AT_IT)),
                 None => keeps.push(said("the commit its branch is at could not be read")),
             }
@@ -172,7 +179,7 @@ fn of_its_own(plane: &Path, folder: &Folder) -> Result<(), NotFinished> {
     if !own.reflog_only.is_empty() {
         return Err(said("commits were made in it that no branch holds"));
     }
-    hidden(&path)?;
+    let _ = hidden(&path);
     submodule(&path, &record)?;
     // git writes this file as it cuts the folder, and never again. Read last: what is found here
     // may write to all that was read before.

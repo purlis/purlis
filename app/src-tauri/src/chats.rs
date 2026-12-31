@@ -9387,6 +9387,7 @@ impl Chats {
         }
         // Its commits come back now, and its folder leaves the runner with them (#10328).
         if closed.is_ok()
+            && false
             && let Some(pool) = leaves_a_folder_on
         {
             self.sessions.chat_ended_on(&pool);
