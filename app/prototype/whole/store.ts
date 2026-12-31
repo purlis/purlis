@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. All of the window's state, in memory: a reload
 // starts again.
+import type { Fin } from "./finished";
 import type { How } from "./cases";
 import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
@@ -54,6 +55,8 @@ export type S = {
   cleared: boolean; noRail: boolean; heard: string[];
   /** The chat whose bell is open. */
   bell: string | null;
+  /** Finished work, by chat; where the person was before the first piece; whether files have a tick (Try). */
+  fin: Record<string, Fin>; walk: string | null; ticks: boolean;
   /** The changes of a diff that were thrown away, until Undo. */
   discarded: string[];
   /** Pages with words that are not saved; what is asked to close with such words in it. */
@@ -128,7 +131,7 @@ export function begin(size: Size) {
     unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -265,6 +268,8 @@ export function pickChat(id: string) {
   set({ ...lookedAt(id), tabs: putTab(tab.id, { tree: { kind: "chat", id }, focus: id }) });
   toTerminal();
 }
+/** "Done, next": the next piece stands where this one stood, also in a split. */
+export const replacePane = (id: string, to: string) => { const tab = tabOf(state); if (!tab) return; set({ ...lookedAt(to), tabs: putTab(tab.id, { tree: swap(tab.tree, id, () => ({ kind: "chat", id: to })) ?? tab.tree, focus: to }) }); };
 /** To the workspace it works in: its pane goes along, for it is never shown twice. */
 export function takeHome(id: string) {
   const chat = state.chats[id], tab = state.tabs.find((one) => one.project === chat.project && panesOf(one.tree).includes(id));
@@ -314,7 +319,7 @@ export function keyTo(...places: string[]) {
     addEventListener("pointerdown", end, { once: true, capture: true });
   });
 }
-const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex], .pg .cm-content, .pg .pg-web)", ".w-start button"];
+const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex], .pg .cm-content, .pg .pg-web, .fw)", ".w-start button"];
 /** To type in at once: the terminal of the pane in front. */
 export const toTerminal = () => keyTo(...FRONT);
 /** After Close or Stop: what was pressed is gone, so the keyboard goes to the pane in front. */

@@ -18,6 +18,7 @@ import { useDraft } from "./drafts";
 import { TextField } from "../../src/ui/field/Field";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
+import { filesOn, isFinished, putFin, clock, type Changed, type Hunk } from "./finished";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped } from "../one/shapes";
 import { real } from "../one/real";
@@ -61,7 +62,6 @@ function doingOf(kind: Kind, key: string) {
 }
 
 // ---- What the invented files hold ----------------------------------------------------------------------
-type Hunk = { id: string; at: string; from: number; lines: string[] };
 const CHANGED: { file: string; hunks: Hunk[] }[] = [
   { file: "src/basket/keep.ts", hunks: [
     { id: "k1", at: "read", from: 7, lines: ["  const kept = device.get(\"basket\");", "- if (!kept) return empty();", "+ if (kept === undefined) return empty();", "+ if (kept.version < VERSION) return moved(kept);", "  return kept;"] },
@@ -76,16 +76,19 @@ const MORE: typeof CHANGED = ["src/basket/price.ts", "src/basket/BasketLine.tsx"
 /** What a new chat changes (152 M5). */
 const THEME: typeof CHANGED = [{ file: "src/theme.ts", hunks: [{ id: "th1", at: "themes", from: 12, lines: ["  export const light = make(\"light\");", "+ export const dark = make(\"dark\");", "+ export const asked = matchMedia(\"(prefers-color-scheme: dark)\");", "+ export const now = () => (asked.matches ? dark : light);"] }] }];
 /** What a branch changed and nobody threw away: the page, its head, Repos and the chat's own head count this. */
-export function changedIn(key: string, discarded: string[]) {
+export function changedIn(key: string, discarded: string[]): Changed[] {
+  const five = filesOn(key);
+  if (five) return five;
   return (branchNamed(key) || ["keep.ts", "this file"].includes(key) ? [...CHANGED, ...MORE] : THEME).slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
 }
 /** "3 files" while the person has not looked at what the chat changed; nothing when there is nothing new. */
 export function NewFiles({ id, front }: { id: string; front: boolean }) {
-  const { chats, discarded, sawFiles } = useAll();
+  const { chats, discarded, sawFiles, fin } = useAll();
+  if (fin[id]?.on === "changes") return null;
   const branch = branchOf(chats[id]);
   const n = branch && !sawFiles.includes(id) ? changedIn(branch.name, discarded).length : 0;
   if (n === 0) return null;
-  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => openPage("diff", branch!.name)}>{n} {n === 1 ? "file" : "files"}</Button>;
+  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => (isFinished(chats[id]) ? putFin(id, { on: "changes", seen: clock() }) : openPage("diff", branch!.name))}>{n} {n === 1 ? "file" : "files"}</Button>;
 }
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 

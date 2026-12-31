@@ -1,6 +1,8 @@
 // PROTOTYPE (#10907), throwaway: never merged. Version D's panes round a real xterm, with the
 // floating line of #10912 over it. The line never takes the keyboard, the terminal's size never
 // changes for it, what it asks is whole, and it gives way to the cursor.
+import { Both, FinishedWork } from "../whole/Brought";
+import { showsChanges } from "../whole/finished";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Clock, Hand, ShieldOff, X } from "lucide-react";
@@ -150,6 +152,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const result = front && s.result && saidIn(s.result, id) ? s.result : null;
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(`[data-pane="${id}"]`)) return; if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
+  const brought = !page && showsChanges(s, id);
   const doing = <Doing id={id} open={words} turn={() => setWords(!words)} front={front} />;
   // The one place for what is true of the pane, and for what was just done, with Undo. What was done stands in for the
   // fact while it is said; "No sandbox" never gives way.
@@ -189,7 +192,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Resting id={id} />}{!page && (s.first?.chat === id || /:new\d+$/.test(id) || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
+      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : brought ? <FinishedWork key={id} id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Both id={id} />}{!page && !brought && <Resting id={id} />}{!page && !brought && (s.first?.chat === id || /:new\d+$/.test(id) || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}

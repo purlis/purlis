@@ -16,7 +16,9 @@ const mainAt = () => main.evaluate((el) => { const at = el.getBoundingClientRect
 const step = async (says, act) => { try { await act(); } catch (error) { check(says, false, String(error).split("\n").slice(0, 3).join(" ")); await shot(`bad-${bad}`); } };
 await wait(900);
 await step("opens", async () => {
-  await page.locator('[data-view="chats"] [role="row"]').filter({ hasText: "Add a dark mode switch" }).first().click(); await wait(700); await shot("1-passed");
+  const row = page.locator('[data-view="chats"] [data-row="0:9101"]').first(); if (!await page.locator('[data-view="chats"]').first().isVisible()) { await page.getByRole("button", { name: /^Chats/ }).first().click(); await wait(400); }
+  await page.locator('[data-view="chats"] [data-row]').first().hover(); for (let n = 0; n < 12 && !await row.count(); n += 1) { await page.mouse.wheel(0, 160); await wait(120); }
+  await row.click(); await wait(700); await shot("1-passed");
   const now = await state(); check("1 from the list it shows its change, one honest sentence, no triangle", now.front === "0:9101" && now.proof === "npm test passed after the last edit" && !now.warn && now.main === "Done, next", now);
   check("the next one is named", now.under.startsWith("Next: Round tax"), now.under);
 });

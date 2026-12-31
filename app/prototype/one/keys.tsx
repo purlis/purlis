@@ -1,6 +1,8 @@
 // PROTOTYPE (#10909), throwaway. The window's keys: the app's own map (app/src/keys/registry.ts), in one place. On a
 // Mac only ⌘ is the window's, so ⌃K and ⌃J stay the terminal's. And one Tab stop in each bar, head, list and
 // strip, with the arrows inside it.
+import { hasBoth } from "../whole/finished";
+import { doneByKey } from "../whole/Brought";
 import { save } from "../whole/things";
 import { useEffect } from "react";
 import { emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
@@ -97,7 +99,7 @@ export function useWindowKeys() {
       if (up && low === "c") return view("chats", "left");
       if (up && low === "e") return view("explorer", "left");
       if (up && low === "f") return view("search", "left");
-      if (up && low === "d") return done(() => { const id = (event.target as Element).closest<HTMLElement>('[data-view="chats"] [data-row]')?.dataset.row ?? frontOf(s); if (id !== undefined) handled(id); });
+      if (up && low === "d") return done(() => { const id = (event.target as Element).closest<HTMLElement>('[data-view="chats"] [data-row]')?.dataset.row ?? frontOf(s); if (id === undefined) return; if (id === frontOf(s) && hasBoth(s, id)) doneByKey(id); else handled(id); });
       if (up && (code === "BracketRight" || code === "BracketLeft")) return done(() => tabBy(code === "BracketRight" ? 1 : -1));
       if (up) return undefined;
       if (low === "j") return done(() => {
@@ -107,6 +109,8 @@ export function useWindowKeys() {
         const id = get()[which].low;
         if (open && id) into(id); else toTerminal();
       });
+      // The last act that can be undone, unless one writes: a field and a terminal have their own.
+      if (low === "z" && s.result?.undo && !(event.target as Element).closest("input, textarea, .n-term, .w-term, .cm-content")) return done(() => { set({ ...s.result!.undo, result: null }); toTerminal(); });
       if (low === "f") return done(findInPane);
       if (low === "n") return done(() => askFor({ is: "start" }));
       if (low === "t") return done(emptyTab);

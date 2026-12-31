@@ -142,7 +142,6 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-from:hover { color: var(--text-primary) !important; }
 .w-asker > .w-on-hover [data-scope="button"] { block-size: 24px; min-block-size: 24px; inline-size: 24px; }
 .w-answers { display: flex; flex-wrap: wrap; gap: var(--d8); margin-block-start: var(--d4); }
-.w-window .w-answers > [data-scope="button"] { padding-inline: var(--d8) !important; }
 .w-reply { display: flex; gap: var(--d8); margin-block-start: var(--d4); }
 .w-reply > :first-child { flex: 1 1 0; min-inline-size: 0; }
 .w-row { flex: none; display: flex; align-items: center; gap: var(--d4); block-size: 44px; padding-inline: var(--d8) !important; border-radius: var(--radius-control); }

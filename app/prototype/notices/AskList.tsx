@@ -95,7 +95,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       const gone = all.ended.find((two) => two.ask.id === idOf(one) && two.how === "answered");
       if (gone && !read.current.has(idOf(one)) && Date.now() - gone.at < RECEIPT) next.splice(Math.min(at, next.length), 0, { ask: one.ask, open: false, gone });
     }
-    if (from === "asks") for (const gone of all.ended) if (gone.ask.id.startsWith("own-") && gone.ask.project === s.project && !read.current.has(gone.ask.id) && Date.now() - gone.at < RECEIPT && !next.some((one) => idOf(one) === gone.ask.id)) next.unshift({ ask: gone.ask, open: false, gone });
+    if (from === "asks") for (const gone of all.ended) if (gone.ask.id.startsWith("own-") && gone.ask.project === s.project && !read.current.has(gone.ask.id) && Date.now() - gone.at < RECEIPT && !next.some((one) => idOf(one) === gone.ask.id)) next.push({ ask: gone.ask, open: false, gone });
     for (const gone of overs) if (gone.ask.project !== s.project) next.push({ ask: gone.ask, open: false, gone }); else next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
   }
   if (!held) came.current = [];

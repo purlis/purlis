@@ -79,7 +79,7 @@ let drawn = false;
 function Line() {
   const [now] = useState(() => !drawn && !reduced());
   useEffect(() => { drawn = true; }, []);
-  return <svg viewBox="0 0 24 28" aria-hidden="true" data-drawn={now ? "now" : undefined}><path pathLength="1" d="M.5 0V16a6 6 0 0 0 6 6H24" /></svg>;
+  return <svg viewBox="0 0 24 28" aria-hidden="true" data-drawn={now ? "now" : undefined}><path pathLength="1" d="M.5 0V8a6 6 0 0 0 6 6H24" /></svg>;
 }
 
 /** A tab's panes as the app's own picture of a split takes them. */

@@ -16,6 +16,8 @@ export type Chat = {
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
   /** A new chat's changed file, and whether it is committed. */
   edited?: string; committed?: boolean;
+  /** Work of it is not committed, and nowhere else. */
+  loose?: boolean;
   /** It works in the project's folder itself: there is no repo, so no branch and no version to go back to (177 M2). */
   here?: boolean;
   /** The name it began with, once it has another: its first words and its branch stay. */

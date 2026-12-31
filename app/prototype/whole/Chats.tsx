@@ -1,4 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
+import { hasBoth, openFinished, rowSays } from "./finished";
+import { doneByKey } from "./Brought";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
@@ -89,7 +91,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id],
       fact: one.open ? "No sandbox" : undefined, under: below(one),
       place: placed(one, all ? home(one) : ws),
-      second: one.again && one.state === "working" ? { says: one.doing, again: true } : s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
+      second: one.again && one.state === "working" ? { says: one.doing, again: true } : rowSays(s, one) ?? (s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") }),
     });
     const loose = under.get(undefined) ?? [];
     // What was asked for from outside stands below the list's own, under one heading for each chat that asked.
@@ -107,7 +109,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, order, project, size, ws, asked, only, these, all, longest, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside]);
+  }, [chats, order, project, size, ws, asked, only, these, all, longest, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, s.fin, beside]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -148,7 +150,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (two && id.startsWith("finished/")) return openPage("note", id.split("/").at(-1)!, "Finished chat, its session record");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
-    if (what === "Done") return handled(id);
+    if (what === "Done") return hasBoth(s, id) && front === id ? doneByKey(id) : handled(id);
     if (what === "Details") return detailsOfRow(id);
     if (what === "Rename") return way.go(28, { chat: id });
     if (what === "Ask a persona…") return way.go(25, { chat: id });
@@ -338,7 +340,7 @@ export function Chats({ groups }: { groups: Group[] }) {
           <CalmTree
             label="Chats" nodes={nodes} theme={theme} open={open} onFold={setFolds} chosen={front}
             onOpen={(id) => {
-              if (chats[id] !== undefined) return pickChat(id);
+              if (chats[id] !== undefined) { openFinished(id); return pickChat(id); }
               if (id.startsWith("for:") && order.includes(id.slice(4))) return openChat(id.slice(4));
               return id.startsWith("finished/") ? openPage("note", id.split("/").at(-1)!, "Finished chat, its session record") : turn(id);
             }}

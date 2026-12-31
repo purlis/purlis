@@ -1,6 +1,8 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
+import { mergeOf } from "./finished";
+import { branchOf } from "./data";
 import { ChevronDown } from "lucide-react";
 import { HandTo, KeepVersions } from "./moves";
 import { real } from "../one/real";
@@ -121,7 +123,7 @@ function Start({ program = last.harness, at: asked }: { program?: string; at?: S
   };
   return (
     <Dialog title="Start a chat" subtitle={`In ${wsOf(get())}`} onClose={close} initialFocus="field" returnFocus={() => get().dialog !== null}
-      main={{ children: grants ? yes : <>{yes}<kbd aria-hidden="true">⌘↩</kbd></>, ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true, reserveGrant: true }), onPress: start }}>
+      main={{ children: grants ? yes : <>{yes}<kbd aria-hidden="true">⌘↩</kbd></>, ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true }), onPress: start }}>
       <div className="dg-form">
         <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What should it do? Leave it empty to write in the chat." />
         <div className="dg-two">
@@ -342,7 +344,8 @@ export function Dialogs() {
         return;
       }
       if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
-      if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return say(says.replaceAll("`", "")); }
+      if (row === 70) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it && !mergeOf(it.id)) return undefined; const says = `Merged \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, it?.id ?? frontOf(get()) ?? null); return undefined; }
+      if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return undefined; }
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);

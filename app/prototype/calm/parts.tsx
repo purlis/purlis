@@ -45,7 +45,7 @@ export type Node = {
   /** One fact, as plain words. */
   fact?: string;
   /** A second line, only while there is something to say. */
-  second?: { says: string; act?: string; grave?: boolean; again?: boolean; go?: () => void };
+  second?: { says: string; act?: string; grave?: boolean; warn?: boolean; again?: boolean; go?: () => void };
   /** It is open in another pane: a small picture of where. Only the last round draws it. */
   beside?: ReactNode;
   /** It works in another workspace than the list's: that one's colour (null: none) and words. `says` alone is drawn. */
@@ -200,7 +200,7 @@ export function CalmTree({
             ) : node.second ? (
               <>
                 <span className="calm-line-1" dir="auto">{node.name}</span>
-                <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.again && <Repeat aria-hidden="true" />}{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
+                <span className="calm-line-2" data-grave={node.second.grave || undefined} data-warn={node.second.warn || undefined}>{node.second.again && <Repeat aria-hidden="true" />}{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
               </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}

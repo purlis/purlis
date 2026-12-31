@@ -140,7 +140,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 :root[data-calm] [data-scope="checkbox"][data-part="box"] { border-radius: var(--r4) !important; }
 .sf-settings h1:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; border-radius: var(--r6); }
 /* Answers: 12 px at each side, whatever they say. */
-.w-window .w-answers > [data-scope="button"], .w-window .n-ask .w-answers > [data-scope="button"] { padding-inline: var(--d12) !important; min-inline-size: 0; }
 /* A push: its lines have the same room at both ends. */
 .w-window .n-view-in { max-inline-size: none; }
 .w-window .n-view-in .n-lines > div { padding-inline: var(--d16); }
@@ -155,7 +154,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-start { grid-template-columns: 32px auto; justify-items: start; align-items: center; gap: var(--d4) var(--d8); }
 .w-window .w-start > p { grid-column: 1 / -1; }
 .w-window .w-start > [data-scope="button"] { margin-inline-start: calc(-1 * var(--d8)); }
-.w-start > svg { inline-size: 24px; block-size: 28px; margin-inline-start: var(--d8); translate: 0 -8px; overflow: visible; fill: none; stroke: var(--tree-guide); stroke-width: 1; }
+.w-start > svg { inline-size: 24px; block-size: 28px; margin-inline-start: var(--d8); overflow: visible; fill: none; stroke: var(--tree-guide); stroke-width: 1; }
 .w-start > svg[data-drawn="now"] path { stroke-dasharray: 1; animation: one-line 600ms ease-out both; }
 @keyframes one-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .w-start > svg path { animation: none !important; } }
@@ -245,7 +244,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-second > :is(.w-open, .w-more-fact) { flex: none; }
 .w-second > .w-result { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--d8); color: var(--text-secondary); }
 .w-second > .w-result > span { overflow: hidden; text-overflow: ellipsis; }
-.w-window .w-second > .w-result > [data-scope="button"] { flex: none; block-size: 24px; min-block-size: 24px; margin-block: calc(-1 * var(--d4)); padding-inline: var(--d4); }
+.w-window .w-second > .w-result > [data-scope="button"] { flex: none; block-size: 24px; min-block-size: 24px; margin-block: calc(-1 * var(--d4)); }
 /* What is not saved has a dot where the cross stands. */
 .w-tab[data-unsaved] > .w-tab-close { opacity: 1; }
 .w-tab[data-unsaved]:not(:hover, :focus-within) > .w-tab-close svg { visibility: hidden; }
@@ -439,7 +438,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* ---- A yes belongs to what was seen (attack 6) --------------------------------------------------------------------- */
 /* No ground until it counts, then the ground comes (150). Its thin edge says that it is an answer too, beside a Deny that has its ground. */
-.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: var(--border-strong) !important; background: transparent !important; color: var(--text-secondary) !important; }
+.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { --rest: var(--step-1); border-color: transparent !important; background: color-mix(in srgb, var(--rest) 50%, transparent) !important; color: var(--text-secondary) !important; }
+:is(.w-answers, .one-often, body > :not(#root)) button[data-early][data-variant="primary"]:not([data-disabled]) { --rest: var(--accent-fill) !important; color: var(--text-primary) !important; }
 .w-window :is(.w-answers, .one-often) button, body > :not(#root) [data-variant] { transition: background-color var(--ms100) ease-out, border-color var(--ms100) ease-out, color var(--ms100) ease-out; }
 [role="menu"][aria-label="Other answers"] [role="menuitem"][data-early] { color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .w-window :is(.w-answers, .one-often) button { transition: none; } }
@@ -590,8 +590,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-ring:hover { background: var(--step-1) !important; color: var(--text-primary); }
 .w-window .w-ring:active { background: var(--step-3) !important; }
 .w-ring:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-@container (width < 420px) { .w-pane-head .w-ring > :is(span, em) { display: none; } }
-.w-strip[data-slim] .w-ring > :is(span, em) { display: none; }
+@container (width < 420px) { .w-window .w-pane-head .w-ring { display: none; } }
+.w-window .w-strip[data-slim] .w-ring { display: none; }
 .w-card { inline-size: 300px; }
 .w-card > section { margin-block-start: var(--d12); }
 .w-card > section > h3 { margin: 0; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w6); line-height: var(--l16); }
@@ -774,7 +774,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* Answers stand beside each other, or both take the whole width. */
 .w-answers:has(> [data-leads]) { flex-direction: column; align-items: stretch; }
 [data-view="asks"] { container: asks / inline-size; }
-@container asks (width < 270px) { .w-window .n-ask .w-answers > [data-scope="button"] { padding-inline: var(--d8) !important; } .w-window .n-ask .n-foot > .n-fold-end { padding-inline: 0; margin-inline-start: 0; } }
+@container asks (width < 270px) { .w-window .n-ask .n-foot > .n-fold-end { padding-inline: 0; margin-inline-start: 0; } }
 /* Wrapped out of sight when it does not fit whole. */
 .w-strip > .w-space:has(> .w-for-whom) { display: flex; flex-wrap: wrap; justify-content: flex-end; align-self: center; block-size: 24px; overflow: hidden; }
 .w-space > i { inline-size: 1px; block-size: 24px; }
@@ -922,7 +922,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .dg-place [aria-expanded="true"] svg { rotate: 180deg; }
 .w-window .dg-form > .dg-place { margin-block-start: 0; }
 .dg-form { gap: var(--d16); }
-.ds-button kbd { margin-inline-start: var(--d8); font: inherit; opacity: 0.75; }
+.ds-button kbd { margin-inline-start: var(--d8); font: inherit; }
 .pg-new > .dg-place { margin-block-start: 0; }
 .w-rest-hand { flex: none; inline-size: 12px; block-size: 12px; display: grid; place-items: center; }
 .w-window .w-strip[data-short] .w-rest-tabs > [data-scope="button"] { padding-inline: 2px !important; }
@@ -946,4 +946,92 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* One ring on a field's own border, no second line with a gap. */
 .w-window :is([data-scope="text-input"], [data-scope="textarea"])[data-part="root"][data-focus-within], body > :not(#root) :is([data-scope="text-input"], [data-scope="textarea"])[data-part="root"][data-focus-within] { outline-offset: -1px; }
 /* While chats are stopped a yes has no ground: it does not count (attack 26). */
-.w-window [data-held] .w-answers button:not([data-no], [data-reads], [data-write], [data-back]) { border-color: var(--border-strong) !important; background: transparent !important; color: var(--text-secondary) !important; }
+.w-window [data-held] .w-answers button:not([data-no], [data-reads], [data-write], [data-back]) { border-color: transparent !important; background: color-mix(in srgb, var(--step-1) 50%, transparent) !important; color: var(--text-secondary) !important; }
+/* Finished work: the look of the try, way C. One column, the change first in sight, the foot always there. */
+.n-term-box:has(> .fw) { margin: 0 !important; }
+.fw { container-type: inline-size; flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; outline: 0; background: var(--front, var(--window-background)); }
+.fw-body { position: relative; flex: 1 1 0; min-block-size: 0; overflow: auto; }
+.fw-top { padding: var(--d8) var(--d24) var(--d12); } .fw-top > h2 { padding-inline-end: 180px; }
+.w-window .fw-proof { display: flex; align-items: center; gap: var(--d8); margin: 0 0 var(--d8); font-size: 15px; line-height: var(--l20); font-weight: var(--w6); }
+.fw-proof > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--text-muted); }
+.fw-proof[data-warn] > svg { color: var(--state-unreadable); }
+.fw-proof[data-quiet] { color: var(--text-secondary); }
+.w-window .fw-proof > button { display: inline-flex; align-items: center; gap: var(--d4); padding: 0; font: inherit; color: inherit; text-align: start; }
+.fw-proof > button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fw-proof > button > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); color: var(--text-muted); }
+.fw-proof > button[aria-expanded="true"] > svg { rotate: 90deg; }
+.fw-out { margin: 0 0 var(--d12); padding: var(--d8) var(--d12); border-radius: var(--r6); background: var(--step-1); color: var(--text-secondary); font: var(--t12)/18px var(--font-mono); white-space: pre-wrap; }
+.fw-out [data-bad] { color: var(--state-failed); }
+.fw-facts { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--d4) var(--d8); margin: 0; }
+.fw-facts dt { color: var(--text-muted); } .fw-facts dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+.fw-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-inline-size: 88ch; } .fw-says[data-whole] { display: block; }
+.fw-where { margin: var(--d8) 0 0; color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.w-window .fw-by { display: inline; block-size: auto; padding: 0; background: none; font: inherit; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.fw-bar { position: sticky; inset-block-start: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--d4) var(--d12); min-block-size: 36px; padding: var(--d4) 200px var(--d4) var(--d16); border-block: 1px solid var(--border-subtle); background: var(--front, var(--window-background)); }
+.w-window .fw-files { display: inline-flex; align-items: center; gap: var(--d8); inline-size: auto; padding-inline: var(--d8); }
+.fw-n { color: var(--text-muted); font-size: var(--t12); font-variant-numeric: tabular-nums; }
+.fw-none { padding: 0 var(--d24); color: var(--text-secondary); }
+.fw .pg-file { position: relative; } .fw .pg-file > h3 { display: flex; align-items: center; margin: 0; }
+.fw .pg-file > h3 > button { flex: 1 1 0; min-inline-size: 0; } .fw .pg-file > h3 em { flex: none; font-style: normal; font-size: var(--t12); font-weight: var(--w4); color: var(--state-unreadable); }
+.fw-tick { flex: none; display: flex; align-items: center; gap: var(--d4); padding-inline-end: var(--d16); font-size: var(--t12); font-weight: var(--w4); color: var(--text-secondary); }
+.fw-hunk { overflow: visible; }
+.fw .pg-code { min-inline-size: 0; }
+.fw .pg-code > li { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.fw .pg-code > li > code { flex: 1 1 0; min-inline-size: 0; }
+.fw .pg-code > li:not([data-is]):hover { background: var(--step-1); }
+.fw .pg-code > li:hover > i { color: var(--text-primary); }
+.fw .pg-code > li[data-marked] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.fw .pg-code > li:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--r4); }
+.w-window .fw .pg-code button.fw-chip:not([data-scope]) { position: absolute; inset: 0 var(--d8) auto auto; display: inline-flex; align-items: center; gap: var(--d4); max-inline-size: 46%; block-size: 18px; padding: 0 var(--d8); border-radius: var(--r4); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong); color: var(--text-primary); font: 400 var(--t12)/18px var(--font-ui); }
+.fw-chip > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); } .fw-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fw .fw-chip > b { inline-size: auto; flex: none; font-weight: var(--w6); }
+.fw-write { position: absolute; z-index: 4; inset: calc(100% + 2px) var(--d8) auto auto; inline-size: min(340px, calc(100% - 72px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--d8); padding: var(--d8); border-radius: var(--r8); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); font-family: var(--font-ui, inherit); cursor: auto; white-space: normal; }
+.fw-write > span { display: flex; justify-content: flex-end; gap: var(--d8); }
+.fw textarea { box-sizing: border-box; inline-size: 100%; resize: none; padding: 5px var(--d8); border: 1px solid var(--border-strong); border-radius: var(--r6); background: var(--window-background); color: var(--text-primary); font: 400 var(--t13)/var(--l20) var(--font-ui); }
+.fw-foot textarea { field-sizing: content; min-block-size: 32px; max-block-size: 120px; }
+.fw textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; } .fw textarea::placeholder { color: var(--text-muted); }
+.fw-rest { margin: 0; padding: 0 var(--d16) var(--d12) 40px; list-style: none; color: var(--text-secondary); font: var(--t12)/20px var(--font-mono); }
+.fw-gen { color: var(--text-secondary); }
+.fw-foot { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--d8); padding: var(--d12) var(--d16); border-block-start: 1px solid var(--border-subtle); }
+.fw-foot > p { grid-column: 1 / -1; min-block-size: var(--l16); margin: 0; color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.fw-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--d8); } 
+@container (width < 560px) { .fw-foot { grid-template-columns: minmax(0, 1fr); } .fw-top { padding-inline: var(--d16); } .fw-facts { grid-template-columns: 64px minmax(0, 1fr); } }
+/* The same place in both views, over what is there: it comes when a chat finishes, and moves nothing. */
+.calm-tree [data-row], [data-view="chats"] [data-row] { scroll-margin-block: 56px; }
+.fw-bar .fw-n { margin-inline-start: var(--d8); } .fw-bar > .w-parts { flex: 0 1 260px; }
+.fw-both { position: absolute; z-index: 5; inset: var(--d4) var(--d16) auto auto; inline-size: 176px; block-size: 28px; background: var(--surface-overlay); }
+.calm-line-2[data-warn] { color: var(--state-unreadable); }
+
+/* ==== The finish (attack 27): three parts, used by everything ==================================================================
+   1. A square and its words: one centre, the words 12 px after it, one letter in a square of 20 as in one of 16. ---- */
+.w-window .calm-who[data-short] { font-size: var(--t12); font-weight: var(--w6); letter-spacing: 0; }
+.w-window .calm-who[data-short]::before { content: attr(data-short); }
+.w-window .w-pane-head > .w-who { display: grid; place-items: center; }
+.w-window .w-pane-head > :is(.w-who, .calm-mark, .w-page-icon) + .w-pane-words { margin-inline-start: var(--d4); }
+/* Its line ends 4 px before a word where no square stands between. */
+.w-window[data-new] [data-scope="tree"][data-part="root"][data-turn]:not(:has(.calm-mark, [data-part="lead"]))::after { inline-size: calc(var(--row-in) - var(--mark) / 2 - 4.5px); }
+.n-below[data-from="chats"] > button { margin-inline-start: 3px; }
+.w-window .sf-settings .sf-side.sf-side > header { padding: var(--d16) var(--d16) var(--d8); }
+/* 2. A button: 12 beside its words at 28, 8 at 24, 8 between two. The edge is 1 px of it. */
+html body [data-scope="button"][data-part="root"]:not([data-icon-only], [data-inline], [data-variant="link"], [data-variant="quiet-link"], [data-size="touch"], [data-size="sm"]) { padding-inline: 11px; }
+html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon-only], [data-inline], [data-variant="link"], [data-variant="quiet-link"]) { padding-inline: 7px; }
+[data-scope="dialog"][data-part="actions"], [data-scope="button-row"] { gap: var(--d8) !important; }
+/* 3. A group: the page sets 24 above a heading and 8 under it, never the part that happens to stand there. */
+.w-window .pg :is(h2, h3):not(.pg-file > h3, .fw :is(h2, h3), header *, .lp-sides h3, .dg-place-group > h3) { margin-block: var(--d24) var(--d8) !important; }
+.w-window .pg .pg-sheet + *, .w-window .pg section > * + .dg-place { margin-block-start: var(--d24) !important; }
+.w-window .pg h3 + * { margin-block-start: 0 !important; }
+/* A chat's row: 8 of the 12 are the row's own. */
+.w-window [data-part="root"]:has(.calm-mark) > [role="gridcell"] > [data-part="label"] { margin-inline-start: var(--d4); }
+/* A cut name in the pane in front: the split buttons, which stand in "…" too, give way first. */
+@container (width < 560px) { .w-window .w-pane[data-front] .w-pane-head .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > [aria-label^="Split"] { display: none !important; } }
+/* Changes: signs as they are typed, a long line fades at the edge, Discard comes with the pointer or the keyboard. */
+.pg-code { font-variant-ligatures: none; }
+.pg-hunk[data-wide] { mask-image: linear-gradient(to left, transparent, #000 32px); }
+.pg-hunk > div button { opacity: 0; } .pg-hunk:is(:hover, :focus-within) > div button { opacity: 1; }
+@media (hover: none) { .pg-hunk > div button { opacity: 1; } }
+.lucide-ellipsis circle { fill: currentColor; }
+.w-window .pg-sheet, .w-window .lp-sides > article { border-radius: 12px; }
+.w-window [aria-expanded] > [data-part="icon"] > .lucide-chevron-down, .dg-place svg { vertical-align: middle !important; inline-size: 12px; block-size: 12px; }
+/* Fewer edges, to be judged (Try): the bright edge stays on the chosen row, the workspace and the fields. */
+[data-few-edges] .w-window :is(.w-view-icon, .w-parts, .sf-levels, .w-end) { --pick-line: transparent; }
+[data-few-edges] .w-window .w-seg[aria-pressed="true"], [data-few-edges] .w-window .w-view-icon[data-lit="open"] > [data-scope="button"] { background: var(--step-3) !important; }
+[data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--step-3); box-shadow: none; }

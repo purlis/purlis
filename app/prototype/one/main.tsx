@@ -20,6 +20,7 @@ import "../settings/two/two.css";
 import "./one.css";
 import "./values.css";
 import { oneElsewhere } from "./elsewhere";
+import { fiveFinished } from "../whole/finished";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
@@ -71,7 +72,7 @@ switches.count = "nine";
 if (asked.get("motion") === "reduced") switches.motion = "reduced";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
-oneElsewhere();
+oneElsewhere(); fiveFinished();
 if (asked.get("bar") === "off") document.documentElement.style.setProperty("--bar", "0px");
 joined();
 furnish(asked);
@@ -144,7 +145,7 @@ function Main() {
   );
 }
 /** Whether a list goes on under its edge. */
-setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w-window .w-scroll, .w-project-panel > [role="listbox"], .w-palette > [role="listbox"]')) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
+setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w-window .w-scroll, .w-project-panel > [role="listbox"], .w-palette > [role="listbox"]')) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); for (const one of document.querySelectorAll<HTMLElement>(".pg-hunk:not(.fw-hunk)")) one.toggleAttribute("data-wide", one.scrollWidth - one.clientWidth - one.scrollLeft > 4); }, 250);
 const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
@@ -170,7 +171,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { nameThem(); opened.clear(); start(size); oneElsewhere(); setRun(run + 1); }}
+          onScene={(size) => { nameThem(); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
         />
       )}
     </Look.Provider>
@@ -182,4 +183,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set, open: openChat, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
+Object.assign(window, { whole: { get, set, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });

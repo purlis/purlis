@@ -130,11 +130,13 @@ export function Settled() {
       seen.set(way, is);
       return is;
     };
-    const counts = (way: Element, now: number) => {
+    /** `drawn`: how it looks. A list that scrolls takes no press for a moment, as another answer may have come under the pointer; but what
+     *  stayed in sight begins nothing anew, so it looks as it did (attack 27). */
+    const counts = (way: Element, now: number, drawn = false) => {
       const own = typed(way, now);
       if (writes(way)) return own;
       const { since } = see(way, now);
-      return now - Math.max(since, moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way));
+      return now - Math.max(since, moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && (drawn || !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way)));
     };
     const look = () => {
       const now = performance.now();
@@ -144,7 +146,7 @@ export function Settled() {
       scrolled = scrolled.filter((one) => now - one.at < SCROLLED);
       // It is drawn quieter while it does not count, and comes up as it starts to.
       // One that is off is looked at too: what is read while it is off is read.
-      for (const way of ways(document.body)) { const is = counts(way, now); way.toggleAttribute("data-early", !off(way) && !is); }
+      for (const way of ways(document.body)) { const is = counts(way, now, true); way.toggleAttribute("data-early", !off(way) && !is); }
     };
     let frame = 0;
     const soon = () => { frame ||= requestAnimationFrame(() => { frame = 0; look(); }); };

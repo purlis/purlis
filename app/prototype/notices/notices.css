@@ -45,8 +45,6 @@ body textarea { overscroll-behavior-y: none; }
 .n-said { display: flex; align-items: flex-start; gap: var(--d8); font-size: var(--t12); line-height: var(--l16); color: var(--text-primary); }
 .n-said > :first-child { flex: none; margin-block-start: var(--d4); }
 .n-view .n-said { margin-block: 2px var(--d4); }
-.n-ask .w-answers { gap: var(--d4) !important; }
-.w-window .n-ask .w-answers > [data-scope="button"] { padding-inline: var(--d8) !important; }
 .w-window .n-who > .n-fact { flex: 1 1 0; min-inline-size: 0; color: var(--text-secondary); font-size: var(--t13); }
 .n-ask .n-folder > .n-said { padding-inline-start: var(--d12); margin-block-end: var(--d4); }
 .n-ask .n-folder[data-one] > .n-said { padding-inline-start: 0; }
