@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798733158135,
+  "lastUpdate": 1798736587451,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -67936,6 +67936,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 130, 141, 133, 107, 128, 129, 124, 124, 105 ms; worst 141 ms; commit cc55824efa39d32442c6b48dfa02621940cb96cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9ba69b76ea9c984c582b951190f481501437a595",
+          "message": "Docker and SSH pool setup: the smaller fixes (#11140)\n\n* Pool setup says to approve the sign-in while one waits, and a native install shows its time\n\nA sign-in over SSH can wait on the person: an SSH agent asks for its approval, or a security key\nfor a touch. The setup's waiting lines now say so. Adding a machine without Docker counts its\nseconds, as creating a Docker pool does.\n\nTested: vitest NativeHost.test.tsx and ConnectStep.test.tsx, typecheck, eslint, prettier.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Check again goes on with the key confirmed, and no machine is picked unasked\n\nD6: after a failed Trust and create, Check again read the machine's key anew and asked for the\nsame trust once more. It now goes on from the press that failed, held to the key confirmed.\nD10: a Docker context on this machine's own socket is no longer offered as another machine.\nD11: the first host of the SSH settings was picked and kept unasked. Nothing is picked now.\n\nTested: vitest ConnectStep.test.tsx (63 pass), typecheck, eslint, prettier.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests: a socket is used as it was judged, and an authority in known_hosts is told\n\nA socket is used as it was judged.\nA socket that isn't trusted gives way to the next trusted one that answers.\nAn authority the person's SSH trusts for a machine is told, and is never a match for its key.\n\nThese fail until their fixes, which follow.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A socket is used as it was judged, and one that isn't trusted gives way\n\nA socket is used as it was judged.\nWhere the first socket isn't trusted, the next trusted one that answers is used. Where none\nanswers, the first refusal is given.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* S6: forwards in SSH settings refuse a machine only for Docker\n\nA Host entry with a LocalForward, RemoteForward or DynamicForward stopped a machine without\nDocker, where purlis opens no forward and clears the entry's on each run. For Docker the refusal\nstays, and says what to do.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* S8: a machine without Docker says a refused sign-in before anything is installed\n\nThe first command of the install failed with ssh's bare words. The sign-in is now checked first,\nas Docker's setup checks it, and its finding says what to do.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* S3: a sign-in that waits for the person has 120 seconds, and says so when it ran out\n\nAn SSH agent may ask for an approval, or a security key for a touch, and purlis stopped ssh after\n30 seconds without a word of it. A run that signs in now has 120 seconds, as long as an SSH server\nwaits by default. A machine that is down is found as soon as before: ssh itself gives up on\nconnecting within 10 seconds, and a forward's wait ends when its ssh does.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* D7: Docker a person runs as themselves is found on another machine\n\nThe probe looked only for the system's and rootless sockets, so a Mac with Docker Desktop that\nhadn't made the system's socket, or one with Colima, was said to have no Docker running. It now\nlooks in the account's home folder too, after those.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* D8: what a stopped add left there no longer blocks the pool's name\n\nAn add that was stopped in the middle left a container and a home volume of the pool's name, and\nthe next add was refused. The runner is now made under another name where its own is taken, as one\nmade again already is. Nothing is removed: a home left there on purpose, by Forget it here, may\nhold conversations, and can't be told from one a stopped add left.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* One rule takes an address's user and password out of shown words\n\nThe core's own rule missed an address in percent escapes, one parted by a blank, and one without\na scheme. The window's rule for a runner's words reads all three, so it moves to the core and\nboth use it. The core writes the part taken out as three dots.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What Docker said of not answering yet stands on a line of its own\n\nIt stood in brackets inside purlis's sentence, which it could close. It is now the last line,\nmarked as Docker's, as a refused download's is.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An authority the person's SSH trusts for a machine is told, and is never a match\n\nA @cert-authority line in known_hosts was passed over in silence. Setup now says that the\nperson's SSH trusts an authority for the machine, and that purlis can't check the key by it.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A socket at a path longer than a socket's can be is refused, saying so\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* D9, D12: a stopped add and a key file purlis can't hold say what to do in the window\n\nA pool whose add was stopped said its runner might still be on its way. It now says that nothing\nmakes it once purlis was closed. A TLS key's refusal named only the command line's flag.\n\nUntested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* S9, S10, S11: a machine without Docker says more of its key, and is refused sooner\n\nS9: the key page says what the person's SSH knows of the key, as Docker's setup does.\nS10: a machine that is a pool already, by its host key and its address, is refused before the\ninstall. The host key alone isn't enough: machines made from one image share it.\nS11: the check there names the file of the key's own type, and the advice to an administrator\nnames the account.\n\nThe window's tests, typecheck and lint pass. The Rust is untested here: CI compiles and runs it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* changes: the smaller fixes of Docker and SSH pool setup\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* D8: the make keeps the names of the container and volume it takes back\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* S10: the test's stand-in ssh keeps its quotes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* D7: the probe's test runs sh through the fork lock\n\nClippy forbids Command::output in this crate, which failed the lint job and both listener jobs.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* pictures: Pool setup's stories as CI drew them on 520fedec74\n\nFive stories, looked at: A Runner Being Made, Checking Docker, Pick From Your Docker Contexts, Check Its Key and Refused.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The window's generated client has the key page's two new fields\n\nAs CI's own run generated it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The seconds of an install stay on one line\n\nSeen in CI's picture of Adding: a long line beside them broke the number from its unit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An address with an image's digest loses its user too, and one that ended keeps its host\n\nAn address that ended before its reason (https://host:443/: denied for me@x) keeps its host and the reason.\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Quitting waits for no forward that is still being opened, and ends its ssh\n\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Another account, or the same address behind another jump host, is a pool of its own\n\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests: the check by hand names the file of the key the machine showed\n\nThe Rust one is not compiled or run here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A socket at a path too long for one is refused with what to do\n\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sign-in that ran out of time has a cause of its own, and an add's last short one has the time too\n\nCheck again then holds to the key the person confirmed. Each sign-in's time has a test.\nThe Rust is not compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A marked known_hosts line is read however it is spaced, a tab included\n\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pool setup names both sockets where the first one was passed over, and the log does too\n\nSaid on Where and on Pool, before a pool is made there.\nThe Rust is not compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The changelog and a refused SSH setting say what is true, and what to do under Host *\n\nNot compiled or tested here: CI does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Three more test fixtures of Pool setup have the passed-over socket\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pool setup says only that purlis doesn't use the socket it passed over\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A forward waiting behind one that was let go of at quit starts no ssh\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A passed-over socket is logged again when it comes back\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A parted address keeps its host where the image has a digest\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The pictures of a machine being added have the seconds on one line\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A forward opened directly doesn't wait on its own lock\n\nThe count was read inside the call's argument, so its lock was held until the\ncall was over, and the opening takes that lock again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The passed-over sentence isn't read as naming a purlis command\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The passed-over test reads Pool where its kind is chosen already\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T12:57:18Z",
+          "tree_id": "549e8a0daa656f618f8c8fd566a5b7147a9c9c0e",
+          "url": "https://github.com/purlis/purlis/commit/9ba69b76ea9c984c582b951190f481501437a595"
+        },
+        "date": 1798736563977,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 44, 43, 40, 42, 44, 44, 42, 47, 45 ms; worst 48 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 45, 45, 45, 43, 43, 44, 44, 44 ms; worst 55 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 66, 52, 51, 51, 52, 47, 51, 50, 52 ms; worst 66 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 50, 54, 50, 50, 50, 48, 50, 47, 51 ms; worst 61 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 44, 42, 53, 36, 36, 47, 38, 41 ms; worst 53 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 92.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 103, 115, 95, 92, 92, 94, 91, 93, 92, 89 ms; worst 115 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 37, 54, 45, 46, 46, 47, 38, 40, 42 ms; worst 54 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 142, 124, 126, 128, 134, 119, 106, 129, 124, 108 ms; worst 142 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 39, 42, 41, 44, 38, 40, 44, 39 ms; worst 48 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 43, 40, 40, 39, 39, 37, 37, 43 ms; worst 43 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 43, 43, 42, 40, 45, 44, 42, 42, 49 ms; worst 49 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 42, 43, 44, 41, 43, 44, 44, 40, 44 ms; worst 60 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 44, 54, 45, 51, 44, 43, 40, 47 ms; worst 54 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 84,
+            "unit": "ms",
+            "extra": "median of 10 switches: 94, 80, 85, 86, 79, 85, 81, 84, 84, 82 ms; worst 94 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 46, 50, 39, 56, 37, 44, 42, 46, 47 ms; worst 56 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 125, 124, 158, 125, 122, 126, 136, 128, 127 ms; worst 158 ms; commit 9ba69b76ea9c984c582b951190f481501437a595, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
