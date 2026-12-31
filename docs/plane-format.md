@@ -4230,7 +4230,7 @@ a command acts on, or record workspace state.
 | `.charter/workspace-tab-order` | Clone state, legacy | one workspace name per line, the tab strip's order | stable — the frame and the palette read the order another process wrote; deleting it costs the order, which the next launch recomputes (`charter/workspace.py:1066`) | `charter/workspace.py:978`, written `charter/workspace.py:1023` |
 | `.charter/workspace-arrivals/<name>` | Clone state, transient, legacy | empty file; its existence marks "a handoff landed here" | stable — one process records the arrival, another reads it; deleting it clears the mark only | `charter/workspace.py:1113`, `charter/workspace.py:1127` |
 | `.charter/unrecorded/<sha256(realpath(tree))[:32]>.json` | Clone state, rebuildable | `{"errno": …, "says": …}` for a marker publish that failed | stable — `doctor` reads it in another process; recomputed on the next failed publish | `charter/workspace.py:2960`, written `charter/workspace.py:2977` |
-| `.charter/workspace-rename.json` | Clone state, transient | **purlis only** (charter#367). `{"from": <old>, "to": <new>, "moved": <bool>}`, JSON, 0600, replaced whole by `rewrite::replace`: the journal of a `purlis workspace rename` in progress. Written before `workspaces/<old>` is renamed, marked `moved` right after (the commit point), and removed once every record that names the workspace has followed. While one that got past the commit point is there, every other rename is refused and the same rename finishes it. One that never moved is stale and the next rename replaces it | stable — a second process (the next rename) reads what the first wrote; deleting it after the move leaves the records the rename had not reached yet naming the old name | `crates/purlis-core/src/wscmd/rename.rs` |
+| `.charter/workspace-rename.json` | Clone state, transient | **purlis only** (charter#367). `{"from": <old>, "to": <new>, "moved": <bool>}`, JSON, 0600, with `"only_reports_left": true` where everything followed but the reports kept for the workspace, which a sandboxed chat may not look at: the app moves those it finds and removes the journal as it opens the project, replaced whole by `rewrite::replace`: the journal of a `purlis workspace rename` in progress. Written before `workspaces/<old>` is renamed, marked `moved` right after (the commit point), and removed once every record that names the workspace has followed. While one that got past the commit point is there, every other rename is refused and the same rename finishes it. One that never moved is stale and the next rename replaces it | stable — a second process (the next rename) reads what the first wrote; deleting it after the move leaves the records the rename had not reached yet naming the old name | `crates/purlis-core/src/wscmd/rename.rs` |
 | `.charter/move-into-repos.json` | Clone state, transient | **purlis only** (#5569, ADR 0114 decision 4). `{"workspace": <ws>, "repos": [<name>…]}`, JSON, 0600, replaced whole by `rewrite::replace`: the journal of doctor's **Move into repos/** in progress. Written before the first clone of the workspace moves, and removed once the move is done or everything is put back. One still there was cut short (a crash, a kill, a power cut): the doctor's `move into repos/ cut short` row names it, and the next `move-into-repos` finishes it first, running `git worktree repair` in each clone it names that is in `repos/` and no longer at the root. The next move replaces one that names nothing to finish | internal — read only by the next move and the doctor in this clone; deleting it leaves the branch folders of a move cut short unrepaired, which `git worktree repair` in each clone mends by hand | `crates/purlis-core/src/doctor/fix/move_into_repos.rs` |
 | `.charter/ws-autosave/<ws>` | Clone state, transient, legacy | debounce marker (mtime + a float) for the Stop-hook autosave | internal — deleting it costs one extra commit attempt | `charter/commands_workspace.py:1171`, written `charter/commands_workspace.py:1179` |
 
@@ -5370,11 +5370,8 @@ before it is stored.
   turn it is handed to. `purlis handoff report` sends nothing since #1471: it refuses, naming
   `purlis dispatch report`. A file an older purlis left here is read as before.
 - **Tier:** Clone state, transient — a report waiting to be taken by one chat's hook. **Written
-  by the app alone: no sandboxed chat writes it** (ADR 0067 class 2 as amended). **Not readable
-  either by a sandboxed chat of a harness whose hooks run outside its sandbox** (Claude Code
-  today, D-T59-19). On Codex and opencode the wrap holds the whole harness, hooks included, and
-  the hooks are what deliver, so a chat there reads it until delivery moves onto the hook
-  socket (#1457). `purlis workspace rename` run inside a chat that is
+  by the app alone: no sandboxed chat writes it, and none reads or lists it** (ADR 0067 class 2 as
+  amended 2026-12-29). `purlis workspace rename` run inside a chat that is
   denied the folder leaves `workspace-<old>/` where it is and says so; the app moves it to `workspace-<new>/` when the project is next opened, from the rename's
   journal (`wscmd::rename::kept_reports_follow`).
 - **Written by:** `purlis_core::handback::leave` (purlis#259), from the app's answer to a
@@ -5402,6 +5399,12 @@ before it is stored.
   one the app recorded as it started the chat, and none for a chat started outside the project: where
   the hook takes the chat to be at another, the reports kept there wait, and the chat is told so as it
   starts.
+  **A hook that runs inside its chat's sandbox** (Codex, opencode, a chat purlis wraps whole) reads no
+  folder: it asks the app for the reports themselves (`WaitingReports`,
+  `handback::waiting_in_one_answer`), of the chat's own folder or its place's, which the app takes from
+  its own record of the chat. It names the folder of the place it takes the chat to be at
+  (`taken_to_be_at`), and where that is another the answer says only whether reports are kept there
+  (`kept_elsewhere`), so the chat is told so as it starts. It asks the app for the messages (`Messages`).
   The same `userpromptsubmit` hook reads `said-<n>/`
   (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
   `dispatchtalk::took`). Where none waits there it asks the app for them (`Messages`, #9718),

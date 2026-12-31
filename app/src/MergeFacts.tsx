@@ -37,6 +37,14 @@ export const LOCK_CHANGED =
 export const HELD_UNACCEPTED =
   "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.";
 
+/**
+ * **A merge held only because the project's `[merge_lineage]` waits for its Accept** (R-241): the
+ * rule that held it comes first on the row, as every rule does, and this says the project already
+ * allows it and what is missing.
+ */
+export const HELD_KEY_UNACCEPTED =
+  "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.";
+
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
  *  takes two presses whichever it is (Q268): this says what the second is asked over. The
  *  approving reviewer's login (Q277) comes after purlis's own words, as plain text. */
@@ -141,6 +149,7 @@ export function MergeFacts({ facts, queues }: { facts: MergeShown; queues: boole
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
+      {facts.key_only && ` ${HELD_KEY_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && (
         <>
