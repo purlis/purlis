@@ -114,7 +114,10 @@ fn the_engine_is_pinned_to_a_socket_no_chat_can_replace_and_never_a_context() {
     std::os::unix::fs::symlink(home.join(".colima/default/docker.sock"), &system).unwrap();
     assert_eq!(
         engine(None, &places(&system)),
-        Ok(Some(format!("unix://{}", system.display())))
+        Ok(Some(format!(
+            "unix://{}",
+            home.join(".colima/default/docker.sock").display()
+        )))
     );
     // The system's socket, linked to a folder of the home a chat may write: refused, naming it.
     let linked = system_dir.path().join("elsewhere.sock");
@@ -134,7 +137,10 @@ fn the_engine_is_pinned_to_a_socket_no_chat_can_replace_and_never_a_context() {
     let lima = home.join(".lima/default/sock/docker.sock");
     socket_at(&lima);
     let window = format!("unix://{}", lima.display());
-    assert_eq!(engine(Some(&window), &places(&system)), Ok(None));
+    assert_eq!(
+        engine(Some(&window), &places(&system)),
+        Ok(Some(window.clone()))
+    );
     assert_eq!(
         engine(Some("tcp://127.0.0.1:2375"), &places(&system)),
         Ok(None)
@@ -286,6 +292,63 @@ fn an_engine_whose_queue_is_full_is_named_without_a_wait() {
         said.recv_timeout(std::time::Duration::from_secs(20))
             .expect("it was waited for"),
         Ok(Some(format!("unix://{}", busy.display())))
+    );
+}
+
+/// **A socket is used as it was judged.**
+#[test]
+fn a_socket_is_used_as_it_was_judged() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let real = home.join(".docker/run/docker.sock");
+    socket_at(&real);
+    let system = system_dir.path().join("docker.sock");
+    std::os::unix::fs::symlink(&real, &system).unwrap();
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    let judged = Ok(Some(format!("unix://{}", real.display())));
+    let window = format!("unix://{}", system.display());
+    assert_eq!(trusted(&system, &places), Ok(real.clone()));
+    assert_eq!(engine(None, &places), judged);
+    assert_eq!(engine(Some(&window), &places), judged);
+    assert_eq!(engine_on_this_machine(None, &places), Ok(real.clone()));
+    assert_eq!(engine_on_this_machine(Some(&window), &places), Ok(real));
+}
+
+/// **A socket purlis wouldn't use gives way to the next one it would**, where an engine listens
+/// at that one. Where none does, the first refusal is given.
+#[test]
+fn a_socket_that_is_not_trusted_gives_way_to_a_trusted_one_that_answers() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let system = system_dir.path().join("docker.sock");
+    socket_at(&home.join("projects/docker.sock"));
+    std::os::unix::fs::symlink(home.join("projects/docker.sock"), &system).unwrap();
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    // Docker Desktop's, left by one that ended.
+    let left = home.join(".docker/run/docker.sock");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
+    let refused = engine(None, &places).unwrap_err();
+    assert!(
+        refused.0.contains(&system.display().to_string()),
+        "{refused}"
+    );
+    let colima = home.join(".colima/default/docker.sock");
+    std::fs::create_dir_all(colima.parent().unwrap()).unwrap();
+    let _live = std::os::unix::net::UnixListener::bind(&colima).unwrap();
+    assert_eq!(
+        engine(None, &places),
+        Ok(Some(format!("unix://{}", colima.display())))
     );
 }
 

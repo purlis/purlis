@@ -117,6 +117,7 @@ pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, 
         key: met.key,
         known: known.key,
         revoked: known.revoked,
+        authority: known.authority,
     })
 }
 

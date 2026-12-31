@@ -1169,6 +1169,23 @@ fn a_key_met_is_revoked_where_its_own_line_is_marked_so() {
     assert!(!revoked(found));
 }
 
+/// **An authority the person's ssh trusts for a machine is told, and is never its key**, even
+/// where the authority's own key is the one met.
+#[test]
+fn an_authority_trusted_for_a_machine_is_told_and_never_a_match() {
+    let marked =
+        format!("# Host box found: line 2 CA\n@cert-authority *.lan,box {KEY} a comment\n");
+    assert!(connect::authority_in(&marked));
+    assert_eq!(connect::known_in(&marked, &key()), None);
+    assert!(connect::authority_in(&format!(
+        "box {ECDSA}\n@cert-authority box {KEY}\n"
+    )));
+    assert!(!connect::authority_in(&format!(
+        "box {KEY}\n@revoked box {KEY}\n"
+    )));
+    assert!(!connect::authority_in("# @cert-authority box\n"));
+}
+
 /// **An address's password is taken out before ssh's words are cut**, wherever the cut falls.
 #[cfg(unix)]
 #[test]

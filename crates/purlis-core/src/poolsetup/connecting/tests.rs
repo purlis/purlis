@@ -116,6 +116,7 @@ fn a_key_met_is_shown_by_its_fingerprint_with_trust_this_machine_as_the_next() {
             key: key(KEY),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -136,6 +137,7 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
                 key: key(KEY),
                 known: Some(key(known)),
                 revoked: false,
+                authority: false,
             }),
             ..routed("ssh://me@build-box")
         }))
@@ -159,6 +161,30 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     );
 }
 
+/// **An authority the person's ssh trusts for the machine is told**, and the key is still theirs
+/// to check: it is not said to be known. A key marked revoked is still warned of as that.
+#[test]
+fn an_authority_the_persons_own_ssh_trusts_is_told_and_the_key_is_still_to_check() {
+    let met = |revoked| {
+        connect_of(&remote_facts(Connecting {
+            met: Some(Met {
+                key: key(KEY),
+                known: None,
+                revoked,
+                authority: true,
+            }),
+            ..routed("ssh://me@build-box")
+        }))
+    };
+    let step = met(false);
+    let said = &step.findings[0];
+    assert!(said.contains("trusts an authority for build-box"), "{said}");
+    assert!(said.contains("can't check this key by it"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert_eq!(step.machine.unwrap().known, None);
+    assert!(met(true).findings[0].contains("marks it as revoked"));
+}
+
 /// **A key the person's ssh marks revoked is warned of as that**, whatever else it knows, and the
 /// same where a made pool's machine is met again.
 #[test]
@@ -174,6 +200,7 @@ fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows()
                     key: key(KEY),
                     known: known.map(key),
                     revoked: true,
+                    authority: false,
                 }),
                 ..routed("ssh://me@build-box")
             }));
@@ -1235,6 +1262,7 @@ fn a_machine_met_again_shows_the_key_it_shows_now_beside_the_one_trusted() {
             key: key(OTHER),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1259,6 +1287,7 @@ fn a_machine_met_again_with_the_key_trusted_says_its_engine_is_trusted_anew() {
             key: key(KEY),
             known: None,
             revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));

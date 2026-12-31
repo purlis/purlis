@@ -209,7 +209,7 @@ pub struct Places<'a> {
 pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String>, Refused> {
     if let Some(host) = window.filter(|host| !host.is_empty()) {
         return match host.strip_prefix("unix://") {
-            Some(socket) => trusted(Path::new(socket), places).map(|()| None),
+            Some(socket) => trusted(Path::new(socket), places).map(|_| None),
             // A host on the network is the person's own to name: nothing here can be swapped.
             None => Ok(None),
         };
@@ -258,7 +258,7 @@ pub fn engine_on_this_machine(
     if let Some(host) = window.filter(|host| !host.is_empty()) {
         return match host.strip_prefix("unix://") {
             Some(socket) => trusted(Path::new(socket), places)
-                .map(|()| PathBuf::from(socket))
+                .map(|_| PathBuf::from(socket))
                 .map_err(|why| why.0),
             None => Err(format!(
                 "this machine's DOCKER_HOST is {}, an engine purlis cannot tell is on this \
@@ -293,14 +293,14 @@ fn named_by_scheme(host: &str) -> String {
 /// Whether `socket`, as it resolves, is where no chat can put another in its place: in a
 /// folder only root writes, or under one of [`HELD_IN_HOME`], [`HELD_IN_TMP`] or
 /// [`HELD_IN_RUNTIME`] as they are themselves. Refused otherwise, with a sentence that names its folder.
-pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<(), Refused> {
+pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
     let resolved = socket
         .canonicalize()
         .unwrap_or_else(|_| socket.to_path_buf());
     let folder = resolved.parent().unwrap_or(Path::new("/")).to_path_buf();
     let held = held_places(places);
     if only_root_writes(&folder) || held.iter().any(|place| resolved.starts_with(place)) {
-        return Ok(());
+        return Ok(socket.to_path_buf());
     }
     Err(refused(format!(
         "purlis points docker only at an engine whose socket is in a folder only root writes or \

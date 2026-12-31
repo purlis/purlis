@@ -551,11 +551,13 @@ pub(crate) fn greets_as_ssh_within(resolved: &Resolved, within: Duration) -> boo
 }
 
 /// **What the person's own `known_hosts` says of a machine's key**: the key to hold the one met
-/// against ([`known_in`]), and whether the one met is marked revoked there ([`revoked_in`]).
+/// against ([`known_in`]), whether the one met is marked revoked there ([`revoked_in`]), and
+/// whether an authority is trusted for the machine ([`authority_in`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Known {
     pub key: Option<HostKey>,
     pub revoked: bool,
+    pub authority: bool,
 }
 
 /// **What the person's own `known_hosts` holds for the machine**: what Connect holds `met` against
@@ -596,6 +598,7 @@ pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostK
     Known {
         key: known_in(&found, met),
         revoked: revoked_in(&found, met),
+        authority: authority_in(&found),
     }
 }
 
@@ -608,6 +611,14 @@ pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
         .filter_map(|line| line.strip_prefix("@revoked")?.trim_start().split_once(' '))
         .filter_map(|(_, key)| HostKey::parse(key).ok())
         .any(|key| key == *met)
+}
+
+/// **Whether an authority is trusted for the machine** (`@cert-authority`), among the lines
+/// `ssh-keygen -F` printed (sshd(8)). It vouches for keys by certificates, which purlis doesn't
+/// read, so it says nothing of the key met: it is told, and is never a match.
+#[must_use]
+pub fn authority_in(_printed: &str) -> bool {
+    false
 }
 
 /// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it

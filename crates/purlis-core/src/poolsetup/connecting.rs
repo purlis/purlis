@@ -105,6 +105,9 @@ pub struct Met {
     pub known: Option<HostKey>,
     /// Whether the person's own ssh marks the key met as revoked for the machine.
     pub revoked: bool,
+    /// Whether the person's own ssh trusts an authority for the machine, which purlis can't
+    /// check the key met by.
+    pub authority: bool,
 }
 
 impl Met {
@@ -2271,6 +2274,7 @@ pub fn meet(docker: &crate::dockerpool::Docker, route: &Route) -> Result<Met, Fi
         key,
         known: known.key,
         revoked: known.revoked,
+        authority: known.authority,
     })
 }
 
