@@ -65,6 +65,7 @@ fn empty_cluster() -> Installed {
         operator: Operator::Absent,
         claims: Some((0, 0)),
         claims_in_force_in: None,
+        found: None,
     }
 }
 
@@ -248,6 +249,7 @@ fn an_installed_operator_shows_check_and_install_done_with_what_was_found() {
             },
             claims: Some((3, 2)),
             claims_in_force_in: None,
+            found: None,
         })),
         ..contexts(&["kind-team"], Some("kind-team"))
     });
@@ -320,7 +322,7 @@ esac
 fn doctor_through_kubectl_says_of_a_fresh_cluster_what_the_operators_doctor_says() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     let report = facts.doctor.clone().expect("doctor was asked");
     assert_eq!(
         report.to_string(),
@@ -348,7 +350,7 @@ fn doctor_through_kubectl_says_of_a_fresh_cluster_what_the_operators_doctor_says
 fn the_signing_keys_secret_is_only_looked_for_never_read() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let _ = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let _ = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let secrets: Vec<&str> = ran.lines().filter(|line| line.contains("secret")).collect();
     assert_eq!(secrets.len(), 1, "{ran}");
@@ -361,7 +363,7 @@ fn the_signing_keys_secret_is_only_looked_for_never_read() {
 fn a_setup_on_docker_asks_the_cluster_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), false);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), false, RUN_WITHIN);
     assert_eq!(facts.contexts, ["kind-team"]);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert_eq!(
@@ -381,6 +383,7 @@ fn operator_runs(pools: &[&str]) -> ClusterFacts {
             },
             claims: Some((0, 0)),
             claims_in_force_in: None,
+            found: None,
         })),
         pools: Some(pools.iter().map(|pool| (*pool).to_owned()).collect()),
         ..contexts(&["kind-team"], Some("kind-team"))
@@ -422,6 +425,59 @@ fn a_cluster_with_no_pool_offers_to_create_one() {
             .starts_with("kubectl --context kind-team apply --server-side"),
         "{see:?}"
     );
+}
+
+/// **Where another operator runs, Install says so and Pool leads there** (#11157), before a pool is
+/// made and after.
+#[test]
+fn an_operator_that_can_be_updated_is_said_on_install_and_led_to_from_pool() {
+    let image = |digit: &str| {
+        format!(
+            "{}@sha256:{}",
+            super::super::install::OPERATOR_REPOSITORY,
+            digit.repeat(64)
+        )
+    };
+    let with = |runs: &str, pool: Option<PoolFacts>| {
+        let mut cluster = operator_runs(&["team"]);
+        let there = super::super::install::operator::tests::a_deployment(
+            runs,
+            &[("kubectl", "Apply")],
+            None,
+        );
+        if let Some(Ok(installed)) = cluster.installed.as_mut() {
+            installed.operator = Operator::Running { image: runs.into() };
+            installed.found = super::super::install::operator::Found::of(&there);
+        }
+        cluster.doctor = None;
+        let mut choices = chose("kind-team");
+        choices.operator_image = Some(image("2"));
+        // A cluster's upstream isn't asked once an operator runs.
+        let facts = Facts {
+            pool,
+            ..on_a_cluster(cluster)
+        };
+        of(Kind::Cluster, &facts, &choices)
+    };
+    let kept = || Some(a_cluster_pool(true, true, SignIns::NotAsked));
+    for pool in [None, kept()] {
+        let setup = with(&image("1"), pool);
+        let install = setup.step(StepId::Install).unwrap();
+        assert_eq!(
+            install.line.as_deref(),
+            Some("Installed. The operator can be updated")
+        );
+        assert!(install.findings[0].contains("Update the operator"));
+        let also = setup.step(StepId::Pool).unwrap().also.as_ref().unwrap();
+        assert_eq!(also.id, ActionId::OpenInstall);
+        assert!(also.does.contains("isn't the one this purlis installs"));
+    }
+    let same = with(&image("2"), kept());
+    assert_eq!(
+        same.step(StepId::Install).unwrap().line.as_deref(),
+        Some("Installed")
+    );
+    assert_eq!(same.step(StepId::Pool).unwrap().also, None);
 }
 
 #[test]
@@ -772,7 +828,7 @@ esac
 fn a_teammate_with_the_guides_rights_alone_is_read_as_joining_and_doctor_isnt_asked() {
     let dir = tempfile::tempdir().unwrap();
     let kubectl = teammates_kind(dir.path());
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     assert!(facts.joining, "{facts:?}");
     assert_eq!(facts.doctor, None);
     assert_eq!(facts.installed, None);
@@ -813,7 +869,7 @@ fn a_cluster_without_purlis_whose_install_cant_be_read_is_not_joining() {
         ),
     )
     .unwrap();
-    let facts = super::read(Ok(&kubectl), Some("kind-team"), true);
+    let facts = super::read(Ok(&kubectl), Some("kind-team"), true, RUN_WITHIN);
     assert!(!facts.joining, "{facts:?}");
     assert!(facts.doctor.is_some(), "doctor says what is lacking");
 }
@@ -935,4 +991,373 @@ fn a_note_of_doctors_is_a_line_of_check_the_cluster_and_stops_nothing() {
             .any(|line| line.verdict == Verdict::Skip && line.title.contains("wasn't checked")),
         "{lines:?}"
     );
+}
+
+/// A stand-in kubectl whose context `team` is only in the kubeconfig at `file`, as where the
+/// person's default kubeconfig lacks it (#11086): any other run fails as kubectl does.
+#[cfg(unix)]
+fn only_in(dir: &std::path::Path, file: &std::path::Path) -> Kubectl {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("kubectl");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in
+  "--kubeconfig {file} "*) ;;
+  *) echo 'error: context "team" does not exist' >&2; exit 1 ;;
+esac
+case "$*" in
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
+  *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
+  *"auth can-i"*) echo yes ;;
+  *"get namespaces --selector"*) printf '%s' '{{"items":[]}}' ;;
+  *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f"}}}}' ;;
+  *"get pods --selector app.kubernetes.io/name="*) printf '%s' '{{"items":[{{"metadata":{{"name":"operator-1"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true,"restartCount":0}}]}}}}]}}' ;;
+  *" -f -"*) cat > /dev/null ;;
+esac
+exit 0
+"#,
+            ran = dir.join("ran").display(),
+            file = file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Kubectl::at(script)
+}
+
+/// A kubeconfig in `dir`, chosen on Where with its context `team`.
+#[cfg(unix)]
+fn a_file_chosen(dir: &std::path::Path) -> PathBuf {
+    let file = dir.join("team.yaml");
+    std::fs::write(&file, "apiVersion: v1\n").unwrap();
+    choose_cluster_in(dir, Some(&file), "team").unwrap();
+    file
+}
+
+#[cfg(unix)]
+#[test]
+fn each_part_of_the_install_reads_the_kubeconfig_chosen_on_where() {
+    use crate::poolsetup::install::PartId;
+    for part in PartId::ALL {
+        let config = tempfile::tempdir().unwrap();
+        let file = a_file_chosen(config.path());
+        let image = format!("{}@sha256:{}", install::OPERATOR_REPOSITORY, "a".repeat(64));
+        choose_operator_image(config.path(), Some(&image)).unwrap();
+        let kubectl = only_in(config.path(), &file);
+        install_part(config.path(), &kubectl, part).unwrap_or_else(|why| panic!("{part:?}: {why}"));
+        // The key it made is kept with the cluster it was made in, asked of the same file.
+        assert_eq!(
+            read_choices(config.path())
+                .unwrap()
+                .made
+                .map(|made| (made.context, made.cluster)),
+            (part == PartId::SigningKey).then(|| (
+                "team".to_owned(),
+                "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
+            )),
+            "{part:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_pool_is_made_through_the_kubeconfig_chosen_on_where() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    create_cluster_pool(config.path(), &kubectl, "team", &image).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_recheck_for_the_admin_reads_the_kubeconfig_asked_about_even_once_a_new_setup_starts() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    admin::asked(config.path(), None, 1).unwrap();
+    // A new setup forgets the file chosen, and the ask goes on.
+    start_adding(config.path()).unwrap();
+    assert_eq!(read_choices(config.path()).unwrap().kubeconfig, None);
+    assert!(admin::recheck(config.path(), Ok(&kubectl), 2).unwrap());
+}
+
+/// What `kubectl` reads of a setup, or of the pool `pool`'s.
+#[cfg(unix)]
+fn read_through(config: &Path, kubectl: &Kubectl, pool: Option<&str>) -> Setup {
+    let here = Here {
+        config,
+        plane: None,
+        docker: None,
+        engine: Err("no engine".into()),
+        kubectl: Ok(kubectl),
+    };
+    crate::poolsetup::read(&here, pool).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_and_the_commands_by_hand_name_the_kubeconfig_chosen_on_where() {
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    let kubectl = only_in(config.path(), &file);
+    let setup = read_through(config.path(), &kubectl, None);
+    assert_eq!(setup.step(StepId::Where).unwrap().state, Done);
+    assert_eq!(setup.step(StepId::Check).unwrap().state, Done, "{setup:?}");
+    assert_eq!(
+        setup.contexts.kubeconfig.as_deref(),
+        Some(file.display().to_string().as_str())
+    );
+    let named = format!("kubectl --kubeconfig {}", file.display());
+    let see = |id| setup.step(id).unwrap().see.as_ref().unwrap().text.clone();
+    assert_eq!(see(StepId::Where), format!("{named} config get-contexts"));
+    for id in [StepId::Check, StepId::Install] {
+        let text = see(id);
+        assert!(text.contains(&format!("{named} --context team ")), "{text}");
+        assert!(!text.contains("kubectl --context"), "{text}");
+    }
+}
+
+/// A pool here already signs in with its own copy of its context (#3292), whatever file the setup
+/// under way chose.
+#[cfg(unix)]
+#[test]
+fn a_kept_pools_setup_reads_the_kubeconfig_the_pool_keeps() {
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let copy = runners::kubeconfig_kept_at(config.path(), "kept");
+    runners::keep_kubeconfig(config.path(), "kept", "{}").unwrap();
+    let pool = runners::ClusterPool::new(
+        "kept",
+        &copy,
+        "team",
+        "kept",
+        "purlis-ada",
+        crate::clusterpool::PoolPin {
+            key: crate::clusterpool::OperatorKey::of_public([7; 32]),
+            cluster: "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".into(),
+        },
+    )
+    .unwrap();
+    let locked = runners::lock(config.path());
+    runners::record_cluster_pool_locked(config.path(), &pool, &locked).unwrap();
+    // A pool is kept with its runner: one without is refused before its cluster is read.
+    let device = |id: &str| purlis_session_protocol::hostlink::Pinned {
+        device: id.into(),
+        key: purlis_session_protocol::hostlink::LinkKey::generate()
+            .unwrap()
+            .public(),
+    };
+    let kept = runners::ClusterKept {
+        name: "kept".into(),
+        claimed: crate::clusterpool::Claimed {
+            namespace: "purlis-ada".into(),
+            name: "kept-1".into(),
+            uid: "6f1c2b8e-0f43-4c2e-9d7a-1b2c3d4e5f60".into(),
+            requester: "ada@example.com".into(),
+        },
+        pod: "kept-1".into(),
+        pinned: device("01JB0RUNNER0000000000000000"),
+        paired: 1_800_000_000,
+        chat: None,
+        of: None,
+    };
+    let ours = device("01JA0DESKT0P00000000000000");
+    runners::keep_cluster_runner_locked(config.path(), &kept, &ours, &locked).unwrap();
+    drop(locked);
+    let kubectl = only_in(config.path(), &copy);
+    let setup = read_through(config.path(), &kubectl, Some("kept"));
+    assert_eq!(setup.contexts.names, ["team"]);
+    assert_eq!(
+        setup.contexts.kubeconfig.as_deref(),
+        Some(copy.display().to_string().as_str())
+    );
+}
+
+/// A stand-in kubectl in `folder`, on the context `team`, which signs in with `plugin`: it writes
+/// down every run in `ran`.
+#[cfg(unix)]
+fn signing_in_with(folder: &Path, plugin: &Path, ran: &Path) -> Kubectl {
+    let script = folder.join("kubectl");
+    runnable_at(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in
+  *"config view --minify"*) printf '%s' '{{"users":[{{"name":"ada","user":{{"exec":{{"command":"{plugin}"}}}}}}]}}' ;;
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
+esac
+exit 0
+"#,
+            ran = ran.display(),
+            plugin = plugin.display(),
+        ),
+    );
+    Kubectl::at(script)
+}
+
+#[cfg(unix)]
+fn runnable_at(script: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(script, text).unwrap();
+    std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// What each step that reaches the cluster says when it runs through `kubectl`.
+#[cfg(unix)]
+fn every_step(config: &Path, kubectl: &Kubectl) -> Vec<(&'static str, String)> {
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let setup = read_through(config, kubectl, None);
+    let said = setup
+        .steps
+        .iter()
+        .find(|step| step.state == Attention)
+        .map(|step| step.findings.join(" "))
+        .unwrap_or_default();
+    let install = install_part(config, kubectl, install::PartId::Upstream);
+    let made = create_cluster_pool(config, kubectl, "team", &image);
+    admin::asked(config, None, 1).unwrap();
+    assert!(!admin::recheck(config, Ok(kubectl), 2).unwrap());
+    vec![
+        ("the read", said),
+        ("Install", install.unwrap_err().to_string()),
+        ("making the pool", made.unwrap_err().to_string()),
+    ]
+}
+
+/// kubectl is checked before its first run, in every step (#11088).
+#[cfg(unix)]
+#[test]
+fn no_step_runs_a_kubectl_that_everyone_can_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let (open, ran) = (config.path().join("bin"), config.path().join("ran"));
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o757)).unwrap();
+    // Anew for each step, as each finds this machine's.
+    let kubectl = signing_in_with(&open, Path::new("/bin/sh"), &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(said.contains("chmod o-w "), "{step}: {said}");
+    }
+    assert!(!ran.exists(), "{:?}", std::fs::read_to_string(&ran));
+}
+
+/// So is the program the context signs in with, before the cluster is reached (#11088).
+#[cfg(unix)]
+#[test]
+fn no_step_reaches_the_cluster_with_a_sign_in_program_that_everyone_can_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let (open, ran) = (config.path().join("plugins"), config.path().join("ran"));
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o757)).unwrap();
+    let plugin = open.join("oci");
+    runnable_at(&plugin, "#!/bin/sh\n");
+    let kubectl = signing_in_with(config.path(), &plugin, &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(
+            said.contains(&plugin.display().to_string()),
+            "{step}: {said}"
+        );
+        assert!(said.contains("chmod o-w "), "{step}: {said}");
+    }
+    let ran = std::fs::read_to_string(&ran).unwrap();
+    assert!(ran.lines().all(|run| run.contains("config view")), "{ran}");
+}
+
+/// A cluster that doesn't answer in time is one purlis knows nothing of yet (#11087).
+#[cfg(unix)]
+#[test]
+fn a_cluster_that_does_not_answer_in_time_is_never_said_to_lack_anything() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("kubectl");
+    // Each lets a different part of the read answer, and the rest wait.
+    for answers in ["nothing", "get|api-resources"] {
+        runnable_at(
+            &script,
+            &format!(
+                r#"#!/bin/sh
+case "$*" in
+  *"config view"*) printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}'; exit 0 ;;
+esac
+case "$3" in
+  {answers}) exit 0 ;;
+esac
+exec sleep 60
+"#
+            ),
+        );
+        let facts = read_within(
+            Ok(&Kubectl::at(&script)),
+            Some("team"),
+            true,
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+        );
+        assert!(facts.no_answer, "{answers}: {facts:?}");
+        assert_eq!(facts.doctor, None, "{answers}");
+        let setup = of(Kind::Cluster, &on_a_cluster(facts), &chose("team"));
+        let check = setup.step(StepId::Check).unwrap();
+        assert_eq!(check.state, Attention, "{check:?}");
+        assert!(
+            check.findings[0].contains("didn't answer in time"),
+            "{check:?}"
+        );
+        assert!(!check.findings[0].contains("lacks"), "{check:?}");
+        assert!(check.checks.is_empty(), "{check:?}");
+        assert_eq!(
+            check.next.as_ref().map(|next| next.id),
+            Some(ActionId::CheckAgain)
+        );
+    }
+}
+
+/// A run that signs in first has longer (#11087), and an answer that didn't come names the sign-in.
+#[test]
+fn a_run_that_signs_in_with_a_program_has_longer_and_no_answer_names_the_program() {
+    let plugin = PluginFacts {
+        command: "oci".into(),
+        env: Vec::new(),
+        found: Some("/opt/homebrew/bin".into()),
+    };
+    let through = |plugin| Reaching {
+        kubectl: Kubectl::at("kubectl"),
+        plugin,
+    };
+    assert_eq!(through(Ok(None)).within(), RUN_WITHIN);
+    assert_eq!(
+        through(Ok(Some(plugin.clone()))).within(),
+        SIGNING_IN_WITHIN
+    );
+    let facts = ClusterFacts {
+        no_answer: true,
+        plugin: Some(plugin),
+        ..contexts(&["team"], Some("team"))
+    };
+    let said = check_reading(&on_a_cluster(facts)).findings.join(" ");
+    assert!(said.contains("signs in with oci"), "{said}");
+}
+
+/// The kubectl used is named where an earlier one isn't used (#11088).
+#[test]
+fn check_the_cluster_says_which_kubectl_is_used_and_why_not_the_one_before() {
+    let facts = ClusterFacts {
+        kubectl_used: Some(("/usr/bin/kubectl".into(), vec!["/opt is open".into()])),
+        ..contexts(&["team"], Some("team"))
+    };
+    let checks = checks_of(&on_a_cluster(facts));
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(
+        checks[0].title,
+        "purlis uses the kubectl at /usr/bin/kubectl"
+    );
+    assert_eq!(checks[0].more.as_deref(), Some("/opt is open"));
 }

@@ -437,6 +437,11 @@ pub trait Run: Send + Sync + 'static {
 pub trait Running: Send + Sync + 'static {
     /// Bytes typed to it, as they are.
     fn write(&self, bytes: &[u8]) -> Result<(), String>;
+    /// Whether everything typed to it so far is in its terminal, waiting at most `within`: what is
+    /// not is lost with this process. Not, where it cannot say.
+    fn has_typed_it_all(&self, _within: Duration) -> bool {
+        false
+    }
     /// Its terminal's new size.
     fn resize(&self, size: Size) -> Result<(), String>;
     /// What a view of it attaches to.
@@ -701,6 +706,10 @@ struct Terminal(Arc<Session>);
 impl Running for Terminal {
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
         self.0.write(bytes).map_err(|why| why.to_string())
+    }
+
+    fn has_typed_it_all(&self, within: Duration) -> bool {
+        self.0.has_typed_it_all(within)
     }
 
     fn resize(&self, size: Size) -> Result<(), String> {
@@ -1374,6 +1383,13 @@ struct OnlyIfEmpty {
     known_empty: bool,
 }
 
+/// Whether a program still takes what is typed into it.
+#[derive(Default)]
+struct Typing {
+    /// It takes nothing more from this host, which hands it to the next one (#10601).
+    closed: bool,
+}
+
 struct Hosted {
     kind: ProgramKind,
     /// The project it is in, at the place it was started there.
@@ -1383,7 +1399,7 @@ struct Hosted {
     running: Arc<dyn Running>,
     /// Held while bytes are typed into it, so its channel is told of them in the order its program
     /// reads them, whichever link each came over (#10601).
-    typing: Arc<Mutex<()>>,
+    typing: Arc<Mutex<Typing>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
@@ -2982,9 +2998,15 @@ impl Hosting {
                 channel.map(|channel| (channel, hosted.number)),
             )
         };
-        let _typing = typing
+        let typing = typing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if typing.closed {
+            return match only_if {
+                Some(_) => Ok(false),
+                None => Err(not_started(TYPES_NOTHING_MORE.into())),
+            };
+        }
         if let Some(only_if) = only_if {
             let holds = follows
                 .as_ref()
@@ -7190,6 +7212,10 @@ pub const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Why a start that lands as the host ends every program is refused (#6700).
 const STOPPING: &str = "the session host is stopping, so it starts nothing more";
+
+/// Why what is typed as the host leaves its programs to the next one is refused (#10601).
+const TYPES_NOTHING_MORE: &str =
+    "the session host is starting again, so this was not typed; type it again in a moment";
 
 impl Hosting {
     /// Ends every program, all at once, and returns once they are gone and each chat's end is

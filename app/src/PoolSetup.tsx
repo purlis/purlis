@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { whyOf } from "./commandAnswer";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Loader2 } from "lucide-react";
 import {
@@ -23,7 +24,7 @@ import {
   InstallStep,
 } from "./poolsetup/ClusterSteps";
 import { ConnectStep } from "./poolsetup/ConnectStep";
-import { Action, Recommended, SeeWhat, StepHead } from "./poolsetup/parts";
+import { Action, Busy, Recommended, SeeWhat, StepHead } from "./poolsetup/parts";
 import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NativeHost } from "./poolsetup/NativeHost";
@@ -170,9 +171,14 @@ function Where({
   const [adding, setAdding] = useState(false);
   const [kubeconfig, setKubeconfig] = useState(contexts.kubeconfig ?? "");
   const next = step.next;
-  const [context, setContext] = useState<string | undefined>(
-    contexts.chosen ?? contexts.recommended ?? undefined,
-  );
+  const inUse = contexts.chosen ?? contexts.recommended ?? undefined;
+  const [context, setContext] = useState<string | undefined>(inUse);
+  const sameFile = (file: string) => file.trim() === (contexts.kubeconfig ?? "");
+  // One file's context is never kept with another file: it is picked again once that is read.
+  const nameFile = (file: string) => {
+    setKubeconfig(file);
+    setContext(sameFile(file) ? inUse : undefined);
+  };
   const cluster = kind === "cluster";
   const press = (action: PoolSetupAction) => {
     if (action.url) void openUrl(action.url);
@@ -195,8 +201,9 @@ function Where({
   );
   // **Every place, always** (#7191): This machine, another one with Docker, one without (#10266),
   // and a cluster, while there is no pool. The cluster is reachable whatever Docker here is, and whether or not a
-  // context was found: the card says what it lacks.
-  if (step.other || step.also || (pool === null && step.state !== "done")) {
+  // context was found: the card says what it lacks. A cluster chosen stays here to see and change
+  // until there is a pool (#11086).
+  if (step.other || step.also || (pool === null && (cluster || step.state !== "done"))) {
     const needsDocker = step.state === "attention";
     const local = kind === "docker" ? next : (step.other ?? also);
     const remote = kind === "remote-docker" ? next : (step.other ?? undefined);
@@ -207,13 +214,19 @@ function Where({
     // The core's own words for each way on, and Continue where it is already the one chosen.
     const chosenAlready =
       step.state === "done" &&
-      picking === (kind === "docker" ? "local" : kind === "cluster" ? "cluster" : "remote");
+      picking === (kind === "docker" ? "local" : cluster ? "cluster" : "remote") &&
+      (!named || (sameFile(kubeconfig) && context === contexts.chosen));
     const clusterLabel = clusterNext?.id === "use-cluster" ? clusterNext.label : "Use this cluster";
     const mainLabel = chosenAlready
       ? "Continue"
       : named
         ? clusterLabel
-        : (chosen?.label ?? "Continue");
+        : (chosen?.label ??
+          (cluster && step.state === "done"
+            ? picking === "remote"
+              ? "Use another machine"
+              : "Use this machine"
+            : "Continue"));
     // Another machine's Docker is reached with this one's command, and there is none here.
     const missingHere = picking === "remote" && kind === "remote-docker" && needsDocker;
     const canCluster = context !== undefined && kubeconfig.trim() !== "";
@@ -267,7 +280,7 @@ function Where({
           <ClusterFields
             contexts={contexts}
             kubeconfig={kubeconfig}
-            onKubeconfig={setKubeconfig}
+            onKubeconfig={nameFile}
             context={context}
             onContext={setContext}
           />
@@ -286,7 +299,7 @@ function Where({
             }
             main={picking === "local" && needsDocker && !chosen ? undefined : mainLabel}
             lacks={named && !chosenAlready && !canCluster}
-            reserve={[local?.label, remote?.label, clusterLabel, "Continue"].filter(
+            reserve={[local?.label, remote?.label, clusterLabel, mainLabel, "Continue"].filter(
               (one): one is string => one !== undefined,
             )}
             onMain={() => {
@@ -327,9 +340,16 @@ function Where({
           <Rechecking />
         </Card>
       ) : step.state === "done" ? (
-        <p className="pool-setup-p">
-          <strong>Chats will run on:</strong> {step.line}.
-        </p>
+        <>
+          <p className="pool-setup-p">
+            <strong>Chats will run on:</strong> {step.line}.
+          </p>
+          {cluster && contexts.kubeconfig !== null && (
+            <p className="pool-setup-p">
+              <strong>Kubeconfig file:</strong> <code>{contexts.kubeconfig}</code>
+            </p>
+          )}
+        </>
       ) : cluster ? (
         <Findings step={step} />
       ) : (
@@ -357,7 +377,13 @@ function Where({
           {other}
         </Action>
       ) : (
-        <Action main="Continue" onMain={onNext} />
+        <Action main="Continue" onMain={onNext}>
+          {cluster && pool !== null && (
+            <Button variant="secondary" onPress={() => pickPool(pool, "settings")}>
+              Change it in the pool&apos;s settings
+            </Button>
+          )}
+        </Action>
       )}
     </>
   );
@@ -470,6 +496,8 @@ function PoolSetupGuide({
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [showing, setShowing] = useState<string>();
   const [trouble, setTrouble] = useState<string>();
+  /** Another place or cluster is being kept: the steps read before it are not shown. */
+  const [keeping, setKeeping] = useState(false);
   const [made, setMade] = useState<{
     making: boolean;
     refused?: string;
@@ -504,7 +532,7 @@ function PoolSetupGuide({
     (run: typeof commands.poolSetup) => {
       const mine = ++reads.current;
       reading.current = mine;
-      void run(plane).then((answer) => {
+      return run(plane).then((answer) => {
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
@@ -526,7 +554,13 @@ function PoolSetupGuide({
     },
     [plane],
   );
-  const reread = useCallback(() => rereadThrough(commands.poolSetup), [rereadThrough]);
+  const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
+  /** A read the person asked for: a cluster far away takes a while, and the button says so. */
+  const [checking, setChecking] = useState(false);
+  const checkAgain = () => {
+    setChecking(true);
+    void rereadThrough(commands.poolSetup).finally(() => setChecking(false));
+  };
 
   useEffect(() => {
     reread();
@@ -535,6 +569,29 @@ function PoolSetupGuide({
       settled.current = reads.current;
     };
   }, [reread]);
+  /**
+   * **Keeps a choice every later step rests on** (#11086): what was read before it was kept is
+   * never shown after it, so no button of an old step can be pressed. A choice refused leaves
+   * everything as it was, with what was typed.
+   */
+  const rechoose = (keep: Promise<{ status: "ok" } | { status: "error"; error: string }>) => {
+    setTrouble(undefined);
+    setKeeping(true);
+    settled.current = Number.POSITIVE_INFINITY;
+    void keep
+      .then((answer) => (answer.status === "error" ? answer.error : undefined), whyOf)
+      .then((why) => {
+        settled.current = reads.current;
+        setKeeping(false);
+        if (why !== undefined) {
+          setTrouble(why);
+          return;
+        }
+        setShowing(undefined);
+        setRead({ state: "reading" });
+        reread();
+      });
+  };
   // Work done elsewhere is picked up as the person comes back to the window (Q30): a command
   // run from See what this does, in their own terminal.
   useEffect(() => {
@@ -636,8 +693,8 @@ function PoolSetupGuide({
                 standing={standing}
                 // The forward's own retry, and doctor's own checks: not a read of what is kept
                 // (#7191).
-                onTryNow={() => rereadThrough(commands.poolSetupTryNow)}
-                onCheckPool={() => rereadThrough(commands.poolSetupCheckAgain)}
+                onTryNow={() => void rereadThrough(commands.poolSetupTryNow)}
+                onCheckPool={() => void rereadThrough(commands.poolSetupCheckAgain)}
                 onCheckKey={() => setShowing("connect")}
                 onRemake={() => setShowing("pool")}
                 onForget={() => setForgetting(true)}
@@ -699,7 +756,9 @@ function PoolSetupGuide({
                 {trouble}
               </Notice>
             )}
-            {step?.id === "where" ? (
+            {keeping && step?.id !== "where" ? (
+              <Busy>Keeping your choice.</Busy>
+            ) : step?.id === "where" ? (
               <Where
                 key={setup.kind}
                 step={step}
@@ -714,6 +773,10 @@ function PoolSetupGuide({
                     });
                     return;
                   }
+                  if (setup.kind === "cluster") {
+                    rechoose(commands.poolSetupChooseRemoteDocker());
+                    return;
+                  }
                   void commands.poolSetupChooseRemoteDocker().then((answer) => {
                     if (answer.status === "error") setTrouble(answer.error);
                     else reread();
@@ -722,14 +785,9 @@ function PoolSetupGuide({
                 contexts={setup.contexts}
                 said={setTrouble}
                 pool={setup.pool}
-                onChoseCluster={(context, kubeconfig) => {
-                  setTrouble(undefined);
-                  setShowing(undefined);
-                  void commands.poolSetupChooseCluster(context, kubeconfig).then((answer) => {
-                    if (answer.status === "error") setTrouble(answer.error);
-                    else reread();
-                  });
-                }}
+                onChoseCluster={(context, kubeconfig) =>
+                  rechoose(commands.poolSetupChooseCluster(context, kubeconfig))
+                }
                 onNext={() => after("where")}
                 onRecheck={reread}
                 onStartChat={(on) => {
@@ -738,6 +796,10 @@ function PoolSetupGuide({
                   askNewChatOnPool(plane, on, workspace);
                 }}
                 onChose={() => {
+                  if (setup.kind === "cluster") {
+                    rechoose(commands.poolSetupChooseDocker());
+                    return;
+                  }
                   setTrouble(undefined);
                   setShowing(undefined);
                   void commands.poolSetupChooseDocker().then((answer) => {
@@ -751,10 +813,17 @@ function PoolSetupGuide({
                 step={step}
                 plane={plane}
                 onNext={() => after("check")}
-                onRecheck={reread}
+                onRecheck={checkAgain}
+                checking={checking}
               />
             ) : step?.id === "install" ? (
-              <InstallStep step={step} onNext={() => after("install")} changed={reread} />
+              <InstallStep
+                step={step}
+                onNext={() => after("install")}
+                changed={reread}
+                onRecheck={checkAgain}
+                checking={checking}
+              />
             ) : step?.id === "pool" && setup.kind === "cluster" ? (
               <ClusterPoolStep
                 step={step}
@@ -765,6 +834,7 @@ function PoolSetupGuide({
                 onOpenPools={() => {
                   if (setup.pool !== null) pickPool(setup.pool, "settings");
                 }}
+                onOpenInstall={() => setShowing("install")}
                 onNext={() => after("pool")}
                 changed={() => {
                   setShowing(undefined);

@@ -353,6 +353,9 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// nothing else holds it, and the row says the Accept is what is missing.
+    pub key_only: bool,
     /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
     /// first. None where `guards.merge` alone holds it.
     pub reason: Option<String>,
@@ -496,6 +499,7 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            key_only: false,
             reason: None,
             owner: None,
             pushes_unread: None,
@@ -510,6 +514,7 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
+            key_only: waits.key_only,
             reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
             pushes_unread: waits

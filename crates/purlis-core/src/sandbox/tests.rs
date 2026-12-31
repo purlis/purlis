@@ -336,8 +336,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".purlis/skills-deleted"),
         plane.path().join(".purlis/skills-deleting"),
-        // Every report a chat is handed: the app's alone to write.
-        plane.path().join(".purlis/handbacks"),
         plane.path().join(".purlis/harness-profiles-launched.json"),
         plane
             .path()
@@ -350,7 +348,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".charter/skills-deleted"),
         plane.path().join(".charter/skills-deleting"),
-        plane.path().join(".charter/handbacks"),
         plane.path().join(".charter/harness-profiles-launched.json"),
         plane
             .path()
@@ -374,6 +371,12 @@ fn a_chat_never_writes_charters_integrity_state() {
         held.extend(SKILL_STUDIO_RECORDS.map(|record| plane.path().join(state).join(record)));
     }
     assert_eq!(paths(&denied, Class::Integrity, Access::Write), held);
+    // Every report a chat is handed: the app's alone to write, and to read (#10619).
+    let neither = paths(&denied, Class::Integrity, Access::ReadWrite);
+    for state in [".purlis", ".charter"] {
+        let reports = plane.path().join(state).join("handbacks");
+        assert!(neither.contains(&reports), "{neither:?}");
+    }
 }
 
 /// #1458: the persona MCP approvals are read where `$PURLIS_HOME` puts the state folder, so
@@ -1657,7 +1660,7 @@ fn every_row_purlis_holds_for_its_own_state_is_held_in_every_case_on_macos() {
         }
         for os in [Os::MacOs, Os::Linux] {
             let machine = machine_with_state(os, purlis_home);
-            let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+            let denied = Denied::of(plane.path(), &machine);
             let held: Vec<&Denial> = denied
                 .paths
                 .iter()
@@ -1767,7 +1770,7 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         );
                     }
                     // What waits for a chat's next turn is kept from its reads too, in either
-                    // case: its hooks run outside its sandbox.
+                    // case.
                     let deny_read: Vec<&str> = settings.sandbox["filesystem"]["denyRead"]
                         .as_array()
                         .expect("a list")
@@ -1829,6 +1832,28 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                             );
                         }
                     }
+                    // What waits for a chat's next turn is neither read nor listed: the reports,
+                    // and the messages beside them. Its hooks run inside, and ask the app.
+                    for state in [".charter", ".purlis"] {
+                        let store = super::real(&plane.path().join(state).join("handbacks"));
+                        let folders = [
+                            store.clone(),
+                            store.join("chat-3"),
+                            store.join("workspace-alpha"),
+                            store.join("said-3"),
+                        ];
+                        for folder in &folders {
+                            let file = folder.join("01JZ0000000000000000000000.json");
+                            for (path, kind) in [(folder, Kind::Directory), (&file, Kind::Regular)]
+                            {
+                                assert!(
+                                    !done(FileOp::ReadData, path, kind),
+                                    "{harness:?} on {os:?}: read {}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
                     // The app's own records, which it reads back as its own, under another
                     // spelling of the app's folder on macOS.
                     let app = super::real(&plane.path().join(".purlis")).join("app");
@@ -1857,34 +1882,16 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
 }
 
 /// D-T59-19: what waits to be told to a chat on its next turn (a task's report, purlis's word
-/// on a held dispatch) is left by the app and taken by purlis's hooks. **Denied for reading
-/// and writing where the harness's hooks run outside its sandbox, and left as it was where
-/// they run inside it**: there the hook that delivers is held to the same sandbox, and a
-/// denial would cut every report off.
+/// on a held dispatch) is left by the app and handed over by purlis's hooks. **Denied for reading
+/// and writing on every harness**, wherever its hooks run: one inside the sandbox asks the app for
+/// it (#10619).
 #[test]
-fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_the_sandbox() {
+fn what_waits_for_a_chat_s_next_turn_is_denied_to_a_chat_of_every_harness() {
     let plane = tempfile::tempdir().expect("a plane");
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
         .collect();
-    // Every harness is denied writing it: the app alone writes what a chat is handed. Reading
-    // it is denied per harness.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    for store in &stores {
-        assert!(
-            classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::Write)
-        );
-        assert!(
-            !classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::ReadWrite)
-        );
-    }
     let mut kinds = (0, 0);
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -1906,27 +1913,11 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
         };
         if harness.adapter().sandbox_holds_what_it_starts() {
             kinds.1 += 1;
-            for store in &stores {
-                assert!(
-                    !denies(store),
-                    "{harness:?} runs its hooks inside its sandbox, and they read from {}",
-                    store.display()
-                );
-                // Read, never written: the app takes what they read.
-                assert!(
-                    applied
-                        .denied
-                        .iter()
-                        .any(|it| it.path == *store && it.access == Access::Write),
-                    "{harness:?}: {} is not denied to writes",
-                    store.display()
-                );
-            }
         } else {
             kinds.0 += 1;
-            for store in &stores {
-                assert!(denies(store), "{harness:?}: {} not denied", store.display());
-            }
+        }
+        for store in &stores {
+            assert!(denies(store), "{harness:?}: {} not denied", store.display());
         }
     }
     assert!(
@@ -1937,8 +1928,7 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
 
 /// The messages between an asking chat and its tasks (#1442) wait in that same store, in
 /// `said-<chat>/` beside the reports, so the one rule holds them too: denied with the reports
-/// where the hooks run outside the sandbox, and reachable by the hook that takes them where
-/// they run inside it (D-T59-19, D-T59-j14).
+/// (D-T59-19, D-T59-j14).
 #[test]
 fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
     let plane = tempfile::tempdir().expect("a plane");
@@ -1955,25 +1945,11 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
         "{}",
         file.display()
     );
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let held = paths(&denied, Class::Integrity, Access::ReadWrite);
     assert!(
         held.iter().any(|store| file.starts_with(store)),
         "{} is under none of {held:?}",
-        file.display()
-    );
-    // And without that rule, as on a harness whose hooks run inside its sandbox, it is denied
-    // to writes alone: the hook that reads the message there can still read it, and the app
-    // takes it.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    assert!(
-        !classes.paths.iter().any(|it| {
-            it.reach == Reach::AndBelow
-                && it.access == Access::ReadWrite
-                && file.starts_with(&it.path)
-        }),
-        "{}",
         file.display()
     );
 }
@@ -1983,8 +1959,7 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
 #[test]
 fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_writing() {
     let plane = tempfile::tempdir().expect("a plane");
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
@@ -8036,7 +8011,7 @@ fn no_chat_sandbox_writes_the_browser_engines_beside_the_cache_homes_it_may_writ
 fn what_the_window_keeps_from_its_file_reads_is_every_path_no_chat_reads() {
     let plane = tempfile::tempdir().expect("a plane");
     let machine = machine(Os::MacOs);
-    let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine);
     let unread: Vec<std::path::PathBuf> = denied
         .paths
         .iter()

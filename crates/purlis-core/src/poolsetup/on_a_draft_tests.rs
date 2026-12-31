@@ -994,6 +994,119 @@ fn a_made_cluster_pools_setup_reads_its_cluster_through_the_pools_own_kubeconfig
     }
 }
 
+/// Installing again from a made pool's own steps asks nothing on Where: its draft went as it was
+/// made, and another pool's draft, on another cluster, is another pool's.
+#[cfg(unix)]
+#[test]
+fn a_made_cluster_pools_install_goes_through_the_pools_own_kubeconfig() {
+    let own = "/home/ada/.kube/config";
+    for another_drafted in [false, true] {
+        let (config, folder) = (config(), tempfile::tempdir().unwrap());
+        crate::runners::tests::a_cluster_pool_in(config.path());
+        choose_pool(config.path(), "team").unwrap();
+        if another_drafted {
+            let other = folder.path().join("other.yaml");
+            std::fs::write(&other, "apiVersion: v1\n").unwrap();
+            choose_cluster_in(config.path(), Some(&other), "other").unwrap();
+        }
+        let before = drafts_of(config.path());
+        let ran = folder.path().join("ran");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in *' -f -'*|*/dev/stdin*) cat > /dev/null ;; esac\n",
+            ran.display()
+        );
+        let kubectl =
+            crate::clusterpool::Kubectl::at(stand_in::program(folder.path(), "kubectl", &script));
+
+        for part in [install::PartId::Definitions, install::PartId::SigningKey] {
+            install_part(config.path(), &kubectl, part)
+                .unwrap_or_else(|why| panic!("{part:?}: {why}"));
+        }
+
+        let ran = std::fs::read_to_string(&ran).unwrap();
+        assert!(ran.contains(" apply "), "{ran}");
+        assert!(ran.contains(" create secret "), "{ran}");
+        for run in ran.lines() {
+            assert!(run.contains(&format!("--kubeconfig {own} ")), "{run}");
+            assert!(run.contains("--context team "), "{run}");
+        }
+        assert_eq!(
+            drafts_of(config.path()),
+            before,
+            "no draft is started or changed"
+        );
+    }
+}
+
+/* ---------- the signing key's public half ---------- */
+
+/// A kubectl where no signing key is there yet, which runs `first` as it is asked to make one.
+#[cfg(unix)]
+fn a_kubectl_without_a_key(folder: &Path, when: &str, first: &str) -> crate::clusterpool::Kubectl {
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in *{when}*) {first} ;; esac
+case "$*" in
+  *kube-system*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f"}}}}' ;;
+  *"create secret"*) cat > /dev/null ;;
+esac
+"#,
+        ran = folder.join("ran").display(),
+    );
+    crate::clusterpool::Kubectl::at(stand_in::program(folder, "kubectl", &script))
+}
+
+/// The cluster may have taken it all the same. It is on the draft it was made for, also where
+/// another was started meanwhile.
+#[cfg(unix)]
+#[test]
+fn a_signing_keys_public_half_is_on_its_draft_where_making_the_key_fails() {
+    let (config, folder) = (config(), tempfile::tempdir().unwrap());
+    choose_cluster(config.path(), "team").unwrap();
+    let on = on_the_one_shown(config.path());
+    let second = drafts::start(config.path(), |_| Ok(())).unwrap();
+    let failing = "cat > /dev/null; echo 'timed out' >&2; exit 1";
+    let kubectl = a_kubectl_without_a_key(folder.path(), "'create secret'", failing);
+
+    let why = install_part(on, &kubectl, install::PartId::SigningKey).unwrap_err();
+
+    assert!(why.to_string().contains("timed out"), "{why}");
+    let [first, last] = &drafts_of(config.path())[..] else {
+        panic!("two drafts")
+    };
+    let made = first
+        .made
+        .as_ref()
+        .expect("kept on the draft it was made for");
+    assert_eq!(made.context, "team");
+    assert_eq!(made.cluster, "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f");
+    assert!(first.work().is_empty(), "the work ended");
+    assert_eq!(last, &second);
+}
+
+/// It is discarded as purlis asks which cluster this is, just before the key is made.
+#[cfg(unix)]
+#[test]
+fn a_draft_discarded_as_its_key_is_made_is_not_brought_back_and_no_key_is_made() {
+    let (config, folder) = (config(), tempfile::tempdir().unwrap());
+    choose_cluster(config.path(), "team").unwrap();
+    let on = on_the_one_shown(config.path());
+    let id = drafts_of(config.path())[0].id().to_string();
+    let file = crate::machine::dir(config.path())
+        .join("pool-drafts")
+        .join(format!("{id}.json"));
+    let discard = format!("rm '{}'", file.display());
+    let kubectl = a_kubectl_without_a_key(folder.path(), "kube-system", &discard);
+
+    install_part(on, &kubectl, install::PartId::SigningKey).unwrap_err();
+
+    assert!(drafts_of(config.path()).is_empty());
+    let ran = std::fs::read_to_string(folder.path().join("ran")).unwrap();
+    assert!(ran.contains("kube-system"), "{ran}");
+    assert!(!ran.contains("create secret"), "{ran}");
+}
+
 /* ---------- which pool Pool setup is on ---------- */
 
 /// It is where a window was, so it costs nothing but that.
