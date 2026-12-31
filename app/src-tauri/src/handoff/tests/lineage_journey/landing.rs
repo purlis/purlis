@@ -294,3 +294,47 @@ fn on_gitlab_a_merge_into_a_base_another_chat_pushed_is_held_and_names_that_chat
     world.keeps_no_update();
     world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
+
+/// R-051, R-052: the steward's merge of its task's head waits for the person on a GitLab project
+/// that has a merge train, or does not say, which the task's own merge does not. On a project with
+/// none, all the steward's merge wants is a vouch.
+#[test]
+fn on_gitlab_a_stewards_merge_waits_for_the_person_where_there_may_be_a_merge_train() {
+    const API: &str = "/api/v4/projects/group%2Fproj/merge_requests";
+    const UNVOUCHED: &str = "Refused, and nobody was asked: ";
+    let world = Lineage::under_a_policy_of(OnTheFake::GITLAB, Mode::Log);
+    let task = world.dispatches("add the parser");
+    let branch = the_worktree(&world.held, task).branch.expect("its branch");
+    let head = world.pushed_its_own(task, &branch, "parser.rs");
+    let url = format!("https://gitlab.com{API}");
+    let opens = json!({"source_branch": branch, "target_branch": "main", "title": "Parser"});
+    let (status, said) = world.over.ask("POST", &url, Some(&opens));
+    assert_eq!(status, 201, "{said}");
+    let opened: Value = serde_json::from_str(&said).expect("a merge request");
+    let target = format!("{API}/{}/merge", opened["iid"]);
+    let merges = |chat| world.is_told(chat, "PUT", &target, &json!({ "sha": head }));
+
+    world.fake.gitlab_merge_trains(Some(false));
+    let said = merges(world.steward);
+    assert!(said.contains(UNVOUCHED), "{said}");
+    assert_eq!(world.asked(), Vec::<u32>::new());
+
+    for (trains, why) in [
+        (Some(true), "`group/proj` runs merge trains."),
+        (
+            None,
+            "GitLab did not say whether `group/proj` has a merge train.",
+        ),
+    ] {
+        world.fake.gitlab_merge_trains(trains);
+        let said = merges(task);
+        assert!(said.contains(UNVOUCHED), "its own, {trains:?}: {said}");
+        let said = merges(world.steward);
+        let held = format!("Held whatever `guards.merge` says: {why}");
+        assert!(said.contains(&held), "{trains:?}: {said}");
+        assert_eq!(world.asked(), [world.steward]);
+    }
+    assert_eq!(world.log_of(world.steward), []);
+    world.keeps_no_update();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
+}
