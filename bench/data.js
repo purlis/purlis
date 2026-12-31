@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798741667744,
+  "lastUpdate": 1798742830254,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94836,6 +94836,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0353185,
             "unit": "ms",
             "extra": "median of 5 runs: 100.688, 101.259, 102.035, 102.422, 103.176 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f0160ae74d1c10a03fc556410a9a4ad5b545b17",
+          "message": "A held merge says when a slow forge may keep the press from going through (#11125) (#11164)\n\n* A held merge says when a slow forge may keep the press from going through (#11125)\n\nThe row says so while Merge is offered and the lock is still to be read,\nand a press that did nothing says the person's yes stands. What a press\nacts on is unchanged. No ruleset after one purlis does not know is asked\nfor, and a read whose thread cannot start leaves the lock unread.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n* Regenerate the bindings for a late lock (#11125)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n* The row says why the lock is unread as the forge gave it, never slow for a failed read (#11125)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n* The slow forge's story in both engines (#11125)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n* Draw the guard oracle's whole list for this head (#11125)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n* Take the guard oracle's whole-list marker away again (#11125)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5H1VXHNQ2ZPAPS4QHMGWCG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T17:25:27Z",
+          "tree_id": "c75db3a9141736ccbfbac7fc0c556927e8b72f18",
+          "url": "https://github.com/purlis/purlis/commit/7f0160ae74d1c10a03fc556410a9a4ad5b545b17"
+        },
+        "date": 1798742805806,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5361265,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.514, 0.527, 0.536, 0.537, 0.544 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.280723000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.209, 16.246, 16.281, 16.346, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.14648500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.516, 100.820, 101.146, 102.293, 102.760 ms"
           }
         ]
       }
