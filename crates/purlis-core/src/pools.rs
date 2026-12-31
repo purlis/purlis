@@ -86,12 +86,26 @@ fn add_with(
     runners::record_pool_locked(config_root, pool, &locked)?;
     let made = docker
         .declared(pool.image())
-        .and_then(|(user, home)| Runner::new(name, pool.image().clone(), user, &home))
-        .map(|runner| runner.of_desktop(&desktop.device))
-        .map(|runner| {
-            runner
-                .limited(pool.limits())
-                .suspending_after(pool.suspend_after())
+        .and_then(|(user, home)| {
+            let named = |name: &str| {
+                Runner::new(name, pool.image().clone(), user, &home).map(|runner| {
+                    runner
+                        .of_desktop(&desktop.device)
+                        .limited(pool.limits())
+                        .suspending_after(pool.suspend_after())
+                })
+            };
+            let runner = named(name)?;
+            // An add that was stopped, or a pool forgotten here, left a runner of this name there
+            // (D8). Its home may hold conversations, so it is left as it is, and this one is
+            // named otherwise.
+            match docker.name_taken(&runner)? {
+                None => Ok(runner),
+                Some(why) => {
+                    tracing::warn!("purlis: the runner of {name} is given another name: {why}");
+                    named(&draw(pool.name())?)
+                }
+            }
         })
         .and_then(|runner| docker.make_for(&runner, Some(&runners::desktop_label(config_root))));
     let made = match made {

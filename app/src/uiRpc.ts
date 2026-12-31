@@ -10857,6 +10857,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */

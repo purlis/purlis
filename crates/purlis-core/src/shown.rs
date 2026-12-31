@@ -17,6 +17,8 @@
 //! no Unicode table is needed to implement it — which is why this port is exact rather than
 //! approximate.
 
+pub mod addresses;
+
 /// How much of any one value a report line repeats back (`charter/contain.py:170`).
 pub const DISPLAY_LIMIT: usize = 160;
 
@@ -88,44 +90,17 @@ pub fn readable(value: &str, limit: usize) -> String {
     }
 }
 
-/// **`text` with what stands between `://` and `@` in an address taken out**: a user, and the
-/// password or token beside it. An address ends at a blank or a double quote, and its last `@` is
-/// the one read, since a password may hold one; an image's digest (`name@sha256:…`) is none. What
-/// stands where a port would and isn't one is a password a blank parted from its `@`: it goes up to
-/// the next `@`, or with its word where there is none.
+/// **`text` with no address's user, password or secret in it** ([`addresses`]), line by line:
+/// `https://me:pw@host` is `https://...@host`, in dots as [`readable`] cuts, which shows ASCII
+/// alone. A run of blanks in a line is one space.
 pub fn without_userinfo(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(scheme) = rest.find("://") {
-        let (before, after) = rest.split_at(scheme + 3);
-        out.push_str(before);
-        let ends = after
-            .find(|c: char| c.is_whitespace() || c == '"')
-            .unwrap_or(after.len());
-        let word = &after[..ends];
-        let user = word
-            .rmatch_indices('@')
-            .map(|(at, _)| at)
-            .find(|at| !word[*at..].starts_with("@sha256:"));
-        let authority = word.split('/').next().unwrap_or_default();
-        let parted = !authority.starts_with('[')
-            && authority.split_once(':').is_some_and(|(_, port)| {
-                port.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
-                    .contains(|c: char| !c.is_ascii_digit())
-            });
-        rest = match (user, parted) {
-            (Some(at), _) => &after[at + 1..],
-            (None, true) => after
-                .find('@')
-                .map_or(&after[ends..], |at| &after[at + 1..]),
-            (None, false) => {
-                out.push_str(word);
-                &after[ends..]
-            }
-        };
-    }
-    out.push_str(rest);
-    out
+    text.split('\n')
+        .map(|line| {
+            addresses::without_userinfo(&line.split_whitespace().collect::<Vec<_>>().join(" "))
+                .replace('…', "...")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// [`readable`] at the ordinary budget, which is what nearly every caller wants.
@@ -380,26 +355,64 @@ mod report_line_tests {
         for (said, shown) in [
             (
                 "https://me:pw@registry/v2/: denied",
-                "https://registry/v2/: denied",
+                "https://...@registry/v2/: denied",
             ),
-            ("https://token@registry/v2/", "https://registry/v2/"),
+            ("https://token@registry/v2/", "https://...@registry/v2/"),
             // A password may hold what an address does, and be parted by a blank.
-            ("https://me:p/w@x@registry/v2/", "https://registry/v2/"),
-            ("https://me:p w@registry/v2/", "https://registry/v2/"),
-            ("https://me:cut off", "https:// off"),
+            ("https://me:p/w@x@registry/v2/", "https://...@registry/v2/"),
+            (
+                "https://me:p w@registry/v2/",
+                "https://... ...@registry/v2/",
+            ),
+            ("https://me:cut off", "https://... off"),
+            // Written in percent escapes, or without a scheme.
+            ("https%3A%2F%2Fme%3Apw%40registry", "https://...@registry"),
+            ("denied for me:pw@registry", "denied for ...@registry"),
+            (
+                "me@build-box: Permission denied",
+                "...@build-box: Permission denied",
+            ),
+            ("one\nssh://me:pw@two\n", "one\nssh://...@two\n"),
+            // The address ended, and its reason names a user: the host and the reason stay.
+            (
+                "https://host:443/: denied for me@x",
+                "https://host:443/: denied for ...@x",
+            ),
+            (
+                "Get \"https://host:443/v2/\": denied for me@x",
+                "Get \"https://host:443/v2/\": denied for ...@x",
+            ),
+            // A password of digits alone, parted by a blank, is still one.
+            ("https://me:12 34@x", "https://... ...@x"),
             (
                 "Get \"https://a:b@one/\": then \"ssh://c@two\"",
-                "Get \"https://one/\": then \"ssh://two\"",
+                "Get \"https://...@one/\": then \"ssh://...@two\"",
             ),
         ] {
             assert_eq!(without_userinfo(said), shown, "{said}");
         }
+        // An image's digest hides no user before it, and is no user's host itself.
+        let digest = format!("@sha256:{}", "0f".repeat(32));
+        for (said, shown) in [
+            ("https://me:pw@reg/img", "https://...@reg/img"),
+            ("https://me:pw@reg/img:1.2", "https://...@reg/img:1.2"),
+            ("me:pw@reg/img", "...@reg/img"),
+            // Parted by a blank: the host stays, as it does without a digest.
+            ("https://me:p w@reg/img", "https://... ...@reg/img"),
+            ("https%3A%2F%2Fme%3Apw%40reg/img", "https://...@reg/img"),
+            ("https://reg:5000/img:1.2", "https://reg:5000/img:1.2"),
+            ("reg/img:1.2", "reg/img:1.2"),
+        ] {
+            assert_eq!(
+                without_userinfo(&format!("{said}{digest}")),
+                format!("{shown}{digest}")
+            );
+        }
         for whole in [
-            "Get \"https://ghcr.io:443/v2/\": denied for me@example",
+            "Get \"https://ghcr.io:443/v2/\": denied",
             "https://ghcr.io: no such host",
             "tcp://[::1]:2375 is refused",
             "unix:///var/run/docker.sock",
-            "https://ghcr.io/purlis/runner@sha256:0f0f",
             "ghcr.io/purlis/runner@sha256:0f0f",
         ] {
             assert_eq!(without_userinfo(whole), whole);

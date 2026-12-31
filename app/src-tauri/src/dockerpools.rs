@@ -196,6 +196,10 @@ pub struct NativeHostAdding {
 pub struct NativeHostKey {
     pub fingerprint: String,
     pub algorithm: String,
+    /// The file the machine keeps it in, for the check there.
+    pub file: String,
+    /// What the person's own ssh knows of it, and what to check, in a sentence or two.
+    pub says: String,
 }
 
 /// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
