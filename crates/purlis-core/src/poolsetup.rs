@@ -738,10 +738,10 @@ fn passed_over_said(facts: &Facts) -> Option<String> {
         .as_ref()
         .filter(|_| facts.pool.is_none())?;
     Some(format!(
-        "purlis uses the Docker at {}. It passed over {}, which isn't in a folder purlis \
-         uses a Docker socket from, so your own docker command may reach another Docker than this \
-         pool does. To use another one, set DOCKER_HOST to its socket and start purlis again: \
-         purlis then uses that one, or says why not.",
+        "purlis uses the Docker at {}. It passed over {}, which purlis doesn't use, so your own \
+         docker command may reach another Docker than this pool does. To use another one, set \
+         DOCKER_HOST to its socket and start purlis again: purlis then uses that one, or says why \
+         not.",
         used.display(),
         first.display()
     ))

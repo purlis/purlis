@@ -711,6 +711,8 @@ fn a_docker_used_in_place_of_the_first_is_said_before_a_pool_is_made_on_it() {
             findings[1].contains(first) && findings[1].contains(used),
             "{findings:?}"
         );
+        // Its path is the one listed, not where it leads, so nothing is said of its folder.
+        assert!(!findings[1].contains("folder"), "{findings:?}");
     }
     let made = Facts {
         passed_over: facts.passed_over.clone(),
