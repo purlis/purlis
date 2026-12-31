@@ -23,7 +23,7 @@ use std::sync::{Arc, PoisonError, Weak};
 use purlis_core::askoutcome::{About, Answer, Outcome};
 use purlis_core::enforcement::{self, CarriedMerge, Logged};
 use purlis_core::forge::mergeending::{self, AtTheEnd, MergeEnding, Names};
-use purlis_core::forge::mergestance::{MergeTeller, TellsNobody};
+use purlis_core::forge::mergestance::{MergeTeller, TellsNobody, Unlisted};
 use purlis_core::forge::mergestands::{self, Stands};
 use purlis_core::forge::pr::Repo as OnForge;
 use purlis_core::inboxupdates::{KEPT_FOR_SECS, Update};
@@ -59,6 +59,12 @@ impl MergeTeller for InTheInbox {
         }
         kept
     }
+
+    fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+        Ok(())
+    }
+
+    fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
 }
 
 /// Keeps the Update that says how `merge`, which chat `chat` sent, first ended.

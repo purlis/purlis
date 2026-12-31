@@ -135,10 +135,24 @@ pub trait MergeTeller: Send + Sync {
 
     /// Tells of `merge`, which the chat of lasting id `chat` merged. Answers whether the person
     /// will see it.
-    ///
-    /// **One the forge queued is watched from here** (#10664), so it is told of once more as it
-    /// merges or leaves the queue.
     fn tell(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding) -> bool;
+
+    /// **Lists `merge`, which the chat of lasting id `chat` asks a merge queue to take, as queued**
+    /// (#11202), before it is sent: a push to its head is refused from here on, whatever becomes of
+    /// the answer. Where it can't be listed, the merge is not sent.
+    fn will_queue(&self, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), Unlisted>;
+
+    /// **The forge answered a merge [`Self::will_queue`] listed**, or it was not sent: one the forge
+    /// refused is listed no more, and any other is watched (#10664), so it is told of once more as
+    /// it merges or leaves the queue.
+    fn queue_answered(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding);
+}
+
+/// **A request could not be listed as in a merge queue** ([`MergeTeller::will_queue`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    /// The file the list is kept in, where that is what could not be written.
+    pub list: Option<std::path::PathBuf>,
 }
 
 /// A teller that can tell nobody, so no merge is carried: for a route with no Inbox behind it, and
@@ -153,6 +167,12 @@ impl MergeTeller for TellsNobody {
     fn tell(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) -> bool {
         false
     }
+
+    fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+        Err(Unlisted { list: None })
+    }
+
+    fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
 }
 
 /// How a request that undoes a merge is recorded: the chat, and the repo as `host/owner/repo`.
@@ -421,6 +441,7 @@ fn carried_of<'a>(repo: &'a str, merging: &'a Merging) -> Option<CarriedMerge<'a
         voucher,
         pushed_by,
         base,
+        queues: _,
     } = merging
     else {
         return None;
@@ -552,6 +573,7 @@ mod tests {
             voucher: "01JB0000000000000000000009".to_owned(),
             pushed_by: None,
             base: "main".to_owned(),
+            queues: false,
         };
         assert_eq!(
             stance.forwarded("chat-a", "github.com", "acme/app", &carried),

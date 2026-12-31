@@ -51,6 +51,8 @@ pub enum Merging {
         pushed_by: Option<String>,
         /// The branch it merges into, as the forge says now.
         base: String,
+        /// Whether it asks for a place in a merge queue, and not for the merge itself.
+        queues: bool,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -95,6 +97,9 @@ pub enum MergeHeldBy {
     LogUnwritten { log: String },
     /// This machine's Inbox can't keep the merge's Update (#10662).
     UpdateUnkept,
+    /// It asks for a place in a merge queue, and purlis could not first list the request as in one,
+    /// in the file `list` where there is one to name (#11202).
+    QueueListUnkept { list: Option<String> },
 }
 
 // The number the sentence of `LogFull` says.
@@ -192,6 +197,13 @@ impl MergeHeldBy {
             Self::UpdateUnkept => "purlis can't write this machine's Inbox updates, so it carries \
                                    no merge without the person"
                 .to_owned(),
+            Self::QueueListUnkept { list } => format!(
+                "purlis can't write its list of requests in a merge queue{}, so it queues no \
+                 request without the person",
+                list.as_deref()
+                    .map(|list| format!(" (`{list}`)"))
+                    .unwrap_or_default()
+            ),
         };
         format!("Held whatever `guards.merge` says: {why}.")
     }

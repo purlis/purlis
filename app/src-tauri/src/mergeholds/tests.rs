@@ -2650,6 +2650,29 @@ fn a_queued_head_is_pushed_from_once_the_watch_reads_it_out_of_the_queue() {
     assert_eq!(head_waits(&project, HEAD), None);
 }
 
+/// #11202: a push from the head the person's press is at the forge for waits for the press, as the
+/// request's retarget does. One past an ask that only waits is carried: it moves the ask, or puts it
+/// away (ADR 0128, amended 2026-12-05).
+#[test]
+fn a_head_is_not_pushed_from_during_a_press_and_is_while_its_ask_only_waits() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    let (key, on) = (request_at(HEAD), github());
+    project
+        .holds
+        .raised_for_a_test(4, key.clone(), facts(), on.clone());
+    assert_eq!(waits(&project), Some(MergeWaits::Asked));
+    assert_eq!(head_waits(&project, HEAD), None, "it only waits");
+
+    let press = super::Pressing::of(&project.holds, &key, &on);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Pressed));
+    assert_eq!(head_waits(&project, MOVED), None);
+    project.holds.queue(&key, &on, None);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    drop(press);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+}
+
 /// R-053: where the forge has not said for a while, the person can let it go, and the window is told
 /// again.
 #[test]
