@@ -644,11 +644,12 @@ pub fn keep_all(root: &Path, chats: &[ChatRecord]) -> std::io::Result<()> {
     });
     let mut gone = write_all(root, entries.into_iter().chain(others))?;
     if !gone.is_empty() && crate::secrets::seen::names_any() {
-        // A task's chat has the record of its dispatch still.
-        for one in crate::dispatchrecord::list(root) {
-            gone.retain(|id| one.worker.chat.id.as_ref() != Some(id));
+        // A task's chat has the record of its dispatch still. Where those are not all read, none is known to have
+        // none.
+        if let Some(worked) = crate::retention::chats_that_worked(root) {
+            gone.retain(|id| !worked.names(id));
+            crate::secrets::seen::have_no_record(&gone);
         }
-        crate::secrets::seen::have_no_record(&gone);
     }
     Ok(())
 }

@@ -34,7 +34,11 @@ marked, and a phone reads nothing of a marked chat.
   chats are not known, and never one that looks whole.
 - **A list goes only where its bytes have no room.** Past 64 lists of closed chats, and 256 from before the
   start, two are kept as one, which has the values of both and has reached the chats of each. So are lists that
-  are the same.
+  are the same. Where bytes have no room, two that share a value are kept as one before any list goes, so a value
+  that many chats read takes the room of one.
+- **The file holds all that is kept in memory**, so a restart on macOS lets go of no list. What many chats told
+  is in it once (`v` 2 of `remembered/values`). Only where the open chats alone told more than is kept of all
+  together may one be left out, and then what came before counts as unknown.
 - **Which goes first:** the lists that reached no chat that is open, then those that reached one that is, and
   last those of which not every chat is known. Of these, a closed chat's list goes before one from before the
   start, and then the oldest goes. So a chat that runs for long is not marked while a list of closed ones can
@@ -46,7 +50,8 @@ marked, and a phone reads nothing of a marked chat.
   chats count as having reached all of each other's. Where no two have a chat in common, the chats of the list
   that reached the most are marked then.
 - **A mark goes with the last record of its chat**, and so does its place in each list, as nothing brings that
-  chat back: a closed chat's record, and that of a task it worked. A chat that is open keeps both.
+  chat back: a closed chat's record, and that of a task it worked. A chat that is open keeps both. Where those
+  records can't all be read, no mark goes.
 
 ## What this changes
 
@@ -55,9 +60,10 @@ marked, and a phone reads nothing of a marked chat.
 - **Stricter: of a list told since the start, more is marked.** Until now letting go of one of a closed chat
   changed nothing for a phone. Now its chats are marked.
 - **Stricter on Linux and Windows: a restart marks chats.** What the app masks outlives a restart on macOS
-  alone. On the other two every list is let go of as the app ends, so the next start marks the chats that were
-  told a value and those that were given their words, as a chat that hands out tasks and the tasks it then
-  briefs. A value purlis can no longer mask is not shown. #11179 is to keep the values there too.
+  alone. On the other two every list is let go of as the app ends, so the next start marks each chat that was
+  told a value and each that was given its words. A chat that hands out tasks is one of them as soon as a task
+  that read a value has reported to it, and so is every task it briefs from then on, before the restart or after.
+  A value purlis can no longer mask is not shown. #11179 is to keep the values there too.
 - **A mark holds for as long as its chat can be brought back**, and is stricter than the rule for a chat from
   before.
 

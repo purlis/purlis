@@ -83,6 +83,20 @@ struct Reached {
     in_doubt: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     chats: BTreeSet<String>,
+    /// Whether they reached some chat more that no record names any more ([`Marks::have_no_record`]): one that
+    /// goes on from it can't be told what it goes on from.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    others: bool,
+}
+
+/// What was known of a list that is there no more. Of one nothing was known of, this is not all.
+#[derive(Debug, Default)]
+struct TakenOff {
+    chats: BTreeSet<String>,
+    /// Whether those are all it reached, but for the `others`.
+    is_all: bool,
+    /// As [`Reached::others`].
+    others: bool,
 }
 
 impl Reached {
@@ -98,6 +112,7 @@ impl Reached {
         self.lists.extend(other.lists);
         self.in_doubt.extend(other.in_doubt);
         self.chats.extend(other.chats);
+        self.others |= other.others;
     }
 }
 
@@ -253,29 +268,36 @@ impl Marks {
         self.keeps_within_the_most();
     }
 
-    /// List `list` is there no more: the chats it reached, and whether those are all of them. None where
-    /// nothing is known of it.
-    fn takes_off(&mut self, list: &str) -> Option<(BTreeSet<String>, bool)> {
+    /// List `list` is there no more: what was known of it.
+    fn takes_off(&mut self, list: &str) -> TakenOff {
         let every = &mut self.file.reached;
-        let at = every.iter().position(|one| one.lists.contains(list))?;
+        let Some(at) = every.iter().position(|one| one.lists.contains(list)) else {
+            return TakenOff::default();
+        };
         let one = &mut every[at];
         one.lists.remove(list);
         let is_all = !one.in_doubt.remove(list);
+        let others = one.others;
         let chats = if one.lists.is_empty() {
             every.swap_remove(at).chats
         } else {
             one.chats.clone()
         };
         self.changes(true);
-        Some((chats, is_all))
+        TakenOff {
+            chats,
+            is_all,
+            others,
+        }
     }
 
     /// List `list` is kept as list `into` from now on, which has reached what each did.
     fn is_kept_as(&mut self, list: &str, into: &str) {
-        let (chats, is_all) = self.takes_off(list).unwrap_or_default();
+        let was = self.takes_off(list);
         let one = self.of_list(into, true);
-        one.chats.extend(chats);
-        if !is_all {
+        one.chats.extend(was.chats);
+        one.others |= was.others;
+        if !was.is_all {
             one.in_doubt.insert(into.to_owned());
         }
         self.changes(true);
@@ -287,9 +309,11 @@ impl Marks {
     fn marks_those_of(&mut self, lists: impl IntoIterator<Item = String>) {
         let mut in_doubt = false;
         for list in lists {
-            let (chats, is_all) = self.takes_off(&list).unwrap_or_default();
-            chats.into_iter().for_each(|id| self.adds(id));
-            in_doubt |= !is_all;
+            let was = self.takes_off(&list);
+            was.chats.into_iter().for_each(|id| self.adds(id));
+            // One of them would be marked now, had it a record.
+            self.file.others |= was.others;
+            in_doubt |= !was.is_all;
         }
         if in_doubt && self.is_the_apps {
             self.some_are_missing();
@@ -350,8 +374,8 @@ impl Marks {
         }
     }
 
-    /// Nothing brings chats `gone` back: nothing is kept of them, but that some were marked. One open now
-    /// stays.
+    /// Nothing brings chats `gone` back: nothing is kept of them, but that some were marked, and that some list
+    /// reached one. One open now stays.
     fn have_no_record(&mut self, gone: &BTreeSet<String>) {
         let goes = |id: &String| gone.contains(id) && !self.open.contains(id);
         let before = self.file.chats.len();
@@ -361,7 +385,9 @@ impl Marks {
         for one in &mut self.file.reached {
             let before = one.chats.len();
             one.chats.retain(|id| !goes(id));
-            is_new |= before != one.chats.len();
+            let is_one = before != one.chats.len();
+            one.others |= is_one;
+            is_new |= is_one;
         }
         self.changes(is_new);
     }
@@ -657,6 +683,9 @@ pub fn names_any() -> bool {
 /// one that is open. One that goes on from such a chat can't be told what it goes on from, and counts as
 /// marked where any chat was.
 pub fn have_no_record(gone: &BTreeSet<String>) {
+    // Before a mark goes: what was worked out of such a chat until then is out of date
+    // ([`super::times_said`]).
+    super::kept::is_said_anew();
     KEPT.with(|marks| marks.have_no_record(gone));
 }
 

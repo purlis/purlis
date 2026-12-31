@@ -447,6 +447,28 @@ fn a_mark_goes_with_the_last_record_of_its_chat_and_one_that_cannot_be_told_who_
     assert!(marks.with(|marks| marks.gives(&[id(1)], false, &id(7))));
 }
 
+/// A chat resumed from its session record then has the words of one no list names.
+#[test]
+fn a_list_that_reached_a_chat_with_no_record_says_that_some_chat_is_marked_as_it_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = started(dir.path());
+    marks.is_told(1, Some(1), true);
+    marks.is_told(2, Some(2), true);
+    marks.with(|marks| marks.have_no_record(&ids(&[1])));
+    assert!(!marks.has_any(), "it is still masked");
+
+    // It is kept as another, and the app starts again.
+    marks.lets_go(&[(1, 3)], &[2]);
+    marks.with(|marks| marks.file.chats.clear());
+    let marks = started(dir.path());
+    marks.lets_go(&[], &[3]);
+
+    let marks = started(dir.path());
+    assert!(marks.has_any());
+    assert!(!marks.has(&id(1)) && !marks.has(&id(9)));
+    assert!(marks.with(|marks| marks.gives(&[id(1)], false, &id(7))));
+}
+
 /// So no month of closed chats has every chat count as marked.
 #[test]
 fn marks_that_go_with_their_chats_never_fill_the_file() {

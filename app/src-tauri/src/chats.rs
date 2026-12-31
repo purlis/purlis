@@ -4885,11 +4885,12 @@ impl Chats {
     /// was.
     fn is_of_one_marked(&self, of: &Of) -> bool {
         use purlis_core::secrets::seen;
-        let any = || !lock(&self.not_masked).is_empty() || seen::any_is_marked();
         match of {
             Of::Number(session) => self.is_marked(*session),
-            Of::Id(id) => any() && self.goes_on_from_one(id.clone(), &seen::is_marked),
-            Of::NotKnown => any(),
+            Of::Id(id) => {
+                self.is_so_of_the_marks(&|| self.goes_on_from_one(id.clone(), &seen::is_marked))
+            }
+            Of::NotKnown => self.any_is_marked(),
         }
     }
 
@@ -5073,16 +5074,30 @@ impl Chats {
     /// Whether chat `session` was handed a value that is not masked, or a chat it goes on from was.
     fn is_marked(&self, session: u32) -> bool {
         use purlis_core::secrets::seen;
-        {
-            let by_number = lock(&self.not_masked);
-            if by_number.contains(&session) {
-                return true;
+        if lock(&self.not_masked).contains(&session) {
+            return true;
+        }
+        self.is_so_of_the_marks(&|| self.is_one_of(session, &seen::is_marked))
+    }
+
+    /// Whether `is_marked` says so of a chat and those it goes on from. What it goes on from is asked first, and
+    /// only then whether any chat is marked. **Asked again where a mark went with its chat's record meanwhile**:
+    /// what that one goes on from is not known whole by then, and counts as marked.
+    fn is_so_of_the_marks(&self, is_marked: &dyn Fn() -> bool) -> bool {
+        loop {
+            let said = purlis_core::secrets::seen::times_said();
+            if is_marked() {
+                return self.any_is_marked();
             }
-            if by_number.is_empty() && !seen::any_is_marked() {
+            if said == purlis_core::secrets::seen::times_said() {
                 return false;
             }
         }
-        self.is_one_of(session, &seen::is_marked)
+    }
+
+    /// Whether some chat was handed a value that is not masked, known by an id or not.
+    fn any_is_marked(&self) -> bool {
+        !lock(&self.not_masked).is_empty() || purlis_core::secrets::seen::any_is_marked()
     }
 
     /// Whether `is_one` says so of the id of chat `session`, or of a chat it goes on from, whether it is

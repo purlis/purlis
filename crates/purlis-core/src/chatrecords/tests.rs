@@ -674,3 +674,50 @@ fn a_chat_whose_record_makes_room_for_others_is_marked_no_more_but_where_it_is_o
     let marked = [1, 2, 3, 4, 5].map(|n| seen::is_marked(&an_id(n)));
     assert_eq!(marked, [false, true, true, true, true]);
 }
+
+/// #10619: a record that can't be read is not one that is gone, so the marks stay.
+#[test]
+fn a_mark_stays_where_the_records_of_its_chat_cannot_all_be_read() {
+    use crate::secrets::seen;
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let ended = {
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 40);
+        crate::oldspelling::rfc3339(at)
+    };
+    let marked = |n: u32, spoils: &dyn Fn(&Path, &str)| {
+        let (_dir, root) = project();
+        let id = an_id(n);
+        crate::reopen::write(&root, &crate::reopen::Record::default()).unwrap();
+        keep(&root, &chat(700 + n, &id, &ended)).unwrap();
+        seen::handed_one_not_masked(&id);
+        spoils(&root, &id);
+        crate::retention::on_open(&root, SystemTime::now());
+        seen::is_marked(&id)
+    };
+    let dispatch = |root: &Path, text: &str| {
+        let dir = crate::dispatchrecord::dir(root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.json", crate::reopen::mint())), text).unwrap();
+    };
+
+    assert!(!marked(1, &|_, _| {}), "its last record is gone");
+    // The closed chats' own file is not one this purlis reads.
+    assert!(marked(2, &|root, _| std::fs::write(path(root), "{").unwrap()));
+    // A task's record is cut short, and names it.
+    assert!(marked(3, &|root, id| dispatch(
+        root,
+        &format!("{{\"id\":\"{id}\"")
+    )));
+    assert!(
+        !marked(4, &|root, _| dispatch(root, "{")),
+        "it names another"
+    );
+    // The folder of those is no folder.
+    assert!(marked(5, &|root, _| {
+        let dir = crate::dispatchrecord::dir(root);
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::write(dir, "").unwrap();
+    }));
+}

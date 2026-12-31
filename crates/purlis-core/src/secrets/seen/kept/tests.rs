@@ -682,7 +682,7 @@ fn a_list_has_the_same_id_after_a_restart_and_one_of_an_older_file_a_new_one() {
     let older = || -> OfAChat {
         let line = r#"{"bytes":1,"whole":"","short":{},"runs":""}"#;
         let line: ChatLine = serde_json::from_str(line).unwrap();
-        line.chat().unwrap()
+        line.chat(None).unwrap()
     };
     assert_ne!(older().list, older().list);
     assert!(!older().list.is_empty());
@@ -724,7 +724,7 @@ fn a_start_with_more_lists_from_before_than_are_kept_keeps_two_as_one_and_marks_
         .filter(|at| {
             !told.chats.values().any(|one| {
                 let whole = seen::digest(&key, value(*at).as_bytes());
-                one.whole.contains(&whole)
+                one.whole.contains_key(&whole)
             })
         })
         .collect::<Vec<u64>>();
@@ -796,7 +796,8 @@ fn what_is_let_go_of_before_the_file_is_open_marks_the_chats_there_were_and_leav
 }
 
 /// #10619: one app over a month, with one chat that hands out tasks all along. Each task is given its words and
-/// gives it a report, so what any task read may have reached every task after it.
+/// gives it a report, so what any task read may have reached every task after it. Each reads one long value they
+/// all read, as a key file is, and a token of its own.
 #[test]
 fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_reached() {
     if !crate::testrun::has_the_process_to_itself() {
@@ -811,7 +812,9 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
         seen::marks_are_written();
     };
     let random = |many: usize| (0..many).map(|_| crate::reopen::mint()).collect::<String>();
-    let (lead, everyones) = (crate::reopen::mint(), format!("ev_{}", random(2)));
+    let lead = crate::reopen::mint();
+    let mut everyones = random(4096 / 26 + 1);
+    everyones.truncate(4096);
     let mut read: Vec<(String, String)> = Vec::new();
     let mut tasks: Vec<String> = Vec::new();
     let mut since = None;
@@ -827,28 +830,27 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
         seen::is_open(&lead);
         let of_the_lead = seen::Teller::default();
         assert_eq!(of_the_lead.tell_read_by(&everyones, Some(&lead)), Ok(()));
-        for at in 0..TASKS_A_DAY {
+        for _ in 0..TASKS_A_DAY {
             let task = crate::reopen::mint();
             began_here(&task);
             seen::is_open(&task);
             hands(&lead, &task);
             let teller = seen::Teller::default();
-            // Of three one reads a token of its own, now and then a long one, one that of everyone, one none.
-            let value = match at % 3 {
-                0 => Some(format!("tk_{}", random(if at == 0 { 30 } else { 2 }))),
-                1 => Some(everyones.clone()),
-                _ => None,
-            };
-            if let Some(value) = value {
-                assert_eq!(teller.tell_read_by(&value, Some(&task)), Ok(()));
-                read.push((value, task.clone()));
+            let own = format!("tk_{}", random(2));
+            for value in [&everyones, &own] {
+                assert_eq!(teller.tell_read_by(value, Some(&task)), Ok(()));
             }
+            read.push((own, task.clone()));
             hands(&task, &lead);
             drop(teller);
             seen::is_closed(&task);
             tasks.push(task);
             not_known += seen::lists_not_known_for_tests();
         }
+        assert!(
+            !seen::any_is_marked(),
+            "on day {day} a phone reads each of them"
+        );
         quits();
     }
 
@@ -862,7 +864,7 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
     assert_eq!(unknown_before(), since);
     assert!(tasks.iter().chain([&lead]).all(|id| began(id) >= since));
     let is_masked = |value: &String| !seen::found_for_a_phone(value).is_empty();
-    assert!(read.iter().all(|(value, _)| is_masked(value)));
+    assert!(is_masked(&everyones) && read.iter().all(|(value, _)| is_masked(value)));
 
     // Then there is no more room for any.
     takes_all_the_room();
@@ -871,7 +873,7 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
         seen::lists_not_known_for_tests() > 0,
         "those that took it have no known reader"
     );
-    assert!(!read.iter().any(|(value, _)| is_masked(value)));
+    assert!(!is_masked(&everyones) && !read.iter().any(|(value, _)| is_masked(value)));
     assert!(read.iter().all(|(_, reader)| seen::is_marked(reader)));
     assert!(seen::is_marked(&lead));
     let after = crate::reopen::mint();
@@ -881,30 +883,119 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
     assert!(seen::is_marked(&after));
 }
 
-/// #10619: the next start would not mask it, and no chat of it is marked.
-#[test]
-fn a_file_with_no_room_for_a_closed_chat_says_that_more_was_known() {
-    let mut told = seen::Told::default();
-    let runs = |from: usize| {
+/// What `many` chats told, closed or not: of each `runs` runs, from one for each of `at`.
+fn told_with_runs(many: usize, runs: usize, closed: bool, at: &dyn Fn(usize) -> usize) -> Told {
+    let mut told = Told::default();
+    for one in 0..many {
         let digest = |at: usize| {
             let mut one = [0u8; 32];
             one[..size_of::<usize>()].copy_from_slice(&at.to_le_bytes());
             one
         };
-        (from..from + DIGESTS_AT_MOST / 2).map(digest).collect()
-    };
-    for at in 0..2 {
-        let one = OfAChat {
-            runs: runs(at * DIGESTS_AT_MOST),
+        let list = OfAChat {
+            list: format!("{one:026}"),
+            runs: (at(one)..at(one) + runs).map(digest).collect(),
             ..OfAChat::default()
         };
-        told.chats.insert(at as u64, Arc::new(one));
-        told.closed.insert(at as u64);
+        told.chats.insert(one as u64, Arc::new(list));
+        if closed {
+            told.closed.insert(one as u64);
+        }
+    }
+    told
+}
+
+/// #10619: as many runs as all that is kept in memory may have, none like another.
+#[test]
+fn the_file_holds_all_that_the_closed_chats_told_and_is_read_back() {
+    const MANY: usize = 4;
+    let runs = 2 * seen::A_CHAT_TELLS_AT_MOST;
+    assert_eq!(MANY * seen::A_CHAT_TELLS_AT_MOST, seen::TOLD_AT_MOST);
+    let told = told_with_runs(MANY, runs, true, &|at| at * runs);
+
+    let written = chat_lines(&told);
+
+    assert_eq!((written.lines.len(), written.left_out), (MANY, false));
+    let bytes: usize = written.lines.iter().map(|line| line.runs.len()).sum();
+    // With as much as there may be of the values the app read itself.
+    let most = written.runs.len() + bytes + DIGESTS_AT_MOST * 48;
+    assert!((most as u64) < MOST_BYTES, "{most}");
+    let table = parted(&written.runs).unwrap();
+    for (line, was) in written.lines.into_iter().zip(told.chats.values()) {
+        assert!(line.chat(Some(&table)).unwrap().runs == was.runs);
+    }
+}
+
+/// #10619: one value that many chats read is there once.
+#[test]
+fn a_run_that_many_chats_told_is_in_the_file_once() {
+    let one = chat_lines(&told_with_runs(1, 4_000, true, &|_| 0));
+
+    let many = chat_lines(&told_with_runs(64, 4_000, true, &|_| 0));
+
+    assert_eq!(one.runs, many.runs);
+    assert_eq!(many.lines.len(), 64);
+}
+
+/// The next start would not mask it, and says so.
+#[test]
+fn a_file_with_no_room_for_all_that_open_chats_told_says_that_more_was_known() {
+    let runs = TOLD_DIGESTS_AT_MOST / 2;
+    let told = told_with_runs(2, runs, false, &|at| at * runs);
+
+    let written = chat_lines(&told);
+
+    assert_eq!((written.lines.len(), written.left_out), (1, true));
+}
+
+/// #10619: an app from before wrote each chat's runs whole, and no value's size.
+#[test]
+fn a_file_of_the_version_before_is_read_and_a_place_that_is_not_there_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = Kept {
+        unknown_before: None,
+        ..read(dir.path())
+    };
+    let values = [
+        "told-by-an-app-from-before-1k",
+        "told-by-an-app-from-before-2k",
+    ];
+    for (at, value) in (0..).zip(values) {
+        tells(&mut kept, at, value);
+    }
+    writes(&mut kept);
+    let path = dir.path().join(FILE);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let of_now: File = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    let table = parted(&of_now.runs).unwrap();
+    let rewritten = |file: &File| {
+        let body = serde_json::to_string(file).unwrap();
+        let seal = BASE64.encode(kept.keys.seal_of(&body).finalize().into_bytes());
+        std::fs::write(&path, format!("{seal}\n{body}")).unwrap();
+    };
+    let mut before = File {
+        v: V_OF_RUNS_APART,
+        runs: String::new(),
+        ..of_now
+    };
+    for line in &mut before.chats {
+        line.runs = joined(&at_places(&line.runs, &table).unwrap());
+        line.sizes.clear();
     }
 
-    let (lines, left_out) = chat_lines(&told);
+    rewritten(&before);
 
-    assert_eq!((lines.len(), left_out), (1, true));
+    let next = read(dir.path());
+    assert!(values.iter().all(|value| finds_told(&next, value)));
+    assert_eq!(next.unknown_before, None);
+    assert_eq!(next.seen.told.bytes(), values.concat().len());
+
+    // The same lines in a file of now name places it has not.
+    before.v = V;
+    rewritten(&before);
+    let next = read(dir.path());
+    assert_eq!(next.unknown_before, Some(STARTED));
+    assert!(!finds_told(&next, values[0]));
 }
 
 #[test]

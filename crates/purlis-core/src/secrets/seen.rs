@@ -143,10 +143,10 @@ struct Told {
 struct OfAChat {
     /// The id of this list, a random one, by which the chats it reached are kept ([`marked`]).
     list: String,
-    /// The bytes of the values taken.
+    /// The bytes of the values taken, each counted once.
     bytes: usize,
-    /// Each value as it was told.
-    whole: BTreeSet<Digest>,
+    /// Each value as it was told, and its bytes.
+    whole: BTreeMap<Digest, usize>,
     /// Each value shorter than [`A_TOLD_PART`], by its length.
     short: BTreeMap<usize, BTreeSet<Digest>>,
     /// Each run of [`A_TOLD_PART`] bytes of every other.
@@ -210,7 +210,7 @@ impl Told {
     /// bytes are taken whatever the rest told.
     fn taking(&self, chat: u64, telling: Telling) -> Result<Option<Self>, NotKept> {
         let mine = self.chats.get(&chat).cloned().unwrap_or_default();
-        if mine.whole.contains(&telling.whole) {
+        if mine.whole.contains_key(&telling.whole) {
             return Ok(None);
         }
         let bytes = mine.bytes.saturating_add(telling.bytes);
@@ -220,7 +220,7 @@ impl Told {
         let mut next = self.clone();
         next.chats.remove(&chat);
         while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
-            if !next.lets_go_of_one() {
+            if !next.keeps_two_that_share_as_one() && !next.lets_go_of_one() {
                 break;
             }
         }
@@ -232,7 +232,7 @@ impl Told {
             mine.list = crate::reopen::mint();
         }
         mine.bytes = bytes;
-        mine.whole.insert(telling.whole);
+        mine.whole.insert(telling.whole, telling.bytes);
         if let Some((length, short)) = telling.short {
             mine.short.entry(length).or_default().insert(short);
         }
@@ -262,7 +262,7 @@ impl Told {
             return;
         };
         let has_it = |other: &&u64| {
-            let has = |list: &Arc<OfAChat>| one.whole.is_subset(&list.whole);
+            let has = |list: &Arc<OfAChat>| one.whole.keys().all(|it| list.whole.contains_key(it));
             **other != at && self.chats.get(*other).is_some_and(has)
         };
         if let Some(into) = others.iter().find(has_it).copied() {
@@ -299,11 +299,40 @@ impl Told {
         let Some((at, into)) = two.min_by_key(bytes) else {
             return false;
         };
+        self.keeps_as_one(at, into);
+        true
+    }
+
+    /// The list `at` is kept as the list `into`, which takes what it holds.
+    fn keeps_as_one(&mut self, at: u64, into: u64) {
         let one = Arc::clone(&self.chats[&at]);
         if let Some(both) = self.chats.get_mut(&into) {
             Arc::make_mut(both).takes(&one);
         }
         self.is_kept_as(at, into);
+    }
+
+    /// **Two lists that have a value in common are kept as one**, so that it takes the room of one: those of
+    /// the longest such value, of lists that go for the same reason. False where there are no such two. It comes
+    /// before any list is let go of, so a value many chats read makes none go.
+    fn keeps_two_that_share_as_one(&mut self) -> bool {
+        let every = self.in_turn(&self.closed.union(&self.before).copied().collect());
+        let mut had = BTreeMap::new();
+        let mut longest: Option<(usize, u64, u64)> = None;
+        for (goes, _, at) in every {
+            for (value, bytes) in &self.chats[&at].whole {
+                let Some(other) = had.insert((goes, *value), at) else {
+                    continue;
+                };
+                if longest.is_none_or(|(most, ..)| *bytes > most) {
+                    longest = Some((*bytes, other, at));
+                }
+            }
+        }
+        let Some((_, at, into)) = longest else {
+            return false;
+        };
+        self.keeps_as_one(at, into);
         true
     }
 
@@ -414,10 +443,13 @@ impl Told {
 }
 
 impl OfAChat {
-    /// What `other` holds is here too.
+    /// What `other` holds is here too. A value of both takes no more room than it did.
     fn takes(&mut self, other: &Self) {
-        self.bytes += other.bytes;
-        self.whole.extend(&other.whole);
+        for (value, bytes) in &other.whole {
+            if self.whole.insert(*value, *bytes).is_none() {
+                self.bytes += bytes;
+            }
+        }
         for (length, some) in &other.short {
             self.short.entry(*length).or_default().extend(some);
         }
@@ -1095,10 +1127,54 @@ mod tests {
         for at in 0..100 {
             let whole = telling(at, 20).whole;
             assert!(
-                many.chats.values().any(|one| one.whole.contains(&whole)),
+                many.chats
+                    .values()
+                    .any(|one| one.whole.contains_key(&whole)),
                 "{at}"
             );
             assert!(many.keeps(at as u64), "{at}");
+        }
+    }
+
+    /// A value that many chats read takes the room of one, however many of their lists are kept as one.
+    #[test]
+    fn a_value_two_lists_have_is_counted_once_as_they_are_kept_as_one() {
+        let of = |every: &[(usize, usize)]| {
+            let mut one = OfAChat::default();
+            for (value, bytes) in every {
+                one.whole.insert(telling(*value, *bytes).whole, *bytes);
+                one.bytes += bytes;
+            }
+            one
+        };
+        let mut both = of(&[(1, 4096), (2, 50)]);
+
+        both.takes(&of(&[(1, 4096), (3, 60)]));
+
+        assert_eq!((both.bytes, both.whole.len()), (4096 + 50 + 60, 3));
+    }
+
+    /// #10619: each of a hundred tasks reads one long value they all read, and one of its own.
+    #[test]
+    fn a_long_value_many_closed_chats_read_makes_no_list_go() {
+        const SHARED: usize = 12 * 1024;
+        let mut many = Told::default();
+        for chat in 1..=100u8 {
+            for (value, bytes) in [(0, SHARED), (usize::from(chat), 50)] {
+                many = many
+                    .taking(chat.into(), telling(value, bytes))
+                    .ok()
+                    .flatten()
+                    .unwrap();
+            }
+            many = many.closing(chat.into());
+        }
+
+        assert_eq!(many.gone.len(), 0);
+        for (value, bytes) in (0..=100).map(|at| (at, if at == 0 { SHARED } else { 50 })) {
+            let whole = telling(value, bytes).whole;
+            let mut every = many.chats.values();
+            assert!(every.any(|one| one.whole.contains_key(&whole)), "{value}");
         }
     }
 
