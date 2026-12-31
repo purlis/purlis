@@ -1219,18 +1219,26 @@ impl Kubectl {
     }
 
     /// **Whether no later read of the Claim `namespace`/`name` could answer**, once one failed with
-    /// `why`: this kubectl could not be started, or the cluster says this person may not read it.
-    /// Anything else, a cluster that doesn't answer that either among them, may pass.
+    /// `why`: this kubectl could not be started, or the read was Forbidden and the cluster, asked,
+    /// says no to it and nothing more. A no with a reason or a warning may be an authorizer that
+    /// failed, so it may pass, as anything else may.
+    ///
+    /// Forbidden is read from kubectl's own words, which decide nothing elsewhere: here they only
+    /// shorten a wait, and only together with that no.
     fn never_reads_claim(&self, namespace: &str, name: &str, why: &Refused) -> bool {
-        if why.to_string().starts_with(&self.not_started()) {
+        let why = why.to_string();
+        if why.starts_with(&self.not_started()) {
             return true;
+        }
+        if !why.contains("(Forbidden)") {
+            return false;
         }
         let claim = format!("claims.runners.purlis.dev/{name}");
         let may = self.asked(
             &["auth", "can-i", "get", &claim, "--namespace", namespace],
             None,
         );
-        may.is_ok_and(|may| !may.ok && may.printed.split_whitespace().next() == Some("no"))
+        may.is_ok_and(|may| !may.ok && may.printed.trim() == "no" && may.said.is_empty())
     }
 
     /// Runs kubectl with `args`, handing it `input`, and answers what it printed, up to `most`

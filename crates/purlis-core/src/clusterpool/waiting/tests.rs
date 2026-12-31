@@ -149,6 +149,23 @@ fn a_claim_that_may_not_be_read_or_a_kubectl_that_cannot_start_ends_the_wait_at_
     assert!(why.to_string().contains("claims is forbidden"), "{why}");
     assert_eq!(reads(&forbidden), 1);
 
+    // A no that may be an authorizer's failure, and a no to another failure, are asked again.
+    let refused = "Error from server (Forbidden): claims is forbidden";
+    for (no, said, failed) in [
+        ("no - webhook: context deadline exceeded\n", "", refused),
+        ("no\n", "Warning: the server is shutting down\n", refused),
+        ("no\n", "", "Unable to connect to the server: i/o timeout"),
+    ] {
+        let passing = FakeCluster::new();
+        passing.vouch("ada", "team-1", "team-1", passing.runner.key);
+        passing.write("can-i", no);
+        passing.write("can-i.said", said);
+        passing.nth_read_fails(1, failed);
+        let vouched = waited(&passing, &waits(Duration::ZERO));
+        assert!(vouched.is_ok(), "{no}{said}{failed}: {vouched:?}");
+        assert_eq!(reads(&passing), 2);
+    }
+
     let gone = FakeCluster::new();
     let kubectl = gone.kubectl();
     std::fs::remove_file(gone.path("bin/kubectl")).unwrap();
