@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798694445196,
+  "lastUpdate": 1798696137847,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -66738,6 +66738,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 139, 130, 122, 125, 141, 137, 146, 123, 123, 121 ms; worst 146 ms; commit 7ad5fc04a8580a3a8a922945b4f7322da3562daa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1876933d0b283f01ec5f98a3f39e61f4897031e",
+          "message": "A test of failed reads no longer needs a fast machine (#11131)\n\n* A cluster runner is waited for while its node and image come, and for 20 minutes\n\nUntested yet: committed so that a dropped link loses nothing.\n\nThe wait for a vouched runner was 5 minutes, shorter than a cluster that adds\na node and pulls the image, and its end deleted the claim and forgot the pool.\nTime the claim says its runner is being scheduled or its image pulled isn't\ncounted now, up to the most the limit can be, and the default is 20 minutes.\nA fresh claim with no record is a crash's only after 2 hours, past that wait.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* One failed read of a claim is asked again, and the last failure is said\n\nUntested yet: committed so that a dropped link loses nothing.\n\nA single failed kubectl run (a timeout, a reset, a token being renewed) ended\nthe wait for a runner and deleted its claim. It is asked again until the wait\nends, each run held to 30 seconds. A statement that doesn't verify, or a claim\nthat is gone, still ends it at once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A runner the operator refuses ends the wait with the operator's reason\n\nUntested yet: committed so that a dropped link loses nothing.\n\nThe operator already writes why it vouches for no key on the claim's\nKeyPublished condition, and nothing here read it, so a refused runner was\nwaited out and its reason never shown. A refusal that has stood 75 seconds,\npast the operator's own second look at it, ends the wait and says its reason.\nA claim held up for another reason is given 5 minutes, as before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Doctor and the Pool step say which nodes are older than a runner's sandbox needs\n\nUntested yet: committed so that a dropped link loses nothing.\n\nA cluster on a kernel before Linux 6.12 passed setup, and every chat was then\nrefused, as purlis's sandbox needs Landlock 6. Doctor reads each node's\nkernelVersion: every node older is a finding, some older or nodes that may not\nbe listed a note that stops nothing. The Pool step says the same where an\noperator is installed already, since doctor isn't asked there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The wait's tests compile, and a claim's words can still be asked for\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pool setup says a cluster runner is asleep, and wakes it\n\nNo test has run on this commit yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The pictures of the vouch wait's Options hold its new words\n\nTaken from the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sleeping runner's tests read what they mean to, and the bindings hold its words\n\nThe stand-in cluster passes no check, so its Sign-ins step was never reached.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A claim held up is given the pool's own wait, a policy not in force among them\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An image whose name, check or registry fails is told as a failed pull\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A teammate's pools are read before the cluster's nodes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A claim a start is making now is never swept as a crash's\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a node says of its kernel is cleaned before it is printed\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Remove says at once that an add of the pool is under way\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What the operator could not apply is tried again, and ends no wait as a refusal\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A claim that may not be read, or a kubectl that can't start, ends the wait at once\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A refusal's time stops while the claim can't be read\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The most a wait takes is tested, and the words say who waits longer\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test's two cases are told by a word, not a table of functions\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Chromium's pictures of the vouch wait's Options hold its new words too\n\nTaken from the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Only a plain no to a forbidden read ends the wait\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A held-up claim's test fails under a shorter wait of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sweep is tested against a real start under way\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test of failed reads no longer needs a fast machine\n\nIts 50 ms wait ended at the first read, which succeeds, where one read takes longer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T03:56:29Z",
+          "tree_id": "3905c3f7be6f42d8f2883fd3f88e889c6d55e454",
+          "url": "https://github.com/purlis/purlis/commit/b1876933d0b283f01ec5f98a3f39e61f4897031e"
+        },
+        "date": 1798696114442,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 42, 44, 40, 43, 42, 43, 43 ms; worst 46 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 46, 44, 44, 45, 41, 44, 43, 44, 44 ms; worst 52 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 48, 53, 50, 51, 45, 53, 47, 52 ms; worst 53 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 50, 50, 51, 52, 51, 49, 51, 50 ms; worst 52 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 42, 38, 42, 35, 43, 38, 48, 39 ms; worst 48 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 95,
+            "unit": "ms",
+            "extra": "median of 10 switches: 99, 89, 94, 96, 89, 92, 96, 91, 96, 97 ms; worst 99 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 44, 42, 52, 42, 58, 40, 38, 47 ms; worst 58 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 125, 123, 126, 121, 127, 125, 165, 127, 126 ms; worst 165 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 40, 39, 38, 41, 42, 41, 37 ms; worst 46 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 39, 39, 39, 40, 40, 37, 39, 40 ms; worst 41 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 41, 43, 42, 44, 43, 43, 42, 43 ms; worst 44 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 35, 39, 44, 41, 44, 42, 44, 40, 44 ms; worst 44 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 44, 44, 49, 41, 47, 41, 42, 42 ms; worst 49 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 86, 83, 82, 79, 85, 82, 79, 83, 83, 79 ms; worst 86 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 39, 53, 53, 51, 41, 41, 48, 49 ms; worst 53 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 146, 136, 118, 121, 123, 127, 115, 149, 119 ms; worst 149 ms; commit b1876933d0b283f01ec5f98a3f39e61f4897031e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
