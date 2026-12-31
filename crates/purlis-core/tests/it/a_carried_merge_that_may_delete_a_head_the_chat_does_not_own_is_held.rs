@@ -1006,3 +1006,58 @@ fn a_chat_above_does_not_edit_its_tasks_request_to_delete_the_branch() {
     }
     assert_eq!(*asked.lock().unwrap(), 0);
 }
+
+/// #10670 (R-190): the same of a task that has ended, whose branch the chat above may push. Its own
+/// request it may still set to delete the branch, opening it or editing it.
+#[test]
+fn a_chat_above_does_not_set_an_ended_tasks_branch_to_be_deleted() {
+    purlis_core::unsteered!();
+    for (by, may) in [(Pushed::EndedBelow, false), (Pushed::Itself, true)] {
+        let at = vouched_head(by, Some("the builder"));
+        let objects = ObjectsWithHeads::default()
+            .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP)
+            .branch_at("group/proj", "theirs", TIP);
+        // What a push reads of either: the branch is the chat's to move from this tip.
+        let tips: TipSource = Arc::new(|_, _, branch| {
+            (branch == "theirs").then(|| OwnedTip {
+                tip: TIP.to_owned(),
+                fast_forward_only: false,
+            })
+        });
+        let s = Scene::with_github_ids(objects, &[], false, &[], move |proxy| {
+            proxy
+                .with_tips(tips)
+                .with_standing(Arc::new(move |_| at.clone()))
+        });
+        let opens = "/api/v4/projects/42/merge_requests";
+        let opened = r#""title":"t","source_branch":"theirs","target_branch":"main""#;
+        for (what, method, target, body) in [
+            (
+                "edit",
+                "PUT",
+                "/api/v4/projects/42/merge_requests/7",
+                r#"{"remove_source_branch":true}"#.to_owned(),
+            ),
+            (
+                "open",
+                "POST",
+                opens,
+                format!(r#"{{{opened},"remove_source_branch":true}}"#),
+            ),
+        ] {
+            let out = s.send(method, "gitlab.com", target, body.as_bytes());
+            if may {
+                assert!(matches!(out, Outcome::Forward(_)), "{by:?} {what}: {out:?}");
+            } else {
+                assert!(
+                    matches!(out, Outcome::Refused(Refusal::UnownedPullHead)),
+                    "{by:?} {what}: {out:?}"
+                );
+            }
+        }
+        // To open it with the branch kept is its to do either way.
+        let kept = format!("{{{opened}}}");
+        let out = s.send("POST", "gitlab.com", opens, kept.as_bytes());
+        assert!(matches!(out, Outcome::Forward(_)), "{by:?}: {out:?}");
+    }
+}

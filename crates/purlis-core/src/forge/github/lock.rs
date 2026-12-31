@@ -165,11 +165,10 @@ fn protection(
     let mut checks_bypassed: Vec<String> = Vec::new();
     let mut checks_bypass_unsaid: Vec<String> = Vec::new();
     let mut rules = Some(Vec::new());
-    for (id, detail) in ruleset_details(asker, caller, &repo, path)? {
-        let detail = detail?;
-        let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, is_admin)
-            .map_err(|why| ForgeError::new(format!("reading ruleset {id} of {path}: {why}")))?
-        else {
+    let known = |detail: &Value| ruleset_of(detail, who, is_admin);
+    for read in ruleset_details(asker, caller, &repo, path, &known)? {
+        let (detail, ruleset) = read?;
+        let Some((ruleset, can_bypass)) = ruleset else {
             continue;
         };
         if ruleset.rules.restricts_some_ref(ruleset.target)
@@ -295,51 +294,81 @@ fn with_write_keys<E>(
     Ok(())
 }
 
-/// A ruleset's id, and its detail or why it was not read.
-type RulesetRead = (u64, Result<Value, ForgeError>);
+/// A ruleset as [`ruleset_of`] reads its detail.
+type Known = Option<(Ruleset, Option<bool>)>;
 
-/// **The detail of every ruleset that applies to the repo, by its id, in the order GitHub lists
-/// them** (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those
-/// are in. After one that is not read, no later ones are asked for. Each says for itself how its
-/// read went, so the lock is unread for the first in that order that cannot be read, whether
-/// GitHub did not give it or purlis does not know its words.
+/// A ruleset's detail and what purlis reads in it, or why it was not read.
+type RulesetRead = Result<(Value, Known), ForgeError>;
+
+/// **Every ruleset that applies to the repo, read by `known`, in the order GitHub lists them**
+/// (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those are in.
+/// After one that GitHub did not give, or whose words purlis does not know, no later ones are asked
+/// for (#11125); those beside it were asked for already. Each says for itself how its read went, so
+/// the lock is unread for the first in that order that cannot be read.
 fn ruleset_details(
     asker: &Asker,
     caller: &Caller,
     repo: &str,
     path: &str,
+    known: &(dyn Fn(&Value) -> Result<Known, String> + Sync),
 ) -> Result<Vec<RulesetRead>, ForgeError> {
     let detail = |id: u64| {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
-        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing);
-        (id, detail)
+        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let ruleset = known(&detail).map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        Ok((detail, ruleset))
     };
     // What each thread starts counts where this one does (#7892).
     let counting = crate::forklock::counting::carried();
     let mut details = Vec::new();
     for together in ruleset_ids(asker, caller, repo, path)?.chunks(RULESETS_AT_ONCE) {
-        let read: Vec<_> = std::thread::scope(|scope| {
-            let reading: Vec<_> = together
-                .iter()
-                .map(|id| scope.spawn(|| counting.within(|| detail(*id))))
-                .collect();
-            reading
-                .into_iter()
-                .map(|thread| {
-                    thread
-                        .join()
-                        .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
-                })
-                .collect()
+        let read = side_by_side(together, std::thread::Builder::new, |id| {
+            counting.within(|| detail(*id))
         });
-        let unread = read.iter().any(|(_, detail)| detail.is_err());
+        let unread = read.iter().any(Result::is_err);
         details.extend(read);
         if unread {
             break;
         }
     }
     Ok(details)
+}
+
+/// `read` of each of `items`, side by side on threads `thread` makes, in the order of `items`. One
+/// alone is read on this thread. **One whose thread cannot be started is not read** (#11125), in a
+/// way that may pass by itself, as a merge ask's read that cannot start reads as late.
+fn side_by_side<I: Sync, T: Send>(
+    items: &[I],
+    thread: impl Fn() -> std::thread::Builder,
+    read: impl Fn(&I) -> Result<T, ForgeError> + Sync,
+) -> Vec<Result<T, ForgeError>> {
+    if let [alone] = items {
+        return vec![read(alone)];
+    }
+    let read = &read;
+    std::thread::scope(|scope| {
+        let reading: Vec<_> = items
+            .iter()
+            .map(|item| {
+                thread()
+                    .spawn_scoped(scope, move || read(item))
+                    .map_err(|why| {
+                        tracing::warn!("purlis: a read of a ruleset could not start: {why}");
+                        let said = format!("purlis could not start the read of a ruleset: {why}");
+                        ForgeError::of(crate::forge::Failure::Transport, said)
+                    })
+            })
+            .collect();
+        reading
+            .into_iter()
+            .map(|thread| {
+                thread?
+                    .join()
+                    .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+            })
+            .collect()
+    })
 }
 
 /// The id of every ruleset that applies to the repo, its organization's included. A list that
@@ -1215,6 +1244,37 @@ mod tests {
             why.contains("ruleset 101") && why.contains("Galaxy"),
             "{why}"
         );
+    }
+
+    /// #11125: nor are the rulesets after one purlis does not know asked for, once those it was
+    /// read with are in: the lock is unread whatever they say.
+    #[test]
+    fn no_later_ruleset_is_asked_for_after_one_purlis_does_not_know() {
+        let forge = Together::of(9, &[], Some(102));
+        let why = main_rules(&forge).lock.read.expect_err("one is not known");
+        assert!(why.contains("ruleset 102"), "{why}");
+        let asked = forge.seen.lock().unwrap().2.clone();
+        assert!(asked.iter().all(|id| *id <= 104), "{asked:?}");
+    }
+
+    /// #11125: a read whose thread cannot be started is a failure that may pass by itself, never a
+    /// panic, and the reads beside it answer for themselves. One read alone starts no thread.
+    #[test]
+    fn a_read_whose_thread_cannot_start_is_unread_and_one_alone_starts_none() {
+        // A stack larger than any address space: the system refuses the thread.
+        let none = || std::thread::Builder::new().stack_size(1 << 50);
+        let read = |id: &u64| Ok::<_, ForgeError>(*id);
+
+        let refused = side_by_side(&[1, 2], none, read);
+        assert_eq!(refused.len(), 2);
+        for one in refused {
+            let why = one.expect_err("no thread");
+            assert!(why.passing(), "{why}");
+        }
+        let alone = side_by_side(&[1], none, read);
+        assert!(matches!(alone[..], [Ok(1)]), "{alone:?}");
+        let both = side_by_side(&[1, 2], std::thread::Builder::new, read);
+        assert!(matches!(both[..], [Ok(1), Ok(2)]), "{both:?}");
     }
 
     /// A ruleset that only requires checks of `main`, which GitHub says the sign-in can bypass as

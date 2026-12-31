@@ -175,6 +175,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "ApprovePlane.tsx": {
+    count: 1,
+    why:
+      "a project's approval question, saying that its yes was pressed before it had stood " +
+      "(#11035): its own answers are the way out",
+  },
   "BlockWaysOut.tsx": {
     count: 2,
     why:

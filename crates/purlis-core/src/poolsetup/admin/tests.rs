@@ -143,6 +143,8 @@ fn waiting_for_the_admin_is_its_own_state_and_says_so_with_a_way_to_stop() {
         since: 1_800_000_000,
         project: None,
         ready: None,
+        kubeconfig: None,
+        plugin_dir: None,
     });
     let setup = of(
         Kind::Cluster,
@@ -189,6 +191,8 @@ fn asking_the_admin_is_kept_across_a_close_and_forgotten_only_on_purpose() {
             since: 1_800_000_000,
             project: Some(project.to_path_buf()),
             ready: None,
+            kubeconfig: None,
+            plugin_dir: None,
         })
     );
     assert!(waiting_on(&back, Some("kind-team")));

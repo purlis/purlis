@@ -104,7 +104,7 @@ impl Lineage {
     }
 
     /// The watch looks `rounds` times.
-    fn watches(&self, rounds: usize) {
+    pub(super) fn watches(&self, rounds: usize) {
         for _ in 0..rounds {
             crate::mergeholds::MergeHolds::watch_round_in_a_test(&self.held);
         }
@@ -374,11 +374,15 @@ fn a_queued_request_merged_at_another_head_is_said_so() {
     assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
 }
 
-/// R-032: a push takes the request out of the queue and the chat queues the new head before the watch
-/// looks: each of the two merges has its own ending.
+/// R-032: the request leaves the queue, its branch is pushed, and the chat queues the new head before
+/// the watch has let the first go: each of the two merges has its own ending.
 #[test]
 fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
     let (world, task, request) = an_enqueue_is_carried();
+    world.watches(1);
+    let queue = world.fake.merge_queue();
+    queue.dequeue(request.number).expect("it was queued");
+    world.watches(1);
     let (_, head) = world.pushes(task, "more.rs");
     let moved = Opened { head, ..request };
     world
@@ -397,6 +401,72 @@ fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
     world.watches(1);
     assert_eq!(world.endings(world.steward).last().unwrap(), "merged");
     assert_eq!(world.updates().len(), 4);
+}
+
+/// R-054: the route's own enqueue lists the request, with the chat that merged and the chat that pushed
+/// its head by their lasting ids, and a relaunch keeps them.
+#[test]
+fn a_carried_enqueue_lists_its_request_with_the_chats_that_merged_and_pushed_it() {
+    let (world, task, request) = an_enqueue_is_carried();
+    let chats = [world.lasting_id(world.steward), world.lasting_id(task)];
+    let listed = |world: &Lineage| {
+        let store = purlis_core::mergequeued::Store::at(world.dir.path().join("queued"));
+        store.read(world.held.root()).expect("it reads")
+    };
+    let kept = listed(&world);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].queued.key.number, request.number);
+    assert_eq!(kept[0].queued.key.head.as_str(), request.head);
+    assert_eq!(kept[0].queued.key.base.as_str(), "main");
+    assert_eq!(kept[0].carried, chats);
+    assert_eq!(kept[0].chats, Vec::<String>::new());
+
+    let world = world.restarts();
+    world.watches(1);
+    assert_eq!(listed(&world), kept);
+}
+
+/// R-056: a queued request said not ready at its head can still merge, so the chat that queued it and
+/// the person are told, once, and how it ends is still told after.
+#[test]
+fn a_queued_request_said_not_ready_is_told_to_the_chat_that_queued_it_and_the_person() {
+    let (world, _, request) = an_enqueue_is_carried();
+    let clone = world.held.root().join("workspaces/alpha").join(CLONE);
+    let another = a_chat_as(&world.held, &world.plane.root, Some("steward"), &clone);
+    let told = world.chats_are_told();
+    for _ in 0..2 {
+        let not_ready = purlis_core::forge::requestvouch::Verdict::NotReady;
+        world
+            .says(another, &request, &request.head, not_ready)
+            .expect("it may say so");
+    }
+
+    let said = told.lock().unwrap().clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, world.steward);
+    let head = &request.head[..12];
+    let sentence = format!(
+        "Request {} of `acme/app` was said not ready at `{head}` after it was queued, and it can \
+         still merge. Take it out of the merge queue, or tell the person.",
+        request.number
+    );
+    assert!(said[0].1.contains(&sentence), "{said:?}");
+    let steward = world.held.chats().shown_name(world.steward).expect("named");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(
+        kept[1].says,
+        format!(
+            "Request {} of `acme/app`, queued at `{head}` by `{steward}`, was said not ready after \
+             it was queued. It can still merge.",
+            request.number
+        )
+    );
+    assert_eq!(world.endings(world.steward), ["queued"]);
+
+    world.the_queue_merges();
+    world.watches(2);
+    assert_eq!(world.endings(world.steward), ["queued", "merged"]);
 }
 
 /// R-125: a merge ask that waited as purlis stopped is told to its chat as lost, once, as the project

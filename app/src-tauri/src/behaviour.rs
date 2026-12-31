@@ -366,6 +366,7 @@ mod fault_suite;
 mod fresh_runner;
 #[path = "behaviour/tests/on_a_cluster_pool.rs"]
 mod on_a_cluster_pool;
+mod pool_ended_folder;
 mod pool_existing_branch;
 mod pool_journey;
 mod pool_makes_room;
@@ -626,10 +627,18 @@ impl AWindowAgain {
 
     /// The project at `root` as the window started again routes it, as the settings say (#4590).
     pub(crate) fn routed_sessions_of(&self, root: &Path) -> crate::routedsessions::RoutedSessions {
-        let connection = (self.connection)();
+        self.routed_sessions_over(&(self.connection)(), root)
+    }
+
+    /// [`Self::routed_sessions_of`] over `connection`, for a window whose browsers use it too.
+    pub(crate) fn routed_sessions_over(
+        &self,
+        connection: &Arc<Connection>,
+        root: &Path,
+    ) -> crate::routedsessions::RoutedSessions {
         crate::routedsessions::RoutedSessions::of_the_project(
-            Box::new(HostedSessions::new(Arc::clone(&connection), root)),
-            &connection,
+            Box::new(HostedSessions::new(Arc::clone(connection), root)),
+            connection,
             &self.config,
             root,
         )

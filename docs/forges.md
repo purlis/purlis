@@ -122,6 +122,8 @@ it.* and nothing happens until you are.
 a tier that does not report merge trains. purlis reads a missing setting as unknown, never as "no
 train", everywhere it lands a merge request: it neither merges directly nor asks GitLab to merge
 when the pipeline passes, since either could skip a train, and it leaves the request open for you.
+A chat's own merge under `guards.merge` = `log` or `off` has a rule of its own
+([Merges by lineage](policy.md#merges-by-lineage)).
 
 **What counts as a CI file** is decided by the path, never by reading the file:
 

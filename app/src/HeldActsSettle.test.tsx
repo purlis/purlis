@@ -77,6 +77,34 @@ async function press(way: HTMLElement, by: "pointer" | "keyboard") {
   }
 }
 
+it.each([
+  ["pointer", "[MouseLeft>]", "[/MouseLeft]"],
+  ["keyboard", "{Enter>}", "{/Enter}"],
+] as const)(
+  "a press by the %s that began before its row had stood does not count",
+  async (by, down, up) => {
+    const sent = core(TAG);
+    render(<HeldActAsks plane={PLANE} />);
+    const make = await button(TAG, "Make the tag");
+    const user = userEvent.setup();
+    if (by === "pointer") await user.pointer({ keys: down, target: make });
+    else {
+      act(() => make.focus());
+      await user.keyboard(down);
+    }
+    read();
+    if (by === "pointer") await user.pointer({ keys: up, target: make });
+    else await user.keyboard(up);
+    expect(await screen.findByText(MOVED_JUST_NOW)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    // The next press, begun once it had stood, counts. What was said moved nothing above it.
+    read();
+    await press(make, by);
+    await waitFor(() => expect(sent).toHaveLength(1));
+  },
+);
+
 describe.each(["pointer", "keyboard"] as const)("a held act pressed twice by the %s", (by) => {
   it("is not made by a second press right after the forge was read again, and is once read", async () => {
     const sent = core(TAG);

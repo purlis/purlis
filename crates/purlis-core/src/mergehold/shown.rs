@@ -54,6 +54,8 @@ pub struct Asking {
     /// **only a read that gave the fact takes it out** ([`Asking::read`]): another press's read
     /// that came late too says nothing of it.
     pub unread: Vec<Unread>,
+    /// Why the last press's read did not give the lock, in the words of that read (#11165).
+    pub(super) lock_why: Option<String>,
     /// The digests the ask showed since the person was asked, each of facts no worse than the
     /// one before: a press may hand back any of them.
     pub(super) shown: Vec<String>,
@@ -70,6 +72,7 @@ impl Asking {
             self.unread.retain(|what| !newer.gave(*what));
         }
         if press {
+            self.lock_why = newer.ruleset.unread_why().map(str::to_owned);
             for what in was.left_unread(newer) {
                 if !self.unread.contains(&what) {
                     self.unread.push(what);
@@ -177,11 +180,12 @@ impl Facts {
         }
     }
 
-    /// **What `newer` left unread that the person was shown.** A fact that was unknown when they
-    /// were asked is no news where it is unknown still.
+    /// **What `newer` left unread that a press needs.** Checks that were unknown when the person was
+    /// asked are no news where they are unknown still. The lock is needed whatever the row showed of
+    /// it (#11165): a read of it that failed says nothing of whether the base is protected.
     fn left_unread(&self, newer: &Facts) -> impl Iterator<Item = Unread> {
         let shown = [
-            (Unread::Lock, self.ruleset.seen() != Seen::Unknown),
+            (Unread::Lock, true),
             (Unread::Checks, self.checks.total.is_some()),
             (Unread::Required, self.required != Required::Unread),
         ];
