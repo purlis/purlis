@@ -34,7 +34,7 @@ several devices. Only [the crate](#the-first-unit-a-crate-of-its-own) can be bui
 | **The seal's key** | 32 random bytes, made by the home. A new one for each *generation* of the seal | unlocked: the home's memory, and the memory systemd holds for it. Locked: nowhere on the server, but wrapped |
 | **A device's unlocking key** | a P-256 key pair, made by the device for one home and used for nothing else | the private half on the device. The public half at the home |
 | **The recovery code's key** | a P-256 key pair worked out from the code | the private half nowhere: it is worked out when the code is typed. The public half **inside** the seal |
-| **The home's signing key** | an Ed25519 key pair, made at setup and used only for the seal's record and its copies | the private half **inside** the seal. The public half on each device, pinned at pairing |
+| **The home's signing key** | an Ed25519 key pair, used only for the seal's record, its copies and the next signing key. A new one for each generation | the private half **inside** the seal. The public half on each device, first pinned at pairing |
 
 **The recovery code has a key pair because the seal's key changes when the code is not there.** With a
 key made straight from the code, removing a device would need the person to type the code again. The
@@ -80,7 +80,25 @@ key it finds inside. The recovery code pins nothing, so for the code this is the
 after the copy is opened. A record that fails it leaves the home locked.
 
 A device paired before the seal was made is sent the public half when it next links to the unlocked
-home, as it gives its unlocking key. A new generation does not change the signing key.
+home, as it gives its unlocking key.
+
+### The signing key changes with the generation
+
+**Each generation has a signing key of its own, and the one before it signs the new public half.**
+That signature is a *handover*. It covers a label of its own, the seal's id, both generations and the
+new public half. So a signing key kept from before a change signs nothing for a device that has
+followed the change.
+
+- **The record keeps every handover**, from the first generation on. There is one for each new
+  generation, so the list stays short, and a device that was away for several can follow them all.
+- **A device follows the handovers from the newest key it knows** to the current one, and checks its
+  copy with that. Where one is missing or does not check, it refuses the copy, as an unsigned one.
+- **It pins the new key once its copy has opened**, or once the unlocked home has sent it the
+  handovers. It never goes back to an older key by itself.
+- **It keeps the public halves it has pinned, each with its generation**, so it can still check a home
+  [restored from a backup](#when-the-home-is-older-than-the-device-remembers).
+- **The old private half ends with the old generation**: it is only in the old folder, which is
+  deleted, and in memory, which is wiped.
 
 ### The recovery code
 
@@ -107,8 +125,11 @@ home, as it gives its unlocking key. A new generation does not change the signin
   written first and its counter noted after, so a crash between the two leaves a store that is one
   ahead, which is taken. A store that is behind its counter is not the last one written. It is
   treated as [one that can't be read](#unlocking).
-- **The counters last as long as the key does in memory.** After a reboot they start from what the
-  stores say, and the generation a device remembers is what tells an older home.
+- **The counters are lost at a reboot, and that is a limit.** They last as long as the key does in
+  memory, and then start again from what the stores say. So after a reboot the home can't tell that a
+  store is behind within one generation. An older generation is still told, by the one a device
+  remembers. A freeze that still owes its second step is
+  [done again at the next start](#freezing-is-done-in-two-steps).
 - **The seal's key encrypts the contents themselves.** There is no second key between the two: one
   that stayed the same while its wrapping changed would still open the store for whoever had kept
   it. The stores are small, so encrypting them whole costs nothing a person would notice.
@@ -128,13 +149,13 @@ anywhere else would need a change of its own, and could be left behind under an 
 | **Outside:** the home's link key, and the route's setting | as #10608 and `route.json` have them | as they are |
 | **Outside, only with unattended restart on:** the seal's key itself | `<config>/home-seal-key.<generation>` | Machine, device-bound, never copied by a backup |
 | **Memory only:** the seal's key and the write counters while unlocked | the home, and systemd's descriptor store | none, never a file |
-| **On a full device:** its private unlocking key, the home's public signing key, and the newest generation it has opened | its keychain, one item for each home | Keyring |
+| **On a full device:** its private unlocking key, the home's public signing keys it has pinned, and the newest generation it has opened | its keychain, one item for each home | Keyring |
 | **On a phone that may unlock:** its private unlocking key | its Secure Enclave | (the phone) |
-| **On a phone that may unlock:** the home's public signing key, and the newest generation it has opened | its Keychain, on this device only | (the phone) |
+| **On a phone that may unlock:** the home's public signing keys it has pinned, and the newest generation it has opened | its Keychain, on this device only | (the phone) |
 
 **The seal's record holds what the ruling lists, and what it needs to be read:**
 
-- the format's version, the seal's id, the current generation and the signatures;
+- the format's version, the seal's id, the current generation, the signatures and the handovers;
 - for each paired device, its public link and device keys;
 - for each device that may unlock, its public unlocking key and its wrapped copy;
 - the recovery code's wrapped copy.
@@ -185,7 +206,7 @@ the disk under a key the server held, and [a disk can keep old blocks](#a-device
 the guided setup (#10612) makes the seal first, then signs in the forge and the harness.
 
 1. The home looks at [where the key could reach a disk](#the-key-in-memory), and says what to change.
-2. The home makes the seal's id, the first seal's key, its signing key and the recovery code.
+2. The home makes the seal's id, the first seal's key, the first signing key and the recovery code.
 3. The window that is setting it up makes its unlocking key and sends the public half. It is given
    the public signing key to pin.
 4. The person is shown the code once, to print. The window then hides it and asks for some of its
@@ -207,9 +228,10 @@ never opens its copy or sends the key by itself, not even when it unlocked the s
 before.
 
 1. A device links, and proves its link and device keys as it does today.
-2. The home answers *locked*, with the seal's id, the generation, and that device's signed copy where
-   it has one.
-3. The device checks the signature and the generation, and shows *locked*.
+2. The home answers *locked*, with the seal's id and the generation. A device that has a copy also
+   gets that copy, signed, and the handovers.
+3. The device follows the handovers, checks the copy's signature and the generation, and shows
+   *locked*.
 4. **The person presses Unlock.** The device opens the copy, and sends the seal's key back over the
    same link with the generation it opened.
 5. **The home checks the key by opening the sealed stores with it.** There is no other check to keep
@@ -241,8 +263,12 @@ link and a key taken later don't give it.
 ### When the home is older than the device remembers
 
 **A device remembers the newest generation it has opened**, its counter and its random value. A home
-is older when its counter is lower. It is treated the same when the counter is equal and the random
-value is not.
+is older when its counter is lower. It is treated the same in two other cases: the counter is equal
+and the random value is not, or the handovers go on from an older key the device knows and not from
+its newest. The second is what a restored home looks like to a device that did not unlock it.
+
+The device checks the copy with the key it pinned for that generation, or with one the handovers lead
+to from there.
 
 1. The device says so before anything is opened, and asks. The person goes on only if they restored
    the home.
@@ -250,11 +276,12 @@ value is not.
 3. **The home goes into the state a restored home has**, as ruled: only the device that unlocked it is
    let in until the person confirms the device list.
 4. Confirming makes a new generation. **Its counter is one more than the higher of the two**: the
-   home's own, and the one the device remembered. So no other device takes the restored home for an
-   old one.
-5. The device then remembers that new generation in place of the old. Until step 4 is done it keeps
-   both the generation it remembered and that the person accepted this restore, so it does not ask
-   twice about the same one.
+   home's own, and the one the device remembered. The restored home's signing key signs the handover.
+5. The device then remembers that new generation, and pins its key, in place of the old. Until
+   step 4 is done it keeps both the generation it remembered and that the person accepted this
+   restore, so it does not ask twice about the same one.
+6. **Each other device that had gone further than the backup asks once too**, when it next links, and
+   then follows the new handover.
 
 ### A restored home's first unlock
 
@@ -262,8 +289,8 @@ A restored home has no link key until it is unlocked, as ruled, so the link abov
 usual way. **How that first link is made is #10613's.** What it must keep:
 
 - the key travels only inside a session with forward secrecy;
-- the device checks the copy's signature against the signing key it pinned, which a backup carries
-  sealed and a restore does not change;
+- the device checks the copy's signature against the signing key it pinned for the backup's
+  generation, whose private half the backup carries sealed;
 - it is a press, in a restore the person started from that device;
 - whatever key the link used for this is thrown away once the sealed link key is back.
 
@@ -337,9 +364,10 @@ nothing of the phone. A phone past its daily cap keeps its copy, as ruled.
 ### One change, whole or not at all
 
 1. Hold every write to the sealed stores.
-2. Make a new seal's key. Write each sealed store, with the device already gone or frozen in the list,
-   into a folder for the new generation. With unattended restart on, write the new
-   `home-seal-key.<generation>` beside the old one. Sync each file, and each folder that holds one.
+2. Make a new seal's key and a new signing key, and sign the handover with the old one. Write each
+   sealed store, with the device already gone or frozen in the list, into a folder for the new
+   generation. With unattended restart on, write the new `home-seal-key.<generation>` beside the old
+   one. Sync each file, and each folder that holds one.
 3. Give systemd the new key to hold beside the old one, and wait until it has it.
 4. **Write the new record in the old one's place.** This one rename is the change. The record names the
    generation, so it names which folder and which key file count.
@@ -347,7 +375,8 @@ nothing of the phone. A phone past its daily cap keeps its copy, as ruled.
    so nothing is deleted before it.
 6. End the device's open links.
 7. **Open the new generation from the disk**, by the code a start uses: the record, its signature and
-   every sealed store. Only then let go of the old key, and delete the old folder and key file.
+   every sealed store. Only then let go of the old keys, delete the old folder and key file, and send
+   the handover to the devices that are linked.
 8. Only then answer *removed* or *frozen*.
 
 - **A crash before step 4 leaves the old generation whole**, and one after step 5 the new. Between
@@ -371,8 +400,12 @@ the phone comes first, and is small:
    write, whole or not at all. From here the home refuses the phone everything, an unlock included,
    since the list is read before one is taken (step 6 of [Unlocking](#unlocking)).
 2. **The home makes the new generation**, as above. The same write that marked the phone noted that
-   this is owed, so a failure or a restart does not lose it. The home tries again by itself, at each
-   start and as room comes free.
+   this is owed. The home tries again by itself as room comes free.
+
+**A start that finds the note does the freeze again, before it takes any phone's link**: it marks the
+phone, then makes the new generation. After a reboot that is as soon as the home is unlocked. Where
+the disk is still full, the phone stays refused and the step stays owed. The note is read from the
+list, so it has [the limit the counters have](#what-the-seals-key-encrypts).
 
 **The answer says which step is done**: *frozen, one step left*, or *frozen*. An unfreeze before
 step 2 is done takes the mark and the note away together.
@@ -387,6 +420,7 @@ person whose disk is full frees some space and removes it again.
 | the device's old wrapped copy | it opens to an old key |
 | the old seal's key itself | no store the home has is encrypted under it. [Old blocks on the disk may be](#a-device-removed-as-lost) |
 | the device's private unlocking key | no copy is wrapped to it |
+| an old signing key | a device that has followed the handover checks with a newer one |
 | the old recovery code | its copy is gone, and it opens only an old key |
 
 **A backup made before the change still opens for the removed device**, as `docs/server-home.md` says.
@@ -481,7 +515,7 @@ screen above. The home does not say which of the two it is.
 | this computer has no copy | *This computer can't unlock {home} yet. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | this computer's key is gone | *This computer no longer has its key for {home}. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the copy's signature does not check | *purlis did not unlock {home}: the answer is not signed by the home this computer paired with. Check that it is the right server.* |
-| the home shows an older generation | *{home} is older than when this computer last opened it, as after a restore. Unlock it only if you restored it.* **Unlock {home}** · **Cancel** |
+| the home is older, or was restored | *{home} went back to an older state after this computer last opened it, as after a restore. Unlock it only if you restored it.* **Unlock {home}** · **Cancel** |
 | the key was wrong | *purlis could not unlock {home}: this computer's key does not open it. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the secrets can't be read | *purlis could not unlock {home}: its secrets can't be read. Restore it from a backup.* |
 | the device list can't be read | *purlis could not unlock {home}: its list of devices can't be read. Restore it from a backup.* |
@@ -530,7 +564,7 @@ change cheaply once homes have it, so this comes before the crate.
 | Delete the old generation once the new one has been opened from the disk | no old generation to go back to if the disk fails later: the way back is a backup | keeping it until the next start, which could be months, with an old key still opening it |
 | A key pair for the recovery code | one step more to work out | a key straight from the code, which needs the code at every removal |
 | The device opens its copy and sends the key | the seal's key is on the device for a moment | the home sending a challenge: it holds nothing that could check the answer and open the stores |
-| A seal in software | without hardware of the server's own, no design stops a full copy of its disk from answering *locked*, since the copy holds all that the locked home does | a TPM or a cloud's own key service, which many servers lack |
+| A seal in software | what is on the disk alone can't tell the home from a full copy of its disk: [question (a)](#open-questions-for-the-person) | a TPM or a cloud's own key service, which many servers lack |
 | P-256 for all | none of X25519's simplicity. And a large quantum computer, if one is built, could open a record someone had kept | a second suite for computers; or a post-quantum one, which every phone's Secure Enclave would have to hold. The format's version leaves room for it |
 | The format's version in every label, the code's HKDF label included | a new version needs a new copy for each device and the code | one label for ever, where two formats could read each other's keys |
 | A record that can be read while locked | it shows how many devices are paired, and for each whether it may unlock | hiding both, when the home must find a device's copy before it is open |
@@ -544,11 +578,17 @@ change cheaply once homes have it, so this comes before the crate.
 None of these is decided. Each has a recommendation.
 
 **(a) Should a device be able to tell a copy of the server's disk from the locked home itself?** The
-link key is outside the seal by ruling, so a copy of the disk can answer as the locked home.
-*Recommended: change this. Either devices pin a key held only inside the seal, or the unlock proves
-that the server holds a sealed secret before the seal's key goes.* Either one adds to what the ruling
-says a locked home answers. How far it can reach is in the [trade-offs](#trade-offs): a full copy
-holds all that the locked home does.
+link key is outside the seal by ruling, so it is on the disk.
+
+- **What a locked home can prove:** that it holds the link key the device knows, and that the copy it
+  gives was signed by the home the device paired with.
+- **What it can't prove:** that it is the server itself and not a copy of its disk. All it can use
+  while locked is on that disk. A secret inside the seal can't be used before the seal's key arrives,
+  so it can't be the proof.
+
+*Recommended: the proof comes from outside the disk. Either a key in the machine's own hardware, a TPM
+or a Secure Enclave, or a pin the person confirms on a device.* Many servers have no TPM, and a pin is
+one more thing to do at an unlock. Either one adds to what the ruling says a locked home answers.
 
 **(b) Which stores count as *the secret stores*?** The ruling names no list. [The
 table](#every-store-that-holds-a-secret) leaves two unsealed: a harness's own sign-in files, and a
@@ -575,11 +615,11 @@ crate, so it can be built and reviewed before #10608 and #10609. It comes after
 | `src/lib.rs` | the public types, and what each promises |
 | `src/key.rs` | the seal's key: made, wiped when dropped, and never printed |
 | `src/wrap.rs` | a copy wrapped to a public key, and opened with a private one |
-| `src/sign.rs` | the signing key: a copy and a record signed, and checked |
+| `src/sign.rs` | the signing key: a copy, a record and a handover signed, and checked. Following handovers from a known key |
 | `src/code.rs` | the recovery code: made, shown as words, read back, turned into its key pair, and its proof |
 | `src/contents.rs` | one store, sealed and opened, with its write counter |
 | `src/record.rs` | the seal's record: its shape, version and limits, and refusing what it does not know |
-| `src/generation.rs` | a generation's name, which of two is older, and the next one: from the devices that stay, a new key, record and sealed stores, for the caller to write |
+| `src/generation.rs` | a generation's name, which of two is older, and the next one: from the devices that stay, new keys, a handover, a record and sealed stores, for the caller to write |
 | `tests/it/main.rs` and its modules | the tests below |
 
 **Outside the crate** the change touches the root `Cargo.toml` (its member lists and the workspace
@@ -596,6 +636,9 @@ number and no store, since nothing calls it yet.
 - RFC 9180's own test vectors for the suite;
 - a copy opens for its device, and for no other device, home, generation or place;
 - a copy or a record with no signature, or another key's, is refused;
+- handovers are followed over several generations. One that is missing, changed, out of order or from
+  another home is refused, and an old signing key signs nothing that is taken for the new generation;
+- handovers that go on from an older known key are told apart from those that go on from the newest;
 - after a device is left out, its old copy, the old key and its private key open nothing of the new
   generation. The same for an old recovery code;
 - the next generation is made from public keys alone;
