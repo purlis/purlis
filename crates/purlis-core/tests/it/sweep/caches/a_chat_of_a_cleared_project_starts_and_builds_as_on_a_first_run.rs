@@ -75,7 +75,7 @@ fn a_chat_of_a_cleared_project_starts_and_builds_as_on_a_first_run() {
     assert!(builds(&first, &project));
 
     bench.started(&project, 31);
-    assert_eq!(bench.look(), [project.clone()]);
+    assert_eq!(bench.look(), std::slice::from_ref(&project));
     assert!(!first.root.exists());
 
     let again = start();

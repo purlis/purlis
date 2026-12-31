@@ -16,7 +16,7 @@ fn with_the_disk_low_a_project_idle_for_31_days_loses_its_caches_and_one_for_29_
         let idle = bench.idle("idle", 31);
         let used = bench.idle("used", 29);
 
-        assert_eq!(bench.look(), [idle.clone()], "{free} GB free");
+        assert_eq!(bench.look(), std::slice::from_ref(&idle), "{free} GB free");
 
         assert!(!bench.has_its_caches(&idle));
         assert!(bench.has_its_caches(&used));

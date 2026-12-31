@@ -188,7 +188,7 @@ fn a_link_out_of_a_home_is_never_followed_and_a_home_that_is_a_link_is_kept() {
     std::fs::rename(bench.home(&linked), &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, bench.home(&linked)).unwrap();
 
-    assert_eq!(bench.look(), [project.clone()]);
+    assert_eq!(bench.look(), std::slice::from_ref(&project));
 
     assert!(!bench.home(&project).exists());
     assert_eq!(
