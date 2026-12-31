@@ -6,4 +6,4 @@
 # is a Dockerfile so that Dependabot's `playwright` group moves this tag and digest in the one pull
 # request that moves the npm packages. `tools/story-image.mjs` refuses a version other than the
 # one `app/package-lock.json` locks.
-FROM mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
