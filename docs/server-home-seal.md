@@ -209,7 +209,8 @@ systemd's descriptor store. They have no path, so they have no row and no tier.
 **The seal's record holds what the ruling lists, and what it needs to be read:**
 
 - the format's version, the seal's id, the current generation, the signatures and the handovers, each
-  with the device key that ordered it, where one did;
+  with the device key that ordered it, where one did
+  ([question (e)](#open-questions-for-the-person));
 - for each paired device, its public link and device keys;
 - for each device that may unlock, its public unlocking key and its wrapped copy;
 - the recovery code's wrapped copy.
@@ -384,7 +385,7 @@ generation, or with one the handovers lead to from there.
 3. **The home goes into the state a restored home has**, as ruled: only the device that unlocked it,
    or the shell where the recovery code was typed, is let in until the person confirms the device
    list. Who is let in where the home unlocked itself is [question
-   (d)](#open-questions-for-the-person).
+   (f)](#open-questions-for-the-person).
 4. Confirming makes a new generation. **Its counter is one more than the higher of the two**: the
    home's own, and the one the device remembered. The restored home's signing key signs the handover.
 5. The device then remembers that new generation, and pins its key, in place of the old. Until
@@ -447,9 +448,11 @@ An unlocked home has the key in memory. These rules keep it there:
 - **The home's process writes no dump that holds the key**: a core limit of 0 in its unit and in the
   process, and the process marked as not dumpable. A crash report purlis itself makes leaves the
   key's memory out.
-- **A chat's sandbox can't read the entries in `/proc` of the home, or of the user's systemd
-  manager**, which holds the key for it: not their memory, environment or open descriptors. The
-  build proves it with a test on each sandbox a chat can have, and the test names both processes.
+- **A chat's sandbox can't read the memory, environment or open descriptors of any process outside
+  the chat's own tree.** The home is outside it, and so is the user's systemd manager, which holds
+  the key for the home, so one rule covers both. **It is untested so far on a native Linux host with
+  a systemd user manager.** When the seal is built, a test is run on one, for each sandbox a chat can
+  have, and names both processes.
 - **The key is wiped** when the home locks, when an unlock is refused, and when a generation ends.
 
 **The limits, which setup says too:** root on the server can read any process. So can whoever holds a
@@ -529,7 +532,8 @@ part that stops the device comes first, and is small:
 2. **The home makes the new generation**, as above. It tries again by itself as room comes free.
 
 **After step 1 the seal's key is still the old one.** Until step 2 is done, a copy the device kept
-from before still opens to a key that the stores are under.
+from before still opens to a key that the stores are under. Whether step 1 should change the key
+itself is [question (d)](#open-questions-for-the-person).
 
 **A start that finds the note does both steps again, before it takes any link of that device**: the
 list, the record, then the new generation. After a reboot that is [before the home answers
@@ -805,20 +809,30 @@ be used:
 | **`MemorySwapMax=0`** on the home's unit | keep everything in the unit out of swap, with no code | it covers the home's chats too where they run in its unit, which then can't use swap. To prove: that it takes effect in a user's own unit on each system a home supports, and whether it covers the memory file systemd holds |
 | **A crate that locks memory behind a safe function** | the same as `mlock`, with no `unsafe` of purlis's own | a new dependency, whose own `unsafe` and upkeep need a review. To prove: that its function is sound as purlis would use it. It says nothing of the copy systemd holds |
 
-**(d) Who is let in where a home that unlocked itself turns out to be older than a full device
+**(d) Should the first step of a freeze or a removal change the seal's key?** The ruling says that
+freezing or removing a device changes it. In
+[the two steps](#freezing-and-removing-are-done-in-two-steps) above, the first refuses the device,
+and the key changes only in the second. Until then the seal's key is the old one.
+
+- **Changing it in the first step** keeps to the ruling's words from the first answer on. That step
+  then writes the secret store and the device list again under the new key, so it needs more room and
+  can fail on a full disk where a smaller write would not. The kept browser logins have a key of
+  their own and can be large, so they could still wait for the second step.
+- **Changing it in the second step** keeps the first one as small as it can be, and leaves a time in
+  which the device is refused but the key is the old one.
+
+*Recommended: change the seal's key in the first step.*
+
+**(e) Should the ruled list of what is outside the seal be widened?** The seal's record holds more
+than that list names: the signatures, the handovers with the device keys that ordered them, the
+seal's id and the generation. None of them is secret. A device needs them before anything is open,
+to tell who made its copy and which generation it is of. *Recommended: widen the list to name the
+signatures, the handovers, the seal's id and the generation.*
+
+**(f) Who is let in where a home that unlocked itself turns out to be older than a full device
 remembers?** The ruling lets in the device that unlocked a restored home, or the shell where the code
 was typed, until the person confirms the device list. With unattended restart on there is neither.
 *Recommended: the full device on which the person answered the question, and no other.*
-
-### Two things to read beside the rulings
-
-Neither is a question, and neither changes a ruling. They say where the design meets one.
-
-- **After the first step of a freeze or a removal, the seal's key has not changed yet.** The ruling
-  says that freezing or removing a device changes it. The second step does that, and until it is
-  done the device is refused but the key is the old one.
-- **The seal's record holds more than the ruled list of what is outside**: the signatures, the
-  handovers with the device keys that ordered them, the seal's id and the generation.
 
 ## The first unit: a crate of its own
 
