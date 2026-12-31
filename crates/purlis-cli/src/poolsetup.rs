@@ -108,6 +108,7 @@ fn part(part: poolsetup::Part) -> &'static str {
         Part::CertificateCheck => "certificate check",
         Part::ActsAs => "who it acts as",
         Part::InteractiveMode => "interactive mode",
+        Part::ClusterDetails => "cluster details for the program",
     }
 }
 
@@ -121,6 +122,9 @@ fn asked(asks: &poolsetup::Question, pool: Option<&str>) -> String {
                 said += ". It holds more than one word: look at it before you continue";
             }
             said += ")";
+        }
+        if one.cut {
+            said += "... (the start of it: the rest is in the kubeconfig named above)";
         }
         if one.left_out {
             said += " (a user name or password in it is left out)";
@@ -166,6 +170,22 @@ fn asked(asks: &poolsetup::Question, pool: Option<&str>) -> String {
         lines.extend(value.iter().map(|value| format!("  {what}: {value}")));
     }
     lines.extend(asks.acts_as.iter().map(|one| format!("  Acts as: {one}")));
+    if let Some(details) = &asks.cluster_details {
+        if details.is_empty() {
+            lines.push("  Cluster details for the program: only how the cluster is reached".into());
+        }
+        lines.extend(details.iter().map(|one| {
+            let value = shown(&one.value);
+            format!("  Cluster details for the program: {}: {value}", one.name)
+        }));
+    }
+    if asks.unencrypted {
+        lines.push(
+            "  This cluster is reached without encryption, so others on the network can read and \
+             change what is sent."
+                .to_owned(),
+        );
+    }
     if asks.unchecked {
         lines.push(
             "  This context doesn't check the server's certificate, so another machine could \
@@ -319,9 +339,12 @@ mod sign_in_tests {
         std::fs::write(&file, "apiVersion: v1\n").unwrap();
         poolsetup::choose_cluster_in(config, Some(&file), "team").unwrap();
         let view = serde_json::json!({
-            "clusters": [{"cluster": {"server": server}}],
+            "clusters": [{"cluster": {"server": server, "extensions": [{
+                "name": "client.authentication.k8s.io/exec", "extension": {"audience": "team"}
+            }]}}],
             "users": [{"user": {"exec": {
-                "command": "/bin/sh", "args": ["--token", "HIDDEN words"]
+                "command": "/bin/sh", "args": ["--token", "HIDDEN words"],
+                "provideClusterInfo": true
             }}}],
         });
         let script = config.join("kubectl");
@@ -346,6 +369,7 @@ mod sign_in_tests {
             "Server: https://10.0.0.1",
             "value not shown: it is in the kubeconfig named above",
             "more than one word",
+            "Cluster details for the program: audience: team",
         ] {
             assert!(shown.contains(part), "{part}: {shown}");
         }
@@ -357,9 +381,10 @@ mod sign_in_tests {
             .expect("the code");
 
         // The server changed since: refused, with what it is now.
-        let moved = on_a_context(config, "https://10.0.0.2");
+        let moved = on_a_context(config, "10.0.0.2");
         let refused = say(&moved, Some(code)).unwrap_err();
-        assert!(refused.contains("Server: https://10.0.0.2"), "{refused}");
+        assert!(refused.contains("Server: http://10.0.0.2"), "{refused}");
+        assert!(refused.contains("reached without encryption"), "{refused}");
         assert!(refused.contains("changed since"), "{refused}");
 
         let back = on_a_context(config, "https://10.0.0.1");
