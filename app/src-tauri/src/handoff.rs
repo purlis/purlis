@@ -883,6 +883,7 @@ fn standing<'a>(held: &Held, chat: u32, from: &'a HandedFrom) -> Standing<'a> {
             record: crate::restored::its_session_record(held, chat)
                 .and_then(|path| handback::record_path(&path)),
             stepped_in: crate::dispatched::stepped_in(held, chat),
+            came_out_blocked: crate::waitstarts::came_out_blocked(held, chat, from),
             branch: crate::dispatches::branch_of(held, chat),
         },
     }

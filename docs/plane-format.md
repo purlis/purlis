@@ -365,6 +365,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/worktree-updates/<id>/`](#appworktree-updatesid)
   - [`app/dispatches/<id>.json` — a dispatch's record](#appdispatchesidjson--a-dispatchs-record)
   - [`app/dispatches/ended.json` — the summary of ended dispatches](#appdispatchesendedjson--the-summary-of-ended-dispatches)
+  - [`app/dispatches/going-on/<id>` — the dispatches that go on after they ended](#appdispatchesgoing-onid--the-dispatches-that-go-on-after-they-ended)
   - [`app/dispatches/askers/<ULID>.json` — each asking chat's newest session record](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record)
   - [`app/dispatches/refused-while-away.json`](#appdispatchesrefused-while-awayjson)
   - [`app/spend/<chat>.json` — what a chat's harness says its session has cost](#appspendchatjson--what-a-chats-harness-says-its-session-has-cost)
@@ -8381,6 +8382,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     then names the later report's file, so a reopened asking chat is handed that one, once.
     **A task waiting on its request keeps each report it sends here too** (#10641): its record is
     still open, with no `ended` and no `report`, and `at` is when that report was delivered.
+    **One whose report came out `blocked` and that then reports `done` with its request open waits
+    too** (#11059): the record that ended with the blocked report is open again, that report kept
+    here at its time.
     **Once its request merges or closes** (#10650), **or it is closed while it waits** (#10649),
     the record ends then: `report` takes the last one kept here, which leaves this list, or
     purlis's one sentence on how the wait ended where none was kept, and no `ended_by` is
@@ -8388,7 +8392,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     task that reported once, which is every record written
     before the key.
 
-  - `waits` — `{"request": <n>, "fix_owed"?, "end_told"?, "request_ended"?}`, the request the task
+  - `waits` — `{"request": <n>, "fix_owed"?, "end_told"?, "request_ended"?,
+    "ended_as"?}`, the request the task
     waits on, or waited on (#10653): written as its wait starts, before the app's record of open
     chats says it waits, and kept once it is over. `fix_owed` is `true` from a follow-up it is sent
     until it reports again, so a launch that cut it off tells it to carry on. `end_told` is `true`
@@ -8397,7 +8402,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     next launch says it, once. Every end the app makes writes it, after the word it is about is
     kept, so the app dying between the two says it again and never loses it. `request_ended` is
     `true` where its request merged or closed, so a chat that resumes the one that asked is not
-    told of it. Absent for a task that never waited, which is every record written before the key.
+    told of it. `ended_as` is `{"repo": "<path on the forge>", "how": "merged"|"closed"}`, how
+    its request ended (#11059): written before the record ends for it, so a launch that finds the
+    end was told to nobody says how. A purlis from before it keeps the key and says only that the
+    task ended. Absent for a task that never waited, which is every record written before the key.
     A running task's record with a report among `earlier` and no `waits` is read as waiting too.
     **Version floor:** a purlis from before this key ends such a record without `end_told`, so the
     next launch of this one may tell a chat of an end it was told of already. No purlis before it
@@ -8734,7 +8742,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   #5486), so what needs only the running tasks (the sidebar's task status, each turn's list of
   open tasks, ending the dispatches of chats that are gone) reads the running records and this
   file, and not every record in full. **It holds only what never changes once a dispatch has
-  ended**: a dispatch ends once and never runs again, and an entry names it, the chat that
+  ended**: a dispatch ends once and never runs again (but for one
+  [`going-on/`](#appdispatchesgoing-onid--the-dispatches-that-go-on-after-they-ended) names,
+  whose own record is read whatever this says), and an entry names it, the chat that
   worked it, the chat that asked for it and whether that was never a chat. Its report and
   everything else are read from its record where a caller needs them, so the summary is never
   kept in step with a record's later writes. Nothing a chat wrote is in it. A chat's
@@ -8756,6 +8766,19 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   (`dispatchrecord::ended::in_step`).
 - **Tier:** Clone state, rebuildable — derived from the records beside it. Deleting it costs
   one full read of the store, which writes it again; nothing else is lost.
+
+### `app/dispatches/going-on/<id>` — the dispatches that go on after they ended
+- **What:** one empty file for each dispatch that ended as its task reported `blocked` and runs
+  again, because that task then reported `done` and waits on its request (#11059), by the
+  dispatch's id. The summary may hold such a dispatch as ended, and a reader may write it there
+  again at any time, so a reader takes the record's own word for each id named here and the
+  summary's for every other. A purlis from before it reads such a dispatch as ended.
+- **Format:** an empty file, mode 0600, named by the id with no extension. Only a ULID's name is
+  read.
+- **Written by the app** under purlis's lock on `app/dispatches/`, before the record runs again,
+  and removed once it has ended again. One left behind costs one read of its record.
+- **Tier:** Clone state — beside the records it serves. Deleting one while its dispatch runs lets
+  the summary say that dispatch ended.
 
 ### `app/dispatches/askers/<ULID>.json` — each asking chat's newest session record
 - **What:** the newest session record a chat wrote, one file per chat by the chat's ULID

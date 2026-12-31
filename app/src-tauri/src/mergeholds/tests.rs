@@ -30,6 +30,9 @@ enum Late {
     Head,
     /// The checks at its head, which are then unknown.
     Checks,
+    /// The repo's lock, and with it the required checks where they are not asked for apart
+    /// (#11078).
+    Lock,
 }
 
 /// A project with one clone of `o/r` on github.com, which its inventory lists.
@@ -301,6 +304,16 @@ impl Project for Fake {
                     failed: Vec::new(),
                     each: Vec::new(),
                 };
+            }
+            // As the core's read does: what the lock's late read was to give is not read.
+            if late == Some(Late::Lock) && lock != TheLock::Skipped {
+                read.facts.ruleset = mergehold::Ruleset::Unknown(mergehold::LATE.to_owned());
+                read.facts.gaps = String::new();
+                let apart =
+                    lock == TheLock::ReadApart || within <= mergehold::THE_FORGE_IS_READ_WITHIN;
+                if !apart {
+                    read.facts.required = purlis_core::forge::checks::Required::Unread;
+                }
             }
             read
         })
@@ -2275,6 +2288,72 @@ fn the_watch_reads_a_lock_the_raise_read_too_late_and_no_other_unknown() {
             );
         }
     }
+}
+
+/// #11078: a lock that takes longer than the watch's wait each time does not keep Merge away. The
+/// watch asks for the required checks on their own where the last read left them unread, holds
+/// the press until they pass, and offers it then; the press, which waits longer, reads the lock.
+#[test]
+fn a_lock_slower_than_every_watch_still_has_merge_offered_once_the_required_checks_pass() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::{EachCheck, Required, RequiredCheck};
+    let project = Fake::new();
+    let gate = |ci: Ci| {
+        let mut read = at(HEAD);
+        read.facts.required = Required::Named(vec![RequiredCheck {
+            name: "gate".to_owned(),
+            app: None,
+        }]);
+        read.facts.checks.ci = ci;
+        read.facts.checks.each = vec![EachCheck {
+            name: "gate".to_owned(),
+            app: None,
+            ci,
+        }];
+        Ok(read)
+    };
+    *project.read.lock().unwrap() = gate(Ci::Running);
+    *project.slow.lock().unwrap() = Some((Late::Lock, std::time::Duration::from_secs(12)));
+    assert!(matches!(
+        answer_within(
+            &project,
+            &project.ask(12),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            None
+        ),
+        Answer::MergeHeld { .. }
+    ));
+    let held_back = || project.holds.every()[0].held_back();
+    assert!(
+        matches!(
+            held_back(),
+            Some(mergehold::NotMerged::RequiredUnread { .. })
+        ),
+        "not read is never none required: {:?}",
+        held_back()
+    );
+
+    assert!(super::watched_once(&project));
+    assert!(
+        matches!(
+            held_back(),
+            Some(mergehold::NotMerged::WaitsForChecks { .. })
+        ),
+        "read, and still running: {:?}",
+        held_back()
+    );
+
+    *project.read.lock().unwrap() = gate(Ci::Passed);
+    assert!(super::watched_once(&project));
+    assert_eq!(held_back(), None, "Merge is offered");
+    assert!(
+        project.holds.every()[0].facts.ruleset.still_to_read(),
+        "the lock came late every time"
+    );
+
+    asked_once_more(&project);
+    let (pressed, reached) = pressed_as_shown(&project);
+    assert!(reached > 0, "the press acts: {pressed:?}");
 }
 
 /// The forge `o/r` is on.

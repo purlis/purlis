@@ -177,7 +177,11 @@ fn a_claim_that_may_not_be_read_or_a_kubectl_that_cannot_start_ends_the_wait_at_
 #[test]
 fn a_wait_whose_reads_fail_to_its_end_says_the_last_reads_error() {
     let cluster = FakeCluster::new();
-    cluster.nth_read(1, &on_its_way("Starting", "The runner is starting."));
+    // Not counted, so the wait ends at a read that failed however slow this machine's reads are.
+    cluster.nth_read(
+        1,
+        &on_its_way("Scheduling", "The runner's pod waits for a node."),
+    );
     for at in 2..=200 {
         cluster.nth_read_fails(at, "Unable to connect to the server: i/o timeout");
     }
@@ -185,7 +189,7 @@ fn a_wait_whose_reads_fail_to_its_end_says_the_last_reads_error() {
     assert!(matches!(why, Refused::WaitRanOut(_)), "{why:?}");
     let said = why.to_string();
     assert!(said.contains("i/o timeout"), "{said}");
-    assert!(said.contains("The runner is starting"), "{said}");
+    assert!(said.contains("The runner's pod waits for a node"), "{said}");
     assert!(deleted(&cluster), "{}", cluster.calls());
 }
 

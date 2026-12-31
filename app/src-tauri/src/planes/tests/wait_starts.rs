@@ -664,3 +664,52 @@ fn a_waiting_task_that_is_smart_closed_ends_its_wait_and_its_asking_chat_is_told
     let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
     assert!(!record.running());
 }
+
+/// #11059: a blocked report is no last word, so the `done` one after it starts the wait.
+#[test]
+fn a_task_that_reported_blocked_and_then_done_with_an_open_request_waits_on_it() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = world.a_task(asker, |_| {});
+    world.reports(task, Outcome::Blocked);
+    world.turn_ends(task);
+    assert_eq!(world.owes(task), Some(Owed::Again), "precondition");
+    a_turn_begins(&world.held, task);
+    world.is_pushed();
+    let request = world.opens_into("main");
+
+    world.reports(task, Outcome::Done);
+
+    world.waits_on(task, request);
+    let outcomes = |record: &dispatchrecord::Record| {
+        let earlier = record.earlier.iter().map(|one| one.report.outcome);
+        earlier.collect::<Vec<_>>()
+    };
+    use dispatchrecord::Outcome as Recorded;
+    assert_eq!(
+        outcomes(&world.record(task)),
+        [Recorded::Blocked, Recorded::Done]
+    );
+    world.turn_ends(task);
+    assert!(sleeps(&world.host, &world.held, task), "it waits asleep");
+
+    let me = crate::dispatches::chat_ref(&world.held, task).expect("its chat");
+    world.request_ended(task, request, purlis_core::requestended::How::Merged);
+    crate::dispatched::woke_later::settled();
+    let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
+    assert!(!record.running(), "it ended with its request");
+    assert_eq!(outcomes(&record), [Recorded::Blocked]);
+    assert_eq!(record.report.expect("its last").outcome, Recorded::Done);
+}
+
+/// R-202 as amended by #11059: with no request to wait on, it ends as it did.
+#[test]
+fn a_task_that_reported_blocked_and_then_done_with_no_open_request_ends_at_that_report() {
+    let world = World::new();
+    let task = world.a_task(world.a_chat(), |_| {});
+    world.reports(task, Outcome::Blocked);
+
+    world.reports(task, Outcome::Done);
+
+    world.ended_at_its_report(task);
+}
