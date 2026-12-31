@@ -3,7 +3,7 @@
 
 use super::super::tests::{CLAIM_UID, FakeCluster, REQUESTER};
 use super::super::{ClaimTo, Claimed, Keeping, Paired, Refused, Vouched, claim_and_pair};
-use super::{Waits, vouched_within};
+use super::{Standing, Waits, standing_of, vouched_within};
 use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 use std::time::Duration;
 
@@ -334,8 +334,11 @@ fn a_claim_held_up_is_given_the_pools_own_wait_and_ends_with_its_reason() {
         ("OverQuota", "5 claims"),
         ("PolicyNotInForce", "A cluster admin can install it again"),
     ] {
+        let held = on_its_way(reason, message);
+        // Counted, as a start is: nothing of its own ends the wait before the pool's.
+        assert_eq!(standing_of(&held), Standing::Counted, "{reason}");
         let cluster = FakeCluster::new();
-        cluster.write("claim.json", &on_its_way(reason, message).to_string());
+        cluster.write("claim.json", &held.to_string());
         let patience = Duration::from_millis(60);
         let began = std::time::Instant::now();
         let given = Waits {
