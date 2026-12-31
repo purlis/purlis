@@ -9,8 +9,9 @@
 //!   be read is not one ([`Clearable`]), and one a chat uses is not either ([`unused`]).
 //! - **An ended chat's outputs** (D-DISK-4, #10749) are those of a folder [`OnAComputer`] names,
 //!   judged again just before they move. They go an hour after their last use, and at the floor at
-//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One that is not due yet, or that something keeps for now, is answered with when it is
-//!   worth reading again ([`Ran::again`]).
+//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One
+//!   that is not due yet, or that something keeps for now, is answered with when it is worth
+//!   reading again ([`Ran::again`]).
 //! - **Nothing is asked for nothing**: where no filesystem may lose anything, who is open is not
 //!   asked.
 //! - **While the clocks disagree nothing goes** (R-529): no age can be told.
@@ -493,17 +494,7 @@ fn clear_one(
         },
         ..with.limits.clone()
     };
-    let branch = one.branch.clone().unwrap_or_default();
-    let base = worktree::clone_dir(with.plane, &folder.ws, &folder.repo)
-        .ok()
-        .filter(|_| !branch.is_empty())
-        .and_then(|clone| worktree::recorded_base(&clone, &branch))
-        .unwrap_or_default();
-    let last_commit = LastCommit {
-        sha: one.tip.clone().unwrap_or_default(),
-        subject: String::new(),
-        at: String::new(),
-    };
+    let (branch, base, last_commit) = about(with.plane, one);
     // Who `clear` itself was told is open: the chats standing there as it went.
     let open = RefCell::new(None);
     let who = || {
@@ -563,6 +554,22 @@ fn clear_one(
         (with.told)(folder, &open, cleared.bytes);
     }
     (Some(cleared.bytes), for_good)
+}
+
+/// What a clearing's lines say of the folder `one`: its branch, that branch's base and its commit.
+pub(super) fn about(plane: &Path, one: &Clearable) -> (String, String, LastCommit) {
+    let branch = one.branch.clone().unwrap_or_default();
+    let base = worktree::clone_dir(plane, &one.folder.ws, &one.folder.repo)
+        .ok()
+        .filter(|_| !branch.is_empty())
+        .and_then(|clone| worktree::recorded_base(&clone, &branch))
+        .unwrap_or_default();
+    let last_commit = LastCommit {
+        sha: one.tip.clone().unwrap_or_default(),
+        subject: String::new(),
+        at: String::new(),
+    };
+    (branch, base, last_commit)
 }
 
 /// Whether what kept a build output may be over an hour later, with nobody doing anything of it.

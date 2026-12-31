@@ -89,6 +89,12 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
   waits until this computer's clock has been steady for half an hour. A chat standing in a folder
   cleared for low disk is told at its next turn.
+- **The person can have the build outputs of chosen folders cleared** (#10750,
+  `sweep/clearing/chosen.rs`), of any kind and whatever the free space. The list says first what goes
+  and what stays, and each folder is judged again before anything goes. The rules above hold for the
+  person too: a chat or a build in the folder, a use within the hour, another folder's link into an
+  output, and the half hour after purlis starts each keep it, with a sentence. A folder on another
+  disk stays. The window does not show it yet (#8219).
 - **Whether a chat ended is read the same way on the Mac and a runner** (`sweep/ended.rs`). On the
   Mac the chat's closed record says so. A folder whose records, claim or tasks cannot be read, or
   that another chat or a working task may be using, keeps its outputs as an open chat's.

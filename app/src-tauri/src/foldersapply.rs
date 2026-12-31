@@ -24,15 +24,17 @@ pub struct Accepted {
 }
 
 /// What [`folders_apply`]'s door says it is doing.
-pub(crate) const HANDING: &str = "handing over the folders to remove";
+pub(crate) const HANDING: &str = "handing over the list of folders";
 
 /// What the window is told where nothing can carry the list out.
 const NO_SWEEPER: &str =
-    "purlis does not read this project's folders now, so it removed none. Open the project again.";
+    "purlis does not read this project's folders now, so it changed none. Open the project again.";
 
 /// **Carries out `list`, as it was shown** (F2.2, R-191): answered at once. Every folder is
 /// judged again first: one that changed is kept with its reason, and where something would go
-/// that `list` did not show going, nothing is removed and the new list comes back.
+/// that `list` did not show going, nothing is removed and the new list comes back. A list for
+/// Clear build outputs removes no folder: only those it showed going lose their outputs, and one
+/// of a single row is that row's own Clear, refused in words where nothing went (#10750).
 #[tauri::command]
 #[specta::specta]
 pub async fn folders_apply(
@@ -61,6 +63,7 @@ pub(crate) fn handed(
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = format!("folders-{}", NEXT.fetch_add(1, Ordering::Relaxed));
         let (reads, tells) = (Arc::downgrade(&held), Arc::downgrade(&held));
+        let works = Arc::downgrade(&held);
         let act = id.clone();
         held.with_sweeper(|sweeper| {
             sweeper.apply_the_list(Applying {
@@ -69,6 +72,11 @@ pub(crate) fn handed(
                     let held = reads.upgrade()?;
                     let measured = crate::reposmodel::measured_of(&held);
                     Some(crate::reposmodel::assembled_with(Some(seen), &measured))
+                }),
+                works_in: Box::new(move |row| {
+                    works
+                        .upgrade()
+                        .is_some_and(|held| held.mid_turn_folders().works_in(row))
                 }),
                 tell: Box::new(move |outcome| {
                     if let Some(held) = tells.upgrade() {

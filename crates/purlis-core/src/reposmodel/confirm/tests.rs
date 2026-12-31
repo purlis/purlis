@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+use super::clearing::Uses;
 use super::*;
 use crate::reposmodel::tests::assert_snapshot;
 use crate::reposmodel::{
@@ -11,13 +12,13 @@ use crate::settings::Source;
 use crate::sweep::sweeper::{Answer, Standing};
 use crate::sweep::{Because, Kept, Removal};
 
-const GB: f64 = 1e9;
+pub(super) const GB: f64 = 1e9;
 
-fn proposed() -> FolderState {
+pub(super) fn proposed() -> FolderState {
     FolderState::Finished(Removal::Proposed(Because::NotChosenYet))
 }
 
-fn known(total: f64) -> Size {
+pub(super) fn known(total: f64) -> Size {
     Size::Known {
         total,
         build_outputs: total / 2.0,
@@ -26,7 +27,7 @@ fn known(total: f64) -> Size {
     }
 }
 
-fn a_row(branch: &str, state: FolderState, size: Size) -> FolderRow {
+pub(super) fn a_row(branch: &str, state: FolderState, size: Size) -> FolderRow {
     FolderRow {
         id: format!("branch 3:api/{branch}"),
         kind: RowKind::Branch,
@@ -72,7 +73,7 @@ fn dirty(branch: &str) -> FolderRow {
     }
 }
 
-fn a_model(each: Vec<(&str, Vec<FolderRow>)>) -> ReposModel {
+pub(super) fn a_model(each: Vec<(&str, Vec<FolderRow>)>) -> ReposModel {
     ReposModel {
         workspaces: each
             .into_iter()
@@ -105,7 +106,7 @@ fn a_model(each: Vec<(&str, Vec<FolderRow>)>) -> ReposModel {
     }
 }
 
-fn folder(ws: &str, piece: &str) -> Folder {
+pub(super) fn folder(ws: &str, piece: &str) -> Folder {
     Folder {
         ws: ws.to_owned(),
         repo: "api".to_owned(),
@@ -124,15 +125,22 @@ fn deleting(ws: &str, pieces: &[&str]) -> Seen {
     }
 }
 
-fn ids(branches: &[&str]) -> Vec<String> {
+pub(super) fn ids(branches: &[&str]) -> Vec<String> {
     branches
         .iter()
         .map(|branch| format!("branch 3:api/{branch}"))
         .collect()
 }
 
+/// Nothing uses a build output: a list for Remove asks nothing of it.
+const NO_USE: Uses<'static> = Uses {
+    by_a_chat: &|_| None,
+    unused_before: None,
+};
+
 fn remove(model: &ReposModel, seen: &Seen, branches: &[&str]) -> ConfirmList {
-    ConfirmList::preview(model, seen, "alpha", ConfirmAction::Remove, &ids(branches))
+    let ids = ids(branches);
+    ConfirmList::preview(model, seen, "alpha", ConfirmAction::Remove, &ids, &NO_USE)
         .expect("Remove is built")
 }
 
@@ -213,16 +221,14 @@ fn an_action_not_built_yet_is_refused_by_name() {
     let model = a_model(vec![]);
     let refused = [
         ConfirmAction::PutAway,
-        ConfirmAction::ClearBuildOutputs,
         ConfirmAction::MarkDone,
         ConfirmAction::CanGo,
     ]
-    .map(|action| ConfirmList::preview(&model, &Seen::default(), "alpha", action, &[]));
+    .map(|action| ConfirmList::preview(&model, &Seen::default(), "alpha", action, &[], &NO_USE));
     assert_eq!(
         refused,
         [
             Err("PutAway is not available yet".to_owned()),
-            Err("ClearBuildOutputs is not available yet".to_owned()),
             Err("MarkDone is not available yet".to_owned()),
             Err("CanGo is not available yet".to_owned()),
         ]

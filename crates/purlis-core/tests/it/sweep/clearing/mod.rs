@@ -53,6 +53,7 @@ mod build_outputs_used_in_the_last_hour_are_kept;
 mod clear_returns_what_it_cleared_and_what_it_refused;
 mod enospc_on_a_clearing_line_follows_the_reserve_rule;
 mod pressure_on_an_unfinished_folder_clears_only_target;
+mod the_person_clears_the_folders_they_chose;
 mod uncommitted_work_is_never_cleared;
 mod unused_since_is_read_from_eventlog_finishes;
 

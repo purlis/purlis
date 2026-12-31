@@ -6,6 +6,7 @@
 //! through a bench's trash: what changes between the list and the yes changes on disk, or in
 //! who is open, and what each folder came to is read from the disk.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,8 +18,8 @@ use purlis_core::forge::budget::VirtualClock;
 use purlis_core::reposmodel::changed::{ActOutcome, Applied, InWorkspace};
 use purlis_core::reposmodel::{
     self, CloneState, ConfirmAction, ConfirmList, Counts, Facts, Failures, FolderRow, FolderState,
-    LeftBehind, MergeWatchState, Now, ReadState, Reading, Reason, ReasonKind, RepoFolders,
-    ReposModel, RowKind, RowWords, Size, Totals, WorkspaceRepos,
+    Found, LeftBehind, MergeWatchState, Now, Outputs, ReadState, Reading, Reason, ReasonKind,
+    RepoFolders, ReposModel, RowKind, RowWords, Size, Stays, Totals, Uses, Went, WorkspaceRepos,
 };
 use purlis_core::sweep::deleter::ByHand;
 use purlis_core::sweep::intent::StateRecords;
@@ -37,6 +38,8 @@ use purlis_same_user::{HeldDirectory, PrivateDirectory};
 use super::super::support::{self, Fixture, git};
 use super::super::trash_path::EBUSY;
 use super::holder;
+
+mod clearing;
 
 /// A rename an open handle refuses for the folder it names.
 #[derive(Default)]
@@ -81,6 +84,24 @@ struct World {
     removing: AtomicBool,
     /// The folders each reading of what needs the person was asked of.
     needs: Mutex<Vec<Vec<String>>>,
+    /// The folders a chat is mid-turn in.
+    working: Mutex<Vec<String>>,
+    /// What a run finds of each folder's build outputs; one not here has none.
+    outputs: Mutex<BTreeMap<String, Outputs>>,
+    /// The folders each clearing was asked of, and whether an age could be told.
+    clearings: Mutex<Vec<(Vec<String>, bool)>>,
+}
+
+impl World {
+    fn works_in(&self, row: &FolderRow) -> bool {
+        let working = self.working.lock().unwrap();
+        row.piece.as_ref().is_some_and(|at| working.contains(at))
+    }
+
+    fn has(&self, piece: &str, outputs: Outputs) {
+        let mut had = self.outputs.lock().unwrap();
+        had.insert(piece.to_owned(), outputs);
+    }
 }
 
 /// The status a sweeper reads what needs the person from.
@@ -205,6 +226,56 @@ impl Steps for OnTheBench {
         );
         self.run(|run, trash| remove_agreed(&pending, run, heard, Some(trash), agreed))
     }
+
+    /// Each last used at the epoch: the hour and the clock are the list's own tests'.
+    fn outputs(&self, swept: &Swept) -> BTreeMap<Folder, Found> {
+        let had = self.world.outputs.lock().unwrap();
+        let of = |piece: &String| Found {
+            outputs: had.get(piece).copied().unwrap_or(Outputs::Nothing),
+            used: Some((jiff::Timestamp::UNIX_EPOCH, jiff::Timestamp::UNIX_EPOCH)),
+        };
+        swept
+            .clearable
+            .iter()
+            .map(|one| (one.folder.clone(), of(&one.folder.piece)))
+            .collect()
+    }
+
+    /// Each folder comes to what the world says it has: what goes is gone the next time.
+    fn clear_chosen(
+        &self,
+        chosen: &[Folder],
+        _: &Swept,
+        clocks_agree: bool,
+        _: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Went)> {
+        let pieces = chosen.iter().map(|folder| folder.piece.clone()).collect();
+        let mut clearings = self.world.clearings.lock().unwrap();
+        clearings.push((pieces, clocks_agree));
+        let mut had = self.world.outputs.lock().unwrap();
+        let mut come = |folder: &Folder| {
+            let cleared = |stays| Went {
+                cleared: true,
+                line: Some(clearing::LINE),
+                stays,
+            };
+            match had.get(&folder.piece) {
+                Some(Outputs::Go) => {
+                    had.remove(&folder.piece);
+                    cleared(None)
+                }
+                Some(Outputs::GoInPart) => cleared(Some(Stays::LinkedInto)),
+                Some(Outputs::LinkedInto) => Went::stays(Stays::LinkedInto),
+                Some(Outputs::OtherDisk) => Went::stays(Stays::OtherDisk),
+                Some(Outputs::Unread) => Went::stays(Stays::Unread),
+                Some(Outputs::Nothing) | None => Went::stays(Stays::Nothing),
+            }
+        };
+        chosen
+            .iter()
+            .map(|folder| (folder.clone(), come(folder)))
+            .collect()
+    }
 }
 
 /// A listed folder's row, as the app assembles it, less what no test here reads.
@@ -319,6 +390,11 @@ struct Bench {
 
 /// A bench with the folders `done`, each finished, and `dirty`, each with a change of its own.
 fn bench(done: &[&str], dirty: &[&str]) -> Bench {
+    over(folders(done, dirty), World::default())
+}
+
+/// The project of [`bench`], before any sweeper reads it.
+fn folders(done: &[&str], dirty: &[&str]) -> Fixture {
     let f = support::plane_with_clone("api");
     for name in done.iter().chain(dirty) {
         super::super::cut(&f.plane, &f.ws, &f.repo, name);
@@ -326,14 +402,14 @@ fn bench(done: &[&str], dirty: &[&str]) -> Bench {
     for name in dirty {
         std::fs::write(place(&f, name).join("README.md"), "changed\n").unwrap();
     }
-    over(f)
+    f
 }
 
-/// A bench over the project `f`, as it is now.
-fn over(f: Fixture) -> Bench {
+/// A bench over the project `f`, as it and `world` are now.
+fn over(f: Fixture, world: World) -> Bench {
     let state = tempfile::tempdir().unwrap();
     PrivateDirectory::open(&state_of(&state)).unwrap();
-    let world = Arc::new(World::default());
+    let world = Arc::new(world);
     let sweeper = started(&f, &state, &world);
     Bench {
         f,
@@ -401,14 +477,23 @@ fn in_workspace(workspace: &str, id: String) -> InWorkspace {
 impl Bench {
     /// The list for Remove over `branches`, as the person is shown it now.
     fn shown(&self, branches: &[&str]) -> ConfirmList {
+        self.shown_for(ConfirmAction::Remove, branches)
+    }
+
+    /// The list for `action` over `branches`, as the person is shown it now.
+    fn shown_for(&self, action: ConfirmAction, branches: &[&str]) -> ConfirmList {
         let seen = self.sweeper.seen();
         let ids: Vec<String> = branches.iter().map(|branch| id(branch)).collect();
         ConfirmList::preview(
             &model_of(&seen),
             &seen,
             &self.f.ws,
-            ConfirmAction::Remove,
+            action,
             &ids,
+            &Uses {
+                by_a_chat: &|row| self.world.works_in(row).then_some(Stays::ChatWorking),
+                unused_before: Some(jiff::Timestamp::UNIX_EPOCH),
+            },
         )
         .unwrap()
     }
@@ -416,9 +501,11 @@ impl Bench {
     /// What the yes to `shown` comes to.
     fn applied(&self, shown: ConfirmList) -> ActOutcome {
         let (tell, told) = mpsc::channel();
+        let world = Arc::clone(&self.world);
         self.sweeper.apply_the_list(Applying {
             shown,
             model: Box::new(|seen| Some(model_of(seen))),
+            works_in: Box::new(move |row| world.works_in(row)),
             tell: Box::new(move |outcome| tell.send(outcome).unwrap()),
         });
         told.recv().expect("it is told what it came to")
@@ -542,7 +629,7 @@ fn rows_of_one_id_in_two_workspaces_are_told_apart() {
     git(&clone, &["commit", "-q", "-m", "one"]);
     super::super::cut(&f.plane, "alpha", "api", "fix");
     let betas = super::super::cut(&f.plane, "beta", "api", "fix");
-    let bench = over(f);
+    let bench = over(f, World::default());
     let seen = bench.sweeper.seen();
     let shown = ConfirmList::first(&model_of(&seen), &seen);
     let ids: Vec<&str> = shown.goes.iter().map(|one| &*one.id).collect();

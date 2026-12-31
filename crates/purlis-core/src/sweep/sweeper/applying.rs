@@ -12,6 +12,9 @@
 //!    as they saw it is kept, and so is a branch they were shown as kept.
 //! 4. What did not go is answered with its reason, never left out.
 //!
+//! **A list does only what it is for** ([`ConfirmList::action`]): one for Clear build outputs
+//! removes no folder ([`clearing`]), and one for an act not built yet is refused.
+//!
 //! Nothing here is counted or tried again: a failure of the person's own act is a failure at
 //! once (R-195), so the schedule is not told of these runs.
 
@@ -20,10 +23,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Limiter, Seen, Standing, Steps, Sweeper, lock};
 use crate::reposmodel::changed::{ActOutcome, Applied, InWorkspace};
 use crate::reposmodel::confirm::{folder_of, why_it_stays};
-use crate::reposmodel::{ConfirmList, FolderRow, FolderState, Reason, ReasonKind, ReposModel};
+use crate::reposmodel::{
+    ConfirmAction, ConfirmList, FolderRow, FolderState, Reason, ReasonKind, ReposModel,
+};
 use crate::sweep::{
     Agreed, AgreedTo, Because, Folder, Freshness, Heard, Pending, Removal, Scope, Trigger,
 };
+
+mod clearing;
+
+/// Whether a chat is mid-turn in a row's folder now: the host's answer.
+pub type WorksIn = Box<dyn Fn(&FolderRow) -> bool + Send>;
 
 /// The model over what the sweeper has seen; `None` once the project is gone.
 pub type Model = Box<dyn Fn(&Seen) -> Option<ReposModel> + Send>;
@@ -35,6 +45,8 @@ pub struct Applying {
     /// The model over what the sweeper has seen: the app's, which knows the sizes. `None` once
     /// the project is gone.
     pub model: Model,
+    /// Where chats work, which the list was made with too: a clearing asks it again.
+    pub works_in: WorksIn,
     /// Told once what it came to.
     pub tell: Box<dyn FnOnce(ActOutcome) + Send>,
 }
@@ -59,6 +71,8 @@ pub(super) struct With<'a> {
     pub(super) seen: &'a std::sync::Mutex<Seen>,
     /// Reads these workspaces' open marks again.
     pub(super) read_marks: &'a dyn Fn(&[String]),
+    /// Whether an age can be told now ([`crate::sweep::clocks`]).
+    pub(super) clocks_agree: &'a dyn Fn() -> bool,
 }
 
 /// The sentence of a refusal for `because`.
@@ -119,11 +133,14 @@ fn workspaces(folders: &[Folder]) -> Vec<String> {
 }
 
 /// **Carries `act`'s list out** and answers what it came to; `None` once the project is gone.
-pub(super) fn carry_out(
-    shown: &ConfirmList,
-    model: &dyn Fn(&Seen) -> Option<ReposModel>,
-    with: &With<'_>,
-) -> Option<ActOutcome> {
+pub(super) fn carry_out(act: &Applying, with: &With<'_>) -> Option<ActOutcome> {
+    let (shown, model) = (&act.shown, &act.model);
+    if let Some(why) = shown.action.not_built() {
+        return Some(ActOutcome::Refused(kept(ReasonKind::Unread, &why)));
+    }
+    if shown.action == ConfirmAction::ClearBuildOutputs {
+        return clearing::carry_out(shown, model, &*act.works_in, with);
+    }
     let now = || {
         let seen = lock(with.seen).clone();
         model(&seen).map(|model| (seen, model))
