@@ -1,0 +1,96 @@
+// PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
+// the branch, the workspace or the project it was opened on, never from the sample its words were written with.
+import type { Answer, Listed, Modal } from "./mends";
+import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
+import { get, under, wsOf } from "../whole/store";
+import { changedIn } from "../whole/pages";
+import { PROJECTS } from "../world";
+
+export type Of = { name?: string; chat?: string };
+const SAYS: Record<string, string> = { working: "working", needs: "needs you", stuck: "stuck?", waiting: "waits on a chat", idle: "idle", ended: "finished", failed: "failed", hibernated: "hibernated", "cant-tell": "state not known" };
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const nameOf = (chat: Chat) => chat.name.trim() || "No name";
+const people = () => { const s = get(); return Object.values(s.chats).filter((one) => one.project === s.project && !one.id.startsWith("page:") && s.order.includes(one.id)); };
+const row = (chat: Chat) => ({ text: nameOf(chat), says: SAYS[chat.state] ?? chat.state });
+const swap = <T,>(what: T, was: string, name: string): T => (typeof what === "string" ? what.replaceAll(was, name) : Array.isArray(what) ? what.map((one) => swap(one, was, name)) : what !== null && typeof what === "object" ? Object.fromEntries(Object.entries(what).map(([key, one]) => [key, swap(one, was, name)])) : what) as T;
+const last = (one: Modal, words: string): Answer[] => one.answers.map((each, at) => (at === one.answers.length - 1 ? { ...each, words } : each));
+/** Nothing to do here: said, with one way out, and no refusal of something that was not tried. */
+const nothing = (one: Modal, title: string, ...lines: string[]): Modal => ({ ...one, shape: "Read only", title, subtitle: undefined, lines, lists: [], fields: [], facts: undefined, after: undefined, turn: undefined, refusal: undefined, secondStep: undefined, answers: [{ words: "Close", kind: "way out" }], startsOn: "Close", escape: "Close" });
+
+/** A branch as the window knows it: its repo, its chat, what is committed on it and what is not. */
+function branchIn(name: string) {
+  const s = get(), chat = people().find((one) => branchOf(one)?.name === name);
+  const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
+  const files = changedIn(name, s.discarded).map((one) => one.file), sample = branchNamed(name);
+  const made = chat?.edited !== undefined;
+  return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, open: made && !chat!.committed, pushed: sample?.pushed !== undefined };
+}
+
+export function real(one: Modal, of: Of): Modal {
+  const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
+  if (one.row === 17) {
+    const mine = people(), places = [...new Set(mine.map((each) => each.ws))], n = mine.length;
+    if (n === 0) return { ...one, title: `Close project ${project}?`, lines: ["No chat is open in it. Nothing of it on disk goes."], lists: [], answers: last(one, "Close project") };
+    return { ...one, title: `Close project ${project} and end ${many(n, "chat")}?`, lines: [`${many(n, "chat ends", "chats end")} in ${list(places)}. Ending a chat ends the program it runs. There is no undo. Nothing of the project on disk goes.`], lists: [{ label: n === 1 ? "The chat that ends" : `The ${n} chats that end`, rows: mine.map(row) }], answers: last(one, `Close and end ${many(n, "chat")}`) };
+  }
+  if ([70, 71, 73, 74].includes(one.row)) {
+    const name = of.name && (branchNamed(of.name) || people().some((each) => branchOf(each)?.name === of.name)) ? of.name : chat && branchOf(chat)?.name;
+    if (!name) return nothing(one, "No branch yet", chat ? `${nameOf(chat)} has changed nothing, so it has no branch.` : "Nothing was changed here, so there is no branch.");
+    const is = branchIn(name), left = is.open || is.files.length === 0 ? [] : [`${many(is.commits, "commit")} on it.`];
+    const loose = is.open ? `${many(is.files.length, "changed file")} on it ${is.files.length === 1 ? "is" : "are"} not committed. Ask its chat to commit first.` : "";
+    const none = [`${name} holds no commit that main does not have.`, loose].filter(Boolean);
+    if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
+      ...one, title: `Merge ${name} into main?`, answers: last(one, `Merge ${many(is.commits, "commit")}`),
+      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ["Your own folder", "It does not change. Nothing is pushed"]],
+      lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
+      refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
+    };
+    if (one.row === 73) return is.commits === 0 ? nothing(one, "Nothing to push yet", ...none) : {
+      ...one, title: `Push ${name} and open its pull request?`, answers: last(one, `Push ${many(is.commits, "commit")}`),
+      lines: ["It is pushed to its own name and never forced. Then its pull request into main is opened, or found."],
+      facts: undefined, lists: [{ label: "What is pushed", rows: [{ text: `${is.repo}: ${name}, ${many(is.commits, "commit")}`, says: `to origin/${name}` }] }],
+      secondStep: one.secondStep && { ...one.secondStep, title: `Pushed ${name}`, lines: [], lists: [{ label: "What happened", rows: [{ text: `${is.repo}: ${name} is pushed, and its pull request is open` }] }] },
+    };
+    if (one.row === 74) return !is.pushed ? nothing(one, "No pull request yet", `Push ${name} first. purlis opens its pull request then.`) : {
+      ...one, title: `Merge the pull request of ${name} into main?`, lines: ["purlis merges it now, as it stands."],
+      lists: [{ label: "The facts", rows: [{ text: "repo", says: is.repo }, { text: "branch", says: name }, { text: "commits", says: String(is.commits) }] }],
+      secondStep: one.secondStep && { ...one.secondStep, title: `Merged ${name}`, lines: [], lists: [{ label: "What happened", rows: [{ text: `The pull request of ${name} in ${is.repo} is merged` }] }] },
+    };
+    return {
+      ...one, title: `Discard the folder of ${name}?`,
+      lines: [`This removes the folder of ${name} in ${is.repo} for good. Nothing is merged.`, is.commits ? `No commit is lost: ${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...left.slice(1)],
+      lists: is.open && is.files.length ? [{ label: `${many(is.files.length, "file")} not committed would be lost`, rows: is.files.map((text) => ({ text })) }] : [], also: undefined,
+    };
+  }
+  if ([25, 27, 36, 37, 38, 41, 42].includes(one.row) && chat) {
+    const mine = nameOf(chat), all = under(s, chat.id).map((id) => s.chats[id]), work = all.filter((each) => ["working", "needs", "stuck"].includes(each.state));
+    const from = chat.from === undefined ? undefined : s.chats[chat.from], place = worksOn(chat);
+    const goes = (label: string, some: Chat[]): Listed[] => [{ label, rows: some.map(row) }];
+    if (one.row === 25) return swap(one, "Make the basket survive a reload", mine);
+    if (one.row === 42) return swap(one, "Make the basket survive a reload", mine);
+    if (one.row === 41) return swap(one, "Rename the column", mine);
+    if (one.row === 27) return { ...one, title: `Brief of ${mine}`, lines: [`Sent by ${from ? nameOf(from) : "you"}, to ${chat.who}. It works in ${chat.ws}${place ? `, on ${place[1]} in ${place[0]}` : ""}.`, from ? "The brief, as the chat wrote it. purlis did not write it." : "The brief, as you wrote it."], fields: one.fields.map((each) => ({ ...each, sample: `${mine}. Say what you changed, and what is still open.` })) };
+    if (one.row === 36) return { ...one, title: `Stop task '${mine}'?`, lines: [`It is ${SAYS[chat.state] ?? chat.state}.`, ...(work.length ? [`${many(work.length, "task it asked for is", "tasks it asked for are")} still at work: ${list(work.map(nameOf))}.`] : [])], fields: work.length ? swap(one.fields, "Audit every call site of the old formatter", mine) : [] };
+    if (one.row === 37) return { ...one, title: `Stop ${mine}${all.length ? " and everything below it" : ""}?`, lines: [all.length ? `${mine} and the ${many(all.length, "chat")} below it end, deepest first. A chat that another chat started gets one short turn first, to write what it did. Nothing outside them is touched. There is no undo.` : `${mine} ends. There is no undo.`], lists: goes(`What ends, ${many(all.length + 1, "chat")}`, [chat, ...all]), answers: last(one, `Stop ${many(all.length + 1, "chat")}`) };
+    return work.length === 0 ? nothing(one, "No task is at work", `Nothing below ${mine} is working, so there is nothing to stop.`) : { ...one, title: `Stop the ${many(work.length, "task")} of ${mine}?`, lines: [`${work.length === 1 ? "The task" : `The ${work.length} tasks`} at work below ${mine} end${work.length === 1 ? "s" : ""}, deepest first. Each gets one short turn to say what it did, where it can be given one. ${mine} keeps running. There is no undo.`], lists: goes(`Under ${mine}`, work), answers: last(one, `Stop ${many(work.length, "task")}`) };
+  }
+  if ([32, 50, 51].includes(one.row) && of.name) {
+    const next = swap(swap(one, "src/checkout.ts", of.name), "checkout.ts", of.name), busy = people().find((each) => branchOf(each)?.name === "basket-survives-a-reload");
+    if (one.row === 32) return { ...next, lists: [{ label: "Chats", rows: people().filter((each) => each.ws === ws).map((each) => ({ text: nameOf(each) })) }] };
+    if (one.row === 50 && !busy) return { ...next, title: `Rename ${of.name}?`, lines: ["No chat is working on it now."], also: undefined };
+    return busy ? swap(next, "Make the basket survive a reload", nameOf(busy)) : { ...next, also: undefined };
+  }
+  if (one.row === 55 && of.name) { const files = changedIn(of.name, s.discarded).map((each) => each.file); return { ...one, lines: [`${files.length === 1 ? "This file goes" : `These ${files.length} files go`} back as ${files.length === 1 ? "it was" : "they were"} before the turn. Nothing is committed.`, ...one.lines.slice(1)], lists: [{ label: "Files turn 4 changed", rows: files.map((text) => ({ text })) }] }; }
+  if (one.row === 69 && of.name) return swap(one, "storefront", of.name);
+  if (one.row === 64) {
+    const name = of.name ?? ws, there = people().filter((each) => each.ws === name && each.state !== "ended");
+    return { ...swap(one, "checkout-flow", name), lines: there.length ? [`${there.length === 1 ? "This chat" : `These ${there.length} chats`} will start a fresh conversation after the rename: ${list(there.map(nameOf))}. Claude Code keeps its conversation under the folder it ran in, and purlis does not move that folder.`] : [] };
+  }
+  const open = people().filter((each) => each.ws === (of.name ?? ws) && each.edited);
+  // The project the person made or opened themselves has only what is in it.
+  if (one.row === 76 && s.first) return { ...one, title: `Save ${project}?`, lines: ["Its settings and what its chats wrote down are committed on this Mac. Nothing is pushed."], lists: [], answers: last(one, "Save") };
+  if (one.row === 67 && (s.first || s.made[s.project]?.includes(of.name ?? ws))) return { ...one, lists: [], lines: [...one.lines, "purlis found nothing in it that is not committed or not pushed."].slice(0, open.length ? 1 : 2).concat(open.length ? [`${list(open.map(nameOf))} changed files that are not committed or not pushed. They are lost with it.`] : []), refusal: undefined, secondStep: undefined };
+  if (one.row === 2 && s.first) { const mine = people(), work = mine.filter((each) => each.state === "working").length; return { ...one, lines: [work ? `${many(work, "chat is", "chats are")} working. What ${work === 1 ? "it does" : "they do"} now is cut off.` : "No chat is working.", "You can reopen them at the next start."], title: `Quit purlis and end ${many(mine.length, "chat")}?`, lists: mine.length ? [{ label: "What ends", rows: mine.map(row) }] : [] }; }
+  return one;
+}
