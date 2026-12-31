@@ -234,7 +234,13 @@ export function CheckStep({
         </p>
       ))}
       {step.checks.length > 0 && (
-        <CheckList aria-label="What doctor found">
+        <CheckList
+          aria-label={
+            step.checks.every((check) => check.about === "network")
+              ? "Network policies"
+              : "What doctor found"
+          }
+        >
           {step.checks.map((check) =>
             check.about === "network" ? (
               <NetworkPoliciesLine
@@ -551,6 +557,7 @@ export function ClusterPoolStep({
   onNext,
   onOpenPools,
   changed,
+  onRecheck,
 }: {
   step: PoolSetupStep;
   contexts: PoolSetupContexts;
@@ -560,7 +567,10 @@ export function ClusterPoolStep({
   pool?: string | null;
   onNext: () => void;
   onOpenPools?: () => void;
+  /** The step is over, or another is due: what is shown moves on. */
   changed: () => void;
+  /** Only what is drawn may have moved: read it again, and stay here. */
+  onRecheck: () => void;
 }) {
   const pools = contexts.pools;
   const [name, setName] = useState("");
@@ -713,7 +723,12 @@ export function ClusterPoolStep({
       {step.checks.length > 0 && (
         <CheckList aria-label="Network policies">
           {step.checks.map((check) => (
-            <NetworkPoliciesLine key={check.about} check={check} pool={kept} onChecked={changed} />
+            <NetworkPoliciesLine
+              key={check.about}
+              check={check}
+              pool={kept}
+              onChecked={onRecheck}
+            />
           ))}
         </CheckList>
       )}

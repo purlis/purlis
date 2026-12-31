@@ -12,9 +12,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PoolSetupShown, PoolSetupStep } from "./bindings";
+import { POOL_NETWORK_CHECKED, type PoolSetupShown, type PoolSetupStep } from "./bindings";
 import { PoolSetup } from "./PoolSetup";
 import { forgetPools, markPoolOwned, usePools } from "./pools";
 
@@ -1023,6 +1024,74 @@ describe("Sign-ins on a cluster pool not marked as the person's own (#4071, #449
     );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Open Settings › Pools" })).toBeNull(),
+    );
+  });
+});
+
+describe("Check again for network policies on a finished Pool step", () => {
+  const shown = (title: string): PoolSetupShown => ({
+    ...setup(
+      "signins",
+      [
+        step("where", "Where chats run", "done", { line: "Your team's cluster" }),
+        step("pool", "Pool", "done", {
+          line: "team",
+          checks: [
+            {
+              about: "network",
+              verdict: "skip",
+              title,
+              more: "Press Check again.",
+              took_ms: null,
+              waiting_on: null,
+            },
+          ],
+        }),
+        step("signins", "Sign-ins", "current", {
+          findings: ["This pool has none yet."],
+          next: action("choose-profiles", "Choose profiles"),
+        }),
+      ],
+      "team",
+    ),
+    kind: "cluster",
+  });
+
+  it("reads again after an answer that came during a read, which may have missed it", async () => {
+    const reads: ((shown: PoolSetupShown) => void)[] = [];
+    mockIPC(
+      (cmd) => {
+        if (cmd === "pool_setup") return new Promise((answer) => reads.push(answer));
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    render(<PoolSetup plane="p" />);
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await act(async () => {
+      await emit(POOL_NETWORK_CHECKED, null);
+    });
+    await act(async () => reads[0]?.(shown("Network policies not checked")));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await act(async () => reads[1]?.(shown("Network policies are enforced")));
+    await userEvent.click(await screen.findByRole("button", { name: /^Pool/ }));
+    expect(await screen.findByText("Network policies are enforced")).toBeInTheDocument();
+  });
+
+  it("stays on the step, reads it again and says why it couldn't check", async () => {
+    let title = "Network policies not checked";
+    core(() => shown(title), {
+      check_cluster_pool_network: () => {
+        title = "Network policies, read again";
+        throw "the runner isn't vouched for";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Pool/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Network policies, read again")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't check again: the runner isn't vouched for",
     );
   });
 });

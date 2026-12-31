@@ -496,16 +496,22 @@ function PoolSetupGuide({
    * (#10966).
    */
   const settled = useRef(0);
+  /** Whether something moved during the read on its way, which may have missed it. */
+  const missed = useRef(false);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
   const rereadThrough = useCallback(
-    (run: typeof commands.poolSetup) => {
+    function through(run: typeof commands.poolSetup) {
       const mine = ++reads.current;
       reading.current = mine;
       void run(plane).then((answer) => {
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
+        if (missed.current && reading.current === 0) {
+          missed.current = false;
+          through(commands.poolSetup);
+        }
         // A refusal of a pool that stands now is over.
         if (answer.status === "ok" && answer.data.pool !== null) {
           const step = answer.data.steps.find((one) => one.id === "pool");
@@ -531,6 +537,7 @@ function PoolSetupGuide({
     return () => {
       // Nothing asked before this is shown after it.
       settled.current = reads.current;
+      missed.current = false;
     };
   }, [reread]);
   // Work done elsewhere is picked up as the person comes back to the window (Q30): a command
@@ -553,6 +560,7 @@ function PoolSetupGuide({
       untilStopped(
         listen(POOL_NETWORK_CHECKED, () => {
           if (reading.current === 0) reread();
+          else missed.current = true;
         }),
       ),
     [reread],
@@ -778,6 +786,7 @@ function PoolSetupGuide({
                   setShowing(undefined);
                   reread();
                 }}
+                onRecheck={reread}
               />
             ) : step?.id === "connect" ? (
               <ConnectStep
