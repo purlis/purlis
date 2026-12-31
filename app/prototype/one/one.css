@@ -941,3 +941,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .n-never { margin: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
 .n-below[data-told] > * { visibility: hidden; }
 .n-row-harm { flex: 0 0 auto; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
+.w-window .n-one .n-note { margin: 0; padding-inline-start: var(--d24); color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.n-owner { font-weight: var(--w6); color: var(--text-primary); }
+.n-row .n-row-harm ~ * { min-inline-size: 0; }

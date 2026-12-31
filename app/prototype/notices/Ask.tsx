@@ -20,7 +20,7 @@ import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -30,6 +30,13 @@ export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: 
   return look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />;
 }
 
+/** What a merge, a tag or a release would act on is read again at the first press, and its No waits as its yes does (180). */
+const READ_AGAIN = ["merge", "tag", "release"];
+/** An address, and in it strongly whose it is. */
+function Owned({ text }: { text: string }) {
+  const [, before = "", owner = "", after = ""] = /^((?:[^./\s,]+\.)*?)([^./\s,]+\.[^./\s,]+)(?=[/,\s]|$)([\s\S]*)$/.exec(text) ?? [];
+  return owner ? <>{before}<b className="n-owner">{owner}</b><Breaks text={after} /></> : <Breaks text={text} />;
+}
 /** Who asks, and since when or until when. Its name has a tooltip only when it is cut. */
 function Asker({ ask }: { ask: Ask }) {
   const s = useAll();
@@ -67,12 +74,12 @@ function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => v
     <div className="n-folded" data-rest="" data-folded="" tabIndex={-1} role="group" aria-label={`More about: ${ask.short}`}>
       {grave > 1 && <p>{grave - 1} more {grave === 2 ? "change" : "changes"} to look at</p>}
       {ask.command && <code className="n-command" data-read-part="first"><Command text={raw(ask.command)} /></code>}
-      {ask.rules && <dl className="n-rules" data-read-part="first">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
+      {ask.rules && <dl className="n-rules" data-read-part="first">{ask.rules.map(([what, says]) => <div key={what}><dt>{plain(what, true)}</dt><dd>{plain(says, true)}</dd></div>)}</dl>}
       {small ? files.map((one) => <div key={one.path} data-read-part="first"><Lines lines={one.lines} /></div>) : files.length > 0 && <Files files={files} press={view} />}
       {others.length > 0 && <p>{files.length > 0 ? `And ${others.length} others that differ from main` : `${others.length} files`}</p>}
-      {ask.kind !== "merge" && ask.quote && <p>“{ask.quote}”</p>}
+      {ask.kind !== "merge" && ask.quote && <p>“{plain(ask.quote)}”</p>}
       {all && <p><button type="button" className="n-link" onClick={all}>{ask.brief ? "Read the brief again" : "View changes"}</button></p>}
-      {(ask.where || ask.details) && <dl className="n-details">{ask.where && ask.kind !== "dispatch" && <div><dt>Repo</dt><dd>{ask.where}</dd></div>}{ask.details?.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
+      {(ask.where || ask.details) && <dl className="n-details">{ask.where && ask.kind !== "dispatch" && <div><dt>Repo</dt><dd>{ask.where}</dd></div>}{ask.details?.map(([what, says]) => <div key={what}><dt>{plain(what, true)}</dt><dd>{plain(says, true)}</dd></div>)}</dl>}
     </div>
   );
 }
@@ -126,7 +133,7 @@ function Secret({ ask }: { ask: Ask }) {
     void act(ask, "yes", "Giving", keep === "once" ? "Given once" : `Given, and kept in vault ${keep}`, () => wait(600));
   };
   return (
-    <form className="n-secret" onSubmit={(event) => { event.preventDefault(); give(); }}>
+    <form className="n-secret" onSubmit={(event) => { /* Return in the box gives nothing, as in today's app: the button does. */ event.preventDefault(); }}>
       <TextField type="password" label="API key" size="sm" autoComplete="off" inputRef={field} error={error} onChange={(on) => { setFilled(on); refuse(undefined); }} />
       <div className="dg-field"><span aria-hidden="true">Keep it</span><Select size="sm" aria-label="Keep it" value={keep} options={[{ value: "once", label: "No, use it once" }, { value: "team", label: "In vault team" }, { value: "mine", label: "In vault mine" }]} onValueChange={setKeep} /></div>
       <Answers ask={ask}>
@@ -208,13 +215,15 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : <Breaks text={face.what} />}</p>}
-      {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
+      {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : ask.kind === "login" ? <Owned text={face.what} /> : <Breaks text={face.what} />}</p>}
+      {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.one ?? `${face.more} more`}</b>}</p>}
+      {face.also?.map((one) => <p key={one} className="n-grave" data-heard=""><Warn /><span><Rich text={one} /></span></p>)}
+      {ask.notes?.map((one) => <p key={one} className="n-note" data-heard="">{one}</p>)}
       {never && <p className="n-never" data-heard="">{never}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
       {look !== "c" && who}
-      {four && face.why && <p className="n-why" data-heard="">“{face.why}”</p>}
+      {four && face.why && <p className="n-why" data-heard="">“{plain(face.why)}”</p>}
       <New ask={ask} />
       {four && read && folded}
       {/* There from the start, so its second words move nothing. */}
@@ -229,17 +238,19 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
             </Answers>
           ) : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
             <Answers ask={ask} data-choices={ask.choices && ""}>
-              {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
+              {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={plain(one)} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
               {ask.leads && <Button data-reads="" data-leads="" onPress={ask.leads.act}>{ask.leads.says}</Button>}
               {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
                 : waits && face.first !== undefined && read ? <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes!.variant)} says={yes!.says} unavailable press={() => undefined} />
                 : waits && face.first !== undefined ? <Button data-reads="" variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
                 : waits ? <AskAct ask={ask} name="view" data-reads="" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
-                : yes && (again
+                : yes && (again && READ_AGAIN.includes(ask.kind)
+                  ? <AskAct ask={ask} name="again" data-yes="" variant={weight(yes.variant)} says={`${yes.says}…`} working="Reading" unavailable={unsure(ask.id)} press={() => void act(ask, "again", "Reading", null, async () => { await wait(420); return readAgain(ask); }).then(() => { if (q().troubles[ask.id] === undefined && q().asks.some((one) => one.id === ask.id)) setSure(true); })} />
+                  : again
                   ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id) || lie === "hidden"} onPress={() => { hold(undefined, "Not counted. Move the pointer away, then press", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                   : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id) || lie === "hidden"} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
-              {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
+              {no && <AskAct ask={ask} name="no" data-no="" data-waits={READ_AGAIN.includes(ask.kind) ? "" : undefined} says={no.says} press={() => answerNo(ask)} />}
               {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
               {ask.more && riskOf(ask) === undefined && (

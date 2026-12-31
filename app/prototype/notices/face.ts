@@ -20,6 +20,10 @@ export type Face = {
   short?: string;
   /** So many more changes are to be looked at. */
   more?: number;
+  /** The only one more, by its name. */
+  one?: string;
+  /** The other warnings, each a line of its own: a number beside a yes says nothing (180). */
+  also?: readonly string[];
   /** The chat's own sentence, only where it says more than the act does. */
   why?: string;
   /** The one quiet row: what is behind it. */
@@ -56,7 +60,7 @@ const HARM: [RegExp, (part: string, all: string) => string][] = [
   [/\$[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b/, (part, all) => { const host = /https?:\/\/([^/\s"']+)/.exec(all)?.[1]; return host ? `It sends \`${part}\` to \`${host}\`` : `It uses \`${part}\``; }],
   [/-X\s+(?:POST|PUT|DELETE)\b/, (part) => `It changes something there: \`${part}\``],
 ];
-const harmIn = (command: string) => { const all = HARM.flatMap(([is, says]) => { const part = is.exec(command)?.[0]; return part ? [says(part, command)] : []; }); return all.length ? { grave: all[0], short: all[0], more: all.length - 1 } : {}; };
+const harmIn = (command: string) => { const all = HARM.flatMap(([is, says]) => { const part = is.exec(command)?.[0]; return part ? [says(part, command)] : []; }); return all.length ? { grave: all[0], short: all[0], also: all.slice(1) } : {}; };
 
 /** The gravest thing a command says of itself, at any length: it stands on its card and puts it among the grave ones (150). */
 export const harmOf = (ask: Ask) => (ask.kind === "permission" && ask.command && !/^Approve /.test(ask.short) ? harmIn(raw(ask.command)).grave : undefined);
@@ -88,9 +92,11 @@ const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.whe
 /** What git wrote by itself says nothing that the act does not. */
 const says = (quote: string | undefined) => (quote && !/^Merge \S+ into /.test(quote) ? quote : undefined);
 
-export const liesIn = (ask: Ask) => lies([ask.command, ask.q, ask.short, ...(ask.details ?? []).map(([, one]) => one)]);
+/** Every text of an ask that a chat can write. */
+const saidIn = (ask: Ask) => [ask.q, ask.short.replaceAll("⏎", " "), ask.quote, ask.words, ...(ask.brief ?? []), ...(ask.rules ?? []).flat(), ...(ask.details ?? []).flat()];
+export const liesIn = (ask: Ask) => lies([ask.command, ...saidIn(ask)]);
 /** Why this ask has no Allow at all, in one line; nothing where it may be allowed. */
-export const withheldOf = (ask: Ask) => withheldSays(ask.command, [ask.q, ask.short.replaceAll("⏎", " "), ...(ask.details ?? []).map(([, one]) => one)]);
+export const withheldOf = (ask: Ask) => withheldSays(ask.command, saidIn(ask));
 /** Its name on one line, each end of a line drawn. */
 export const onOneLine = (ask: Ask) => (ask.command !== undefined && ask.kind === "permission" && linesOf(ask.command).length > 1 ? `Run ${linesOf(ask.command).join(" ⏎ ")}` : ask.short);
 const LIES = { hidden: "It holds characters nobody can see, so it can't be allowed", address: "This address has a letter that is not a plain one" };
@@ -98,7 +104,7 @@ export function faceOf(ask: Ask): Face {
   const is = { why: says(ask.quote), ...face(ask) }, lie = liesIn(ask);
   // No Allow: the command stands whole at once, its harm stays, and the reason is a line of its own.
   if (withheldOf(ask)) return { ...is, ...(ask.command && ask.kind === "permission" ? { title: "Run a command", what: raw(ask.command), code: true } : {}), first: undefined, fold: undefined };
-  return lie ? { ...is, grave: LIES[lie], short: LIES[lie], more: is.grave ? 1 : 0 } : is;
+  return lie ? { ...is, grave: LIES[lie], short: LIES[lie], more: 0, also: [...(is.grave ? [is.grave] : []), ...(is.also ?? [])] } : is;
 }
 function face(ask: Ask): Face {
   const files = ask.files ?? [], others = ask.others ?? [];
@@ -116,11 +122,12 @@ function face(ask: Ask): Face {
         short: ask.signIn ? "It needs another sign-in" : gravest(files)?.short,
         grave: ask.signIn ? "It needs a sign-in that allows CI files" : gravest(files)?.grave ?? `Changes ${count(files.length, "CI file")}`,
         more: Math.max(0, ask.signIn ? more + 1 : more),
+        one: !ask.signIn && more === 1 ? files.filter((one) => one.says.length > 0 && !gravest([one])?.short.startsWith(gravest(files)?.short ?? "-"))[0]?.path.split("/").at(-1) : undefined,
         fold: isSmall(ask) ? `Its ${files[0].lines.length} lines` : more > 0 ? `${more} more to look at` : "Its files", first: isSmall(ask) ? "View changes" : undefined,
       };
     }
     case "merge": return { line: inRepo(ask.short, ask), title: ask.short, what: `${raw(others[0]?.path.split("/").at(-1) ?? "")} and ${others.length - 1} more files`, grave: "lint failed. It is not a required check", fold: count(all, "file") };
-    case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: "main, as of 4be1c07", grave: "release.yml publishes on this tag", fold: "Its commit" };
+    case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: `main, as of ${ask.commit}`, grave: "release.yml publishes on this tag", fold: "Its commit" };
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
     case "permission": return /^Approve /.test(ask.short) ? { line: `${ask.short}: \`${raw(ask.command!)}\``, title: ask.short, what: raw(ask.command!), code: true } : ask.risk
       ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }

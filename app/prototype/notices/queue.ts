@@ -245,6 +245,11 @@ export const no = (ask: Ask) => act(ask, "no", ask.no!.says, ask.no!.done, () =>
 /** What the forge says as a press reads it again: nothing when all is as it was shown. */
 export function readAgain(ask: Ask): string | undefined {
   const { moved, lines } = state.forge;
+  if (moved !== null && ask.commit !== undefined) {
+    const now = ask.commit === "9d21f0a" ? "c07b3e5" : "9d21f0a", had = ask.commit;
+    put((was) => ({ forge: { lines, moved: null }, asks: was.asks.map((one) => (one.id === ask.id ? JSON.parse(JSON.stringify(one).replaceAll(had, now)) as Ask : one)) }));
+    return `It moved: it is at \`${now}\` now, not \`${had}\`. Nothing was sent.`;
+  }
   if (moved === null || ask.kind !== "push") return undefined;
   if (moved === "same") {
     put({ forge: { lines, moved: null } });

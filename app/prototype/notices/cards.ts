@@ -45,6 +45,10 @@ export type Ask = {
   rules?: [string, string][];
   brief?: string[];
   details?: [string, string][];
+  /** What today's app says before such a yes: one short line each (180). */
+  notes?: string[];
+  /** The commit a merge, a tag or a release is about: read again at the first press and named in the question. */
+  commit?: string;
   yes?: Yes;
   no?: { says: string; done: string };
   more?: string[];
@@ -137,25 +141,26 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
       facts: [{ says: "From vault team, for `api.example.com`." }, { says: "Not the usual curl: `./bin/curl`", warn: true }],
       command: "curl --fail --silent --show-error --max-time 30 --retry 3 -H \"Authorization: Bearer $API_KEY\" -H \"Content-Type: application/json\" -X POST https://api.example.com/v2/projects/web-shop/releases --data '{\"tag\":\"v2.4.0\",\"notes\":\"Login keeps its session\",\"draft\":false}'",
       yes: allow({ again: "Give `API_KEY` to `./bin/curl`? It can read the key.", ms: 150 }), no: { says: "Don't allow", done: "Not allowed" }, details: [["Folder", "web-shop/"], ["Vault", "team, on this machine"]],
+      notes: ["Its program is web-shop/bin/curl", "It gets API_KEY in its environment", "This chat can reach api.example.com and nothing else", "It can leave the value where this chat reads it"],
     },
   },
   question: { says: "A question with choices", ask: { kind: "question", short: "Which rounding is right?", q: "Which rounding is right?", words: "The two invoices round differently. The old one rounds half to even, the new one half up.", choices: ["Half to even", "Half up"] } },
   keep: { says: "A question about time", ask: { kind: "question", short: "How long is a basket kept?", q: "How long is a basket kept?", words: "After a reload the basket is there again. I can't tell from the ticket for how long it should be.", choices: ["30 days", "Until sign-out"] } },
   banner: { says: "A question about words", ask: { kind: "question", short: "Say it in a banner or a dialog?", q: "Say it in a banner or a dialog?", words: "Two people can hold the same parcel. The second one has to be told.", choices: ["Banner", "Dialog"] } },
   name: { says: "A question about a name", ask: { kind: "question", short: "What is the new column called?", q: "What is the new column called?", words: "The old one is still read by two jobs, so both names stay for a week.", choices: ["settled_at", "paid_at"] } },
-  secret: { says: "A secret to type in", ask: { kind: "secret", short: "Give the shop's API key", q: "Give the shop's API key", facts: [{ says: "Only curl to api.example.com gets it. The chat never sees it." }], until: 12 * min, no: { says: "Don't give it", done: "Not given" } } },
+  secret: { says: "A secret to type in", ask: { kind: "secret", short: "Give the shop's API key", q: "Give the shop's API key", facts: [{ says: "Only curl to api.example.com gets it. The chat never sees it." }], notes: ["Not declared by this persona"], until: 12 * min, no: { says: "Don't give it", done: "Not given" } } },
   login: { says: "A login", ask: { kind: "login", short: "Log in to shop.example.com", q: "Log in to `shop.example.com` as bot?", facts: [{ says: "With its password from vault team." }, { says: "First time on this site.", warn: true }], until: 12 * min, yes: allow({ working: "Logging in", done: "Logged in once", ms: 900 }), no: { says: "Don't allow", done: "Not logged in" }, details: [["Address", "https://shop.example.com/admin/login"]] , more: ["Allow for this task and its children"] } },
   merge: {
     says: "A merge",
     ask: {
-      kind: "merge", short: "Merge #482 into main", q: "Merge #482 into `main`?", where: "acme/web-shop", long: true, heavy: "No undo", others: [CI, ...OTHERS],
+      kind: "merge", commit: "4be1c07", short: "Merge #482 into main", q: "Merge #482 into `main`?", where: "acme/web-shop", long: true, heavy: "No undo", others: [CI, ...OTHERS],
       facts: [{ says: "Required checks passed at 14:02." }, { says: "Failed, not required: lint", warn: true }],
-      quote: "Fix the login page", yes: { says: "Merge", working: "Merging", done: "Merged #482 into main", variant: "secondary", again: "Merge #482 into `main`? There is no undo.", ms: 1400 }, no: { says: "Don't merge", done: "Not merged" },
+      quote: "Fix the login page", yes: { says: "Merge", working: "Merging", done: "Merged #482 into main", variant: "secondary", again: "Merge #482 at `4be1c07` into `main`? There is no undo.", ms: 1400 }, no: { says: "Don't merge", done: "Not merged" },
       details: [["Head", "4be1c07d92aa"], ["Lock", "The repo's rule, as when you were asked"], ["Opened by", "sam"]],
     },
   },
-  tag: { says: "A tag", ask: { kind: "tag", short: "Tag v2.4.0", q: "Tag `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", yes: { says: "Tag", working: "Tagging", done: "Tagged v2.4.0", variant: "secondary", again: "Tag v2.4.0? release.yml publishes then.", ms: 900 }, no: { says: "Don't tag", done: "Not tagged" }, details: [["Commit", "4be1c07d92aa"], ["Its words", "Login keeps its session"]] } },
-  release: { says: "A release", ask: { kind: "release", short: "Publish release v2.4.0", q: "Publish release `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", quote: "Login keeps its session. A missing session is no session.", yes: { says: "Publish", working: "Publishing", done: "Published v2.4.0", variant: "secondary", again: "Publish v2.4.0? A mail that went out does not come back.", ms: 900 }, no: { says: "Don't publish", done: "Not published" }, details: [["Tag", "v2.4.0"]] } },
+  tag: { says: "A tag", ask: { kind: "tag", commit: "4be1c07", short: "Tag v2.4.0", q: "Tag `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", yes: { says: "Tag", working: "Tagging", done: "Tagged v2.4.0", variant: "secondary", again: "Tag `4be1c07` as v2.4.0? release.yml publishes then.", ms: 900 }, no: { says: "Don't tag", done: "Not tagged" }, details: [["Commit", "4be1c07d92aa"], ["Its words", "Login keeps its session"]] } },
+  release: { says: "A release", ask: { kind: "release", commit: "4be1c07", short: "Publish release v2.4.0", q: "Publish release `v2.4.0`?", where: "acme/web-shop", heavy: "No undo", quote: "Login keeps its session. A missing session is no session.", yes: { says: "Publish", working: "Publishing", done: "Published v2.4.0", variant: "secondary", again: "Publish v2.4.0, at `4be1c07`? A mail that went out does not come back.", ms: 900 }, no: { says: "Don't publish", done: "Not published" }, details: [["Tag", "v2.4.0"]] } },
   policy: {
     says: "A policy, 9 looser rules",
     ask: {
@@ -167,7 +172,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
   dispatch: {
     says: "A task, its brief 42 lines",
     ask: {
-      kind: "dispatch", short: "Start a task as reviewer", q: "Start a task as reviewer?", where: "On this Mac", facts: [{ says: "It gets reviewer's tools and access." }],
+      kind: "dispatch", short: "Start a task as reviewer", q: "Start a task as reviewer?", where: "On this Mac", facts: [{ says: "It gets reviewer's tools and access." }], notes: ["It works in storefront, on a branch of its own", "The chat that asked can send it more, and read what it says"],
       brief: Array.from({ length: 42 }, (_, at) => ["Read the change on fix-login against main.", "Look at the session code first: what happens when the store is empty?", "Run the tests. Say which ones you ran and what they answered.", "Do not change any file. Report what you found, worst first.", "", "What I already checked:", "The types hold, and the page opens in both browsers."][at % 7]),
       yes: { says: "Approve", working: "Starting", done: "Started a task as reviewer", variant: "primary", opens: "brief", ms: 700 }, no: { says: "Refuse", done: "Refused" }, details: [["Task name", "review-fix-login"], ["Profile", "The project's"]],
     },

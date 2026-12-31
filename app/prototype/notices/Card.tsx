@@ -309,7 +309,7 @@ export function Files({ files, press }: { files: readonly FileChange[]; press: (
 export function Lines({ lines, fresh = [] }: { lines: readonly string[]; /** Those that are new since they were read. */ fresh?: readonly string[] }) {
   return (
     <div className="n-lines"><span className="sr-only">Changed lines: </span>
-      {lines.map((one, at) => <div key={at} data-is={one[0] === "+" ? "new" : one[0] === "-" ? "gone" : undefined} data-fresh={fresh.includes(one) || undefined}><i>{one[0] === " " ? "\u00a0" : one[0] === "-" ? "−" : "+"}</i><span>{one.slice(1) || "\u00a0"}</span>{fresh.includes(one) && <b>New since you read it</b>}</div>)}
+      {lines.map((one, at) => <div key={at} data-is={one[0] === "+" ? "new" : one[0] === "-" ? "gone" : undefined} data-fresh={fresh.includes(one) || undefined}><i>{one[0] === " " ? "\u00a0" : one[0] === "-" ? "−" : "+"}</i><span>{plain(one.slice(1), true) || "\u00a0"}</span>{fresh.includes(one) && <b>New since you read it</b>}</div>)}
     </div>
   );
 }
@@ -369,7 +369,7 @@ export function Changes({ ask }: { ask: Ask }) {
       </header>
       <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label={ask.brief ? "The brief" : "Changed files"}>
         <div className="n-view-in">
-          {ask.brief && <div className="n-brief" data-read-part="brief">{ask.brief.map((one, at) => <p key={at} data-end={at === ask.brief!.length - 1 ? "" : undefined}>{one || "\u00a0"}</p>)}</div>}
+          {ask.brief && <div className="n-brief" data-read-part="brief">{ask.brief.map((one, at) => <p key={at} data-end={at === ask.brief!.length - 1 ? "" : undefined}>{plain(one) || "\u00a0"}</p>)}</div>}
           {files.length > 0 && <h3>{files.length === 1 ? "The CI file" : `${files.length} CI files`}</h3>}
           {graveFirst(files).map((one) => <div key={one.path} className="n-change" data-ci="" data-read-part={keyOf(one)} data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} fresh={fresh?.path === one.path ? fresh.lines : undefined} /></div>)}
           {others.length > 0 && <h3>{files.length > 0 ? `${others.length} other files that differ from main` : `${others.length} files`}</h3>}
