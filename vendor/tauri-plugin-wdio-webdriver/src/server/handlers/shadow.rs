@@ -8,6 +8,8 @@ use tauri::Runtime;
 use crate::server::handlers::element::FindElementRequest;
 use crate::server::response::{WebDriverErrorResponse, WebDriverResponse, WebDriverResult};
 use crate::server::AppState;
+// purlis patch: the page lets go of an element that has left it (PURLIS.md).
+use crate::webdriver::element::keep_handle_js;
 use crate::webdriver::locator::LocatorStrategy;
 
 /// GET `/session/{session_id}/element/{element_id}/shadow` - Get shadow root
@@ -141,9 +143,12 @@ pub async fn find_elements_in_shadow<R: Runtime + 'static>(
         let element_id = element_ref.id.clone();
 
         // Copy from temp storage to element's js_ref
-        let copy_script = format!(
-            "(function() {{ window.{js_var} = window['{temp_prefix}{i}'];  return true; }})()"
+        // purlis patch: listed as it is kept (PURLIS.md).
+        let keep = keep_handle_js(
+            &format!("'{js_var}'"),
+            &format!("window['{temp_prefix}{i}']"),
         );
+        let copy_script = format!("(function() {{ {keep} return true; }})()");
         let _ = executor.evaluate_js(&copy_script).await;
 
         elements.push(json!({

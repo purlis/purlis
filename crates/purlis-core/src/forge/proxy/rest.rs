@@ -376,6 +376,31 @@ pub(super) fn asks_to_delete_head(body: &[u8], content_type: Option<&str>) -> bo
     }
 }
 
+/// GitLab's flag, on a merge request's merge, that goes past the project's merge train.
+const SKIP_TRAIN_KEY: &str = "skip_merge_train";
+
+/// **What of a REST merge's body as it was sent asks to go ahead of the merges that wait**
+/// (#10668): [`SKIP_TRAIN_KEY`], in any case, with any value but `false` or a JSON `null`. A key in
+/// another case is the forge's to read, and a body that does not read may hold one, so each counts.
+pub(super) fn jumps_the_queue(body: &[u8], content_type: Option<&str>) -> Option<&'static str> {
+    let given = match commands::parse(body, content_type) {
+        Ok(Some(body)) => {
+            let in_json = body.json.as_ref().and_then(|j| j.as_object());
+            let in_json = in_json.into_iter().flatten().any(|(key, value)| {
+                key.eq_ignore_ascii_case(SKIP_TRAIN_KEY)
+                    && !(value.is_null() || *value == false || *value == "false")
+            });
+            in_json
+                || body.form.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case(SKIP_TRAIN_KEY) && value != "false"
+                })
+        }
+        Ok(None) => false,
+        Err(_) => true,
+    };
+    given.then_some(SKIP_TRAIN_KEY)
+}
+
 /// **The head a REST merge pins** (#7848): its body's one `sha`, as [`pins_its_head`] reads it,
 /// or `None` where it pins none.
 pub(super) fn merge_pin(kind: Kind, body: &[u8], content_type: Option<&str>) -> Option<String> {

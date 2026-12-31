@@ -17,7 +17,7 @@
  */
 import { EDITOR_HOLDER } from "../keys/contexts";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { MergeView, unifiedMergeView } from "@codemirror/merge";
+import { unifiedMergeView } from "@codemirror/merge";
 import { checkGutter, type CheckMark } from "./checkGutter";
 import { Compartment, EditorState, Text, type Extension } from "@codemirror/state";
 import {
@@ -33,6 +33,7 @@ import { finderOver, findable } from "./find";
 import { changesOf, GIT_LINES, sidesDrawn, type GitHunk } from "./hunks";
 import { grammarFor } from "./languages";
 import { look } from "./look";
+import { FOLDED, sameShown, sideBySide, type Shown } from "./sideBySide";
 
 /** What every view of a file has: line numbers, the theme, read only, and a name. CodeMirror
  *  draws its text as a `textbox`, which a screen reader says by its name and nothing else, so
@@ -197,6 +198,10 @@ export function LightEditor({
  *
  * **In one column where there is no room for two** (`oneColumn`, the phone layout's, #9763): the
  * head, with what it replaced drawn above each change, its long lines broken.
+ *
+ * **An answer that draws the same diff changes nothing, and another is taken in place** (#11107,
+ * `sideBySide.ts`): what the person unfolded stays so, and the line they read stays where it is. In
+ * one column, whose file is not read again while it is shown, another answer is drawn afresh.
  */
 const NO_MARKS: readonly CheckMark[] = [];
 
@@ -223,17 +228,34 @@ export function MergeViewer({
   const host = useRef<HTMLDivElement>(null);
   const views = useRef<readonly EditorView[]>([]);
   const find = useFindIn(views, `Find in what changed in ${path}`);
+  /** The diff drawn: what it shows, how it takes another answer where it can, and its end. */
+  const drawn = useRef<{ shown: Shown; show?: (next: Shown) => void; destroy: () => void }>(
+    undefined,
+  );
+  // Only another file, or another layout, ends the diff drawn.
+  useEffect(
+    () => () => {
+      drawn.current?.destroy();
+      drawn.current = undefined;
+      views.current = [];
+    },
+    [path, oneColumn],
+  );
   useEffect(() => {
     if (!host.current) return;
-    const language = new Compartment();
     const { base, head } = sidesDrawn(baseText, headText);
-    const changes = changesOf(base, head, hunks);
-    const drawn = {
-      gutter: true,
-      collapseUnchanged: { margin: 3, minSize: 4 },
-      diffConfig: { override: () => changes },
-    };
+    const shown: Shown = { base, head, hunks, marks };
+    const was = drawn.current;
+    if (was !== undefined && sameShown(was.shown, shown)) return;
+    if (was?.show !== undefined) {
+      was.show(shown);
+      was.shown = shown;
+      return;
+    }
+    was?.destroy();
+    const language = new Compartment();
     if (oneColumn) {
+      const changes = changesOf(base, head, hunks);
       const view = new EditorView({
         parent: host.current,
         doc: head,
@@ -245,34 +267,33 @@ export function MergeViewer({
           unifiedMergeView({
             original: Text.of(base.split("\n")),
             mergeControls: false,
-            ...drawn,
+            gutter: true,
+            collapseUnchanged: FOLDED,
+            diffConfig: { override: () => changes },
           }),
         ],
       });
       views.current = [view];
       const stop = colour(path, language, [view]);
-      return () => {
+      const destroy = () => {
         stop();
-        views.current = [];
         view.destroy();
       };
+      drawn.current = { shown, destroy };
+      return;
     }
-    const merge = new MergeView({
-      parent: host.current,
-      a: { doc: base, extensions: [GIT_LINES, reading(language, `${path}, before`)] },
-      b: {
-        doc: head,
-        extensions: [GIT_LINES, checkGutter(marks), reading(language, `${path}, after`)],
-      },
-      ...drawn,
-    });
-    views.current = [merge.a, merge.b];
-    const stop = colour(path, language, [merge.a, merge.b]);
-    return () => {
+    const sides = sideBySide(
+      host.current,
+      { base: reading(language, `${path}, before`), head: reading(language, `${path}, after`) },
+      shown,
+    );
+    views.current = sides.views;
+    const stop = colour(path, language, [...sides.views]);
+    const destroy = () => {
       stop();
-      views.current = [];
-      merge.destroy();
+      sides.destroy();
     };
+    drawn.current = { shown, show: sides.show, destroy };
   }, [path, baseText, headText, hunks, marks, oneColumn]);
   return (
     <>

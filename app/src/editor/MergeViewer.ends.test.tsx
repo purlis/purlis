@@ -167,6 +167,57 @@ describe("the lines the merge view marks, whatever ends them", () => {
   }, 60_000);
 });
 
+describe("another answer, drawn in place", () => {
+  const LONG = file(200, "\n");
+  const LONG_CRLF = file(200, "\r\n");
+  const RETURNS = "a\rb\rc\n";
+  const viewer = ([base, head]: [string, string]) => (
+    <MergeViewer path="notes.txt" base={base} head={head} hunks={gitHunks(base, head)} />
+  );
+  /** Each side's text and the lines it marks. */
+  const seen = (root: Element) =>
+    [...root.querySelectorAll<HTMLElement>(".cm-editor")].map((dom, at) => {
+      const view = EditorView.findFromDOM(dom);
+      if (view === null) throw new Error("no view");
+      return { doc: view.state.doc.toString(), marked: markedIn(view, at === 0 ? "A" : "B") };
+    });
+
+  it.each<[string, [string, string], [string, string], number]>([
+    [
+      "CRLF",
+      [LONG_CRLF, file(200, "\r\n", { 20: "a" })],
+      [LONG_CRLF, file(200, "\r\n", { 150: "b" })],
+      150,
+    ],
+    [
+      "LF, then mixed ends",
+      [LONG, file(200, "\n", { 20: "a" })],
+      [LONG, file(200, "\n", { 150: "line 150\r" })],
+      150,
+    ],
+    [
+      "CRLF, then mixed ends",
+      [LONG_CRLF, file(200, "\r\n", { 20: "a" })],
+      [LONG_CRLF, LONG_CRLF.replace("line 150\r\n", "line 150\n")],
+      150,
+    ],
+    [
+      "lone carriage returns above",
+      [LONG, file(200, "\n", { 20: "a" })],
+      [RETURNS + LONG, RETURNS + file(200, "\n", { 150: "b" })],
+      151,
+    ],
+  ])("%s: is marked as a view made afresh marks it", (_, first, next, line) => {
+    const { container, rerender } = render(viewer(first));
+    const kept = container.querySelector(".cm-editor");
+    rerender(viewer(next));
+    expect(container.querySelector(".cm-editor")).toBe(kept);
+    const now = seen(container);
+    expect(now).toEqual(seen(render(viewer(next)).container));
+    expect(now.map((side) => side.marked)).toEqual([[line], [line]]);
+  });
+});
+
 describe("a line end that differs", () => {
   it("is drawn with the Inbox's mark, on each line that ends in CRLF", () => {
     const { container } = draw("one\r\ntwo\r\n", "one\ntwo\n");
