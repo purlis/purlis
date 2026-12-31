@@ -295,6 +295,9 @@ fn with_write_keys<E>(
     Ok(())
 }
 
+/// A ruleset's id, and its detail or why it was not read.
+type RulesetRead = (u64, Result<Value, ForgeError>);
+
 /// **The detail of every ruleset that applies to the repo, by its id, in the order GitHub lists
 /// them** (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those
 /// are in. After one that is not read, no later ones are asked for. Each says for itself how its
@@ -305,7 +308,7 @@ fn ruleset_details(
     caller: &Caller,
     repo: &str,
     path: &str,
-) -> Result<Vec<(u64, Result<Value, ForgeError>)>, ForgeError> {
+) -> Result<Vec<RulesetRead>, ForgeError> {
     let detail = |id: u64| {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
