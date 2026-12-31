@@ -4073,8 +4073,6 @@ impl Docker {
                  for it alone; remove that volume, or name the runner otherwise"
             )));
         }
-        // Nor where a container of its name is: one a run that failed can leave is then
-        // this runner's alone, and removed with its volume.
         let container = runner.container();
         let named = self.read(
             &[
@@ -4100,9 +4098,12 @@ impl Docker {
     /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
     pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
         self.check_daemon()?;
+        // What a run that fails leaves under this name is then this runner's alone, and is
+        // removed with the refusal.
         if let Some(why) = self.name_taken(runner)? {
             return Err(refused(why));
         }
+        let (volume, container) = (runner.volume(), runner.container());
         // Docker makes the container and its volume before it starts it, so a run that fails
         // can leave both: they are removed with the refusal.
         // The runner's seccomp profile, in the run's own folder, read by `docker` as it runs.
