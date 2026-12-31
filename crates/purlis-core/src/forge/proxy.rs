@@ -1243,7 +1243,9 @@ impl ForgeProxy {
         let mut merging = Merging::NotAMerge;
         let mut decision = policy.decide(&head, inbound.body, objects);
         if sentinel.is_ok() && decision == Decision::Refuse(Refusal::Merge) {
-            match self.merges.mode() {
+            // One resolution of the policy for the mode, lineage and the key: a merge is decided by
+            // one policy, and the key costs it no read of its own.
+            crate::enforcement::resolved_once(|| match self.merges.mode() {
                 _ if self.merges.away() => {
                     merging = policy.held_elsewhere(&head, inbound.body, objects);
                 }
@@ -1256,7 +1258,7 @@ impl ForgeProxy {
                     }
                 }
                 _ => {}
-            }
+            });
         }
         let mut allowed = match decision {
             Decision::Allow(allowed) => allowed,

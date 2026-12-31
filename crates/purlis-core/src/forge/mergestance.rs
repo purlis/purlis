@@ -84,6 +84,12 @@ pub trait MergeStance: Send + Sync {
         false
     }
 
+    /// **Whether the project's committed `[merge_lineage]` waits for this person's Accept**
+    /// (R-241): with [`MergeHeldBy::is_the_key_alone`], that is all a held merge is missing.
+    fn key_unaccepted(&self) -> bool {
+        false
+    }
+
     /// **Whether the chat runs on a runner or a native host** (#10651): no merge of its is carried
     /// without the person, whatever [`Self::mode`] answers, and it is told that is why.
     fn away(&self) -> bool {
@@ -179,6 +185,7 @@ pub struct PolicyMergeStance {
     mode: Box<dyn Fn() -> Mode + Send + Sync>,
     records: Records,
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
+    key_unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
     away: bool,
 }
 
@@ -297,6 +304,7 @@ impl PolicyMergeStance {
     pub fn for_chat(root: &Path, floors: ChatFloors) -> Self {
         let for_mode: PathBuf = root.to_path_buf();
         let for_unaccepted = for_mode.clone();
+        let for_the_key = for_mode.clone();
         let records = logging_to(root, &floors);
         let started = match &floors.started {
             // As its hook reads it from `PURLIS_POLICY`: what it does not spell is enforced.
@@ -329,6 +337,10 @@ impl PolicyMergeStance {
                         (unaccepted_floors.chain)().as_deref(),
                     )
             }),
+            // The project's, for every chat of it but one that runs elsewhere.
+            key_unaccepted: Box::new(move || {
+                !away && enforcement::merge_lineage_waiting(&for_the_key)
+            }),
         }
     }
 
@@ -352,6 +364,7 @@ impl PolicyMergeStance {
                 teller: None,
             },
             unaccepted: Box::new(|| false),
+            key_unaccepted: Box::new(|| false),
             away: false,
         }
     }
@@ -483,6 +496,10 @@ impl MergeStance for PolicyMergeStance {
         (self.unaccepted)()
     }
 
+    fn key_unaccepted(&self) -> bool {
+        (self.key_unaccepted)()
+    }
+
     fn away(&self) -> bool {
         self.away
     }
@@ -490,6 +507,9 @@ impl MergeStance for PolicyMergeStance {
 
 #[cfg(test)]
 mod carried_tests;
+
+#[cfg(test)]
+mod reach_tests;
 
 #[cfg(test)]
 mod refusal_tests;

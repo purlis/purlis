@@ -122,7 +122,9 @@ use purlis_core::dispatched::{
 use purlis_core::dispatchtalk::{self, Kind, Message};
 use purlis_core::hookwire::{Answer, Report};
 use purlis_core::reopen::{HandedFrom, Mode, Owed};
+use purlis_core::rested::NotRested;
 use purlis_core::state::{Event, State};
+use purlis_core::waitingwords;
 
 use crate::planes::{Held, NotTyped};
 use crate::smartclose::NotEmpty;
@@ -1037,14 +1039,9 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             } else {
                 names
             };
-            // Before it is told that it may read them. What waits for this chat alone was noted as it
-            // was left, so one of those that the app wrote with no name in it changes nothing.
-            for whose in purlis_core::handback::whose_words(held.root(), folder, names) {
-                if is_for_any || whose != purlis_core::handback::Whose::NotNamed {
-                    held.chats()
-                        .is_handed_a_kept_report(&whose, asker, id.as_deref());
-                }
-            }
+            // Before it is told that it may read them.
+            let whose = purlis_core::handback::whose_words(held.root(), folder, names);
+            is_judged_by(held, asker, id.as_deref(), &whose, is_for_any);
             if !take {
                 return task(Answered::Took {
                     taken: purlis_core::handback::own_waiting(held.root(), folder, names),
@@ -1056,6 +1053,57 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 purlis_core::handback::waiting(held.root(), own).is_empty()
             });
             task(Answered::Took { taken })
+        }
+        // The reports themselves, for a hook that reads no folder (#10619): of this chat's own, or of
+        // its place's, as the app's own record says where it is.
+        What::WaitingReports {
+            of_its_place,
+            taken_to_be_at,
+        } => {
+            use purlis_core::handback::{
+                For, HandedOver, folder_of, is_kept_for_a_place, waiting_in_one_answer,
+            };
+            let none = |kept_elsewhere: bool| {
+                task(Answered::WaitingReports {
+                    waiting: HandedOver {
+                        kept_elsewhere,
+                        ..HandedOver::default()
+                    },
+                })
+            };
+            if crate::hooks::heard_from_a_pool().is_some() {
+                // Its disk has none of them, so its hook is handed none, as ever.
+                return none(false);
+            }
+            let (id, place) = where_it_is(held, asker);
+            let of_place = place.as_ref().map(For::Place);
+            // What the hook takes for its place is no reason to hand it anything: only that some wait there
+            // is said, and only where the chat is not there.
+            let its_own = of_place.and_then(folder_of);
+            let kept_elsewhere = *of_its_place
+                && taken_to_be_at.as_ref().is_some_and(|folder| {
+                    its_own.as_ref() != Some(folder) && is_kept_for_a_place(held.root(), folder)
+                });
+            let whose = if *of_its_place {
+                of_place
+            } else {
+                Some(For::Chat(asker))
+            };
+            let Some(whose) = whose else {
+                return none(kept_elsewhere);
+            };
+            // Of its place's, what waited as it began. None until it is listed as open, as nothing says
+            // before whether it was resumed: its next turn asks again.
+            let began = began_here_at(held, asker);
+            let is_its = |name: &str| {
+                !*of_its_place
+                    || began.is_some_and(|began| purlis_core::handback::left_by(name, began))
+            };
+            let (mut waiting, whose) = waiting_in_one_answer(held.root(), whose, is_its);
+            waiting.kept_elsewhere = kept_elsewhere;
+            // Before their words leave, and of the very words that do.
+            is_judged_by(held, asker, id.as_deref(), &whose, *of_its_place);
+            task(Answered::WaitingReports { waiting })
         }
         // The messages waiting for this chat, and no other's (#9718): read, and kept until it
         // says it has them. What a chat on a pool's runner cannot read on its own disk.
@@ -1105,13 +1153,36 @@ fn where_it_is(held: &Held, chat: u32) -> (Option<String>, Option<purlis_core::a
     (at.id, place)
 }
 
-/// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it began
-/// here: none for a chat that was resumed, or that another run of this app started.
-fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<String>> {
+/// Chat `chat`, of id `id`, is about to be handed reports that hold the words of `whose`, kept for its
+/// place where `is_for_any`. What waits for a chat alone was noted as it was left, so one of those that
+/// the app wrote with no name in it changes nothing.
+fn is_judged_by(
+    held: &Held,
+    chat: u32,
+    id: Option<&str>,
+    whose: &[purlis_core::handback::Whose],
+    is_for_any: bool,
+) {
+    for whose in whose {
+        if is_for_any || *whose != purlis_core::handback::Whose::NotNamed {
+            held.chats().is_handed_a_kept_report(whose, chat, id);
+        }
+    }
+}
+
+/// When chat `chat` began here: none for a chat that was resumed, or that another run of this app
+/// started.
+fn began_here_at(held: &Held, chat: u32) -> Option<SystemTime> {
     if !held.chats().began_its_conversation_here(chat) {
         return None;
     }
-    let began = held.chats().clock_as_it_started_here(chat)?;
+    held.chats().clock_as_it_started_here(chat)
+}
+
+/// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it
+/// [began here](began_here_at).
+fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<String>> {
+    let began = began_here_at(held, chat)?;
     let waited = names
         .iter()
         .filter(|name| purlis_core::handback::left_by(name, began));
@@ -2797,8 +2868,10 @@ fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
 /// a person's Hibernate does ([`Held::hibernate_chat`]): its program ends, its conversation is
 /// kept, and a tell wakes it as the same chat. Refused for a passing reason (work of its own out,
 /// a task of its own open, a line about to start a turn of it), it waits awake, and is looked at
-/// again at its next rest. Once it sleeps, the chat that asked, which may be waiting on a request
-/// too with this task open, is looked at in turn.
+/// again at its next rest. **One whose harness does not say what work it leaves running is never
+/// put to sleep** (#11136): it ends with its report ([`crate::waitstarts::could_not_sleep`]). Once
+/// it sleeps, the chat that asked, which may be waiting on a request too with this task open, is
+/// looked at in turn.
 fn rests(held: &Held, task: u32) {
     let mut at = Some(task);
     while let Some(one) = at.take() {
@@ -2825,6 +2898,14 @@ fn hibernates_at_rest(held: &Held, task: u32) -> bool {
     {
         return false;
     }
+    // The act by hand allows this, as the person is warned of it; nobody is here. Every reason
+    // that may pass is said before it, so it is at rest.
+    let facts = crate::hibernation::facts_of(held, task, false);
+    if let Err(why @ NotRested::CannotSeeItsOwnWork) = purlis_core::rested::rested(&facts) {
+        let why = waitingwords::never_sleeps(why).to_owned();
+        crate::waitstarts::could_not_sleep(held, task, why);
+        return false;
+    }
     match held.hibernate_chat(task) {
         Ok(()) => {
             held.tell_hibernated(task);
@@ -2835,7 +2916,7 @@ fn hibernates_at_rest(held: &Held, task: u32) -> bool {
         Err(crate::hibernation::Refused::Not(_)) => false,
         Err(crate::hibernation::Refused::Said(why)) => {
             tracing::info!("purlis: waiting task {task} was not hibernated ({why})");
-            crate::waitstarts::could_not_sleep(held, task, &why);
+            crate::waitstarts::could_not_sleep(held, task, waitingwords::not_put_to_sleep(&why));
             false
         }
     }

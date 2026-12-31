@@ -2624,6 +2624,8 @@ fn merge_lineage_in_a_branch_folders_file_only_is_absent() {
         ANY_STEP
     );
     assert!(!merge_lineage_in_force(root.path()));
+    // Nor is the folder a project whose own file could be asked.
+    assert!(!merge_lineage_in_force(&folder));
 }
 
 /// S13: committed, and not accepted. An Accept of what stood before accepts nothing of it.
@@ -2683,6 +2685,8 @@ fn merge_lineage_that_is_not_a_table_holding_any_is_absent() {
         "[[merge_lineage]]\nreach = \"any\"\n",
         "[merge_lineage]\n",
         "[merge_lineage]\nreach = \"Any\"\n",
+        "[merge_lineage]\nreach = \"ANY\"\n",
+        "merge_lineage = { reach = \"any\", only = 1 }\n",
         "[merge_lineage]\nreach = [\"any\"]\n",
         "[merge_lineage]\nreach = \"any\"\nonly = 1\n",
         "[policy.merge_lineage]\nreach = \"any\"\n",

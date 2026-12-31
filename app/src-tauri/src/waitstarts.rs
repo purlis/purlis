@@ -245,10 +245,10 @@ pub(crate) fn told_why(held: &Held, found: &Found, word: WaitWord) {
     crate::dispatched::told_or_settled_later(held, told);
 }
 
-/// **Waiting task `task` could not be put to sleep, for `why`** (R-203): it is not left awake
+/// **Waiting task `task` is not put to sleep, for `why`** (R-203): it is not left awake
 /// waiting. It ends with the report it sent, and the nearest open chat above it is told why and
 /// what to do for a fix. Nothing where it waits no more, is told of a fix, or a stop has it.
-pub(crate) fn could_not_sleep(held: &Held, task: u32, why: &str) {
+pub(crate) fn could_not_sleep(held: &Held, task: u32, why: String) {
     let Some(id) = held.chats().id_of(task) else {
         return;
     };
@@ -279,10 +279,7 @@ pub(crate) fn could_not_sleep(held: &Held, task: u32, why: &str) {
                 .unwrap_or_else(|| format!("chat {task}")),
             request,
             repo,
-            became: Became::CannotWait {
-                why: waitingwords::not_put_to_sleep(why),
-                branch,
-            },
+            became: Became::CannotWait { why, branch },
         };
         let told = lineage
             .asked_by()

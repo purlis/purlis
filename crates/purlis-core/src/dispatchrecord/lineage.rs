@@ -123,13 +123,39 @@ impl<'a> Dispatches<'a> {
 
     /// [`link_on`], from this one reading.
     pub fn link_on(&self, parent: &str, child: &str, branch: &str) -> Link {
-        if !crate::enforcement::lineage_in_force(self.root) {
-            return Link::Unsaid;
-        }
+        let allowed = |link| match link {
+            Link::Task(_) if !crate::enforcement::lineage_in_force(self.root) => Link::Denied,
+            link => link,
+        };
+        let near = self.lineage(child, 1);
+        let link = match near.link_on(parent, branch) {
+            // The records further up are opened only for a chat that may be there.
+            Link::Unsaid if !near.above(parent) => {
+                let far = self.lineage(child, ABOVE_MAX_HOPS);
+                let with_the_key = allowed(far.link_beyond(parent, branch));
+                if far.above(parent) && !crate::enforcement::merge_lineage_in_force(self.root) {
+                    Link::MoreThanOneStep {
+                        name: far.name(),
+                        the_key_alone: matches!(with_the_key, Link::Task(_)),
+                    }
+                } else {
+                    with_the_key
+                }
+            }
+            link => allowed(link),
+        };
         let named = |name| open_name(self.root, child).or(name);
-        match self.lineage(child, 1).link_on(parent, branch) {
+        match link {
             Link::AnotherPersona { name } => Link::AnotherPersona { name: named(name) },
             Link::NotAbove { name } => Link::NotAbove { name: named(name) },
+            Link::Unread { name } => Link::Unread { name: named(name) },
+            Link::MoreThanOneStep {
+                name,
+                the_key_alone,
+            } => Link::MoreThanOneStep {
+                name: named(name),
+                the_key_alone,
+            },
             link => link,
         }
     }
@@ -287,15 +313,23 @@ impl Lineage {
         }
     }
 
+    /// **How `parent` stands to the chat this was loaded for, one step below it, on `branch`**:
     /// [`Self::task_on`], and where there is no such link, why, as far as the records show it
-    /// plainly.
-    pub fn link_on(&self, parent: &str, branch: &str) -> Link {
+    /// plainly. Whether lineage is allowed is its caller's to ask ([`Dispatches::link_on`]).
+    fn link_on(&self, parent: &str, branch: &str) -> Link {
         if let Some(task) = self.task_on(parent, branch) {
             return Link::Task(task);
         }
         let chat = self.chat.as_str();
-        let names_either = |text: &str| text.contains(chat) || text.contains(parent);
-        if !self.whole || self.unread.iter().any(|(_, text)| names_either(text)) {
+        if !self.reads() {
+            return Link::Unread { name: self.name() };
+        }
+        // A file that names `parent`, or the chat that asked for this one, may be a step between
+        // them.
+        let between = self.asked_by();
+        let doubted =
+            |text: &str| text.contains(parent) || between.iter().any(|one| text.contains(&one.id));
+        if self.unread.iter().any(|(_, text)| doubted(text)) {
             return Link::Unsaid;
         }
         let worked: Vec<&Record> = super::worked_in(&self.records, chat).collect();
@@ -324,22 +358,68 @@ impl Lineage {
         }
         Link::NotAbove { name: name() }
     }
+
+    /// **How `parent` stands to the chat this was loaded for at any distance it was loaded for**,
+    /// with `[merge_lineage]` in force (#10500). The conditions in their order: `parent` is above
+    /// it; `branch` is the one purlis cut for the task its own asking chat gave it, **and was not
+    /// there before**; and that task's records say whether it runs. One step below, the branch may
+    /// have been there ([`Self::link_on`]).
+    fn link_beyond(&self, parent: &str, branch: &str) -> Link {
+        let chat = self.chat.as_str();
+        if !self.above(parent) {
+            let chain = self.asked_by();
+            let on_the_way = |text: &str| {
+                text.contains(chat)
+                    || chain
+                        .iter()
+                        .take_while(|one| one.id != parent)
+                        .any(|one| text.contains(&one.id))
+            };
+            return if !self.whole || self.unread.iter().any(|(_, text)| on_the_way(text)) {
+                Link::Unread { name: self.name() }
+            } else {
+                Link::Unsaid
+            };
+        }
+        let Some(asker) = self.asker() else {
+            return Link::Unsaid;
+        };
+        let cut = super::worked_in(&self.records, chat).any(|r| {
+            super::is_task_on(r, asker, chat, branch)
+                && r.place.worktree.as_ref().is_some_and(|w| !w.there_before)
+        });
+        if !cut {
+            return Link::NotCut;
+        }
+        self.task_on(asker, branch).map_or(Link::Unsaid, Link::Task)
+    }
 }
 
 /// **How a chat stands to the chat that last pushed a branch** ([`link_on`]). Only [`Self::Task`]
 /// lets anything through: the rest say why a merge is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
-    /// Its own task, one step below it, on the branch purlis cut for that task.
+    /// Its own task, one step below it, on the branch purlis cut for that task; and with
+    /// `[merge_lineage]` in force a task any step below it.
     Task(TaskOn),
-    /// Its own task, on a branch purlis did not cut for it.
+    /// A task below it, on a branch purlis did not cut for that task.
     NotCut,
+    /// It is above that chat by more than one step, and `[merge_lineage]` is not in force.
+    /// `the_key_alone` where a merge of that branch would be [`Self::Task`] if it were.
+    MoreThanOneStep {
+        name: Option<String>,
+        the_key_alone: bool,
+    },
+    /// [`Self::Task`] but for `[policy] lineage`, which is denied.
+    Denied,
+    /// A dispatch record that says who is above that chat does not read, or could not be opened.
+    Unread { name: Option<String> },
     /// It gave that chat its task, as another persona. `name` is what the person calls it.
     AnotherPersona { name: Option<String> },
     /// No dispatch leads from it to that chat, at any distance.
     NotAbove { name: Option<String> },
-    /// None of these plainly: lineage is denied, a record does not read, a dispatch of another
-    /// kind links them, or it is more than one step.
+    /// None of these plainly: a dispatch of another kind links them, say, or more than
+    /// [`ABOVE_MAX_HOPS`] steps.
     Unsaid,
 }
 
@@ -386,8 +466,14 @@ pub fn task_on(project: &Path, parent: &str, child: &str, branch: &str) -> Optio
     lineage_of(project, child, 1).task_on(parent, branch)
 }
 
-/// [`task_on`], and why there is no such link ([`Lineage::link_on`]), from the same one load: what
-/// a merge asks. A chat is named as the person named it, where it is open; else by its record.
+/// **How chat `parent` stands to chat `child`, which last pushed `branch`**: what a merge asks, and
+/// a merge alone. One step below it, [`task_on`]'s answer. Further below, as far as
+/// [`ABOVE_MAX_HOPS`], only with the project's `[merge_lineage]` in force
+/// ([`crate::enforcement::merge_lineage_in_force`]).
+///
+/// Where it is no task of its, the first of these that is why (R-256): whose the head is, then the
+/// branch, then whether lineage is allowed. A chat is named as the person named it, where it is
+/// open; else by its record.
 pub fn link_on(project: &Path, parent: &str, child: &str, branch: &str) -> Link {
     Dispatches::of(project).link_on(parent, child, branch)
 }

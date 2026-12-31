@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use purlis_core::dispatched::Landed;
 use purlis_core::dispatchrecord::{
-    self, ABOVE_MAX_HOPS, Asked, ChatRef, Lineage, WaitsFor, lineage_of,
+    self, ABOVE_MAX_HOPS, Asked, ChatRef, Dispatches, Lineage, Link, WaitsFor, lineage_of,
 };
 use purlis_core::reopen::Mode;
 use purlis_core::requestended::{self, How};
@@ -603,26 +603,30 @@ pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
 }
 
 /// **The open chat that can still merge the request of the task whose id is `task`** once that task
-/// has ended, by the name it is shown under. By the merge rule's own link ([`Lineage::task_on`]):
-/// its asking chat, one step up, on the branch purlis cut for it. `None` is only the person.
+/// has ended, by the name it is shown under: the nearest above it that the merge rule itself lets
+/// merge the branch purlis cut for it ([`Dispatches::link_on`]), which is its asking chat alone
+/// unless `[merge_lineage]` is in force. `None` is only the person.
 pub(crate) fn can_merge(held: &Held, task: &str) -> Option<Asked> {
     let root = held.root();
-    if !purlis_core::enforcement::lineage_in_force(root) {
-        return None;
-    }
     let me = ChatRef {
         id: Some(task.to_owned()),
         ..ChatRef::default()
     };
-    let cut = dispatchrecord::latest_for(root, &me)?.place.worktree?;
-    let lineage = lineage_of(root, task, 1);
-    let asker = lineage.asked_by().into_iter().next()?;
-    if !held.chats().id_is_open(&asker.id) {
-        return None;
-    }
-    lineage.task_on(&asker.id, &cut.branch?)?;
+    let cut = dispatchrecord::latest_for(root, &me)?
+        .place
+        .worktree?
+        .branch?;
+    let dispatches = Dispatches::of(root);
+    let above = dispatches.lineage(task, ABOVE_MAX_HOPS).asked_by();
+    // One reading of the policy for every chat asked about.
+    let can = purlis_core::enforcement::resolved_once(|| {
+        above.into_iter().find(|one| {
+            held.chats().id_is_open(&one.id)
+                && matches!(dispatches.link_on(&one.id, task, &cut), Link::Task(_))
+        })
+    })?;
     Some(Asked {
-        name: held.chats().shown_name_of(&asker.id).unwrap_or(asker.name),
-        id: asker.id,
+        name: held.chats().shown_name_of(&can.id).unwrap_or(can.name),
+        id: can.id,
     })
 }
