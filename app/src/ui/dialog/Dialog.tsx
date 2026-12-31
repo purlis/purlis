@@ -227,10 +227,11 @@ function reachable(element: Element): element is HTMLElement {
  *   moves the keyboard, which is the move it remembers. Until then React Aria puts the keyboard
  *   on the dialog itself.
  * - **It goes back to what had it as the dialog opened**, or, for a dialog that took another's
- *   place, as that one did (`openersOf`), if that is still there and nothing else has taken it, as the dialog goes (a microtask after its last effect), and then
- *   `afterClose` may send it on. The window is reachable again by then; React Aria's own return,
- *   a frame later, finds the keyboard placed and leaves it. A dialog hidden with its project
- *   behind another (`gone` false) has not closed, and hands nothing back.
+ *   place, as that one did (`openersOf`), if that is still there and nothing else has taken it, as
+ *   the dialog goes (a microtask after its last effect), and then `afterClose` may send it on. The
+ *   window is reachable again by then; React Aria's own return, a frame later, finds the keyboard
+ *   placed and leaves it. A dialog hidden with its project behind another (`gone` false) has not
+ *   closed, and hands nothing back.
  */
 function DialogKeyboard({
   root,

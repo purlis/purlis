@@ -110,16 +110,20 @@ function Drawn({ onDrawn }: { onDrawn: () => void }) {
  * the list has one without saying so. **And each has a place of its own**, by where it is written:
  * a dialog that throws as it closes takes its own boundary with it, and ends at its place's, which
  * stays. So what is typed in one beside it stays too (#11035). A group written as one (a fragment,
- * a list) is one place.
+ * a list) is one place. A place is there from the first dialog drawn in it: one that has held none
+ * costs a project switch nothing.
  */
 export function DialogEdges({ children }: { children: ReactNode }) {
-  const places: ReactNode[] = Array.isArray(children) ? children : [children];
-  return places.map((one, at) => <Place key={at}>{one}</Place>);
+  const places = (Array.isArray(children) ? (children as ReactNode[]) : [children]).map(flat);
+  const [held, setHeld] = useState<ReadonlySet<number>>(new Set());
+  const asked = places.flatMap((each, at) => (each.length > 0 && !held.has(at) ? [at] : []));
+  if (asked.length > 0) setHeld(new Set([...held, ...asked]));
+  return places.map((each, at) => (held.has(at) ? <Place key={at} each={each} /> : null));
 }
 
-/** One place in the list, there while nothing is asked in it: it draws what it holds afresh once. */
-function Place({ children }: { children: ReactNode }) {
-  const each = flat(children);
+/** One place in the list, which stays while nothing is asked in it: it draws what it holds afresh
+ *  once. */
+function Place({ each }: { each: readonly ReactElement[] }) {
   return (
     <DialogEdge of={each.map((one) => String(one.key)).join(" ")} redraws>
       {each.map((one) => {
