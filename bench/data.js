@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798751516187,
+  "lastUpdate": 1798751606839,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94962,6 +94962,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6190075,
             "unit": "ms",
             "extra": "median of 5 runs: 100.943, 101.310, 101.619, 101.841, 102.370 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b63529241b3c8fe46dc22f6f6593d85321d4a55c",
+          "message": "A turn that begins by a tool is followed in the session host (#11120) (#11191)\n\n* A prompt is known over the session host's own restart (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a prompt was handed on with is taken back before any later line is answered (#10601)\n\n- A line heard of a chat waits until what was handed on is taken back, whichever line told of it.\n- A prompt is not handed on where the next turn may be one that no line began.\n- A paste that has begun counts as words until it has ended.\n- The change note and the ADR say that only a restart of one version hands chats over, that a\n  session that starts anew ends a sandboxed chat's not known, and what a home with no window can't\n  tell yet (#11121).\n- Tests for work that is out now, a key that goes in as the host leaves its chats, and a prompt that\n  nothing says was let go of.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The server home's page says that an update is no restart that hands chats over (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A copy of a line this host heard is told from one that no host heard (#11121)\n\nWith no window a hook keeps a copy of each line, though the host heard it. After a restart each copy\nmade the chat's prompt not known again, past the end of its own turn.\n\n- The host marks a line as heard once it took in what the line says of the prompt, never from a drain.\n- A look at the spool answers one of three: none missed, not settled yet, missed. What it can't tell\n  or check under the chat's own key counts as missed.\n- What is not settled is not known for who asks then alone. A key typed meanwhile still sticks.\n- That a sequence was drained no longer counts as a missed line by itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A look at a chat's spool counts only while its folder stays as it was (#11121)\n\n- The host lists the names, reads the files before the board is held, and lists the names again under\n  it. A line that comes or goes in between counts as missed.\n- A line that is still being written, or still being heard, counts as missed too.\n- The ADR lists all that the host can't tell.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A Ctrl+S inside a paste counts as words put aside too (#11139)\n\nADR 0139 says what ends a paste, and what was not measured.\n\nCloses #11139\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The spool tests wait out a slow disk (#11139)\n\nTests only: they spool their lines with a longer wait than a hook's one second.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A turn that begins by a tool is followed in the session host (#11120)\n\nThe line that says a tool of the chat's own began reaches what the host keeps of\nthe chat's prompt, with a window and with none, before its hook is answered.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T20:07:20Z",
+          "tree_id": "e7f35b4284061375d330d0badba87bb02eea23f1",
+          "url": "https://github.com/purlis/purlis/commit/b63529241b3c8fe46dc22f6f6593d85321d4a55c"
+        },
+        "date": 1798751582970,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.677273,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.672, 0.677, 0.682, 0.691 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.557318000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.357, 16.416, 16.557, 16.674, 16.678 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6298475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.076, 101.299, 101.630, 101.932, 102.015 ms"
           }
         ]
       }
