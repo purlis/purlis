@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use purlis_usage_data::recording::Recording;
 use purlis_usage_data::{
-    Blocked, FILE, Fact, GitReason, Host, LOCK_FILE, Marks, Milestone, Terms, UsageData, WATCH_FILE,
+    Blocked, FILE, Fact, GitReason, Host, LOCK_FILE, Marks, Milestone, SENT_FILE, Terms, UsageData,
+    WATCH_FILE,
 };
 use serde_json::json;
 
@@ -221,6 +222,82 @@ fn after_a_purlis_the_disk_refused_the_state_what_may_have_happened_is_passed() 
     assert!(recorded.is_err());
     opens(&rig.device());
     assert!(!told(&rig, ANSWERED));
+}
+
+/// The folder lets nothing be made, replaced or deleted in it, and is mended later.
+#[cfg(unix)]
+#[test]
+fn a_watch_that_can_be_neither_written_nor_deleted_passes_what_may_have_happened() {
+    use std::os::unix::fs::PermissionsExt;
+    type Runs = fn(&Rig);
+    let each: [(&str, Runs); 4] = [
+        ("it does not record", |rig| {
+            under_do_not_track(rig).stop_watching().unwrap();
+        }),
+        ("a milestone happens as it does not record", |rig| {
+            let paused = under_do_not_track(rig);
+            assert!(!paused.record(ANSWERED, at(DAY_ONE)).unwrap());
+        }),
+        ("a milestone is not kept", |rig| {
+            assert!(rig.device().record(ANSWERED, at(DAY_ONE)).is_err());
+        }),
+        ("another purlis's mark is found", |rig| {
+            let theirs = marks(&[30], &[]);
+            let now = at(DAY_ONE) + days(3);
+            let _ = rig.device().keep_watch(Some(&theirs), everything, now);
+        }),
+    ];
+    for (why, runs) in each {
+        let rig = said_yes();
+        let mode = |mode| {
+            std::fs::set_permissions(rig.dir(), PermissionsExt::from_mode(mode)).unwrap();
+        };
+        mode(0o500);
+        let refused = std::fs::write(rig.dir().join("made"), "").is_err();
+        runs(&rig);
+        mode(0o700);
+        if !refused {
+            return; // Run as root, who is refused nothing.
+        }
+        opens(&rig.device());
+        assert!(!told(&rig, ANSWERED), "{why}");
+    }
+}
+
+/// Neither the words nor the times it holds are in what leaves, nor in what the person is shown of
+/// it.
+#[test]
+fn nothing_of_the_watch_leaves_or_is_listed_as_sent() {
+    let rig = Rig::new();
+    let time = 1_798_123_456;
+    rig.device()
+        .say_yes_after(&[], &BTreeSet::from([time]), at(DAY_ONE))
+        .unwrap();
+    let device = rig.device();
+    let now = at(DAY_ONE) + days(1);
+    device
+        .keep_watch(Some(&marks(&[time], &[])), everything, now)
+        .unwrap();
+    assert!(device.record(ANSWERED, now).unwrap());
+    assert!(device.record(Fact::PersonActed, now).unwrap());
+    let waiting = device.standing(now).unwrap().waiting.unwrap();
+    assert!(rig.run(&device, now, days(3)) >= 1);
+
+    let said = |text: &str| text.contains(&time.to_string()) || text.contains("seen");
+    assert!(said(&rig.json(WATCH_FILE).to_string()), "it is kept");
+    assert!(!said(&waiting), "{waiting}");
+    for request in rig.recording.received() {
+        assert!(!said(&request.body), "{}", request.body);
+        assert!(
+            !request.body.contains("first_task_dispatched"),
+            "it only waits"
+        );
+    }
+    for sent in device.standing(now + days(3)).unwrap().sent {
+        assert!(!said(&sent.bytes), "{}", sent.bytes);
+    }
+    let kept = std::fs::read_to_string(rig.dir().join(SENT_FILE)).unwrap();
+    assert!(!said(&kept), "{kept}");
 }
 
 /// A file main wrote before there was a watch.

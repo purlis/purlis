@@ -293,8 +293,13 @@ pub(crate) fn may_watch(dir: &Path) -> bool {
         .any(|name| std::fs::symlink_metadata(dir.join(name)).is_ok())
 }
 
+/// Ends the watch. Where the folder lets nothing be deleted the file is emptied, which reads as none.
 pub(crate) fn delete_watch(dir: &Path) -> io::Result<()> {
-    delete(dir, WATCH_FILE)
+    delete(dir, WATCH_FILE).or_else(|why| {
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).truncate(true);
+        open.open(dir.join(WATCH_FILE)).map(|_| ()).map_err(|_| why)
+    })
 }
 
 /// What is kept: nothing, where the file is missing or is not one of purlis's. An error is the

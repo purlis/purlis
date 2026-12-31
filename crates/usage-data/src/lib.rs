@@ -269,7 +269,8 @@ impl UsageData {
         };
         self.change_then(asked, |kept, new| {
             if *new && self.sends(kept) == Sends::Yes {
-                self.watch(&Milestone::ALL, there.clone());
+                // Nothing is watched where it fails: the one before was deleted above.
+                let _ = self.watch(&Milestone::ALL, there.clone());
             }
         })?;
         Ok(())
@@ -370,7 +371,7 @@ impl UsageData {
             let mut watched = Milestone::ALL.to_vec();
             watched.retain(|one| !judged.contains(one));
             // Written though it may watch nothing yet: it is gone below if anything ends it meanwhile.
-            self.watch(&watched, there);
+            self.watch(&watched, there)
         })?;
         if judged.is_empty() {
             return Ok(());
@@ -381,11 +382,12 @@ impl UsageData {
         self.note_passed(&passed, now)?;
         self.under_a_yes(|| {
             // One that is gone was ended after this was judged: the next look judges again.
-            if let Some(mut watch) = kept::read_watch(&self.dir) {
-                let judged = judged.iter().map(|one| one.word().to_owned());
-                watch.milestones.extend(judged);
-                self.write_watch(&watch);
-            }
+            let Some(mut watch) = kept::read_watch(&self.dir) else {
+                return Ok(());
+            };
+            let judged = judged.iter().map(|one| one.word().to_owned());
+            watch.milestones.extend(judged);
+            self.write_watch(&watch)
         })
     }
 
@@ -401,27 +403,27 @@ impl UsageData {
         kept::delete_watch(&self.dir)
     }
 
-    /// Watches `milestones`. Where that cannot be kept nothing is watched, which is only cautious.
-    fn watch(&self, milestones: &[Milestone], seen: BTreeSet<u64>) {
+    /// Watches `milestones`. Where that cannot be kept nothing is watched, which is only cautious. It
+    /// fails where what was watched before can be neither replaced nor ended.
+    fn watch(&self, milestones: &[Milestone], seen: BTreeSet<u64>) -> io::Result<()> {
         self.write_watch(&Watch {
             milestones: milestones.iter().map(|one| one.word().into()).collect(),
             seen,
-        });
+        })
     }
 
-    fn write_watch(&self, watch: &Watch) {
-        if kept::read_watch(&self.dir).as_ref() != Some(watch)
-            && kept::write_watch(&self.dir, watch).is_err()
-        {
-            let _ = kept::delete_watch(&self.dir);
+    fn write_watch(&self, watch: &Watch) -> io::Result<()> {
+        if kept::read_watch(&self.dir).as_ref() == Some(watch) {
+            return Ok(());
         }
+        kept::write_watch(&self.dir, watch).or_else(|_| kept::delete_watch(&self.dir))
     }
 
     /// Runs `act` with the lock held, where a yes still stands.
-    fn under_a_yes(&self, act: impl FnOnce()) -> io::Result<()> {
+    fn under_a_yes(&self, act: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         let _held = kept::lock(&self.dir)?;
         if self.sends(&kept::read(&self.dir)?) == Sends::Yes {
-            act();
+            act()?;
         }
         Ok(())
     }
