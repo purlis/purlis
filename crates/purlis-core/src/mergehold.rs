@@ -974,6 +974,15 @@ impl Ruleset {
         }
     }
 
+    /// Why the lock is still to be read, in the words of the read that did not give it, where it is
+    /// ([`Self::still_to_read`]).
+    pub(crate) fn unread_why(&self) -> Option<&str> {
+        match self {
+            Ruleset::Unknown(why) | Ruleset::NotYet(why) if self.still_to_read() => Some(why),
+            _ => None,
+        }
+    }
+
     /// The state this read gives, as a row shows it.
     pub fn seen(&self) -> Seen {
         match self {
@@ -1800,6 +1809,27 @@ impl Waits {
         self.facts.required.stands()
     }
 
+    /// **What a press needs and could not read** (#10785, #11165): what its own read did not give,
+    /// or a lock the ask has no answered read of. A lock the forge refuses for good is an answer
+    /// the row showed, and does not stand in the way.
+    fn left_unread(&self) -> Option<NotMerged> {
+        let lock = self.facts.ruleset.unread_why();
+        let what = match self.asking.unread.first() {
+            Some(what) => *what,
+            None if lock.is_some() => Unread::Lock,
+            None => return None,
+        };
+        // The row's own words where it has any, so the two never give two reasons.
+        let why = lock.or(self.asking.lock_why.as_deref());
+        Some(NotMerged::Unread {
+            what,
+            act: self.act,
+            why: why
+                .filter(|_| what == Unread::Lock)
+                .map(crate::askshown::said_inertly),
+        })
+    }
+
     /// **The refusal of every press while none is offered**: its required checks can't be read
     /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), one failed
     /// ([`NotMerged::ChecksFailed`]), it waits for them ([`NotMerged::WaitsForChecks`]), the state
@@ -2012,15 +2042,21 @@ pub enum NotMerged {
         .act.button()
     )]
     StatusAlone { checks: String, act: LandAs },
-    /// **The press could not read a fact the person was asked of** (#10785): whether it changed
-    /// is not known, so nothing was done, and what they were asked still stands.
+    /// **The press could not read a fact it needs** (#10785): how it stands is not known, so
+    /// nothing was done, and what the person was asked still stands. For the lock, `why` is the
+    /// reason its read gave (#11165).
     #[error(
-        "purlis could not read {} from the forge just now, so nothing was done. Your answer still \
-         stands: press {} again",
+        "purlis could not read {} from the forge just now{}, so nothing was done. Your answer \
+         still stands: press {} again",
         .what.what(),
+        .why.as_ref().map(|why| format!(" ({why})")).unwrap_or_default(),
         .act.button()
     )]
-    Unread { what: Unread, act: LandAs },
+    Unread {
+        what: Unread,
+        act: LandAs,
+        why: Option<String>,
+    },
 }
 
 /// **The merge asks the app holds**, until the person answers.
@@ -2556,11 +2592,8 @@ impl Holds {
             if held[at].facts.ruleset.seen() != seen {
                 return Err(NotMerged::RulesetChanged);
             }
-            if let Some(what) = held[at].asking.unread.first().copied() {
-                return Err(NotMerged::Unread {
-                    what,
-                    act: held[at].act,
-                });
+            if let Some(why) = held[at].left_unread() {
+                return Err(why);
             }
             // The ask stays listed while the forge is called, marked as being performed.
             held[at].performing = Some(Running {

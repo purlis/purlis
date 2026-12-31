@@ -341,7 +341,8 @@ fn a_fact_the_press_could_not_read_performs_nothing_and_keeps_the_yes() {
             (
                 Err(NotMerged::Unread {
                     what,
-                    act: LandAs::Merge
+                    act: LandAs::Merge,
+                    why: (what == Unread::Lock).then(|| LATE.to_owned()),
                 }),
                 0
             )
@@ -380,6 +381,7 @@ fn a_fact_a_press_could_not_read_stays_unread_until_a_read_gives_it() {
         Err(NotMerged::Unread {
             what: Unread::Lock,
             act: LandAs::Merge,
+            why: Some(LATE.to_owned()),
         }),
         0,
     );
