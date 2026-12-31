@@ -8,11 +8,15 @@
 //! was moved, so a purlis that closed between the two finds it there and only clears, and an older
 //! purlis that keeps another setup there since has that one moved too. A pool the setup made is
 //! never turned back into a draft: chats may be set to run on it.
+//!
+//! An older purlis that runs beside this one writes the file under the pools' lock, so it is moved
+//! under both locks. Where the old keys can't be cleared, a mark beside the draft says that this
+//! setup was moved, so a draft finished or discarded since is not made again from them.
 
 use sha2::{Digest, Sha256};
 
 use super::super::{
-    CHOICES_FILE, Choices, counted_from_chats, kept_pools, pool_of, proved, read_kept,
+    CHOICES_FILE, Choices, counted_from_chats, kept_pools, pool_of, proved, read_kept, setup_on,
 };
 use super::*;
 
@@ -37,11 +41,33 @@ pub(super) fn old_file(config: &Path) -> PathBuf {
     crate::machine::dir(config).join(CHOICES_FILE)
 }
 
+/// How long the pools' lock is waited for, for another read that moves the same setup. An add
+/// holds it for minutes, and the setup is moved at a later read then.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether the file holds a setup not moved yet, or may: one that can't be read counts.
+pub(super) fn is_waiting(config: &Path) -> bool {
+    read_raw(config).map_or(true, |raw| holds_a_setup(&raw))
+}
+
 /// Moves the setup, where the file holds one. Nothing is written, and no lock taken, where not.
 pub(super) fn moved(config: &Path) -> Result<(), Refused> {
     if !holds_a_setup(&read_raw(config)?) {
         return Ok(());
     }
+    let Some(_pools) =
+        crate::machine::Lock::named_within(config, crate::machine::RUNNERS_LOCK, PATIENCE)
+    else {
+        return Err(Refused::Other(
+            "a pool is being added or changed, so the setup kept there shows once that is done"
+                .to_owned(),
+        ));
+    };
+    moved_locked(config)
+}
+
+/// [`moved`], under the pools' lock.
+pub(super) fn moved_locked(config: &Path) -> Result<(), Refused> {
     let _locked = lock(config);
     let mut raw = read_raw(config)?;
     if !holds_a_setup(&raw) {
@@ -58,22 +84,59 @@ pub(super) fn moved(config: &Path) -> Result<(), Refused> {
     }
     proved.put_into(&mut raw);
 
-    let machine = choices.connect.clone();
-    if pool_of(&choices, &kept).is_none()
-        && was_chosen(&choices)
-        && !folder(config).join(id.file()).exists()
-    {
-        let mut draft = draft_of(id.clone(), choices);
-        // The one started last is the one Pool setup is on, which this is.
-        draft.started = after_every_other(config, draft.started);
-        write(config, &id, &to_json(&draft))?;
+    if !folder(config).join(mark_of(&id)).exists() {
+        let made = pool_of(&choices, &kept).map(str::to_owned);
+        let mut wrote = false;
+        if (made.is_some() || was_chosen(&choices)) && !folder(config).join(id.file()).exists() {
+            setup_on::write(config, made.as_deref())?;
+            if made.is_none() {
+                let mut draft = draft_of(id.clone(), choices);
+                // The one started last is the one Pool setup is on, which this is.
+                draft.started = after_every_other(config, draft.started);
+                write(config, &id, &to_json(&draft))?;
+                wrote = true;
+            }
+        }
+        mark(config, &id).inspect_err(|_| {
+            // Moved again whole, rather than made again later from keys nothing says were moved.
+            if wrote {
+                let _ = std::fs::remove_file(folder(config).join(id.file()));
+            }
+        })?;
     }
     write_raw(config, &raw)?;
-    // A machine no draft took is discarded, with what was kept of its trust.
-    if let Some(machine) = &machine {
-        copies::forget(config, machine);
-    }
+    unmark(config);
     Ok(())
+}
+
+/// The mark that the setup `id` is made of was moved.
+fn mark_of(id: &DraftId) -> String {
+    format!("{id}{MOVED}")
+}
+
+const MOVED: &str = ".moved";
+
+fn mark(config: &Path, id: &DraftId) -> Result<(), Refused> {
+    PrivateDirectory::open(&crate::machine::dir(config))
+        .and_then(|_| PrivateDirectory::open(&folder(config)))
+        .and_then(|folder| folder.replace_file(&mark_of(id), b""))
+        .map_err(|why| Refused::Other(format!("the pool draft could not be written: {why}")))
+}
+
+/// The old keys are cleared, so no mark is needed, this one's or an earlier one's.
+fn unmark(config: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder(config)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with(MOVED))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Whether the person was setting a pool up. The operator's image and a machine alone are what

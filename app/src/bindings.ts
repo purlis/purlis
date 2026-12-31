@@ -5054,10 +5054,17 @@ export const commands = {
 	 *  answered.
 	 */
 	poolSetupStopWaiting: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_stop_waiting")),
-	/**  **Keeps the name typed on the Pool step**, or none, so coming back finds it. */
-	poolSetupName: (name: string | null) => typedError<null, string>(__TAURI_INVOKE("pool_setup_name", { name })),
-	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
-	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
+	/**
+	 *  **Keeps the name typed on the Pool step**, or none, so coming back finds it: in `draft`, the one
+	 *  the window shows, whose name it has as `shown`. Answers the draft it is in, which is a new one
+	 *  where none was shown. Refused where that draft is gone, or its name is another by now.
+	 */
+	poolSetupName: (draft: string | null, shown: string | null, name: string | null) => typedError<string | null, string>(__TAURI_INVOKE("pool_setup_name", { draft, shown, name })),
+	/**
+	 *  **Keeps that this setup goes on with pool `name`**, once it has made it from `draft`, the one the
+	 *  window showed: that draft goes, and no other.
+	 */
+	poolSetupPool: (draft: string | null, name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { draft, name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
 	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. `on` is the
@@ -5078,8 +5085,10 @@ export const commands = {
 	 *  runs, a team's image held to the contract first. `start` is the id the window named as Create
 	 *  was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
 	 *  under way (`start_chat_step`), the runner image's download among them, as Start chat does.
+	 *  `draft` is the one the window shows: it goes once the pool is made, Pool setup goes on with that
+	 *  pool, and a refusal is kept in it.
 	 */
-	poolSetupCreate: (adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { adding, start })),
+	poolSetupCreate: (draft: string | null, adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { draft, adding, start })),
 	/**
 	 *  **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
 	 *  recorded on pool `pool`, each of `taking_off` taken off it, then each of `signing_in` signed in
@@ -17870,6 +17879,12 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
+/**  A pool being set up whose file can't be read (ADR 0144): the file, and why. */
+export type PoolSetupNotRead = {
+	file: string,
+	why: string,
+};
+
 /**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
@@ -17971,6 +17986,13 @@ export type PoolSetupShown = {
 	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
 	 */
 	machine?: string | null,
+	/**
+	 *  **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+	 *  next, so a press never lands in a draft started since. None where nothing is chosen yet.
+	 */
+	draft?: string | null,
+	/**  **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else. */
+	not_read?: PoolSetupNotRead[] | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */

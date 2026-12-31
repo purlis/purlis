@@ -493,12 +493,46 @@ describe("PoolSetup", () => {
         false,
       ),
     );
-    expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
     await screen.findByRole("heading", { name: "Choose the profiles for this pool" });
-    expect(calls.find((call) => call.cmd === "pool_setup_pool")?.args).toMatchObject({
-      name: "dev-box",
+    // Create ends the draft and goes on with the pool itself: nothing is asked for after it.
+    expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
+  });
+
+  it("names the draft shown and the name it held with each name kept, and with Create (ADR 0144)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => "01first",
+      pool_setup_create: () => ({ breaks: [] }),
     });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const kept = () =>
+      calls.filter((call) => call.cmd === "pool_setup_name").map((call) => call.args);
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(kept()).toEqual([{ draft: null, shown: null, name: "dev" }]);
+    await user.type(box, "-box");
+    await user.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+        adding: { name: "dev-box" },
+      }),
+    );
+    expect(kept().at(-1)).toEqual({ draft: "01first", shown: "dev", name: "dev-box" });
+  });
+
+  it("names a pool being set up that can't be read, and goes on with another (ADR 0144)", async () => {
+    core(() => ({
+      ...CHOSEN,
+      not_read: [{ file: "/c/pool-drafts/a.json", why: "it is damaged" }],
+    }));
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText("A pool you were setting up can't be read")).toBeTruthy();
+    expect(screen.getByText("/c/pool-drafts/a.json: it is damaged")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Name your pool" })).toBeTruthy();
   });
 
   it("keeps the name typed when the person goes back a step and returns", async () => {
@@ -651,7 +685,11 @@ describe("Options and See what this does (#4481)", () => {
     const shown = calls.filter((call) => call.cmd === "pool_setup_command").pop();
     const sent = calls.find((call) => call.cmd === "pool_setup_create");
     // The shown command's pool, and this press's Start (#8489).
-    expect(sent?.args).toEqual({ ...(shown?.args as object), start: expect.any(String) });
+    expect(sent?.args).toEqual({
+      ...(shown?.args as object),
+      draft: null,
+      start: expect.any(String),
+    });
   });
 
   it("refuses a limit that isn't a number before anything is sent", async () => {
@@ -733,6 +771,7 @@ describe("Options and See what this does (#4481)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue to sign-ins" }));
     await waitFor(() =>
       expect(calls.find((call) => call.cmd === "pool_setup_pool")?.args).toEqual({
+        draft: null,
         name: "dev-box",
       }),
     );

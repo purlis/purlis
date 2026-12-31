@@ -231,8 +231,8 @@ pub fn recheck<'a>(
     kubectl: Result<&crate::clusterpool::Kubectl, String>,
     now: u64,
 ) -> Result<bool, Refused> {
-    let on = on.into();
-    let mut choices = on.choices()?;
+    let on = on.into().kept();
+    let choices = on.choices()?;
     let Some(asked) = choices.admin.clone().filter(|asked| asked.ready.is_none()) else {
         return Ok(false);
     };
@@ -250,8 +250,11 @@ pub fn recheck<'a>(
         return Ok(false);
     }
     // The wait may have ended, or be another by now: then nothing is ready.
-    let now_waits = On::from(on.config).choices()?.admin;
-    if now_waits.as_ref() != Some(&asked) {
+    let Ok(on) = on.again() else {
+        return Ok(false);
+    };
+    let mut choices = on.choices()?;
+    if choices.admin.as_ref() != Some(&asked) {
         return Ok(false);
     }
     choices.admin = Some(Asked {

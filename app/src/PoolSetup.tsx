@@ -28,6 +28,7 @@ import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NativeHost } from "./poolsetup/NativeHost";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
+import { NotReadNotice } from "./poolsetup/NotReadNotice";
 import { SetupLeftNotice } from "./poolsetup/SetupLeftNotice";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
@@ -684,6 +685,7 @@ function PoolSetupGuide({
         <div className="pool-setup-main">
           <div className="pool-setup-page">
             {left && <SetupLeftNotice left={left} />}
+            <NotReadNotice files={setup.not_read ?? []} />
             {trouble && (
               <Notice
                 cause="pool-setup.where"
@@ -756,6 +758,7 @@ function PoolSetupGuide({
                 contexts={setup.contexts}
                 image={releaseImage}
                 pool={setup.pool}
+                draft={setup.draft ?? null}
                 onOpenPools={() => {
                   if (setup.pool !== null) pickPool(setup.pool, "settings");
                 }}

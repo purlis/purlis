@@ -29,6 +29,27 @@ fn drafts_of(config: &Path) -> Vec<Draft> {
     found.drafts
 }
 
+fn here(config: &Path) -> Here<'_> {
+    Here {
+        config,
+        plane: None,
+        docker: None,
+        engine: Err("no engine here".to_owned()),
+        kubectl: Err("no kubectl here"),
+    }
+}
+
+/// Damages the one draft there is, and answers its file.
+fn damage_the_draft(config: &Path) -> PathBuf {
+    let name = format!("{}.json", drafts_of(config)[0].id());
+    let folder = crate::machine::dir(config).join("pool-drafts");
+    purlis_same_user::PrivateDirectory::open(&folder)
+        .unwrap()
+        .replace_file(&name, b"{")
+        .unwrap();
+    folder.join(name)
+}
+
 fn an_image() -> String {
     format!("{}@sha256:{}", install::OPERATOR_REPOSITORY, "d".repeat(64))
 }
@@ -98,7 +119,7 @@ fn forgetting_what_was_never_kept_makes_no_draft() {
 fn a_function_given_the_draft_shown_refuses_it_once_its_answer_moved() {
     let config = config();
     choose_name(config.path(), Some("builds")).unwrap();
-    let shown = drafts::current(config.path()).unwrap();
+    let shown = drafts::current(config.path());
     choose_name(config.path(), Some("theirs")).unwrap();
 
     let refused = choose_name((config.path(), shown.clone()), Some("mine"));
@@ -271,13 +292,7 @@ fn a_pool_an_older_setup_made_is_finished_from_its_row_with_its_skips_and_its_pr
     let untried = |of: &[&str]| of.iter().map(|one| (*one).to_owned()).collect();
     let expected: BTreeSet<String> = untried(&["dev-box"]);
     assert_eq!(unfinished(config.path()).unwrap(), expected);
-    let here = Here {
-        config: config.path(),
-        plane: None,
-        docker: None,
-        engine: Err("no engine here".to_owned()),
-        kubectl: Err("no kubectl here"),
-    };
+    let here = here(config.path());
     let setup = read(&here, Some("dev-box")).unwrap();
     assert_eq!(
         (setup.pool.as_deref(), setup.kind),
@@ -305,26 +320,54 @@ fn a_draft_that_cannot_be_read_costs_no_pool_its_skips_or_its_proof() {
     a_pool_kept(config.path(), "dev-box");
     skip(config.path(), "dev-box", StepId::Identity).unwrap();
     choose_name(config.path(), Some("builds")).unwrap();
-    let id = drafts_of(config.path())[0].id().to_string();
-    purlis_same_user::PrivateDirectory::open(
-        &crate::machine::dir(config.path()).join("pool-drafts"),
-    )
-    .unwrap()
-    .replace_file(&format!("{id}.json"), b"{")
-    .unwrap();
+    damage_the_draft(config.path());
 
     tried(config.path(), "dev-box", 9).unwrap();
     assert!(unfinished(config.path()).unwrap().is_empty());
     let proved = proved::read(config.path()).unwrap();
     assert_eq!(proved.skipped["dev-box"], [StepId::Identity]);
-    assert!(
-        read_choices(config.path()).is_err(),
-        "the draft itself is never read as none"
-    );
+}
+
+/// One draft that can't be read is named, and the person starts another beside it.
+#[test]
+fn a_draft_that_cannot_be_read_is_named_and_another_is_started_beside_it() {
+    let config = config();
+    choose_name(config.path(), Some("builds")).unwrap();
+    let damaged = damage_the_draft(config.path());
+
+    let found = resumed(&here(config.path())).unwrap();
+    let named: Vec<_> = found.not_read.iter().map(|one| one.path.clone()).collect();
+    assert_eq!(named, [damaged.clone()]);
+    assert_eq!((found.name, found.draft), (None, None));
+
+    start_adding(config.path()).unwrap();
+    choose_name(config.path(), Some("second")).unwrap();
+    let found = resumed(&here(config.path())).unwrap();
+    assert_eq!(found.name.as_deref(), Some("second"));
+    assert_eq!(found.not_read.len(), 1, "and it is named still");
+    assert_eq!(std::fs::read_to_string(damaged).unwrap(), "{");
 }
 
 #[test]
-fn a_pool_removed_is_forgotten_by_the_draft_that_made_it() {
+fn a_draft_goes_once_its_pool_is_made_and_pool_setup_stays_on_the_pool() {
+    let config = config();
+    a_pool_kept(config.path(), "dev-box");
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    choose_pool(config.path(), "dev-box").unwrap();
+    assert!(drafts_of(config.path()).is_empty());
+    let found = resumed(&here(config.path())).unwrap();
+    assert_eq!(found.setup.pool.as_deref(), Some("dev-box"));
+
+    let left = start_adding(config.path()).unwrap().expect("one was left");
+    assert_eq!(
+        (left.pool.as_deref(), left.kind),
+        (Some("dev-box"), Some(Kind::Docker))
+    );
+    assert_eq!(resumed(&here(config.path())).unwrap().setup.pool, None);
+}
+
+#[test]
+fn a_pool_removed_is_forgotten_by_the_setup_that_made_it() {
     let config = config();
     a_pool_kept(config.path(), "dev-box");
     choose_kind(config.path(), Kind::Docker).unwrap();
@@ -332,7 +375,7 @@ fn a_pool_removed_is_forgotten_by_the_draft_that_made_it() {
     let locked = runners::lock(config.path());
     runners::forget_pool_locked(config.path(), "dev-box", &locked).unwrap();
     drop(locked);
-    assert_eq!(drafts_of(config.path())[0].pool, None);
+    assert_eq!(read_choices(config.path()).unwrap().pool, None);
 }
 
 /* ---------- work ---------- */
@@ -353,7 +396,7 @@ fn work_says_it_is_under_way_and_a_setup_with_no_draft_yet_has_one_by_then() {
 fn a_refusal_of_a_draft_discarded_during_the_add_brings_none_back() {
     let config = config();
     choose_kind(config.path(), Kind::Docker).unwrap();
-    let draft = drafts::current(config.path()).unwrap().unwrap();
+    let draft = drafts::current(config.path()).unwrap();
     drafts::discard(config.path(), &draft).unwrap();
     let why = Refused::Other("no room".into());
     declined::keep_unless_kept((config.path(), Some(draft)), "builds", "", &why);
@@ -381,4 +424,277 @@ fn a_pool_removed_leaves_no_proof_to_the_next_of_its_name() {
     assert!(forgotten.is_err(), "the draft could not be written");
     let proved = proved::read(config.path()).unwrap();
     assert!(proved.tried.is_empty() && proved.skipped.is_empty());
+}
+
+/* ---------- the copies of a machine's TLS files ---------- */
+
+fn a_draft_on(config: &Path, machine: Chosen) -> Draft {
+    drafts::start(config, |draft| {
+        draft.place = Some(Kind::RemoteDocker);
+        draft.machine = Some(machine);
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// `machine` with every file of it in `folder`.
+fn on_files_in(machine: &Chosen, folder: &Path) -> Chosen {
+    Chosen {
+        tls: Some(crate::tlsroute::Files {
+            ca: folder.join("ca.pem"),
+            cert: folder.join("cert.pem"),
+            key: crate::tlsroute::KeyFrom::File(folder.join("key.pem")),
+        }),
+        ..machine.clone()
+    }
+}
+
+#[test]
+fn a_draft_that_names_a_folder_above_the_copies_costs_nothing_there() {
+    let config = config();
+    let (machine, folder) = a_machine_on_copies(config.path());
+    let kept = crate::dockercontext::kept_tls_dir(config.path());
+    let odd = kept.join("not-a-copy");
+    std::fs::create_dir(&odd).unwrap();
+    std::fs::create_dir(kept.join("A".repeat(32))).unwrap();
+    std::fs::write(kept.join("b".repeat(32)), "a file").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("ca.pem"), "theirs").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), kept.join("c".repeat(32))).unwrap();
+    choose_operator_image(config.path(), Some(&an_image())).unwrap();
+    let home = crate::machine::dir(config.path());
+
+    for named in [
+        kept.join(".."),
+        kept.join("."),
+        kept.join("c".repeat(32)),
+        odd.clone(),
+        kept.clone(),
+    ] {
+        let draft = a_draft_on(config.path(), on_files_in(&machine, &named));
+        drafts::discard(config.path(), &draft).unwrap();
+        assert!(home.join("pool-drafts").is_dir(), "{}", named.display());
+        assert!(odd.is_dir(), "{}", named.display());
+    }
+
+    assert_eq!(drafts_of(config.path()).len(), 1, "the other draft stands");
+    assert!(outside.path().join("ca.pem").exists());
+    assert!(kept.join("A".repeat(32)).is_dir());
+    assert!(kept.join("b".repeat(32)).is_file());
+    #[cfg(unix)]
+    assert!(kept.join("c".repeat(32)).is_symlink());
+    assert!(!folder.exists(), "and a copy nothing names went");
+}
+
+/// A machine or a kind chosen in place of the one trusted.
+#[test]
+fn copies_go_once_another_machine_or_kind_is_chosen() {
+    for change in [
+        (|config| choose_machine(config, Some("ssh://me@build-box"), None))
+            as fn(&Path) -> Result<(), Refused>,
+        |config| choose_kind(config, Kind::Docker),
+    ] {
+        let config = config();
+        let (machine, folder) = a_machine_on_copies(config.path());
+        a_draft_on(config.path(), machine);
+        change(config.path()).unwrap();
+        assert!(!folder.exists());
+    }
+}
+
+/// purlis closed after it kept the copies and before anything named them.
+#[test]
+fn copies_nothing_ever_named_go_with_the_next_sweep() {
+    let config = config();
+    let (_, folder) = a_machine_on_copies(config.path());
+    choose_name(config.path(), Some("builds")).unwrap();
+    start_adding(config.path()).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+fn copies_stay_while_a_draft_cannot_be_read_or_a_pool_is_being_changed() {
+    let config = config();
+    let (machine, folder) = a_machine_on_copies(config.path());
+    choose_name(config.path(), Some("builds")).unwrap();
+    let damaged = damage_the_draft(config.path());
+    let draft = a_draft_on(config.path(), machine.clone());
+    drafts::discard(config.path(), &draft).unwrap();
+    assert!(folder.exists(), "the damaged one may name them");
+
+    std::fs::remove_file(damaged).unwrap();
+    let draft = a_draft_on(config.path(), machine);
+    let held = runners::lock(config.path());
+    drafts::discard(config.path(), &draft).unwrap();
+    assert!(folder.exists(), "a pool may be made on them");
+    drop(held);
+    drafts::copies::sweep(config.path());
+    assert!(!folder.exists());
+}
+
+#[test]
+fn copies_a_pool_runs_on_stay() {
+    let config = config();
+    let (machine, folder) = a_machine_on_copies(config.path());
+    let remote = crate::tlsroute::Remote {
+        route: crate::tlsroute::Route::parse(&machine.route).unwrap(),
+        files: machine.tls.clone().unwrap(),
+        pin: crate::tlsroute::Pin {
+            ca: crate::tlsroute::Fingerprint::of_der(b"the CA"),
+            engine: "ENGINE".into(),
+        },
+    };
+    let pool = crate::runners::tests::pool("lab", runners::Set::default())
+        .on_engine(Some(runners::RemoteEngine::Tls(remote)));
+    runners::record_pool(config.path(), &pool).unwrap();
+    let draft = a_draft_on(config.path(), machine);
+    drafts::discard(config.path(), &draft).unwrap();
+    assert!(folder.join("key.pem").exists());
+}
+
+/// Both on a draft and on none, as `purlis pool add` is.
+#[test]
+fn a_draft_discarded_while_its_machine_is_contacted_leaves_the_copies_until_that_ends() {
+    let config = config();
+    let (machine, folder) = a_machine_on_copies(config.path());
+    let draft = a_draft_on(config.path(), machine.clone());
+    drafts::under_way(
+        config.path(),
+        &draft,
+        drafts::WorkKind::Trust,
+        None,
+        |draft| {
+            drafts::discard(config.path(), draft).unwrap();
+            assert!(folder.join("key.pem").exists(), "it is read still");
+        },
+    )
+    .unwrap();
+    assert!(!folder.exists());
+
+    let (_, folder) = a_machine_on_copies(config.path());
+    let draft = a_draft_on(config.path(), machine);
+    drafts::contacting(config.path(), || {
+        drafts::discard(config.path(), &draft).unwrap();
+        assert!(folder.join("key.pem").exists());
+    })
+    .unwrap();
+    assert!(!folder.exists());
+}
+
+/* ---------- a press that ends after another draft was started ---------- */
+
+/// Add a pool, and the first answers of its draft, while the first one's work runs.
+fn another_started_meanwhile(config: &Path) -> Draft {
+    start_adding(config).unwrap();
+    choose_name(config, Some("second")).unwrap();
+    choose_machine(config, Some("ssh://me@second-box"), None).unwrap();
+    drafts_of(config).pop().unwrap()
+}
+
+#[test]
+fn a_pool_made_late_changes_nothing_of_a_draft_started_since() {
+    let config = config();
+    a_pool_kept(config.path(), "first");
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    let choices = read_choices(config.path()).unwrap();
+    let adding = (drafts::WorkKind::AddPool, None);
+    let second = under_way(config.path(), &choices, adding, |on| {
+        let second = another_started_meanwhile(config.path());
+        choose_pool(on, "first").unwrap();
+        second
+    })
+    .unwrap();
+
+    assert_eq!(drafts_of(config.path()), [second]);
+    assert_eq!(read_choices(config.path()).unwrap().pool, None);
+}
+
+#[test]
+fn a_draft_beside_another_goes_alone_as_its_pool_is_made() {
+    let config = config();
+    a_pool_kept(config.path(), "first");
+    let start = || drafts::start(config.path(), |_| Ok(())).unwrap();
+    let (first, second) = (start(), start());
+    go_on_with(config.path(), Some(first.id().as_str()), "first").unwrap();
+    assert_eq!(drafts_of(config.path()), [second]);
+    assert_eq!(read_choices(config.path()).unwrap().pool, None);
+    // Gone by now, and the pool stands: nothing to say.
+    go_on_with(config.path(), Some(first.id().as_str()), "first").unwrap();
+}
+
+#[test]
+fn a_trust_or_a_refusal_that_ends_late_is_in_no_draft_started_since() {
+    let config = config();
+    choose_machine(config.path(), Some("ssh://me@build-box"), None).unwrap();
+    let choices = read_choices(config.path()).unwrap();
+    let before = choices.connect.clone().unwrap();
+    let remote = crate::runners::Remote {
+        route: crate::sshroute::Route::parse("ssh://me@build-box/var/run/docker.sock").unwrap(),
+        pin: crate::sshroute::Pin {
+            host_key: crate::sshroute::HostKey::parse(
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
+            )
+            .unwrap(),
+            engine: crate::sshroute::EnginePin::Docker("NEW:ENGINE".into()),
+        },
+    };
+    let why = Refused::Other("no room".into());
+    let adding = (drafts::WorkKind::AddPool, None);
+    let second = under_way(config.path(), &choices, adding, |on| {
+        let second = another_started_meanwhile(config.path());
+        assert!(trusted(on.clone(), &remote).is_err());
+        assert!(restore_machine(on.clone(), &before).is_err());
+        declined::keep_unless_kept(on, "first", "ssh://me@build-box", &why);
+        second
+    })
+    .unwrap();
+    assert_eq!(drafts_of(config.path()), [second]);
+}
+
+/// The window names the first of two drafts.
+#[test]
+fn an_add_keeps_its_refusal_in_the_draft_it_was_asked_in() {
+    let config = config();
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    let first = drafts::current(config.path()).unwrap();
+    let second = drafts::start(config.path(), |_| Ok(())).unwrap();
+    let on = On::named(config.path(), Some(first.id().as_str())).unwrap();
+    declined::kept_after::<()>(
+        on.again().unwrap(),
+        "builds",
+        "",
+        Err(Refused::Other("no room".into())),
+        |()| true,
+    )
+    .unwrap_err();
+    let found = drafts_of(config.path());
+    assert_eq!(found.iter().filter(|one| one.refused.is_some()).count(), 1);
+    assert_eq!(found.last(), Some(&second));
+}
+
+/* ---------- the name typed, as the window sends it ---------- */
+
+#[test]
+fn a_name_typed_goes_to_the_draft_shown_and_only_over_the_name_shown() {
+    let config = config();
+    let id = rename(config.path(), None, None, Some("b")).unwrap();
+    let id = id.expect("the draft it started");
+    let named = |shown, name| rename(config.path(), Some(&id), Some(shown), Some(name));
+    assert_eq!(named("b", "builds").unwrap(), Some(id.clone()));
+    assert!(named("b", "bui").is_err(), "it moved since");
+    assert!(
+        rename(config.path(), None, None, Some("x")).is_err(),
+        "one is there"
+    );
+    let other = drafts::start(config.path(), |_| Ok(())).unwrap();
+    named("builds", "builders").unwrap();
+    let found = drafts_of(config.path());
+    assert_eq!(found[0].name.as_deref(), Some("builders"));
+    assert_eq!(
+        found.last(),
+        Some(&other),
+        "the current one is left as it is"
+    );
+    assert!(rename(config.path(), Some("gone"), None, Some("x")).is_err());
 }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use purlis_session_protocol::hostlink::Pinned;
 
+use super::{Chosen, On};
 use crate::dockerpool::{Docker, Image, PURLIS_RUNNER_IMAGE};
 use crate::driver::{Driver as _, Here, OnDocker};
 use crate::runners::{Pool, Refused, Set};
@@ -80,13 +81,16 @@ impl Asked {
 /// **The Docker context the pool made on `route` keeps** (#6268): the one named on the command,
 /// else the one Connect read that same machine from.
 pub fn context_for(config: &Path, asked: &Asked, route: &str) -> Result<Option<String>, Refused> {
-    if let Some(name) = &asked.docker_context {
-        return Ok(Some(name.clone()));
-    }
-    Ok(super::read_choices(config)?
-        .connect
-        .filter(|chosen| crate::dockercontext::same_route(&chosen.route, route))
-        .and_then(|chosen| chosen.docker_context))
+    let chosen = super::read_choices(config)?.connect;
+    Ok(context_of(chosen.as_ref(), asked, route))
+}
+
+fn context_of(chosen: Option<&Chosen>, asked: &Asked, route: &str) -> Option<String> {
+    asked.docker_context.clone().or_else(|| {
+        chosen
+            .filter(|chosen| crate::dockercontext::same_route(&chosen.route, route))
+            .and_then(|chosen| chosen.docker_context.clone())
+    })
 }
 
 /// What [`create`] did.
@@ -287,6 +291,17 @@ pub fn remote_of(
     docker: &Docker,
     asked: &Asked,
 ) -> Result<Option<crate::runners::RemoteEngine>, Refused> {
+    let chosen = super::read_choices(config)?.connect;
+    remote_from(config, chosen.as_ref(), docker, asked)
+}
+
+/// [`remote_of`], with `chosen` what Connect kept in the draft it is asked in.
+fn remote_from(
+    config: &Path,
+    chosen: Option<&Chosen>,
+    docker: &Docker,
+    asked: &Asked,
+) -> Result<Option<crate::runners::RemoteEngine>, Refused> {
     let Some(on) = asked
         .on
         .as_deref()
@@ -296,7 +311,7 @@ pub fn remote_of(
         return Ok(None);
     };
     if crate::tlsroute::is_tcp(on) {
-        return tls_remote_of(config, docker, on, asked).map(|remote| Some(remote.into()));
+        return tls_remote_of(config, chosen, docker, on, asked).map(|remote| Some(remote.into()));
     }
     let identity = asked
         .identity
@@ -306,9 +321,9 @@ pub fn remote_of(
     let route = super::connecting::route_of(on, identity.map(Path::new))
         .map_err(|finding| Refused::Other(super::connect_said(&finding)))?;
     let trust = asked.trust.as_deref().map(str::trim);
-    let kept = super::read_choices(config)?.connect.and_then(|chosen| {
+    let kept = chosen.and_then(|chosen| {
         let kept = chosen.route_read().ok()?;
-        let pin = chosen.trusted?;
+        let pin = chosen.trusted.clone()?;
         // The same machine, as the same user and port; a socket or a key file asked for must be
         // the kept one's, and one left out is the kept one's.
         let same = kept.host() == route.host()
@@ -352,19 +367,20 @@ pub fn remote_of(
 /// With no fingerprint, refused with the CA's, to check and give.
 fn tls_remote_of(
     config: &Path,
+    chosen: Option<&Chosen>,
     docker: &Docker,
     on: &str,
     asked: &Asked,
 ) -> Result<crate::tlsroute::Remote, Refused> {
     let route = crate::tlsroute::Route::parse(on).map_err(Refused::Other)?;
-    let chosen = super::read_choices(config)?.connect.filter(|chosen| {
+    let chosen = chosen.filter(|chosen| {
         crate::tlsroute::Route::parse(&chosen.route).ok().as_ref() == Some(&route)
     });
     // The files given, else those Connect kept for this same machine (the window's Pool step).
     let Some(files) = asked
         .tls
         .as_ref()
-        .or_else(|| chosen.as_ref().and_then(|chosen| chosen.tls.as_ref()))
+        .or_else(|| chosen.and_then(|chosen| chosen.tls.as_ref()))
     else {
         return Err(Refused::Other(crate::sshroute::PLAIN_TCP.to_owned()));
     };
@@ -372,10 +388,7 @@ fn tls_remote_of(
     // Files read from a Docker context are Docker's: the pool runs on purlis's own copies of them
     // (#6268), and what Connect kept for this machine is those same copies where it trusted them.
     let read_once = asked.docker_context.is_some()
-        || (asked.tls.is_none()
-            && chosen
-                .as_ref()
-                .is_some_and(|chosen| chosen.docker_context.is_some()));
+        || (asked.tls.is_none() && chosen.is_some_and(|chosen| chosen.docker_context.is_some()));
     let copies = if read_once {
         Some(
             crate::dockercontext::tls_copies_at(config, files, route.host())
@@ -386,7 +399,7 @@ fn tls_remote_of(
     };
     let trust = asked.trust.as_deref().map(str::trim);
     let kept = chosen.and_then(|chosen| {
-        let pin = chosen.trusted_tls?;
+        let pin = chosen.trusted_tls.clone()?;
         let same = crate::tlsroute::Route::parse(&chosen.route).ok()? == route
             && chosen.tls.as_ref() == Some(copies.as_ref().unwrap_or(files));
         let confirmed = trust.is_none_or(|trust| {
@@ -434,13 +447,14 @@ pub fn marked_on_connect(
     config: &Path,
     remote: &crate::runners::RemoteEngine,
 ) -> Result<bool, Refused> {
-    let Some(chosen) = super::read_choices(config)?.connect else {
-        return Ok(false);
-    };
-    let Some(kept) = chosen.pin_json() else {
-        return Ok(false);
-    };
-    Ok(chosen.owned && kept == remote.pin_json() && same_machine(&chosen.route, remote))
+    let chosen = super::read_choices(config)?.connect;
+    Ok(chosen.is_some_and(|chosen| marked(&chosen, remote)))
+}
+
+fn marked(chosen: &Chosen, remote: &crate::runners::RemoteEngine) -> bool {
+    chosen.owned
+        && chosen.pin_json() == Some(remote.pin_json())
+        && same_machine(&chosen.route, remote)
 }
 
 /// Whether the route Connect kept, `route`, reaches the machine `remote` names.
@@ -467,42 +481,51 @@ pub fn create(
     asked: &Asked,
     desktop: &Pinned,
 ) -> Result<Created, Refused> {
-    // The draft it is asked in, before the add: one discarded during it is not brought back.
-    let draft = super::drafts::current(config).ok().flatten();
-    let made = make(config, docker, asked, desktop);
+    super::drafts::contacting(config, || {
+        create_on(&On::from(config).kept(), docker, asked, desktop)
+    })?
+}
+
+/// [`create`], asked in the draft `on`, which is read once and is the only one written to: one
+/// started during the add is left as it is, and one discarded during it is not brought back.
+pub(super) fn create_on(
+    on: &On<'_>,
+    docker: &Docker,
+    asked: &Asked,
+    desktop: &Pinned,
+) -> Result<Created, Refused> {
+    let made = make(on, docker, asked, desktop);
     // A refused add keeps the pool, as Refused, with its reason (#7191).
-    match asked.pool() {
-        Ok(pool) => super::declined::kept_after(
-            (config, draft),
+    match (asked.pool(), on.again()) {
+        (Ok(pool), Ok(on)) => super::declined::kept_after(
+            on,
             pool.name(),
             asked.on.as_deref().unwrap_or_default(),
             made,
             |made| *made == Created::Added,
         ),
-        Err(_) => made,
+        _ => made,
     }
 }
 
-fn make(
-    config: &Path,
-    docker: &Docker,
-    asked: &Asked,
-    desktop: &Pinned,
-) -> Result<Created, Refused> {
-    let remote = remote_of(config, docker, asked)?;
+fn make(on: &On<'_>, docker: &Docker, asked: &Asked, desktop: &Pinned) -> Result<Created, Refused> {
+    let config = on.config;
+    let chosen = on.choices()?.connect;
+    let chosen = chosen.as_ref();
+    let remote = remote_from(config, chosen, docker, asked)?;
     let context = match &remote {
         Some(crate::runners::RemoteEngine::Ssh(remote)) => {
-            context_for(config, asked, &remote.route.spelled())?
+            context_of(chosen, asked, &remote.route.spelled())
         }
         Some(crate::runners::RemoteEngine::Tls(remote)) => {
-            context_for(config, asked, &remote.route.spelled())?
+            context_of(chosen, asked, &remote.route.spelled())
         }
         None => None,
     };
     // Marked as the person answered on Connect, for the pin they answered for (#6271).
-    let owned = match &remote {
-        Some(remote) => marked_on_connect(config, remote)?,
-        None => false,
+    let owned = match (chosen, &remote) {
+        (Some(chosen), Some(remote)) => marked(chosen, remote),
+        _ => false,
     };
     let pool = asked
         .pool()
@@ -524,16 +547,18 @@ fn make(
     }
     OnDocker::adding(here, pool.clone(), docker.clone()).prepare(desktop)?;
     if pool.on_another_machine() {
-        // What Connect kept is the pool's now.
-        super::forget_machine(config)?;
+        // What Connect kept is the pool's now. The pool stands whatever this says.
+        if let Err(why) = on.again().and_then(super::forget_machine) {
+            tracing::warn!("purlis: a pool draft keeps the machine of a pool made on it: {why}");
+        }
     }
     Ok(Created::Added)
 }
 
 /// **[`create`], as Pool setup makes the pool**: the draft says the add is under way for as long as
-/// it takes. `purlis pool add` is no draft's, and calls [`create`].
+/// it takes, and goes once the pool is made. `purlis pool add` is no draft's, and calls [`create`].
 pub fn create_in_setup<'a>(
-    on: impl Into<super::On<'a>>,
+    on: impl Into<On<'a>>,
     docker: &Docker,
     asked: &Asked,
     desktop: &Pinned,
@@ -544,8 +569,25 @@ pub fn create_in_setup<'a>(
         on.config,
         &choices,
         (super::drafts::WorkKind::AddPool, None),
-        |_| create(on.config, docker, asked, desktop),
+        |on| create_and_go_on(&on, docker, asked, desktop),
     )?
+}
+
+/// [`create_on`], and Pool setup goes on with the pool it made.
+pub(super) fn create_and_go_on(
+    on: &On<'_>,
+    docker: &Docker,
+    asked: &Asked,
+    desktop: &Pinned,
+) -> Result<Created, Refused> {
+    let made = create_on(on, docker, asked, desktop)?;
+    if made == Created::Added {
+        // The pool stands whatever this says, so a failure here is never a refusal of the add.
+        if let Err(why) = super::choose_pool(on.clone(), asked.name.trim()) {
+            tracing::warn!("purlis: Pool setup could not go on with a pool it made: {why}");
+        }
+    }
+    Ok(made)
 }
 
 #[cfg(test)]

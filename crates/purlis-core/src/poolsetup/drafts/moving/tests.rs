@@ -121,7 +121,7 @@ fn a_setup_that_made_no_pool_becomes_one_draft_with_every_answer() {
     assert_eq!(draft.admin.as_ref().unwrap().ready, Some(9));
     assert_eq!(draft.made.as_ref().unwrap().cluster, "uid-1");
     assert_eq!(draft.refused.as_ref().unwrap().reason, "no room");
-    assert_eq!(draft.pool, None);
+    assert_eq!(setup_on::read(config.path()), None);
     assert_eq!(draft.work(), []);
     assert_eq!(
         file_now(config.path()),
@@ -174,6 +174,8 @@ fn a_pool_made_and_not_tried_stays_a_pool_not_tried_yet() {
     let untried = BTreeSet::from(["dev-box".to_owned()]);
     assert_eq!(unfinished(config.path()).unwrap(), untried);
     assert_eq!(file_now(config.path()).get("pool"), None);
+    let on = setup_on::read(config.path());
+    assert_eq!(on.as_deref(), Some("dev-box"), "and Pool setup stays on it");
 }
 
 #[test]
@@ -206,7 +208,8 @@ fn a_setup_whose_pool_is_gone_is_a_draft_without_it() {
     let [draft] = &drafts(config.path())[..] else {
         panic!("one draft")
     };
-    assert_eq!((draft.place, &draft.pool), (Some(Kind::Docker), &None));
+    assert_eq!(draft.place, Some(Kind::Docker));
+    assert_eq!(setup_on::read(config.path()), None);
 }
 
 /* ---------- a crash, and builds side by side ---------- */
@@ -334,4 +337,84 @@ fn a_damaged_draft_costs_no_pool_its_proof_or_its_skips() {
     assert!(unfinished(config.path()).unwrap().is_empty());
     let kept = proved::read(config.path()).unwrap();
     assert_eq!(kept.skipped["dev-box"], [StepId::Identity]);
+}
+
+/* ---------- an old file that can't be cleared, and an older purlis at once ---------- */
+
+/// Takes every name a write of the old file would go through, so that none of it is written.
+fn the_old_file_cannot_be_written(config: &Path) -> Vec<PathBuf> {
+    let parts: Vec<PathBuf> = (0..=64)
+        .map(|n| format!(".{CHOICES_FILE}.{}.{n}.part", std::process::id()))
+        .map(|name| crate::machine::dir(config).join(name))
+        .collect();
+    for part in &parts {
+        std::fs::write(part, "").unwrap();
+    }
+    parts
+}
+
+fn marks(config: &Path) -> usize {
+    std::fs::read_dir(folder(config))
+        .unwrap()
+        .filter(|one| {
+            let path = one.as_ref().unwrap().path();
+            path.extension().is_some_and(|kind| kind == "moved")
+        })
+        .count()
+}
+
+#[test]
+fn a_setup_whose_old_keys_cannot_be_cleared_does_not_come_back_once_it_is_finished() {
+    let config = config();
+    older_file(config.path(), &a_whole_setup());
+    let in_the_way = the_old_file_cannot_be_written(config.path());
+
+    let found = all(config.path());
+
+    let [draft] = &found.drafts[..] else {
+        panic!("one draft: {found:?}")
+    };
+    assert_eq!(found.not_read.len(), 1, "and the old file is named");
+    assert_eq!(file_now(config.path()), a_whole_setup());
+    // Finished: the draft goes.
+    a_pool_kept(config.path(), "builds");
+    made(config.path(), Some(draft.id()), "builds").unwrap();
+    assert!(all(config.path()).drafts.is_empty(), "it came back");
+    assert_eq!(
+        setup_on::read(config.path()).as_deref(),
+        Some("builds"),
+        "nor is Pool setup taken off its pool"
+    );
+
+    for one in in_the_way {
+        std::fs::remove_file(one).unwrap();
+    }
+    assert!(drafts(config.path()).is_empty());
+    assert_eq!(file_now(config.path()).get("kind"), None);
+    assert_eq!(marks(config.path()), 0);
+}
+
+#[test]
+fn no_mark_is_left_once_a_setup_is_moved() {
+    let config = config();
+    older_file(config.path(), &a_whole_setup());
+    assert_eq!(drafts(config.path()).len(), 1);
+    assert_eq!(marks(config.path()), 0);
+}
+
+/// An older purlis writes the file under the pools' lock.
+#[test]
+fn a_setup_is_not_moved_while_the_pools_lock_is_held_and_is_at_the_next_read() {
+    let config = config();
+    older_file(config.path(), &a_whole_setup());
+    let held = runners::lock(config.path());
+
+    let found = all(config.path());
+
+    assert!(found.drafts.is_empty(), "{found:?}");
+    let named: Vec<_> = found.not_read.iter().map(|one| &one.path).collect();
+    assert_eq!(named, [&old_file(config.path())]);
+    assert_eq!(file_now(config.path()), a_whole_setup());
+    drop(held);
+    assert_eq!(drafts(config.path()).len(), 1);
 }

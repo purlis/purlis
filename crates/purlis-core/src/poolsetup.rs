@@ -49,6 +49,7 @@ pub mod native;
 pub mod pinchange;
 pub mod plugin;
 mod proved;
+mod setup_on;
 pub mod signins;
 pub mod timing;
 pub mod trying;
@@ -580,7 +581,8 @@ pub struct Choices {
     pub name: Option<String>,
     /// That no pool had `name` when it was typed: one that has it now was made since, by hand.
     pub name_free: bool,
-    /// The pool this setup made, which it goes on with. A name typed never picks a pool.
+    /// The pool this setup made, which it goes on with, its draft gone ([`setup_on`]). A name typed
+    /// never picks a pool.
     pub pool: Option<String>,
     /// The steps skipped on each pool.
     pub skipped: BTreeMap<String, Vec<StepId>>,
@@ -641,19 +643,68 @@ impl<'a> From<(&'a Path, Option<drafts::Draft>)> for On<'a> {
     }
 }
 
-impl On<'_> {
+impl<'a> On<'a> {
+    /// **The draft `id` names**, or none where none was shown, as it is on file now. What a press in
+    /// a window acts on, whichever draft Pool setup is on by the time it ends. Refused where that
+    /// draft is gone.
+    pub fn named(config: &'a Path, id: Option<&str>) -> Result<On<'a>, Refused> {
+        let shown = match id {
+            // One there is by now is one the window hasn't shown.
+            None if drafts::current(config).is_some() => return Err(drafts::moved_since_shown()),
+            None => None,
+            Some(id) => Some(drafts::read(config, &draft_id(id)?)?),
+        };
+        Ok(On {
+            config,
+            shown: Some(shown),
+        })
+    }
+
+    /// This draft for the whole of a press: where a config home alone was given, the one Pool setup
+    /// is on now, and no other later.
+    #[must_use]
+    pub fn kept(self) -> On<'a> {
+        let shown = self.shown.unwrap_or_else(|| drafts::current(self.config));
+        On {
+            config: self.config,
+            shown: Some(shown),
+        }
+    }
+
+    /// The same draft as it is on file now, for a later write of the same press. Refused where it
+    /// was discarded since.
+    fn again(&self) -> Result<On<'a>, Refused> {
+        let shown = match &self.shown {
+            Some(Some(draft)) => Some(Some(drafts::read(self.config, draft.id())?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        Ok(On {
+            config: self.config,
+            shown,
+        })
+    }
+
     /// Its answers, which a write holds to what was shown.
-    fn choices(&self) -> Result<Choices, Refused> {
+    pub fn choices(&self) -> Result<Choices, Refused> {
         let draft = match &self.shown {
             Some(shown) => shown.clone(),
-            None => drafts::current(self.config)?,
+            None => drafts::current(self.config),
         };
-        Ok(Choices::of(draft, proved::read(self.config)?))
+        let kept = read_kept(self.config)?;
+        // The old file says it where a setup kept there is not moved yet.
+        let pool = setup_on::read(self.config).or_else(|| kept.pool.clone());
+        Ok(Choices::of(draft, pool, proved::Proved::of(&kept)))
     }
 }
 
+fn draft_id(id: &str) -> Result<drafts::DraftId, Refused> {
+    drafts::DraftId::parse(id)
+        .ok_or_else(|| Refused::Other("that is no pool draft of this machine's".to_owned()))
+}
+
 impl Choices {
-    fn of(draft: Option<drafts::Draft>, proved: proved::Proved) -> Choices {
+    fn of(draft: Option<drafts::Draft>, pool: Option<String>, proved: proved::Proved) -> Choices {
         let answers = draft.clone().unwrap_or_else(drafts::Draft::new);
         Choices {
             kind: answers.place,
@@ -663,7 +714,7 @@ impl Choices {
             operator_image: answers.cluster.image,
             name: answers.name,
             name_free: answers.name_free,
-            pool: answers.pool,
+            pool,
             admin: answers.admin,
             made: answers.made,
             connect: answers.machine,
@@ -2371,6 +2422,11 @@ struct Held {
 /// Refused where an answer they change is not on file as it was read. What pools proved or had
 /// skipped is not written here ([`proved::change`]).
 fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
+    let before = choices
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.machine.as_ref());
+    let machine_moved = before != choices.connect.as_ref();
     let mut draft = choices.draft.clone().unwrap_or_else(drafts::Draft::new);
     draft.place = choices.kind;
     draft.cluster = drafts::Cluster {
@@ -2381,12 +2437,16 @@ fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
     };
     draft.name = choices.name;
     draft.name_free = choices.name_free;
-    draft.pool = choices.pool;
     draft.admin = choices.admin;
     draft.made = choices.made;
     draft.machine = choices.connect;
     draft.refused = choices.declined;
-    drafts::save(config, choices.draft.as_ref(), draft)
+    drafts::save(config, choices.draft.as_ref(), draft)?;
+    if machine_moved {
+        // What was kept of the machine before it.
+        drafts::copies::sweep(config);
+    }
+    Ok(())
 }
 
 /// **Keeps the kind chosen on Where.** It changes nothing else on this machine.
@@ -2521,8 +2581,11 @@ pub fn forget_machine<'a>(on: impl Into<On<'a>>) -> Result<(), Refused> {
 pub fn restore_machine<'a>(on: impl Into<On<'a>>, before: &Chosen) -> Result<(), Refused> {
     let on = on.into();
     let mut choices = on.choices()?;
-    // A draft discarded since is not brought back.
-    if choices.draft.is_none() {
+    // A draft discarded since is not brought back, nor is a machine chosen since replaced.
+    let another = choices.connect.as_ref().is_none_or(|now| {
+        now.route != before.route && !crate::dockercontext::same_route(&before.route, &now.route)
+    });
+    if choices.draft.is_none() || another {
         return Ok(());
     }
     choices.connect = Some(before.clone());
@@ -2985,22 +3048,48 @@ fn kept_pools(config: &Path) -> Result<Vec<String>, Refused> {
     Ok(names)
 }
 
-/// **Keeps that this setup goes on with pool `name`**, once it has made it. Refused for a pool
-/// this machine doesn't keep.
+/// **Keeps the name typed on the Pool step in the draft `draft`**, or in a new one where the window
+/// showed none, and answers which draft holds it. Refused, with nothing written, where that draft's
+/// name is no longer `shown`, the one the window has.
+pub fn rename(
+    config: &Path,
+    draft: Option<&str>,
+    shown: Option<&str>,
+    name: Option<&str>,
+) -> Result<Option<String>, Refused> {
+    let on = On::named(config, draft)?;
+    if on.choices()?.name.as_deref() != shown {
+        return Err(drafts::moved_since_shown());
+    }
+    choose_name(on, name)?;
+    Ok(match draft {
+        Some(draft) => Some(draft.to_owned()),
+        None => drafts::current(config).map(|draft| draft.id().to_string()),
+    })
+}
+
+/// **Keeps that this setup goes on with pool `name`**, once it has made it: its draft goes, and the
+/// pool's own row takes over. Refused for a pool this machine doesn't keep.
 pub fn choose_pool<'a>(on: impl Into<On<'a>>, name: &str) -> Result<(), Refused> {
-    let on = on.into();
-    if !kept_pools(on.config)?.iter().any(|one| one == name) {
+    let on = on.into().kept();
+    let draft = on.shown.as_ref().and_then(Option::as_ref);
+    made_from(on.config, draft.map(drafts::Draft::id), name)
+}
+
+/// **[`choose_pool`], for the draft a window names**, which may be gone by the time its pool is
+/// made: then the pool stands, on its own row, and Pool setup is left on what it shows.
+pub fn go_on_with(config: &Path, draft: Option<&str>, name: &str) -> Result<(), Refused> {
+    let draft = draft.map(draft_id).transpose()?;
+    made_from(config, draft.as_ref(), name)
+}
+
+fn made_from(config: &Path, draft: Option<&drafts::DraftId>, name: &str) -> Result<(), Refused> {
+    if !kept_pools(config)?.iter().any(|one| one == name) {
         return Err(Refused::Other(format!(
             "there is no pool named {name} on this machine"
         )));
     }
-    let mut choices = on.choices()?;
-    choices.pool = Some(name.to_owned());
-    choices.name = None;
-    choices.name_free = false;
-    // What Connect kept is the pool's now (#6266).
-    choices.connect = None;
-    write_choices(on.config, choices)
+    drafts::made(config, draft, name)
 }
 
 /// **Where the person stopped** ([`resumed`]).
@@ -3013,6 +3102,11 @@ pub struct Resumed {
     pub noticed: bool,
     /// The name a new pool is recommended: one no pool here has.
     pub recommended: String,
+    /// The draft its answers are in, for the window to name in what it asks for next.
+    pub draft: Option<String>,
+    /// Each file of a pool being set up that can't be read. It stops nothing else, and the person
+    /// starts another.
+    pub not_read: Vec<drafts::NotRead>,
 }
 
 /// **Where the person stopped**: the setup of the pool it made where that is still kept, else of a
@@ -3025,7 +3119,8 @@ pub fn resumed(here: &Here<'_>) -> Result<Resumed, Refused> {
 
 /// **[`resumed`], with what a press of Connect just found** laid over Connect's facts (#6266).
 pub fn resumed_pressed(here: &Here<'_>, pressed: Option<Pressed>) -> Result<Resumed, Refused> {
-    let choices = read_choices(here.config)?;
+    let mut found = drafts::all(here.config);
+    let choices = On::from((here.config, found.drafts.pop())).choices()?;
     let kept = kept_pools(here.config)?;
     let on = pool_of(&choices, &kept);
     let mut setup = read_pressed(here, on, pressed)?;
@@ -3037,9 +3132,11 @@ pub fn resumed_pressed(here: &Here<'_>, pressed: Option<Pressed>) -> Result<Resu
         .collect();
     Ok(Resumed {
         setup,
+        draft: choices.draft.map(|draft| draft.id().to_string()),
         name: choices.name,
         noticed,
         recommended,
+        not_read: found.not_read,
     })
 }
 
@@ -3086,12 +3183,16 @@ fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
 /// Starting new forgets what this setup chose, and nothing of any pool's: each pool keeps its
 /// skips and its proof. The answer is what it forgot ([`Left`]), for the windows to say.
 pub fn start_adding<'a>(on: impl Into<On<'a>>) -> Result<Option<Left>, Refused> {
-    let on = on.into();
+    let on = on.into().kept();
     let choices = on.choices()?;
-    let left = left_by(&choices, &kept_pools(on.config)?);
+    let left = left_by(on.config, &choices, &kept_pools(on.config)?)?;
     // Before the pool this setup made is forgotten, so it stays the one left unfinished.
     proved_since_chats(on.config, choices.pool.as_deref())?;
+    let pool = choices.pool.clone();
     replace_the_draft(on.config, choices)?;
+    if let Some(pool) = pool {
+        setup_on::leave(on.config, &pool)?;
+    }
     Ok(left)
 }
 
@@ -3109,18 +3210,30 @@ pub struct Left {
 }
 
 /// What a new setup would replace of `choices`, where anything was chosen.
-fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
+fn left_by(config: &Path, choices: &Choices, kept: &[String]) -> Result<Option<Left>, Refused> {
     if let Some(pool) = pool_of(choices, kept) {
-        return Some(Left {
+        return Ok(Some(Left {
             pool: Some(pool.to_owned()),
             name: None,
-            kind: choices.kind,
-        });
+            kind: Some(kind_kept(config, pool)?),
+        }));
     }
-    (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
-        pool: None,
-        name: choices.name.clone(),
-        kind: choices.kind,
+    Ok(
+        (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
+            pool: None,
+            name: choices.name.clone(),
+            kind: choices.kind,
+        }),
+    )
+}
+
+/// The kind of pool `pool`, which this machine keeps.
+fn kind_kept(config: &Path, pool: &str) -> Result<Kind, Refused> {
+    let docker = runners::pools(config)?;
+    Ok(match docker.iter().find(|one| one.name() == pool) {
+        Some(one) if one.on_another_machine() => Kind::RemoteDocker,
+        Some(_) => Kind::Docker,
+        None => Kind::Cluster,
     })
 }
 
@@ -3128,9 +3241,9 @@ fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
 /// was seen to start on ([`tried`], [`chat_started_on`]), the proof a setup ends on. Read from
 /// what is kept alone, so Docker being down never makes a finished setup look unfinished.
 pub fn unfinished(config: &Path) -> Result<BTreeSet<String>, Refused> {
-    // A draft that can't be read costs no pool its proof.
-    let on = drafts::current(config).ok().flatten();
-    let proved = proved_since_chats(config, on.as_ref().and_then(|draft| draft.pool.as_deref()))?;
+    // An older purlis's setup says which pool it made, and is counted as it is moved.
+    let _ = drafts::all(config);
+    let proved = proved_since_chats(config, setup_on::read(config).as_deref())?;
     Ok(kept_pools(config)?
         .into_iter()
         .filter(|pool| !proved.tried.contains_key(pool))
@@ -3163,10 +3276,20 @@ fn counted_from_chats(
 
 /// What each pool proved, [`counted_from_chats`] first where that was never done.
 fn proved_since_chats(config: &Path, made: Option<&str>) -> Result<proved::Proved, Refused> {
-    let proved = proved::read(config)?;
+    let mut proved = proved::read(config)?;
     if proved.tried_from_chats.is_some() {
         return Ok(proved);
     }
+    // An older purlis that runs beside this one writes the file under the pools' lock. While that
+    // is held, they are counted for this answer, and kept by a later one.
+    let Some(_pools) = crate::machine::Lock::named_within(
+        config,
+        crate::machine::RUNNERS_LOCK,
+        std::time::Duration::ZERO,
+    ) else {
+        counted_from_chats(config, &mut proved, made)?;
+        return Ok(proved);
+    };
     proved::change(config, |proved| counted_from_chats(config, proved, made))
 }
 
@@ -3275,11 +3398,12 @@ pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused
         return Ok(());
     }
     let locked = runners::lock(config);
-    let on = drafts::current(config).ok().flatten();
+    // An older purlis's setup says which pool it made, and is counted as it is moved.
+    let _ = drafts::all_under_the_pools_lock(config);
+    let made = setup_on::read(config);
     let mut gained = false;
     proved::change(config, |proved| {
-        let made = on.as_ref().and_then(|draft| draft.pool.as_deref());
-        counted_from_chats(config, proved, made)?;
+        counted_from_chats(config, proved, made.as_deref())?;
         gained =
             !proved.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool);
         if gained {
@@ -3318,19 +3442,14 @@ pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refuse
         proved.skipped.remove(pool);
         Ok(())
     })?;
-    for draft in drafts::all(config).drafts {
-        let made = draft.pool.as_deref() == Some(pool);
+    let found = drafts::all_under_the_pools_lock(config);
+    setup_on::leave(config, pool)?;
+    for draft in found.drafts {
         // A name that picked this pool by hand must not pick the next one of that name.
-        let typed = draft.name.as_deref() == Some(pool);
-        if made || typed {
+        if draft.name.as_deref() == Some(pool) {
             drafts::change(config, &draft, |draft| {
-                if made {
-                    draft.pool = None;
-                }
-                if typed {
-                    draft.name = None;
-                    draft.name_free = false;
-                }
+                draft.name = None;
+                draft.name_free = false;
                 Ok(())
             })?;
         }

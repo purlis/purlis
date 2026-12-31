@@ -15,6 +15,7 @@
 //!   work found with nothing running means purlis closed in the middle.
 //! - **Discarding is removing the file**, so nothing a draft owns can outlive it: the machine and
 //!   its trust, the wait for an admin, the operator's image.
+//! - **A draft goes once its pool is made** ([`made`]): the pool's own row takes over.
 //! - **No credential is kept**: a machine's address that carries one is refused, and a refusal's
 //!   words are kept without it.
 //!
@@ -28,12 +29,12 @@ use serde_json::{Map, Value, json};
 
 use purlis_same_user::PrivateDirectory;
 
-mod copies;
+pub(super) mod copies;
 pub(super) mod moving;
 mod running;
 
 use super::declined::Declined;
-use super::{Chosen, Kind, MadeKey, admin};
+use super::{Chosen, Kind, MadeKey, admin, setup_on};
 use crate::runners::{self, Refused};
 
 /// The folder of drafts, in this machine's folder.
@@ -95,8 +96,6 @@ pub struct Draft {
     pub made: Option<MadeKey>,
     /// The add that was refused, and why.
     pub refused: Option<Declined>,
-    /// The pool it made.
-    pub pool: Option<String>,
 }
 
 /// **A cluster's answers**, each as `pool-setup.json` held it.
@@ -152,7 +151,6 @@ impl Draft {
             admin: None,
             made: None,
             refused: None,
-            pool: None,
         }
     }
 
@@ -202,7 +200,22 @@ pub struct Drafts {
 /// (`moving`). It never waits on the pools' lock.
 #[must_use]
 pub fn all(config: &Path) -> Drafts {
+    let waited = moving::is_waiting(config);
     let moved = moving::moved(config);
+    if waited && moved.is_ok() {
+        // What the old file named and no draft took, such as a machine alone.
+        copies::sweep(config);
+    }
+    after_moving(config, moved)
+}
+
+/// [`all`], for a caller that holds the pools' lock.
+pub(super) fn all_under_the_pools_lock(config: &Path) -> Drafts {
+    let moved = moving::moved_locked(config);
+    after_moving(config, moved)
+}
+
+fn after_moving(config: &Path, moved: Result<(), Refused>) -> Drafts {
     let mut found = listed(config);
     if let Err(why) = moved {
         found.not_read.push(NotRead {
@@ -214,14 +227,55 @@ pub fn all(config: &Path) -> Drafts {
     found
 }
 
-/// **The draft Pool setup is on**, while the window shows one: the one started last. Refused where
-/// none can be read and a file is there that couldn't be, so it is never taken for none.
-pub fn current(config: &Path) -> Result<Option<Draft>, Refused> {
-    let mut found = all(config);
-    match (found.drafts.pop(), found.not_read.into_iter().next()) {
-        (None, Some(not_read)) => Err(Refused::Other(not_read.why)),
-        (draft, _) => Ok(draft),
+/// **The draft Pool setup is on**, while the window shows one: the one started last. A file that
+/// can't be read stops no other draft and no new one; it is named by whoever shows drafts
+/// ([`Drafts::not_read`]).
+#[must_use]
+pub fn current(config: &Path) -> Option<Draft> {
+    all(config).drafts.pop()
+}
+
+/// The draft `id` as it is on file now. Refused where it is gone or can't be read.
+pub(super) fn read(config: &Path, id: &DraftId) -> Result<Draft, Refused> {
+    load(config, id).map(|on_file| on_file.draft)
+}
+
+/// **The pool `pool` is made**, from the draft `shown`, or from none. The draft goes, whatever
+/// was answered in it since, and Pool setup goes on with the pool where that draft is still the one
+/// it is on: a setup started since is left as it is.
+pub(super) fn made(config: &Path, shown: Option<&DraftId>, pool: &str) -> Result<(), Refused> {
+    {
+        let _locked = lock(config);
+        let last = listed(config).drafts.pop();
+        if last.as_ref().map(Draft::id) == shown {
+            setup_on::write(config, Some(pool))?;
+        }
+        if let Some(shown) = shown {
+            match std::fs::remove_file(folder(config).join(shown.file())) {
+                Err(why) if why.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(Refused::Other(format!(
+                        "the draft of a pool that is made could not be cleared: {why}"
+                    )));
+                }
+                _ => {}
+            }
+        }
     }
+    copies::sweep(config);
+    Ok(())
+}
+
+/// **Does `work`, which contacts a machine or adds a pool for no draft**, such as `purlis pool
+/// add`: for as long as it runs, no copy of a TLS file is swept.
+pub(super) fn contacting<T>(config: &Path, work: impl FnOnce() -> T) -> Result<T, Refused> {
+    let running = {
+        let _locked = lock(config);
+        running::begin(config, &new_ulid())?
+    };
+    let done = work();
+    drop(running);
+    copies::sweep(config);
+    Ok(done)
 }
 
 /// [`all`], as the folder holds them.
@@ -361,27 +415,38 @@ pub(super) fn save(config: &Path, shown: Option<&Draft>, mut draft: Draft) -> Re
 /// `shown` is lost between them.
 pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(), Refused> {
     hold_no_credential(&mut next)?;
-    let _locked = lock(config);
-    if load(config, &shown.id)?.draft != *shown {
-        return Err(moved_since_shown());
-    }
-    next.started = after_every_other(config, next.started);
-    let starts = !next.is_blank();
-    if starts {
-        write(config, &next.id, &to_json(&next))?;
-    }
-    remove(config, shown).inspect_err(|_| {
-        if starts {
-            let _ = std::fs::remove_file(folder(config).join(next.id.file()));
+    {
+        let _locked = lock(config);
+        if load(config, &shown.id)?.draft != *shown {
+            return Err(moved_since_shown());
         }
-    })
+        next.started = after_every_other(config, next.started);
+        let starts = !next.is_blank();
+        if starts {
+            write(config, &next.id, &to_json(&next))?;
+        }
+        remove(config, shown).inspect_err(|_| {
+            if starts {
+                let _ = std::fs::remove_file(folder(config).join(next.id.file()));
+            }
+        })?;
+    }
+    copies::sweep(config);
+    Ok(())
 }
 
 /// **Discards the draft `shown`**, and with it everything it owns. Refused where any answer is
 /// not the one shown; one already gone is discarded.
+///
+/// purlis's copies of its machine's TLS files go with it, unless a pool or another draft runs on
+/// them, or a machine is being contacted or a pool added: then they go once that has ended.
 pub fn discard(config: &Path, shown: &Draft) -> Result<(), Refused> {
-    let _locked = lock(config);
-    remove(config, shown)
+    {
+        let _locked = lock(config);
+        remove(config, shown)?;
+    }
+    copies::sweep(config);
+    Ok(())
 }
 
 /// [`discard`], under the drafts' lock.
@@ -394,11 +459,7 @@ fn remove(config: &Path, shown: &Draft) -> Result<(), Refused> {
         Err(FileRefused::Said(why)) => return Err(Refused::Other(why)),
     }
     std::fs::remove_file(&path)
-        .map_err(|why| Refused::Other(format!("the pool draft could not be discarded: {why}")))?;
-    if let Some(machine) = &shown.machine {
-        copies::forget(config, machine);
-    }
-    Ok(())
+        .map_err(|why| Refused::Other(format!("the pool draft could not be discarded: {why}")))
 }
 
 /// **Does `work` with the draft `shown` saying it is under way**: written before it starts, with a
@@ -465,6 +526,7 @@ pub fn under_way<T>(
     };
     let done = work(&draft);
     drop(under_way);
+    copies::sweep(config);
     Ok(done)
 }
 
@@ -513,8 +575,8 @@ fn without_starts(raw: &mut Map<String, Value>, gone: impl Fn(&str) -> bool) {
 /* ---------- the file ---------- */
 
 /// The keys an answer is under, each compared on its own.
-const KEYS: [&str; 10] = [
-    "name", "nameFree", "place", "cluster", "machine", "admin", "made", "refused", "pool", "work",
+const KEYS: [&str; 9] = [
+    "name", "nameFree", "place", "cluster", "machine", "admin", "made", "refused", "work",
 ];
 
 /// **What the unknown keys of an object were said of**: where one of these changes, it is another
@@ -556,7 +618,7 @@ fn new_ulid() -> String {
     ulid::Ulid::generate().to_string().to_ascii_lowercase()
 }
 
-fn moved_since_shown() -> Refused {
+pub(super) fn moved_since_shown() -> Refused {
     Refused::Other(
         "this pool draft changed since it was shown, so nothing was changed. Look at it again, \
          then try again."
@@ -695,7 +757,6 @@ fn to_json(draft: &Draft) -> Map<String, Value> {
         "refused",
         draft.refused.as_ref().map(|it| json!(it)),
     );
-    put(&mut held, "pool", draft.pool.as_ref().map(|it| json!(it)));
     let work = (!draft.work.is_empty()).then(|| json!(draft.work));
     put(&mut held, "work", work);
     held
@@ -776,7 +837,6 @@ fn from_json(id: DraftId, raw: &Map<String, Value>) -> Option<Draft> {
         admin: known(raw, "admin")?,
         made: known(raw, "made")?,
         refused: known(raw, "refused")?,
-        pool: known(raw, "pool")?,
     })
 }
 

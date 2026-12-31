@@ -59,3 +59,17 @@ pub(super) fn runs(config: &Path, start: &str) -> bool {
         _ => true,
     }
 }
+
+/// Whether any work runs, on whichever draft or on none.
+pub(super) fn any(config: &Path) -> bool {
+    let entries = match std::fs::read_dir(crate::machine::charterd(config)) {
+        Ok(entries) => entries,
+        Err(why) => return why.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        name.to_str()
+            .and_then(|name| name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX))
+            .is_some_and(|start| runs(config, start))
+    })
+}

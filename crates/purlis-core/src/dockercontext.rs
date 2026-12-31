@@ -311,6 +311,11 @@ pub fn kept_tls_dir(config_root: &Path) -> PathBuf {
     crate::machine::dir(config_root).join(crate::machine::DOCKER_CONTEXT_TLS_DIR)
 }
 
+/// Whether `name` is one [`keep_tls`] gives a folder of [`kept_tls_dir`].
+pub(crate) fn is_a_copys_name(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// A context's TLS files, read, and the folder of [`kept_tls_dir`] they are kept in: named by
 /// what they hold, so the same files are kept once and others never over them.
 struct ToKeep {

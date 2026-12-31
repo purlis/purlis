@@ -94,7 +94,6 @@ fn a_draft_is_read_back_with_every_answer_it_was_given() {
             on: "cluster:team".into(),
             reason: "no room".into(),
         });
-        draft.pool = Some("builds".into());
         Ok(())
     })
     .unwrap();
@@ -358,7 +357,7 @@ fn a_draft_that_moved_since_it_was_shown_is_not_discarded() {
     let config = config();
     let shown = start(config.path(), a_cluster).unwrap();
     let now = change(config.path(), &shown, |one| {
-        one.pool = Some("builds".into());
+        one.name = Some("builds".into());
         Ok(())
     })
     .unwrap();

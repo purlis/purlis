@@ -13843,6 +13843,12 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
+/**  A pool being set up whose file can't be read (ADR 0144): the file, and why. */
+export type PoolSetupNotRead = {
+	file: string,
+	why: string,
+};
+
 /**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
@@ -13944,6 +13950,13 @@ export type PoolSetupShown = {
 	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
 	 */
 	machine?: string | null,
+	/**
+	 *  **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+	 *  next, so a press never lands in a draft started since. None where nothing is chosen yet.
+	 */
+	draft?: string | null,
+	/**  **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else. */
+	not_read?: PoolSetupNotRead[] | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */

@@ -4312,7 +4312,7 @@ fn pool_setups_ready_ask_is_one_in_its_own_project_and_gone_once_answered() {
     admin::asked(config.path(), Some(project.path()), 1).unwrap();
     assert!(pool_setup_ready(project.path(), config.path()).is_none());
     // As the background recheck marks it, once the admin has given what was missing.
-    let draft = drafts::current(config.path()).unwrap().expect("a draft");
+    let draft = drafts::current(config.path()).expect("a draft");
     drafts::change(config.path(), &draft, |draft| {
         draft.admin.as_mut().expect("the wait").ready = Some(2);
         Ok(())
