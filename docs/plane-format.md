@@ -2294,8 +2294,9 @@ and its tab says so (#3787).
   is marked, before anything is given that rests on the mark, as an entry reaches one more chat, before
   that one is given the words, and, while `some_missing` is true, as a chat begins. An entry leaves
   `reached` in the write that marks the chats it reached. A chat is written into `waiting` before the
-  words it waits with are given to it, and taken out once it is judged, or where the words were not given after all. A chat is written there too,
-  and stays, where it may repeat a value that only the running app and its session host mask
+  words it waits with are given to it, and taken out once it is judged, or where the words were not
+  given after all. A chat is written there too, and stays, where it may repeat a value that only the
+  running app and its session host mask
   ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
   The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
