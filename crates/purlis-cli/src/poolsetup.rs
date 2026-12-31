@@ -51,35 +51,95 @@ pub fn answered(name: Option<&str>, json: bool) -> Result<(), String> {
 }
 
 /// **Keeps the person's yes to the program a context signs in with**, which they name by its whole
-/// path: pool `name`'s, or the setup's under way. A name on `PATH` is no yes.
+/// path and by `code`, the code it was shown with: pool `name`'s, or the setup's under way. Without
+/// the code, or where any part changed since, it says what the program is now and keeps nothing. A
+/// name on `PATH` is no yes.
 pub fn run_program(
     config: &std::path::Path,
     name: Option<&str>,
     program: &std::path::Path,
+    code: Option<&str>,
 ) -> Result<(), String> {
     if !program.is_absolute() {
         return Err("name the program by its whole path, as `purlis pool setup` shows it".into());
     }
     let kubectl = poolsetup::cluster::kubectl_here()?;
+    said_yes(config, &kubectl, name, program, code)
+}
+
+fn said_yes(
+    config: &std::path::Path,
+    kubectl: &purlis_core::clusterpool::Kubectl,
+    name: Option<&str>,
+    program: &std::path::Path,
+    code: Option<&str>,
+) -> Result<(), String> {
     let at = poolsetup::Named::kept(config, name).map_err(|why| why.to_string())?;
-    let yes = poolsetup::signin::Yes::Named(program);
-    poolsetup::signs_in_confirmed(config, &kubectl, &at, yes).map_err(|why| why.to_string())
+    let asks = || poolsetup::signs_in_asked(config, kubectl, &at).map(|asks| asked(&asks, name));
+    // With nothing to ask, the core says why, or that the yes was given already.
+    if code.is_none()
+        && let Some(asks) = asks()
+    {
+        return Err(format!(
+            "{asks}nothing was kept: read what the program is, then give the code above with \
+             --as-shown"
+        ));
+    }
+    let code = code.unwrap_or_default();
+    let yes = poolsetup::Yes::Named { program, code };
+    poolsetup::signs_in_confirmed(config, kubectl, &at, yes)
+        .map_err(|why| format!("{}{why}", asks().unwrap_or_default()))
+}
+
+/// How a changed part is named.
+fn part(part: poolsetup::Part) -> &'static str {
+    use poolsetup::Part;
+    match part {
+        Part::Kubeconfig => "kubeconfig file",
+        Part::Context => "context",
+        Part::Program => "program file",
+        Part::Arguments => "arguments",
+        Part::Variables => "variables",
+        Part::Server => "server",
+        Part::Proxy => "proxy",
+        Part::CertificateFile => "certificate file",
+        Part::Certificate => "certificate",
+        Part::CertificateName => "certificate name",
+        Part::CertificateCheck => "certificate check",
+        Part::ActsAs => "who it acts as",
+        Part::InteractiveMode => "interactive mode",
+    }
 }
 
 /// What the person is asked about a context's sign-in program, with how to answer.
-fn asked(asks: &poolsetup::signin::Question, pool: Option<&str>) -> String {
-    let shown = |one: &poolsetup::signin::Shown| {
+fn asked(asks: &poolsetup::Question, pool: Option<&str>) -> String {
+    let shown = |one: &poolsetup::Shown| {
+        let mut said = one.text.clone();
         if one.hidden {
-            format!("{}(value not shown)", one.text)
-        } else {
-            one.text.clone()
+            said += "(value not shown: it is in the kubeconfig named above";
+            if one.several {
+                said += ". It holds more than one word: look at it before you continue";
+            }
+            said += ")";
         }
+        if one.left_out {
+            said += " (a user name or password in it is left out)";
+        }
+        said
     };
     let mut lines = vec![
         format!("{} signs in with a program.", asks.context),
         "Your kubeconfig starts it, as you, each time purlis reaches the cluster.".to_owned(),
-        format!("  Program: {}", asks.program),
     ];
+    if !asks.changed.is_empty() {
+        let changed: Vec<&str> = asks.changed.iter().map(|one| part(*one)).collect();
+        lines.push(format!(
+            "These changed since you last said yes: {}.",
+            changed.join(", ")
+        ));
+    }
+    lines.push(format!("  Kubeconfig: {}", asks.kubeconfig));
+    lines.push(format!("  Program: {}", asks.program));
     lines.extend(
         asks.arguments
             .iter()
@@ -90,14 +150,22 @@ fn asked(asks: &poolsetup::signin::Question, pool: Option<&str>) -> String {
             .iter()
             .map(|one| format!("  Variable: {}={}", one.name, shown(&one.value))),
     );
+    for (what, value) in [("Server", &asks.server), ("Proxy", &asks.proxy)] {
+        lines.extend(value.iter().map(|one| format!("  {what}: {}", shown(one))));
+    }
+    let certificate = asks
+        .certificate
+        .as_ref()
+        .map(|one| format!("SHA-256 {one}"));
     for (what, value) in [
-        ("Server", &asks.server),
-        ("Proxy", &asks.proxy),
-        ("Certificate file", &asks.certificate),
+        ("Certificate file", &asks.certificate_file),
+        ("Certificate", &certificate),
         ("Certificate name", &asks.certificate_name),
+        ("Interactive mode", &asks.interactive_mode),
     ] {
         lines.extend(value.iter().map(|value| format!("  {what}: {value}")));
     }
+    lines.extend(asks.acts_as.iter().map(|one| format!("  Acts as: {one}")));
     if asks.unchecked {
         lines.push(
             "  This context doesn't check the server's certificate, so another machine could \
@@ -106,8 +174,10 @@ fn asked(asks: &poolsetup::signin::Question, pool: Option<&str>) -> String {
         );
     }
     lines.push(format!(
-        "If you expected it: purlis pool setup {}--run-program <the program's whole path>",
-        pool.map(|pool| format!("{pool} ")).unwrap_or_default()
+        "If you expected all of it: purlis pool setup {}--run-program <the program's whole path> \
+         --as-shown {}",
+        pool.map(|pool| format!("{pool} ")).unwrap_or_default(),
+        asks.code()
     ));
     lines.join("\n") + "\n"
 }
@@ -234,4 +304,79 @@ fn said(setup: &Setup) -> String {
         }
     }
     out
+}
+
+#[cfg(all(test, unix))]
+mod sign_in_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    /// A kubectl on the context `team` of a kubeconfig chosen on Where, which signs in with
+    /// `/bin/sh` at the server `server`.
+    fn on_a_context(config: &Path, server: &str) -> purlis_core::clusterpool::Kubectl {
+        let file = config.join("team.yaml");
+        std::fs::write(&file, "apiVersion: v1\n").unwrap();
+        poolsetup::choose_cluster_in(config, Some(&file), "team").unwrap();
+        let view = serde_json::json!({
+            "clusters": [{"cluster": {"server": server}}],
+            "users": [{"user": {"exec": {
+                "command": "/bin/sh", "args": ["--token", "HIDDEN words"]
+            }}}],
+        });
+        let script = config.join("kubectl");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s' '{view}'\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        purlis_core::clusterpool::Kubectl::at(script)
+    }
+
+    #[test]
+    fn a_yes_takes_the_code_of_what_was_shown_and_says_what_changed_since() {
+        let config = tempfile::tempdir().unwrap();
+        let config = config.path();
+        let kubectl = on_a_context(config, "https://10.0.0.1");
+        let program = Path::new("/bin/sh");
+        let say = |kubectl: &_, code: Option<&str>| said_yes(config, kubectl, None, program, code);
+
+        // With no code it shows every part, with the code to give.
+        let shown = say(&kubectl, None).unwrap_err();
+        for part in [
+            "team.yaml",
+            "Program: /bin/sh",
+            "Server: https://10.0.0.1",
+            "value not shown: it is in the kubeconfig named above",
+            "more than one word",
+        ] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        assert!(!shown.contains("HIDDEN"), "{shown}");
+        let code = shown
+            .split("--as-shown ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .expect("the code");
+
+        // The server changed since: refused, with what it is now.
+        let moved = on_a_context(config, "https://10.0.0.2");
+        let refused = say(&moved, Some(code)).unwrap_err();
+        assert!(refused.contains("Server: https://10.0.0.2"), "{refused}");
+        assert!(refused.contains("changed since"), "{refused}");
+
+        let back = on_a_context(config, "https://10.0.0.1");
+        say(&back, Some(code)).unwrap();
+        // Once said, what changes is named.
+        let moved = on_a_context(config, "https://10.0.0.2");
+        let again = say(&moved, None).unwrap_err();
+        assert!(
+            again.contains("These changed since you last said yes: server."),
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn a_program_is_named_by_its_whole_path() {
+        let config = tempfile::tempdir().unwrap();
+        let why = run_program(config.path(), None, Path::new("sh"), Some("x")).unwrap_err();
+        assert!(why.contains("whole path"), "{why}");
+    }
 }

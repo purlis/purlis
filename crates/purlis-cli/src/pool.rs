@@ -147,6 +147,9 @@ pub enum PoolCommand {
         /// path. Setup shows the program first; if any of it changes, purlis asks again.
         #[arg(long, value_name = "PATH")]
         run_program: Option<std::path::PathBuf>,
+        /// The code Setup showed with the program, so your yes is to exactly what you read.
+        #[arg(long, value_name = "CODE", requires = "run_program")]
+        as_shown: Option<String>,
     },
     /// Where a pool's link stands: its state, why its last try failed, which try it is on and
     /// when the next is, the last link's step times and the measured round trip.
@@ -378,9 +381,11 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             name,
             json,
             run_program,
+            as_shown,
         } => {
             if let Some(program) = run_program {
-                crate::poolsetup::run_program(&config()?, name.as_deref(), program)?;
+                let code = as_shown.as_deref();
+                crate::poolsetup::run_program(&config()?, name.as_deref(), program, code)?;
             }
             crate::poolsetup::answered(name.as_deref(), *json)?;
             Ok(0)
