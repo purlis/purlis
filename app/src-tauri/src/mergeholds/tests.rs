@@ -2436,6 +2436,46 @@ fn a_press_under_a_lock_slower_than_every_wait_says_why_and_acts_once_a_read_is_
     assert!(reached > 0, "one press acts: {pressed:?}");
 }
 
+/// #11165: the row says purlis could not tell whether the base is protected, and at the press the
+/// forge fails the lock's read in time while it gives the required checks, which passed. The press
+/// asks the forge for no merge and says what the forge said; the ask stays as it was, the yes with
+/// it, and once the lock is read, one press acts.
+#[test]
+fn a_press_whose_lock_read_failed_in_time_merges_nothing_whatever_the_required_checks_say() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::Required;
+    let project = Fake::new();
+    let mut failed = at(HEAD);
+    failed.facts.required = Required::Named(Vec::new());
+    failed.facts.ruleset = mergehold::Ruleset::NotYet("HTTP 502".to_owned());
+    failed.facts.gaps = String::new();
+    *project.read.lock().unwrap() = Ok(failed);
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let before = project.holds.every().remove(0);
+    assert_eq!(before.held_back(), None, "Merge is offered");
+
+    let (pressed, reached) = pressed_seeing(&project, Seen::Unknown, &before.digest());
+
+    assert_eq!(reached, 0, "the forge was asked for no merge: {pressed:?}");
+    let said = pressed.expect_err("a lock not read is never taken as read");
+    assert!(said.contains("HTTP 502"), "{said}");
+    assert!(said.contains("Your answer still stands"), "{said}");
+    let after = project.holds.every().remove(0);
+    assert_eq!(
+        after.facts.ruleset, before.facts.ruleset,
+        "the row is as it was"
+    );
+    assert!(after.asked, "the yes stands");
+
+    *project.read.lock().unwrap() = Ok(at(HEAD));
+    let (pressed, reached) = pressed_seeing(&project, Seen::Unknown, &before.digest());
+    assert!(reached > 0, "one press acts: {pressed:?}");
+}
+
 /// The forge `o/r` is on.
 fn github() -> OnForge {
     use purlis_core::forge::{Forge, Kind};
@@ -3919,6 +3959,15 @@ fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>,
 
 /// [`pressed_as_shown`], of a row that showed `digest`.
 fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise>, String>, usize) {
+    pressed_seeing(project, Seen::Protects, digest)
+}
+
+/// [`pressed_shown`], of a row that said `seen` of the ruleset.
+fn pressed_seeing(
+    project: &Fake,
+    seen: Seen,
+    digest: &str,
+) -> (Result<Option<super::Surprise>, String>, usize) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend_of = |on: &OnForge| {
         on.forge.backend_over(std::sync::Arc::new(Sent {
@@ -3926,16 +3975,7 @@ fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise
             calls: calls.clone(),
         }))
     };
-    let pressed = super::pressed_in(
-        project,
-        4,
-        "o/r",
-        12,
-        HEAD,
-        Seen::Protects,
-        digest,
-        &backend_of,
-    );
+    let pressed = super::pressed_in(project, 4, "o/r", 12, HEAD, seen, digest, &backend_of);
     (pressed, calls.load(std::sync::atomic::Ordering::SeqCst))
 }
 
