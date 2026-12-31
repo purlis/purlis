@@ -13,5 +13,5 @@ left out. A person who has to see one presses Show beside it.
   the yes to it, so no chat and no other machine reads a value or says yes.
 - **It answers one value of the question on screen.** The caller names the question, and a
   kubeconfig that changed since is refused, so the value is of what the person is looking at.
-- **It is never logged or kept**. It is the whole value, but for a user name or password inside an
-  address, which the window says is left out.
+- **It is never logged or kept.** It is the whole value. Only a value that is an address from end to
+  end has its user name and password left out, and the window says so.

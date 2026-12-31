@@ -47,6 +47,7 @@ fn the_whole_sign_in_is_read_from_the_context() {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .to_vec(),
             interactive_mode: Some("Never".into()),
+            cluster_details: None,
         }
     );
     assert_eq!(wanted.names(), ["USE_GKE_GCLOUD_AUTH_PLUGIN"]);
@@ -75,6 +76,27 @@ fn a_command_with_a_line_break_is_refused() {
             "{command:?}"
         );
     }
+}
+
+/// kubectl hands the program the extension's content, and only where it is asked to.
+#[test]
+fn what_a_program_is_handed_about_its_cluster_is_read_only_where_it_is_handed_it() {
+    let mut view = view("a-plugin");
+    view["clusters"][0]["cluster"]["extensions"] = serde_json::json!([
+        {"name": "another", "extension": {"not": "this"}},
+        {"name": "client.authentication.k8s.io/exec", "extension": {"audience": "team"}},
+    ]);
+    let details = |view: &Value| wanted(view).unwrap().unwrap().cluster_details;
+    assert_eq!(details(&view), None);
+    view["users"][0]["user"]["exec"]["provideClusterInfo"] = false.into();
+    assert_eq!(details(&view), None);
+    view["users"][0]["user"]["exec"]["provideClusterInfo"] = true.into();
+    assert_eq!(
+        details(&view),
+        Some(serde_json::json!({"audience": "team"}))
+    );
+    view["clusters"][0]["cluster"]["extensions"] = serde_json::json!([]);
+    assert_eq!(details(&view), Some(Value::Null));
 }
 
 #[test]

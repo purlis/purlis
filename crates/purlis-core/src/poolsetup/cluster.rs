@@ -845,7 +845,7 @@ pub fn wanted_by(
         let at = kubectl
             .beside_the_kubeconfig(std::path::Path::new(file))
             .ok_or_else(|| not_read("it isn't named by its whole path"))?;
-        let held = certificate_in(&at).map_err(|why| not_read(&why.to_string()))?;
+        let held = certificate_in(&at, RUN_WITHIN).map_err(|why| not_read(&why.to_string()))?;
         wanted.certificate = Some(super::plugin::sha256(&held));
         wanted.certificate_file = Some(at.display().to_string());
     }
@@ -853,22 +853,35 @@ pub fn wanted_by(
 }
 
 /// The most of a certificate file that is read.
-const MOST_OF_A_CERTIFICATE: u64 = 1024 * 1024;
+const MOST_OF_A_CERTIFICATE: u64 = 1_000_000;
 
-/// What the certificate file `file` holds. Only a plain file is read: a pipe would never end.
-fn certificate_in(file: &std::path::Path) -> std::io::Result<Vec<u8>> {
+/// What the certificate file `file` holds, waited for as long as `within`: a folder on a network may
+/// never answer. Only a plain file is read, since a pipe would never end.
+fn certificate_in(file: &std::path::Path, within: std::time::Duration) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    if !std::fs::metadata(file)?.is_file() {
-        return Err(std::io::Error::other("it isn't a file"));
-    }
-    let mut held = Vec::new();
-    std::fs::File::open(file)?
-        .take(MOST_OF_A_CERTIFICATE + 1)
-        .read_to_end(&mut held)?;
-    if held.len() as u64 > MOST_OF_A_CERTIFICATE {
-        return Err(std::io::Error::other("it is too large for a certificate"));
-    }
-    Ok(held)
+    let file = file.to_path_buf();
+    let read = move || {
+        let not = |why: &str| Err(std::io::Error::other(why.to_owned()));
+        if !std::fs::metadata(&file)?.is_file() {
+            return not("it isn't a file");
+        }
+        let mut held = Vec::new();
+        std::fs::File::open(&file)?
+            .take(MOST_OF_A_CERTIFICATE + 1)
+            .read_to_end(&mut held)?;
+        if held.len() as u64 > MOST_OF_A_CERTIFICATE {
+            return not("it is too large for a certificate");
+        }
+        Ok(held)
+    };
+    let (done, answer) = std::sync::mpsc::channel();
+    // One that never answers is left behind, with nothing waiting on it.
+    std::thread::Builder::new()
+        .name("certificate".to_owned())
+        .spawn(move || done.send(read()))?;
+    answer
+        .recv_timeout(within)
+        .unwrap_or_else(|_| Err(std::io::Error::other("reading it took too long")))
 }
 
 /// What a sign-in that is never run is refused with.

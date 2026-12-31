@@ -7,11 +7,11 @@
 //!
 //! - **What is asked** ([`asked`]): the program's whole path, its arguments, its variables, and how
 //!   the cluster is reached ([`Question`]). It holds no window words: whoever asks says it.
-//! - **What isn't shown**: the value of an argument or a variable whose name says it is a credential,
-//!   of every other variable but those that make a program run or load something, and of any that
-//!   holds an address with a user in it. The question marks each, never cuts one, and [`value`]
-//!   answers one at a time. A user name or password inside an address ([`address`]) is left out of
-//!   both, and said to be.
+//! - **What isn't shown**: the value of an argument, a variable or a detail of the cluster whose name
+//!   says it is a credential, of every other variable but those that make a program run or load
+//!   something, and of any text that may hold an address with a user in it. The question marks each,
+//!   and [`value`] answers one at a time, whole. Only text that is an address from end to end
+//!   ([`address`]) has its user name and password left out, and is said to.
 //! - **What is kept** ([`confirm`]): on this machine alone, one digest for each part, keyed by a
 //!   key of this machine's own, never the parts themselves. The kubeconfig's path is one of the
 //!   parts. Any part that changes asks again, and says which ([`Question::changed`]).
@@ -67,9 +67,11 @@ pub enum Part {
     CertificateCheck,
     ActsAs,
     InteractiveMode,
+    /// What the program is handed about its cluster.
+    ClusterDetails,
 }
 
-const PARTS: [Part; 13] = [
+const PARTS: [Part; 14] = [
     Part::Kubeconfig,
     Part::Context,
     Part::Program,
@@ -83,6 +85,7 @@ const PARTS: [Part; 13] = [
     Part::CertificateCheck,
     Part::ActsAs,
     Part::InteractiveMode,
+    Part::ClusterDetails,
 ];
 
 /// Text to show, and what of it isn't.
@@ -95,7 +98,12 @@ pub struct Shown {
     pub several: bool,
     /// Whether a user name or password inside an address is left out of the text.
     pub left_out: bool,
+    /// Whether the text is only the start of it, which [`value`] answers whole.
+    pub cut: bool,
 }
+
+/// The most of a value that is shown before the person asks for all of it.
+const MOST_SHOWN: usize = 500;
 
 impl Shown {
     fn all_of(text: String) -> Shown {
@@ -111,12 +119,12 @@ impl Shown {
             text,
             hidden: true,
             several: holds_several_words(value),
-            left_out: false,
+            ..Shown::default()
         }
     }
 }
 
-/// A variable the program is handed.
+/// A variable the program is handed, or a detail of its cluster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Variable {
     pub name: String,
@@ -135,6 +143,8 @@ pub struct Question {
     pub variables: Vec<Variable>,
     pub server: Option<Shown>,
     pub proxy: Option<Shown>,
+    /// Whether the server is reached without encryption.
+    pub unencrypted: bool,
     /// The file the server's certificate is checked against.
     pub certificate_file: Option<String>,
     /// The SHA-256 of the certificate, in hex: of the file's contents, or of what the kubeconfig
@@ -148,24 +158,41 @@ pub struct Question {
     pub acts_as: Vec<String>,
     /// Whether the program may ask the person itself (`interactiveMode`).
     pub interactive_mode: Option<String>,
+    /// What the program is handed about its cluster beyond how it is reached, each by its place in
+    /// what the kubeconfig holds. None where it is handed nothing of its cluster.
+    pub cluster_details: Option<Vec<Variable>>,
     /// What changed since the person last said yes. Empty where they never did.
     pub changed: Vec<Part>,
 }
 
-/// How many characters of a question's id its short code is.
-const CODE: usize = 8;
+/// How many characters of a question's id its short code is, and how many stand together.
+const CODE: usize = 16;
+const CODE_GROUP: usize = 4;
 
 impl Question {
     /// **A short code for exactly this question**, made from all of its parts, for
     /// [`Yes::Named`]: a person types it, so what they read is what they say yes to.
     #[must_use]
-    pub fn code(&self) -> &str {
+    pub fn code(&self) -> String {
         code_of(&self.id)
     }
 }
 
-fn code_of(id: &str) -> &str {
-    id.get(..CODE).unwrap_or(id)
+fn code_of(id: &str) -> String {
+    let mut code = String::new();
+    for (at, c) in id.chars().take(CODE).enumerate() {
+        if at > 0 && at % CODE_GROUP == 0 {
+            code.push('-');
+        }
+        code.push(c);
+    }
+    code
+}
+
+/// Whether `typed` is the code `code`, with its groups set apart or not.
+fn is_code(typed: &str, code: &str) -> bool {
+    let plain = |text: &str| text.replace('-', "").to_ascii_lowercase();
+    plain(typed.trim()) == plain(code)
 }
 
 /// What a yes answers.
@@ -183,6 +210,8 @@ pub enum Yes<'a> {
 pub enum Which {
     Argument(usize),
     Variable(usize),
+    /// A detail of the cluster ([`Question::cluster_details`]).
+    Detail(usize),
 }
 
 /// Why nothing was kept or answered.
@@ -268,7 +297,7 @@ pub fn confirm(config: &Path, signs_in: &SignsIn, yes: Yes<'_>) -> Result<(), No
         Yes::Named { program, .. } if program != signs_in.program => {
             return Err(Not::AnotherProgram);
         }
-        Yes::Named { code, .. } if code != code_of(&id_of(&key, &now)) => {
+        Yes::Named { code, .. } if !is_code(code, &code_of(&id_of(&key, &now))) => {
             return Err(Not::Changed);
         }
         Yes::Shown(_) | Yes::Named { .. } => {}
@@ -286,44 +315,36 @@ pub fn carry(config: &Path, said: &SignsIn, copy: &SignsIn) -> Result<(), Not> {
     keep(config, digests(&key, copy))
 }
 
-/// **One value the question `id` didn't show**, for the person who asked to see it: whole, and safe
-/// to show on one line, but for a user name or password inside an address, which it says is left
-/// out. The caller never logs or keeps it.
+/// **One value the question `id` didn't show whole**, for the person who asked to see it: all of it,
+/// safe to show on one line. Only one that is an address from end to end has its user name and
+/// password left out, and says so. The caller never logs or keeps it.
 pub fn value(config: &Path, signs_in: &SignsIn, id: &str, which: Which) -> Result<Shown, Not> {
     let key = key(config)?;
     if id != id_of(&key, &digests(&key, signs_in)) {
         return Err(Not::Changed);
     }
-    let found = match which {
-        Which::Argument(at) => arguments(&signs_in.wanted.args)
+    let wanted = &signs_in.wanted;
+    let row = match which {
+        Which::Argument(at) => arguments(&wanted.args).into_iter().nth(at),
+        Which::Variable(at) => variables(&wanted.env)
             .into_iter()
             .nth(at)
-            .and_then(|(_, hidden)| hidden)
-            .map(|value| (value, false)),
-        Which::Variable(at) => signs_in
-            .wanted
-            .env
-            .get(at)
-            .filter(|(name, value)| hides(name, value))
-            // A proxy's address is often written without its scheme.
-            .map(|(name, value)| {
-                let bare = name.to_ascii_lowercase().ends_with("proxy");
-                (value.as_str(), bare)
-            }),
+            .map(|(_, row)| row),
+        Which::Detail(at) => wanted
+            .cluster_details
+            .as_ref()
+            .and_then(|details| cluster_details(details).into_iter().nth(at))
+            .map(|(_, row)| row),
     };
-    let (value, bare) = found.ok_or(Not::NoValue)?;
-    let (text, left_out) = address::without_users(value, bare);
-    Ok(Shown {
-        left_out,
-        ..Shown::all_of(whole(&text))
-    })
+    row.and_then(|row| row.asked_for).ok_or(Not::NoValue)
 }
 
 fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
     let wanted = &signs_in.wanted;
     let all = |text: &Option<String>| text.as_deref().map(whole);
+    let server = wanted.server.as_deref().map(address::server);
     // One that can't be read as an address is refused before it is asked about.
-    let reached = |read: Option<address::Address>| match read {
+    let reached = |read: &Option<address::Address>| match read {
         Some(read) => Shown {
             left_out: read.left_out,
             ..Shown::all_of(whole(&read.text))
@@ -333,6 +354,14 @@ fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
             ..Shown::default()
         },
     };
+    let named = |rows: Vec<(String, Row)>| {
+        rows.into_iter()
+            .map(|(name, row)| Variable {
+                name: whole(&name),
+                value: row.shown,
+            })
+            .collect()
+    };
     Question {
         id,
         context: whole(&signs_in.context),
@@ -340,32 +369,15 @@ fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
         program: whole(&signs_in.program.to_string_lossy()),
         arguments: arguments(&wanted.args)
             .into_iter()
-            .map(|(text, hidden)| match hidden {
-                Some(value) if text.is_empty() => Shown::hiding(String::new(), value),
-                Some(value) => Shown::hiding(whole(text), value),
-                None => Shown::all_of(whole(text)),
-            })
+            .map(|row| row.shown)
             .collect(),
-        variables: wanted
-            .env
-            .iter()
-            .map(|(name, value)| Variable {
-                name: whole(name),
-                value: if hides(name, value) {
-                    Shown::hiding(String::new(), value)
-                } else {
-                    Shown::all_of(whole(value))
-                },
-            })
-            .collect(),
-        server: wanted
-            .server
-            .as_deref()
-            .map(|text| reached(address::server(text))),
+        variables: named(variables(&wanted.env)),
+        unencrypted: server.iter().flatten().any(address::unencrypted),
+        server: server.as_ref().map(reached),
         proxy: wanted
             .proxy
             .as_deref()
-            .map(|text| reached(address::proxy(text))),
+            .map(|text| reached(&address::proxy(text))),
         certificate_file: all(&wanted.certificate_file),
         certificate: all(&wanted.certificate),
         certificate_name: all(&wanted.certificate_name),
@@ -376,41 +388,156 @@ fn question(signs_in: &SignsIn, id: String, changed: Vec<Part>) -> Question {
             .map(|(name, value)| whole(&format!("{name}: {value}")))
             .collect(),
         interactive_mode: all(&wanted.interactive_mode),
+        cluster_details: wanted
+            .cluster_details
+            .as_ref()
+            .map(|details| named(cluster_details(details))),
         changed,
     }
 }
 
-/// Each argument as what is shown of it and the value that isn't, where there is one.
-fn arguments(args: &[String]) -> Vec<(&str, Option<&str>)> {
+/// One text of the question: what is shown of it, and what [`value`] answers where that isn't all.
+struct Row {
+    shown: Shown,
+    asked_for: Option<Shown>,
+}
+
+/// `name` and the `value` it is handed, the value hidden where `secret` or where it may hold an
+/// address with a user in it. `bare` is whether the value may be an address without its scheme.
+fn row(name: &str, value: &str, secret: bool, bare: bool) -> Row {
+    let read = address::whole_address(value, bare);
+    let left_out = read.as_ref().is_some_and(|read| read.left_out);
+    let text = read.map_or_else(|| value.to_owned(), |read| read.text);
+    let all = |text: &str| Shown {
+        left_out,
+        ..Shown::all_of(whole(text))
+    };
+    let hidden = secret || address::may_hold_a_secret(&text);
+    let named = all(&format!("{name}{text}"));
+    if hidden && name.len() <= MOST_SHOWN {
+        return Row {
+            // No name is no text: `whole` would write it as an empty value.
+            shown: Shown::hiding(
+                if name.is_empty() {
+                    String::new()
+                } else {
+                    whole(name)
+                },
+                value,
+            ),
+            asked_for: Some(all(&text)),
+        };
+    }
+    if hidden {
+        return Row {
+            shown: Shown::hiding(String::new(), value),
+            asked_for: Some(named),
+        };
+    }
+    // Every character of it is plain ASCII now, so it is cut between two of them.
+    match named.text.get(..MOST_SHOWN) {
+        Some(start) if named.text.len() > MOST_SHOWN => Row {
+            shown: Shown {
+                cut: true,
+                ..Shown::all_of(start.to_owned())
+            },
+            asked_for: Some(named),
+        },
+        _ => Row {
+            shown: named,
+            asked_for: None,
+        },
+    }
+}
+
+fn variables(env: &[(String, String)]) -> Vec<(String, Row)> {
+    env.iter()
+        .map(|(name, value)| {
+            // A proxy's address is often written without its scheme.
+            let bare = name.to_ascii_lowercase().ends_with("proxy");
+            let hidden = !value.is_empty() && hides(name);
+            (name.clone(), row("", value, hidden, bare))
+        })
+        .collect()
+}
+
+/// Each value `details` holds, by its place in it: `audience`, `sign-in.scopes.0`. A name that says
+/// a credential hides all that is under it.
+fn cluster_details(details: &serde_json::Value) -> Vec<(String, Row)> {
+    use serde_json::Value;
+    fn under(place: &str, name: &str) -> String {
+        if place.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{place}.{name}")
+        }
+    }
+    fn add(rows: &mut Vec<(String, Row)>, place: String, value: &Value, secret: bool) {
+        match value {
+            Value::Object(held) if !secret && !held.is_empty() => {
+                for (name, value) in held {
+                    add(rows, under(&place, name), value, says_credential(name));
+                }
+            }
+            Value::Array(held) if !secret && !held.is_empty() => {
+                for (at, value) in held.iter().enumerate() {
+                    add(rows, under(&place, &at.to_string()), value, false);
+                }
+            }
+            Value::Null if place.is_empty() => {}
+            Value::String(text) => {
+                let hidden = secret && !text.is_empty();
+                rows.push((place, row("", text, hidden, false)));
+            }
+            other => rows.push((place, row("", &other.to_string(), secret, false))),
+        }
+    }
+    let mut rows = Vec::new();
+    add(&mut rows, String::new(), details, false);
+    rows
+}
+
+/// Each argument, as it is shown.
+fn arguments(args: &[String]) -> Vec<Row> {
     let mut follows = false;
     args.iter()
         .map(|arg| {
-            let hidden = std::mem::take(&mut follows);
             // A hidden value may itself be a flag, where the one before it takes none.
-            follows = arg.starts_with('-') && !arg.contains('=') && names_a_credential(arg);
+            let hidden = std::mem::take(&mut follows);
+            let is_name = |text: &str| !text.contains(|c: char| c.is_whitespace() || c == ':');
+            // A header written with its flag (`-HAuthorization: …`), which has no name of its own.
+            let header = arg.strip_prefix("-H").filter(|value| !value.is_empty());
+            follows = header.is_none()
+                && arg.starts_with('-')
+                && !arg.contains('=')
+                && is_name(arg)
+                && names_a_credential(arg);
             if hidden {
-                return ("", Some(arg.as_str()));
+                return row("", arg, true, false);
             }
-            let secret = address::may_hold_a_secret(arg);
+            if let Some(value) = header {
+                let set_apart = usize::from(value.starts_with('='));
+                return row(&arg[..2 + set_apart], &value[set_apart..], true, false);
+            }
             match arg.split_once('=') {
-                // A name that holds an address is no name, and may hold what isn't shown.
-                Some((name, value))
-                    if !value.is_empty()
-                        && !crate::shown::addresses::decoded(name).contains("://")
-                        && (names_a_credential(name) || (secret && name.starts_with('-'))) =>
-                {
-                    (&arg[..=name.len()], Some(value))
+                Some((name, value)) if is_name(name) => {
+                    let secret = !value.is_empty() && names_a_credential(name);
+                    row(&arg[..=name.len()], value, secret, false)
                 }
-                _ if secret => ("", Some(arg.as_str())),
-                _ => (arg.as_str(), None),
+                // A flag that says a credential, with more than a name in it: `--token:abc`.
+                _ => {
+                    let secret = arg.starts_with('-') && !is_name(arg) && says_credential(arg);
+                    row("", arg, secret, false)
+                }
             }
         })
         .collect()
 }
 
-/// Whether an argument named `name` is handed a credential: `-p` is a password's short name.
+/// Whether an argument named `name` is handed a credential: `-p` is a password's short name, and a
+/// header (`-H`) is how one is often sent.
 fn names_a_credential(name: &str) -> bool {
-    name == "-p" || says_credential(name)
+    matches!(name, "-p" | "-H" | "--header") || says_credential(name)
 }
 
 fn says_credential(name: &str) -> bool {
@@ -423,6 +550,8 @@ fn says_credential(name: &str) -> bool {
         "key",
         "credential",
         "auth",
+        "jwt",
+        "bearer",
     ]
     .iter()
     .any(|word| name.contains(word))
@@ -434,13 +563,12 @@ fn holds_several_words(value: &str) -> bool {
     value.contains(|c: char| c.is_whitespace() || "\"';|&$`()<>".contains(c))
 }
 
-/// Whether a variable's value isn't shown: every one but those that make a program run or load
-/// something, and those too where the name says a credential or the value may hold one in an
-/// address. An empty value hides nothing.
-fn hides(name: &str, value: &str) -> bool {
+/// Whether the value of the variable `name` isn't shown: every one but those that make a program run
+/// or load something, and those too where the name says a credential.
+fn hides(name: &str) -> bool {
     /// Shown by their whole name, whatever it says: each is a path to what a program loads.
     const NAMED: [&str; 2] = ["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"];
-    const NAMES: [&str; 14] = [
+    const NAMES: [&str; 21] = [
         "PATH",
         "NODE_OPTIONS",
         "NODE_PATH",
@@ -455,9 +583,24 @@ fn hides(name: &str, value: &str) -> bool {
         "CLOUDSDK_PYTHON",
         "CLOUDSDK_PYTHON_ARGS",
         "GCONV_PATH",
+        "KUBECONFIG",
+        "SSH_ASKPASS",
+        "OPENSSL_CONF",
+        "BROWSER",
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
     ];
-    const STARTS: [&str; 8] = [
-        "PYTHON", "LD_", "DYLD_", "PERL", "RUBY", "GEM_", "BUNDLE_", "GIT_",
+    const STARTS: [&str; 9] = [
+        "PYTHON",
+        "LD_",
+        "DYLD_",
+        "PERL",
+        "RUBY",
+        "GEM_",
+        "BUNDLE_",
+        "GIT_",
+        "BASH_FUNC_",
     ];
     const ENDS: [&str; 8] = [
         "_COMMAND",
@@ -469,21 +612,17 @@ fn hides(name: &str, value: &str) -> bool {
         "_OPTIONS",
         "_OPTS",
     ];
-    if value.is_empty() {
-        return false;
-    }
-    if address::may_hold_a_secret(value) {
-        return true;
-    }
     if NAMED.contains(&name) {
         return false;
     }
-    // `BUNDLE_<host>`, each dot of the host as two underscores, is that host's sign-in.
-    let a_hosts = name.starts_with("BUNDLE_") && name.contains("__");
+    // `BUNDLE_<host>`, each dot of the host as two underscores, is that host's sign-in, and git's
+    // own settings by variable may hold a header it sends.
+    let a_sign_in = (name.starts_with("BUNDLE_") && name.contains("__"))
+        || name.starts_with("GIT_CONFIG_VALUE_");
     let loads = NAMES.contains(&name)
         || STARTS.iter().any(|start| name.starts_with(start))
         || ENDS.iter().any(|end| name.ends_with(end));
-    a_hosts || says_credential(name) || !loads
+    a_sign_in || says_credential(name) || !loads
 }
 
 /// `text` on one line, whole, every character that isn't plain ASCII as its escape.
@@ -545,11 +684,33 @@ fn digests(key: &[u8], signs_in: &SignsIn) -> Kept {
                     Part::CertificateCheck => vec![vec![u8::from(wanted.unchecked)]],
                     Part::ActsAs => pairs(&wanted.acts_as),
                     Part::InteractiveMode => one(&wanted.interactive_mode),
+                    Part::ClusterDetails => wanted
+                        .cluster_details
+                        .iter()
+                        .map(|details| in_order(details).to_string().into_bytes())
+                        .collect(),
                 };
                 digest(key, &format!("{part:?}"), &holds)
             })
             .collect(),
     )
+}
+
+/// `value` with the names in it in one order, so the same details written in another are the same.
+fn in_order(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(held) => {
+            let mut names: Vec<_> = held.iter().collect();
+            names.sort_by_key(|(name, _)| *name);
+            names
+                .into_iter()
+                .map(|(name, value)| (name.clone(), in_order(value)))
+                .collect()
+        }
+        Value::Array(held) => held.iter().map(in_order).collect(),
+        other => other.clone(),
+    }
 }
 
 fn id_of(key: &[u8], of: &Kept) -> String {

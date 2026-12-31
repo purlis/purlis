@@ -1242,7 +1242,7 @@ fn no_step_runs_anything_on_a_context_before_the_person_said_yes_to_its_program(
     // The yes names the program by its whole path, and nothing else.
     let at = Named::kept(config.path(), None).unwrap();
     let named = |program: &Path| {
-        let code = asks.code();
+        let code = &asks.code();
         signs_in_confirmed(
             config.path(),
             &kubectl,
@@ -1295,6 +1295,26 @@ fn a_certificate_file_whose_contents_change_is_asked_about_again() {
     std::fs::remove_file(&file).unwrap();
     let why = now().unwrap_err().said();
     assert!(why.contains("ca.pem can't be read"), "{why}");
+}
+
+/// Only a plain file of a certificate's size is read, and no longer than it is given.
+#[cfg(unix)]
+#[test]
+fn a_certificate_file_is_read_within_a_limit() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("ca.pem");
+    let long = std::time::Duration::from_secs(30);
+    let refused = |file: &Path, within| certificate_in(file, within).unwrap_err().to_string();
+    std::fs::write(&file, vec![b'a'; 1_000_000]).unwrap();
+    assert_eq!(certificate_in(&file, long).unwrap().len(), 1_000_000);
+    std::fs::write(&file, vec![b'a'; 1_000_001]).unwrap();
+    assert!(refused(&file, long).contains("too large"));
+    assert!(refused(folder.path(), long).contains("isn't a file"));
+    let pipe = folder.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    assert!(refused(&pipe, long).contains("isn't a file"));
+    assert!(refused(&file, std::time::Duration::ZERO).contains("too long"));
 }
 
 /// kubectl prints a certificate's path as the kubeconfig has it, and reads it from the kubeconfig's

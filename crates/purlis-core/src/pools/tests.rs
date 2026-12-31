@@ -4074,19 +4074,21 @@ mod cluster {
         let naming = |arg: &str| {
             serde_json::json!({"apiVersion": "v1", "kind": "Config",
                 "clusters": [{"name": "c", "cluster": {
-                    "server": "https://10.0.0.1", "certificate-authority": ca.display().to_string()
+                    "server": "https://10.0.0.1", "certificate-authority": ca.display().to_string(),
+                    "extensions": [{"name": crate::poolsetup::plugin::EXEC_EXTENSION,
+                        "extension": {"audience": "team"}}]
                 }}],
                 "users": [{"name": "ada", "user": {"exec": {
-                    "command": "auth-plugin", "args": [arg]
+                    "command": "auth-plugin", "args": [arg], "provideClusterInfo": true
                 }}}]
             })
         };
         // As kubectl flattens it: the certificate itself, in place of its file.
         let flattened = |arg: &str| {
             let mut kept = naming(arg);
-            kept["clusters"][0]["cluster"] = serde_json::json!({
-                "server": "https://10.0.0.1", "certificate-authority-data": "QUJD"
-            });
+            let reached = kept["clusters"][0]["cluster"].as_object_mut().unwrap();
+            reached.remove("certificate-authority");
+            reached.insert("certificate-authority-data".into(), "QUJD".into());
             kept.to_string()
         };
         cluster.write("context.yaml", &flattened("token"));
@@ -4139,6 +4141,8 @@ mod cluster {
         refused(changed(data, "QUJE"), "the certificate");
         let server = "/clusters/0/cluster/server";
         refused(changed(server, "https://10.0.0.2"), "the server");
+        let audience = "/clusters/0/cluster/extensions/0/extension/audience";
+        refused(changed(audience, "another"), "what the program is handed");
 
         cluster.write("context.yaml", &flattened("token"));
         add().unwrap();

@@ -58,7 +58,14 @@ pub struct Wanted {
     pub acts_as: Vec<(String, String)>,
     /// Whether the program may ask the person itself.
     pub interactive_mode: Option<String>,
+    /// What the kubeconfig has kubectl hand the program about its cluster, as written: the `exec`
+    /// extension of the cluster ([`EXEC_EXTENSION`]), `Null` where it has none. `None` where the
+    /// program is handed nothing of its cluster (`provideClusterInfo`).
+    pub cluster_details: Option<Value>,
 }
+
+/// The cluster's extension whose content kubectl hands a program in `KUBERNETES_EXEC_INFO`.
+pub const EXEC_EXTENSION: &str = "client.authentication.k8s.io/exec";
 
 /// Its arguments and values may hold a credential, so they are never printed.
 impl std::fmt::Debug for Wanted {
@@ -166,6 +173,15 @@ pub fn wanted(view: &Value) -> Result<Option<Wanted>, Unusable> {
         unchecked: cluster("insecure-skip-tls-verify").and_then(Value::as_bool) == Some(true),
         acts_as: acts_as(view.pointer("/users/0/user")),
         interactive_mode: text(exec.get("interactiveMode")),
+        cluster_details: (exec.get("provideClusterInfo").and_then(Value::as_bool) == Some(true))
+            .then(|| {
+                list(cluster("extensions"))
+                    .iter()
+                    .rfind(|one| text(one.get("name")).as_deref() == Some(EXEC_EXTENSION))
+                    .and_then(|one| one.get("extension"))
+                    .cloned()
+                    .unwrap_or_default()
+            }),
     }))
 }
 
