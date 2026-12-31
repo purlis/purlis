@@ -115,6 +115,7 @@ impl Home {
             record: dispatchrecord::worker_last_record(&self.root, record)
                 .and_then(|path| handback::record_path(&path)),
             stepped_in: me.stepped_in,
+            came_out_blocked: record.ended_blocked(),
             branch: branch_of(record),
         }
     }

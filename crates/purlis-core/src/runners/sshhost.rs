@@ -482,6 +482,14 @@ pub fn name_free(config_root: &Path, name: &str) -> Result<(), Refused> {
     }
 }
 
+/// **Whether a new pool may be named `name`**: a name a pool can have, and free. Asked before a
+/// machine is contacted for it, so nothing is trusted, downloaded or installed for a pool that
+/// could never be made.
+pub fn name_usable(config_root: &Path, name: &str) -> Result<(), Refused> {
+    usable_pool_name(name).map_err(Refused::Other)?;
+    name_free(config_root, name)
+}
+
 fn taken(name: &str) -> Refused {
     Refused::Other(format!(
         "a pool or a runner named {name} is on this machine already; name the pool otherwise"

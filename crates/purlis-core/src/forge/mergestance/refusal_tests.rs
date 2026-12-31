@@ -129,9 +129,28 @@ fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
 pub(super) fn sent_by_its_owner(
     stance: PolicyMergeStance,
     asks: Option<Box<dyn crate::forge::proxy::HeldSink>>,
-    (method, target, body): (&str, &str, &str),
+    sent: (&str, &str, &str),
 ) -> crate::forge::proxy::Outcome {
     use crate::forge::createdbranches::{AtMerge, OwnedTip, Standing};
+    let own = Standing::Own(OwnedTip {
+        tip: "1".repeat(40),
+        fast_forward_only: false,
+    });
+    let standing =
+        std::sync::Arc::new(move |_: &crate::forge::createdbranches::HeadToMerge<'_>| {
+            AtMerge::vouched_by(own.clone(), "01JB0000000000000000000009")
+        });
+    sent_where(stance, asks, standing, sent)
+}
+
+/// [`sent_by_its_owner`], where the app's records say `standing` of the chat and the request's
+/// head: the branch `mine`, at `1` * 40.
+pub(super) fn sent_where(
+    stance: PolicyMergeStance,
+    asks: Option<Box<dyn crate::forge::proxy::HeldSink>>,
+    standing: crate::forge::proxy::MergeStanding,
+    (method, target, body): (&str, &str, &str),
+) -> crate::forge::proxy::Outcome {
     use crate::forge::proxy::{
         AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
         ForgeProxy, ForgeRepoId, Inbound, Kind, Node, ObjectRepo, PullHead, PullRef, RequestHead,
@@ -163,15 +182,8 @@ pub(super) fn sent_by_its_owner(
             })
         }
     }
-    let pin = "1".repeat(40);
-    let own = Standing::Own(OwnedTip {
-        tip: pin.clone(),
-        fast_forward_only: false,
-    });
     let proxy = ForgeProxy::new(Box::new(Signed), Box::new(Seven))
-        .with_standing(std::sync::Arc::new(move |_| {
-            AtMerge::vouched_by(own.clone(), "01JB0000000000000000000009")
-        }))
+        .with_standing(standing)
         .with_merge_stance(std::sync::Arc::new(stance));
     let proxy = match asks {
         Some(asks) => proxy.with_held(asks),

@@ -54,6 +54,8 @@ pub struct Seen {
     pub takes_no_keys: Option<String>,
     /// What it waits on before it takes anything typed to it, where it does.
     pub keys_wait: Option<Latch>,
+    /// What was typed to it is not in its terminal yet.
+    pub keys_are_queued: bool,
     /// What being stopped waits on before it ends, where it does.
     pub stop_waits: Option<Latch>,
 }
@@ -213,6 +215,10 @@ impl Running for StandIn {
         self.seen().typed.extend_from_slice(bytes);
         self.writes(bytes);
         Ok(())
+    }
+
+    fn has_typed_it_all(&self, _within: std::time::Duration) -> bool {
+        !self.seen().keys_are_queued
     }
 
     fn resize(&self, size: Size) -> Result<(), String> {

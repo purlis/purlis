@@ -239,9 +239,10 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
         built_for,
         own_image,
     };
-    let unreachable = || Finding::ImageUnreachable {
+    let not_pulled = |said: String| Finding::ImageUnreachable {
         host: host.to_owned(),
         registry: registry_of(image.as_str()),
+        said,
     };
     let downloading = timing::Stopwatch::start(DOWNLOADS, host);
     let there = match through.image_platform(image).map_err(silent)? {
@@ -268,13 +269,13 @@ pub fn engine(through: &Docker, host: &str, image: &Image) -> Result<Passed, Fin
                         free: None,
                     }
                 } else {
-                    unreachable()
+                    not_pulled(why.0)
                 });
             }
             through
                 .image_platform(image)
                 .map_err(silent)?
-                .ok_or_else(unreachable)?
+                .ok_or_else(|| not_pulled(String::new()))?
         }
     };
     timed.push(downloading.done());

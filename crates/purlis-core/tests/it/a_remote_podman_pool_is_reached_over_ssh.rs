@@ -85,7 +85,7 @@ fn trusted(fixture: &Fixture, pool: &str) -> Remote {
         pool,
         &key,
         &fixture.settings_in(),
-        "pool",
+        &connect::resolve(&fixture.ssh, &fixture.route).expect("resolved"),
     )
     .expect("its socket is found");
     let opening = forward::Opening {

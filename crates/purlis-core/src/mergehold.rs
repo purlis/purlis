@@ -1056,6 +1056,10 @@ pub fn read(
 pub enum TheLock {
     /// Read it, as [`read`] does.
     Read,
+    /// **Read it, and ask on its own which checks the base requires** (#11078), beside it and not
+    /// with it: what the watch does where the last read left those unread, so a lock that takes
+    /// longer than the wait each time does not keep the press away.
+    ReadApart,
     /// Leave it unread: the facts say [`Ruleset::Unknown`] with [`LOCK_NOT_READ`] and no gaps,
     /// for the caller to put what the ask already shows in their place.
     Skipped,
@@ -1108,9 +1112,10 @@ pub fn read_with(
     };
     // Which checks the base requires is read where its lock is: the same rules say both, so one
     // read gives both (#10800). Within a hook's wait each is asked for on its own: the lock takes
-    // more calls than that wait may hold, and the required checks do not wait for it.
-    let apart = within <= THE_FORGE_IS_READ_WITHIN;
-    let required = (lock == TheLock::Read && apart).then(|| {
+    // more calls than that wait may hold, and the required checks do not wait for it. So is each
+    // where the caller says the lock may outlast the wait again (#11078).
+    let apart = lock == TheLock::ReadApart || within <= THE_FORGE_IS_READ_WITHIN;
+    let required = (lock != TheLock::Skipped && apart).then(|| {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
             forge.required_checks(&crate::forge::backend::Caller::window(), &path, &base)
@@ -1126,7 +1131,7 @@ pub fn read_with(
             forge.reviews(&crate::forge::backend::Caller::window(), &path, &pr)
         })
     };
-    let ruleset = (lock == TheLock::Read).then(|| {
+    let ruleset = (lock != TheLock::Skipped).then(|| {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
             let window = crate::forge::backend::Caller::window();
@@ -1606,6 +1611,10 @@ pub struct Waits {
     /// raises the ask ([`Holds::held_unaccepted`]), so the row can say why the merge was held.
     /// An ask raised again at a moved head keeps it.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// said by the app as it lists the ask, from what held it ([`Recorded::reason`]) and the policy
+    /// as it is then.
+    pub key_only: bool,
     /// The question it puts to the person, and what changed since they were asked it (#10785).
     pub asking: Asking,
     /// **What purlis itself says of it** (#10656): said by [`Holds::records`]. An ask raised again
@@ -2135,6 +2144,7 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
             recorded: Recorded::default(),
             names: std::collections::BTreeMap::new(),
         });
@@ -2228,6 +2238,7 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
             recorded: Recorded::default(),
             names: std::collections::BTreeMap::new(),
         });

@@ -622,10 +622,13 @@ export async function addClusterPool(adding: ClusterPoolAdding): Promise<LimitRe
   return undefined;
 }
 
-/** **The host key the machine at `on` shows** (#10266), for the person to check there, or why it
- *  could not be read. Nothing is kept. */
-export async function readNativeHostKey(on: string): Promise<NativeHostKey | { trouble: string }> {
-  const said = await caught(commands.nativeHostKey(on));
+/** **The host key the machine at `on` shows** (#10266), for the person to check there for a pool
+ *  named `name`, or why it could not be read or the name not used. Nothing is kept. */
+export async function readNativeHostKey(
+  name: string,
+  on: string,
+): Promise<NativeHostKey | { trouble: string }> {
+  const said = await caught(commands.nativeHostKey(name, on));
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
 
