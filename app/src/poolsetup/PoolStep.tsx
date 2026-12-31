@@ -388,8 +388,7 @@ export function PoolStep({
   const shownDraft = shown.draft ?? null;
   const holds = useRef({ draft: shownDraft, name: shown.name });
   useEffect(() => {
-    if (holds.current.draft !== shownDraft)
-      holds.current = { draft: shownDraft, name: shown.name };
+    if (holds.current.draft !== shownDraft) holds.current = { draft: shownDraft, name: shown.name };
   }, [shownDraft, shown.name]);
   // One after another, so each names what the last one left.
   const kept = useRef<Promise<void>>(Promise.resolve());
