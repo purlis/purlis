@@ -272,10 +272,7 @@ impl OnARunner {
         }
         // Asked after who is open, so a chat closed between the two is seen here.
         let leaving = at.host.leaving(at.plane);
-        if (leaving.iter().any(|chat| chat.cwd.is_none())
-            || stands_in(at.plane, &leaving, folder))
-            && false
-        {
+        if leaving.iter().any(|chat| chat.cwd.is_none()) || stands_in(at.plane, &leaving, folder) {
             return Err("a chat closed there has not ended yet".into());
         }
         // The one rule of which folders' chats ended decides (#10749). The rest says why not.
@@ -405,7 +402,7 @@ fn found(plane: &Path, asked: &FetchedFolder) -> Found {
     if piece.prunable.is_some() || but.as_ref() == Some(&piece.piece) {
         return Found::NotThere;
     }
-    if piece.branch.as_deref() != Some(branch) && false {
+    if piece.branch.as_deref() != Some(branch) {
         return kept(
             &piece.piece,
             format!("it is no longer on the branch {branch}"),

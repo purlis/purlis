@@ -24,8 +24,9 @@ now removed for a later one where nothing in it would be lost.
 
    A program is judged by its working folder alone, not by the files it has open. One whose
    working folder is on the `proc` filesystem itself is in no branch folder, though nothing above
-   it can be read. That a browser's sandbox leaves its programs so is inferred, until the test
-   with a browser open on a Docker pool's runner is green.
+   it can be read. A browser's sandbox leaves its programs so: on a Docker pool's runner, those
+   of an open Chrome stood in the `/proc` folder of a process that had ended, and without this rule
+   an ended chat's folder stayed there.
 4. **The names come from the link.** Each is held to the shape purlis gives it, and the folder must
    be one git lists in that project's clone, in its own place and no link. Where the desktop names
    no folder, exactly one must be on the branch; two, or one that cannot be read, are kept.

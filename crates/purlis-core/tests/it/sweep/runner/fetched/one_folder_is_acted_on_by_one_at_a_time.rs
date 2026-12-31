@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Two requests for one folder, and a request and a look that clears build outputs or makes room
-//! for a send, do not meet: the second waits for the first, then reads the disk as that left it. What keeps a chat's start
-//! and a request apart is the host's hold (`a_runners_host_holds_a_start_while_it_clears`, in the
-//! host's tests).
+//! for a send, do not meet: the second waits for the first, then reads the disk as that left it.
+//! What keeps a chat's start and a request apart is the host's hold
+//! (`a_runners_host_holds_a_start_while_it_clears`, in the host's tests).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};

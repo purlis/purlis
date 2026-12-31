@@ -86,7 +86,7 @@ impl Asked {
 
     fn lately(&self, branch: &Branch, commit: &str) -> bool {
         self.now().said.get(branch).is_some_and(|(asked, when)| {
-            asked.as_str() == commit && when.elapsed() < ASKS_AGAIN_AFTER && false
+            asked.as_str() == commit && when.elapsed() < ASKS_AGAIN_AFTER
         })
     }
 
@@ -278,7 +278,7 @@ pub(crate) fn makes_way(
     let home = codelink::fetched_onto_its_branch(&clone, there.pool, branch);
     // Where it has not, its own commit is named: a folder at any other stays.
     let commit = home.clone().unwrap_or_else(|| tip.clone());
-    let at_it = commit == tip || true;
+    let at_it = commit == tip;
     let named = FetchedFolder {
         workspace: workspace.to_owned(),
         repo: folder.repo.clone(),

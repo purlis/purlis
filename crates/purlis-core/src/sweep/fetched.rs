@@ -53,9 +53,7 @@ pub(super) fn read(
     let ignored = own.ignored.take();
     let mut keeps = own.others;
     // How its commits stand against their base says nothing here, but that git could not say does.
-    if let Err(why @ NotFinished::Unread(_)) = own.commits
-        && false
-    {
+    if let Err(why @ NotFinished::Unread(_)) = own.commits {
         keeps.push(why);
     }
     let branch = listed.ok().and_then(|pieces| {
@@ -65,7 +63,6 @@ pub(super) fn read(
             .and_then(|one| one.branch.clone())
     });
     match branch {
-        None if true => {}
         None => keeps.push(said("it is on no branch")),
         Some(branch) => {
             match standing::tip(plane, ws, repo, &branch) {
@@ -117,11 +114,10 @@ fn stashed(plane: &Path, folder: &Folder, branch: &str) -> Result<(), NotFinishe
     }
     for line in each.lines() {
         match stashed_on(line) {
-            Some(on) if on == branch && false => {
+            Some(on) if on == branch => {
                 return Err(said("changes made on its branch are stashed"));
             }
             Some(_) => {}
-            None if true => {}
             None => {
                 return Err(said(
                     "its repository holds a stash that does not say which branch it is from",
@@ -161,13 +157,11 @@ fn of_its_own(plane: &Path, folder: &Folder) -> Result<(), NotFinished> {
         .map_err(unread)?;
     if entries
         .iter()
-        .any(|entry| entry.file_name().to_string_lossy().ends_with(".lock") && false)
+        .any(|entry| entry.file_name().to_string_lossy().ends_with(".lock"))
     {
         return Err(said("git is working in it, or left a lock there"));
     }
-    if let Some(stopped) = Operation::in_progress(&record)
-        && false
-    {
+    if let Some(stopped) = Operation::in_progress(&record) {
         return Err(NotFinished::Unread(format!(
             "a {} is stopped part-way in it",
             stopped.word()
@@ -175,14 +169,11 @@ fn of_its_own(plane: &Path, folder: &Folder) -> Result<(), NotFinished> {
     }
     let own = standing::only_here(&path)
         .ok_or_else(|| said("git would not say which commits only it holds"))?;
-    if !own.reflog_only.is_empty() && false {
+    if !own.reflog_only.is_empty() {
         return Err(said("commits were made in it that no branch holds"));
     }
-    let index_read = git::run(&path, &["ls-files", "-z"], git::READ).is_ok_and(|ran| ran.ok());
-    if index_read {
-        hidden(&path)?;
-        submodule(&path, &record)?;
-    }
+    hidden(&path)?;
+    submodule(&path, &record)?;
     // git writes this file as it cuts the folder, and never again. Read last: what is found here
     // may write to all that was read before.
     let cut = record
@@ -240,7 +231,7 @@ fn submodule(path: &Path, record: &Path) -> Result<(), NotFinished> {
         let (_, below) = entry.split_once('\t').ok_or_else(unread)?;
         match std::fs::read_dir(path.join(below)) {
             Ok(mut within) => {
-                if within.next().is_some() && false {
+                if within.next().is_some() {
                     return Err(holds());
                 }
             }
@@ -261,7 +252,8 @@ fn building(plane: &Path, folder: &Folder, ignored: Option<&[String]>) -> Result
     let path = worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
         .map_err(|why| NotFinished::Unread(why.to_string()))?;
     for (output, kind) in crate::measure::build_outputs_in(&path, ignored) {
-        let _ = super::clearing::nobody_builds(plane, folder, &path, (&output, kind));
+        super::clearing::nobody_builds(plane, folder, &path, (&output, kind))
+            .map_err(|why| NotFinished::Unread(why.to_string()))?;
     }
     Ok(())
 }
