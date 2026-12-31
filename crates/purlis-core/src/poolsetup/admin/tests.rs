@@ -36,6 +36,7 @@ fn on_the_cluster(report: doctor::Report) -> Facts {
     Facts {
         engine: Engine::Missing,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
