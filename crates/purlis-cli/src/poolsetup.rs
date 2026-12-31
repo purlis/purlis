@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `purlis pool setup`: Pool setup on the command line (spec #4469, Q44). It shows what the window
-//! shows, from the same module ([`purlis_core::poolsetup`]), and changes nothing.
+//! shows, from the same module ([`purlis_core::poolsetup`]), and changes nothing but the person's
+//! yes to a sign-in program they name ([`run_program`]).
 
 use purlis_core::dockerpool::Docker;
 use purlis_core::poolsetup::{self, Here, Setup};
@@ -32,6 +33,9 @@ pub fn answered(name: Option<&str>, json: bool) -> Result<(), String> {
         return Ok(());
     }
     eprint!("{}", said(&setup));
+    if let Some(asks) = &setup.contexts.asks {
+        eprint!("{}", asked(asks, name));
+    }
     if name.is_none() {
         let pools = purlis_core::runners::pools(&config).map_err(|why| why.to_string())?;
         if let Some(first) = pools.first() {
@@ -44,6 +48,68 @@ pub fn answered(name: Option<&str>, json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// **Keeps the person's yes to the program a context signs in with**, which they name by its whole
+/// path: pool `name`'s, or the setup's under way. A name on `PATH` is no yes.
+pub fn run_program(
+    config: &std::path::Path,
+    name: Option<&str>,
+    program: &std::path::Path,
+) -> Result<(), String> {
+    if !program.is_absolute() {
+        return Err("name the program by its whole path, as `purlis pool setup` shows it".into());
+    }
+    let kubectl = poolsetup::cluster::kubectl_here()?;
+    let at = poolsetup::Named::kept(config, name).map_err(|why| why.to_string())?;
+    let yes = poolsetup::signin::Yes::Named(program);
+    poolsetup::signs_in_confirmed(config, &kubectl, &at, yes).map_err(|why| why.to_string())
+}
+
+/// What the person is asked about a context's sign-in program, with how to answer.
+fn asked(asks: &poolsetup::signin::Question, pool: Option<&str>) -> String {
+    let shown = |one: &poolsetup::signin::Shown| {
+        if one.hidden {
+            format!("{}(value not shown)", one.text)
+        } else {
+            one.text.clone()
+        }
+    };
+    let mut lines = vec![
+        format!("{} signs in with a program.", asks.context),
+        "Your kubeconfig starts it, as you, each time purlis reaches the cluster.".to_owned(),
+        format!("  Program: {}", asks.program),
+    ];
+    lines.extend(
+        asks.arguments
+            .iter()
+            .map(|one| format!("  Argument: {}", shown(one))),
+    );
+    lines.extend(
+        asks.variables
+            .iter()
+            .map(|one| format!("  Variable: {}={}", one.name, shown(&one.value))),
+    );
+    for (what, value) in [
+        ("Server", &asks.server),
+        ("Proxy", &asks.proxy),
+        ("Certificate file", &asks.certificate),
+        ("Certificate name", &asks.certificate_name),
+    ] {
+        lines.extend(value.iter().map(|value| format!("  {what}: {value}")));
+    }
+    if asks.unchecked {
+        lines.push(
+            "  This context doesn't check the server's certificate, so another machine could \
+             answer as your cluster."
+                .to_owned(),
+        );
+    }
+    lines.push(format!(
+        "If you expected it: purlis pool setup {}--run-program <the program's whole path>",
+        pool.map(|pool| format!("{pool} ")).unwrap_or_default()
+    ));
+    lines.join("\n") + "\n"
 }
 
 /// **`purlis pool doctor <name>`** (#6270, #6272, ADR 0123 §3 and §7): first, for a pool of any

@@ -673,7 +673,8 @@ fn vouch_wait_of(adding: &ClusterPoolAdding) -> Result<std::time::Duration, Stri
 /// **`kubectl`, with the credential plugin `context` of `kubeconfig` signs in with** (#7192):
 /// found in a usual install folder, or in the one the person named in Pool setup, its folder alone
 /// joins the `PATH` of every run, and so of the plugin path the pool keeps. Refused, saying what
-/// puts it right, where someone else can change kubectl or the plugin (#11088).
+/// puts it right, where someone else can change kubectl or the plugin (#11088), and where the
+/// person hasn't said yes to the plugin ([`sign_in_program`]).
 fn with_its_plugin(
     config: &Path,
     kubectl: &Kubectl,
@@ -689,10 +690,195 @@ fn with_its_plugin(
         context: Some(context),
         plugin_dir: named.as_deref(),
     };
-    purlis_core::poolsetup::cluster::reaching(kubectl, way, home)
+    purlis_core::poolsetup::cluster::reaching(config, kubectl, way, home)
         .on(context)
         // Whole: the command that puts it right is its end.
         .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
+}
+
+/// Text of a sign-in program, and whether a value that isn't sent follows it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramText {
+    pub text: String,
+    /// Whether a value follows that only [`sign_in_program_value`] answers.
+    pub hidden: bool,
+}
+
+/// A variable a sign-in program is handed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramVariable {
+    pub name: String,
+    pub value: SignInProgramText,
+}
+
+/// **The program a context signs in with, as the person is asked about it**: nothing runs on the
+/// context until they say yes. Values that may be a credential aren't in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgram {
+    /// Names exactly this question, for the yes to it.
+    pub id: String,
+    pub context: String,
+    /// The program's whole path.
+    pub program: String,
+    pub arguments: Vec<SignInProgramText>,
+    pub variables: Vec<SignInProgramVariable>,
+    pub server: Option<String>,
+    pub proxy: Option<String>,
+    pub certificate: Option<String>,
+    /// The name the server's certificate is checked for, where it isn't the server's own.
+    pub certificate_name: Option<String>,
+    /// Whether the server's certificate isn't checked.
+    pub unchecked: bool,
+    /// What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+    /// `variables`, `server`, `proxy`, `certificate` or `certificate-check`. Empty where there was
+    /// none.
+    pub changed: Vec<String>,
+}
+
+/// What [`sign_in_program`] answers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramAsked {
+    /// None where there is nothing to ask.
+    pub asks: Option<SignInProgram>,
+}
+
+impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
+    fn from(asked: &purlis_core::poolsetup::signin::Question) -> SignInProgram {
+        let text = |shown: &purlis_core::poolsetup::signin::Shown| SignInProgramText {
+            text: shown.text.clone(),
+            hidden: shown.hidden,
+        };
+        SignInProgram {
+            id: asked.id.clone(),
+            context: asked.context.clone(),
+            program: asked.program.clone(),
+            arguments: asked.arguments.iter().map(text).collect(),
+            variables: asked
+                .variables
+                .iter()
+                .map(|variable| SignInProgramVariable {
+                    name: variable.name.clone(),
+                    value: text(&variable.value),
+                })
+                .collect(),
+            server: asked.server.clone(),
+            proxy: asked.proxy.clone(),
+            certificate: asked.certificate.clone(),
+            certificate_name: asked.certificate_name.clone(),
+            unchecked: asked.unchecked,
+            changed: asked
+                .changed
+                .iter()
+                .filter_map(|part| serde_json::to_value(part).ok())
+                .filter_map(|part| part.as_str().map(str::to_owned))
+                .collect(),
+        }
+    }
+}
+
+/// The context a question is about: the pool `pool`'s own copy, else `context` of `kubeconfig`.
+fn asked_of(
+    config: &Path,
+    pool: Option<&str>,
+    kubeconfig: Option<&str>,
+    context: &str,
+) -> Result<purlis_core::poolsetup::Named, String> {
+    use purlis_core::poolsetup::Named;
+    let named = match pool {
+        Some(pool) => Named::kept(config, Some(pool)),
+        None => Named::of(
+            config,
+            Some(kubeconfig_of(kubeconfig, home().as_deref())?),
+            context.trim(),
+        ),
+    };
+    named.map_err(|why| why.to_string())
+}
+
+/// **The program a context signs in with, where the person hasn't said yes to it**: the cluster
+/// pool `pool`'s, else `context` of `kubeconfig`. It reads the kubeconfig, and runs nothing on the
+/// cluster.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+) -> Result<SignInProgramAsked, String> {
+    crate::answer(
+        "sign_in_program",
+        "reading how a context signs in",
+        move || {
+            let config = config_root()?;
+            let at = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            let asks = purlis_core::poolsetup::signs_in_asked(&config, &kubectl(&config)?, &at);
+            Ok(SignInProgramAsked {
+                asks: asks.as_ref().map(SignInProgram::from),
+            })
+        },
+    )
+    .await
+}
+
+/// **The person's yes to the program a context signs in with**, on their own press, to the
+/// question `id` they were shown. The window's alone (`ui::WINDOW_ONLY`): no chat says it for them.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program_confirm(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+    id: String,
+) -> Result<(), String> {
+    crate::answer(
+        "sign_in_program_confirm",
+        "keeping your answer",
+        move || {
+            let config = config_root()?;
+            let at = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            purlis_core::poolsetup::signs_in_confirmed(
+                &config,
+                &kubectl(&config)?,
+                &at,
+                purlis_core::poolsetup::signin::Yes::Shown(&id),
+            )
+            .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
+        },
+    )
+    .await
+}
+
+/// **One value the question `id` didn't show**, on the person's press of Show beside it: the
+/// argument (`variable` false) or the variable at `at`. The window's alone, and its answer is
+/// never logged or kept.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program_value(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+    id: String,
+    variable: bool,
+    at: u32,
+) -> Result<String, String> {
+    crate::answer(
+        "sign_in_program_value",
+        "reading one value of a kubeconfig",
+        move || {
+            use purlis_core::poolsetup::signin::Which;
+            let config = config_root()?;
+            let named = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            let at = usize::try_from(at).map_err(|why| why.to_string())?;
+            let which = if variable {
+                Which::Variable(at)
+            } else {
+                Which::Argument(at)
+            };
+            purlis_core::poolsetup::signs_in_value(&config, &kubectl(&config)?, &named, &id, which)
+                .map_err(|why| why.to_string())
+        },
+    )
+    .await
 }
 
 /// The most of a refusal to run kubectl that the window is told.

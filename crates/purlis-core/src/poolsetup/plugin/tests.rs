@@ -4,23 +4,81 @@
 use super::*;
 
 fn view(command: &str) -> Value {
-    serde_json::json!({"users": [{"name": "gke", "user": {"exec": {
-        "command": command,
-        "env": [{"name": "USE_GKE_GCLOUD_AUTH_PLUGIN", "value": "True"}]
-    }}}]})
+    serde_json::json!({
+        "clusters": [{"name": "c", "cluster": {
+            "server": "https://10.0.0.1",
+            "proxy-url": "http://127.0.0.1:3128",
+            "certificate-authority": "/etc/ca.pem",
+            "tls-server-name": "api.internal",
+            "insecure-skip-tls-verify": true
+        }}],
+        "users": [{"name": "gke", "user": {"exec": {
+            "command": command,
+            "args": ["get-token", "--token", "made-up"],
+            "env": [{"name": "USE_GKE_GCLOUD_AUTH_PLUGIN", "value": "True"}]
+        }}}]
+    })
 }
 
 #[test]
-fn the_plugin_is_read_from_the_context_s_exec_with_the_names_of_its_env_only() {
-    let wanted = wanted(&view("gke-gcloud-auth-plugin")).unwrap();
-    assert_eq!(wanted.command, "gke-gcloud-auth-plugin");
-    assert_eq!(wanted.env, ["USE_GKE_GCLOUD_AUTH_PLUGIN"]);
+fn the_whole_sign_in_is_read_from_the_context() {
+    let wanted = wanted(&view("gke-gcloud-auth-plugin")).unwrap().unwrap();
+    assert_eq!(
+        wanted,
+        Wanted {
+            command: "gke-gcloud-auth-plugin".into(),
+            args: vec!["get-token".into(), "--token".into(), "made-up".into()],
+            env: vec![("USE_GKE_GCLOUD_AUTH_PLUGIN".into(), "True".into())],
+            server: Some("https://10.0.0.1".into()),
+            proxy: Some("http://127.0.0.1:3128".into()),
+            certificate: Some("/etc/ca.pem".into()),
+            certificate_name: Some("api.internal".into()),
+            unchecked: true,
+        }
+    );
+    assert_eq!(wanted.names(), ["USE_GKE_GCLOUD_AUTH_PLUGIN"]);
+}
+
+#[test]
+fn printing_a_sign_in_for_a_log_says_no_argument_and_no_value() {
+    let printed = format!("{:?}", wanted(&view("a-plugin")).unwrap().unwrap());
+    assert!(printed.contains("a-plugin"), "{printed}");
+    assert!(!printed.contains("made-up"), "{printed}");
+    assert!(!printed.contains("True"), "{printed}");
 }
 
 #[test]
 fn a_context_signing_in_by_a_token_names_no_plugin() {
     let token = serde_json::json!({"users": [{"name": "u", "user": {"token": "REDACTED"}}]});
-    assert_eq!(wanted(&token), None);
+    assert_eq!(wanted(&token), Ok(None));
+}
+
+#[test]
+fn a_command_with_a_line_break_is_refused() {
+    for command in ["a\nb", "a\rb", "\na", "a\n", "a\u{2028}b", "a\u{85}b"] {
+        assert_eq!(
+            wanted(&view(command)),
+            Err(Unusable::LineBreak),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn kubectls_old_google_sign_in_is_refused() {
+    for provider in [
+        serde_json::json!({"name": "gcp"}),
+        serde_json::json!({"name": "other", "config": {"cmd-path": "/opt/x"}}),
+    ] {
+        let view = serde_json::json!({"users": [{"name": "u", "user": {
+            "auth-provider": provider
+        }}]});
+        assert_eq!(wanted(&view), Err(Unusable::OldGoogle));
+    }
+    let oidc = serde_json::json!({"users": [{"name": "u", "user": {
+        "auth-provider": {"name": "oidc", "config": {}}
+    }}]});
+    assert_eq!(wanted(&oidc), Ok(None));
 }
 
 #[cfg(unix)]

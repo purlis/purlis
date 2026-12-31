@@ -5,8 +5,9 @@
 //! (`users[].user.exec.command`, as `gke-gcloud-auth-plugin` is), where it is found, and, where
 //! it isn't, a folder the person names.
 //!
-//! The plugin's command is read from the chosen context's `exec`, through kubectl, which leaves
-//! every credential out. It is looked for in the known install folders ([`KNOWN`]), then in the
+//! The plugin's command, arguments and variables are read from the chosen context's `exec`, through
+//! `kubectl config view`. That leaves the user's own token and keys out, and an `exec`'s arguments
+//! and values in, so [`super::signin`] says which of them are shown. It is looked for in the known install folders ([`KNOWN`]), then in the
 //! folder the person named. **Only the folder it is found in is added to a run's `PATH`**, never
 //! the person's whole shell `PATH`, and the `exec`'s own `env` is left for kubectl to pass on, as
 //! it does: nothing here reads or drops it.
@@ -30,13 +31,53 @@ pub const KNOWN: &[&str] = &[
     "~/lib/oracle-cli/bin",
 ];
 
-/// What a context's `exec` asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a context's `exec` asks for, and what the context reaches its cluster by.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// The plugin's command, as the kubeconfig names it: a bare name, or a path.
     pub command: String,
-    /// The names of the variables its `exec` hands it. Never their values.
-    pub env: Vec<String>,
+    pub args: Vec<String>,
+    /// The variables its `exec` hands it, each with its value.
+    pub env: Vec<(String, String)>,
+    /// The API server's address.
+    pub server: Option<String>,
+    /// The proxy the cluster is reached through.
+    pub proxy: Option<String>,
+    /// The file the server's certificate is checked against.
+    pub certificate: Option<String>,
+    /// The name the server's certificate is checked for, where it isn't the server's own.
+    pub certificate_name: Option<String>,
+    /// Whether the server's certificate isn't checked.
+    pub unchecked: bool,
+}
+
+/// Its arguments and values may hold a credential, so they are never printed.
+impl std::fmt::Debug for Wanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wanted")
+            .field("command", &self.command)
+            .field("args", &self.args.len())
+            .field("env", &self.names())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Wanted {
+    /// The names of the variables its `exec` hands it.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        self.env.iter().map(|(name, _)| name.as_str()).collect()
+    }
+}
+
+/// Why a context's sign-in is never run, whatever the person says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    /// The command's name has a line break in it.
+    LineBreak,
+    /// It signs in with kubectl's old Google sign-in (`auth-provider`), which names its program
+    /// outside `exec`.
+    OldGoogle,
 }
 
 /// Where the plugin is.
@@ -49,28 +90,70 @@ pub enum Where {
 }
 
 /// **The plugin `kubectl config view --minify --output json` shows for a context**, or none where
-/// the context signs in with something else.
-#[must_use]
-pub fn wanted(view: &Value) -> Option<Wanted> {
-    let exec = view.pointer("/users/0/user/exec")?;
-    let command = exec.get("command")?.as_str()?.trim();
-    if command.is_empty() || command.contains('\n') {
-        return None;
+/// the context signs in with something else. Refused where its command could not be shown for what
+/// it is.
+pub fn wanted(view: &Value) -> Result<Option<Wanted>, Unusable> {
+    let old = view.pointer("/users/0/user/auth-provider");
+    if old.is_some_and(|old| {
+        old.get("name").and_then(Value::as_str) == Some("gcp")
+            || old.pointer("/config/cmd-path").is_some()
+    }) {
+        return Err(Unusable::OldGoogle);
     }
-    let env = exec
-        .get("env")
+    let Some(exec) = view.pointer("/users/0/user/exec") else {
+        return Ok(None);
+    };
+    // As it is written, blanks and all: kubectl runs exactly that.
+    let command = text(exec.get("command")).unwrap_or_default();
+    if command.is_empty() {
+        return Ok(None);
+    }
+    if command.contains(breaks_a_line) {
+        return Err(Unusable::LineBreak);
+    }
+    let cluster = |key: &str| {
+        view.pointer("/clusters/0/cluster")
+            .and_then(|cluster| cluster.get(key))
+    };
+    Ok(Some(Wanted {
+        command,
+        args: list(exec.get("args"))
+            .iter()
+            .map(|one| text(Some(one)).unwrap_or_default())
+            .collect(),
+        env: list(exec.get("env"))
+            .iter()
+            .map(|one| {
+                (
+                    text(one.get("name")).unwrap_or_default(),
+                    text(one.get("value")).unwrap_or_default(),
+                )
+            })
+            .collect(),
+        server: text(cluster("server")),
+        proxy: text(cluster("proxy-url")),
+        certificate: text(cluster("certificate-authority")),
+        certificate_name: text(cluster("tls-server-name")),
+        unchecked: cluster("insecure-skip-tls-verify").and_then(Value::as_bool) == Some(true),
+    }))
+}
+
+fn text(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).map(str::to_owned)
+}
+
+fn list(value: Option<&Value>) -> &[Value] {
+    value
         .and_then(Value::as_array)
-        .map(|vars| {
-            vars.iter()
-                .filter_map(|one| one.get("name").and_then(Value::as_str))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(Wanted {
-        command: command.to_owned(),
-        env,
-    })
+        .map_or(&[][..], Vec::as_slice)
+}
+
+/// Whether `c` ends a line, in any of the ways Unicode names.
+fn breaks_a_line(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// **Where `command` is**: an absolute command where it is, else the folder named, then the known

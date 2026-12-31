@@ -3467,6 +3467,83 @@ fn package_holdable(real: &Path, home: Option<&Path>) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **What the pool's own copy `kept` of a context signs in with**, once the person said yes to the
+/// program the context itself names ([`crate::poolsetup::signin`]), asked again here so no caller
+/// starts a program unasked. None where it signs in without one. `taken_from` is pointed at
+/// `context` of `kubeconfig`, and `copy` is where the pool keeps `kept`.
+fn said_yes_to(
+    config_root: &Path,
+    taken_from: &crate::clusterpool::Kubectl,
+    (kubeconfig, context): (&Path, &str),
+    kept: &str,
+    copy: &Path,
+) -> Result<Option<SaidYes>, Refused> {
+    use crate::poolsetup::{cluster::wanted_by, plugin, signin::SignsIn};
+    if crate::clusterpool::plugins_named(kept)
+        .map_err(|why| Refused::Other(why.to_string()))?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let ask_first = || {
+        Refused::Other(format!(
+            "context {} signs in with a program you haven't said purlis may run, or that changed \
+             since, so nothing was changed; look at it in Pool setup or in the pool's settings, \
+             and try again",
+            crate::shown::short(context)
+        ))
+    };
+    let wanted = wanted_by(taken_from, context)
+        .map_err(|why| Refused::Other(why.said()))?
+        .ok_or_else(ask_first)?;
+    let program = taken_from
+        .plugin_at(&wanted.command)
+        .ok_or_else(|| Refused::Other(plugin::needs(&wanted.command)))?;
+    let copied = serde_json::from_str(kept)
+        .ok()
+        .and_then(|kept| plugin::wanted(&kept).ok().flatten())
+        .ok_or_else(ask_first)?;
+    // The copy names the program by the path it was found at, and holds the certificate itself.
+    // All else is what the person was shown, or the file changed between the two reads.
+    let as_copied = plugin::Wanted {
+        command: copied.command.clone(),
+        certificate: copied.certificate.clone(),
+        ..wanted.clone()
+    };
+    let from = SignsIn {
+        kubeconfig: kubeconfig.to_path_buf(),
+        context: context.to_owned(),
+        program: program.clone(),
+        wanted,
+    };
+    if as_copied != copied || !crate::poolsetup::signin::confirmed(config_root, &from) {
+        return Err(ask_first());
+    }
+    let copy = SignsIn {
+        kubeconfig: copy.to_path_buf(),
+        context: context.to_owned(),
+        program,
+        wanted: copied,
+    };
+    Ok(Some(SaidYes { from, copy }))
+}
+
+/// A yes given to a context's program, and the pool's own copy it holds for too.
+struct SaidYes {
+    from: crate::poolsetup::signin::SignsIn,
+    copy: crate::poolsetup::signin::SignsIn,
+}
+
+impl SaidYes {
+    /// Keeps the yes for the copy. One that can't be kept is asked for again, and stops nothing.
+    fn carry(said: Option<&SaidYes>, config_root: &Path) {
+        let Some(said) = said else { return };
+        if let Err(why) = crate::poolsetup::signin::carry(config_root, &said.from, &said.copy) {
+            tracing::warn!("purlis: a yes to a sign-in program wasn't kept for its pool: {why:?}");
+        }
+    }
+}
+
 /// **Adds the cluster pool `pool` on this machine** (#3292), through `kubectl` (found on this
 /// machine, pointed at the pool's kubeconfig and context here), for the desktop that is
 /// `desktop`:
@@ -3510,6 +3587,13 @@ pub fn add_cluster(
             .map(|home| crate::sandbox::real(&home))
             .as_deref(),
     )?;
+    let said_yes = said_yes_to(
+        config_root,
+        &taken_from,
+        (pool.kubeconfig(), pool.context()),
+        &context,
+        &runners::kubeconfig_kept_at(config_root, pool.name()),
+    )?;
     // One read of the Pool, so the pin checked and the opt-in recorded are of one version of it.
     let seen = taken_from
         .pool(pool.pool())
@@ -3535,6 +3619,7 @@ pub fn add_cluster(
     if let Err(why) = runners::keep_kubeconfig(config_root, pool.name(), &context) {
         return Err(forgotten_cluster(config_root, pool.name(), why));
     }
+    SaidYes::carry(said_yes.as_ref(), config_root);
     let kubectl = pool.kubectl(kubectl);
     let name = claim_name(&desktop.device, pool.name());
     let label = crate::clusterpool::desktop_label(&desktop.device);
@@ -3615,9 +3700,18 @@ pub fn reach_cluster_by(
             .map(|home| crate::sandbox::real(&home))
             .as_deref(),
     )?;
+    let said_yes = said_yes_to(
+        config_root,
+        &taken_from,
+        (kubeconfig, context),
+        &kept,
+        &runners::kubeconfig_kept_at(config_root, name),
+    )?;
     let seen = taken_from.pool(pool.pool()).map_err(said)?;
     pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
-    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
+    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)?;
+    SaidYes::carry(said_yes.as_ref(), config_root);
+    Ok(())
 }
 
 /// `why`, once the cluster pool `name`'s record and its copy of the context are forgotten. The

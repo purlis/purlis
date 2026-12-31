@@ -1215,6 +1215,103 @@ fn no_step_reaches_the_cluster_with_a_sign_in_program_that_everyone_can_change()
     assert!(ran.lines().all(|run| run.contains("config view")), "{ran}");
 }
 
+/// A context whose program the person hasn't said yes to is asked about on Where, and no step runs
+/// anything on it but `kubectl config view`, which starts no program.
+#[cfg(unix)]
+#[test]
+fn no_step_runs_anything_on_a_context_before_the_person_said_yes_to_its_program() {
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let (plugin, ran) = (config.path().join("oci"), config.path().join("ran"));
+    runnable_at(&plugin, "#!/bin/sh\n");
+    let kubectl = signing_in_with(config.path(), &plugin, &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(said.contains("signs in with a program"), "{step}: {said}");
+    }
+    let runs = std::fs::read_to_string(&ran).unwrap();
+    assert!(
+        runs.lines().all(|run| run.contains("config view")),
+        "{runs}"
+    );
+
+    let setup = read_through(config.path(), &kubectl, None);
+    assert_eq!(setup.at, Some(StepId::Where));
+    let asks = setup.contexts.asks.expect("the question");
+    assert_eq!(asks.program, plugin.display().to_string());
+
+    // The yes names the program by its whole path, and nothing else.
+    let at = Named::kept(config.path(), None).unwrap();
+    let named = |path: &Path| {
+        signs_in_confirmed(
+            config.path(),
+            &kubectl,
+            &at,
+            crate::poolsetup::signin::Yes::Named(path),
+        )
+    };
+    assert!(named(Path::new("/usr/bin/oci")).is_err());
+    assert!(signs_in_asked(config.path(), &kubectl, &at).is_some());
+    named(&plugin).unwrap();
+    assert_eq!(signs_in_asked(config.path(), &kubectl, &at), None);
+
+    std::fs::remove_file(&ran).unwrap();
+    let setup = read_through(config.path(), &kubectl, None);
+    assert_eq!(setup.contexts.asks, None);
+    assert_eq!(setup.step(StepId::Where).unwrap().state, Done);
+    let runs = std::fs::read_to_string(&ran).unwrap();
+    assert!(
+        runs.lines().any(|run| !run.contains("config view")),
+        "the cluster is asked now: {runs}"
+    );
+}
+
+/// A command with a line break in it is refused where the context is chosen, with no question.
+#[cfg(unix)]
+#[test]
+fn a_program_with_a_line_break_in_its_name_is_refused_with_no_question() {
+    let config = tempfile::tempdir().unwrap();
+    a_file_chosen(config.path());
+    let ran = config.path().join("ran");
+    let kubectl = signing_in_with(config.path(), Path::new("/opt/oci\\n/bin/sh"), &ran);
+    let setup = read_through(config.path(), &kubectl, None);
+    assert_eq!(setup.contexts.asks, None);
+    let chose = setup.step(StepId::Where).unwrap();
+    assert_eq!(chose.state, Attention, "{chose:?}");
+    assert!(
+        chose.findings[0].contains("its name has a line break in it"),
+        "{chose:?}"
+    );
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(said.contains("line break"), "{step}: {said}");
+    }
+    let runs = std::fs::read_to_string(&ran).unwrap();
+    assert!(
+        runs.lines().all(|run| run.contains("config view")),
+        "{runs}"
+    );
+}
+
+/// The kubeconfig names what is run, so one that everyone can change is refused as a program is.
+#[cfg(unix)]
+#[test]
+fn no_step_reaches_the_cluster_by_a_kubeconfig_that_everyone_can_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    let file = a_file_chosen(config.path());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o646)).unwrap();
+    let ran = config.path().join("ran");
+    let kubectl = signing_in_with(config.path(), Path::new("/bin/sh"), &ran);
+    for (step, said) in every_step(config.path(), &kubectl) {
+        assert!(said.contains("purlis reads "), "{step}: {said}");
+        assert!(said.contains("chmod o-w "), "{step}: {said}");
+    }
+    let runs = std::fs::read_to_string(&ran).unwrap();
+    assert!(
+        runs.lines().all(|run| run.contains("config view")),
+        "{runs}"
+    );
+}
+
 /// A cluster that doesn't answer in time is one purlis knows nothing of yet (#11087).
 #[cfg(unix)]
 #[test]
@@ -1274,6 +1371,10 @@ fn a_run_that_signs_in_with_a_program_has_longer_and_no_answer_names_the_program
     let through = |plugin| Reaching {
         kubectl: Kubectl::at("kubectl"),
         plugin,
+        never: None,
+        wanted: None,
+        kubeconfig: None,
+        config: PathBuf::new(),
     };
     assert_eq!(through(Ok(None)).within(), RUN_WITHIN);
     assert_eq!(

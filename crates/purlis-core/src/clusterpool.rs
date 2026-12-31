@@ -866,6 +866,9 @@ pub struct Kubectl {
     ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Why each kubectl found before this one isn't used ([`Kubectl::passed_over`]).
     passed_over: Vec<String>,
+    /// Whether its runs read every file the person's `KUBECONFIG` names
+    /// ([`Kubectl::reading_every_file`]).
+    every_file: bool,
     /// Whether it is a test's own: the temporary folder it is in isn't judged then. Only a test
     /// build has the field, so in a build that ships there is nothing to set.
     #[cfg(any(test, feature = "test-support"))]
@@ -990,6 +993,7 @@ impl Kubectl {
             trusted: std::sync::Arc::default(),
             ran_out: std::sync::Arc::default(),
             passed_over: Vec::new(),
+            every_file: false,
             #[cfg(any(test, feature = "test-support"))]
             stand_in: false,
         }
@@ -1029,6 +1033,17 @@ impl Kubectl {
             return crate::programtrust::trusted_in_a_test(&programs);
         }
         crate::programtrust::trusted(&programs)
+    }
+
+    /// **Refused unless only the person and the system can change `file`**, a kubeconfig its runs
+    /// read, and every folder it is reached through: whoever writes one chooses the program it
+    /// signs in with. One that isn't there is no refusal: kubectl says so.
+    pub fn trusted_to_read(&self, file: &std::path::Path) -> Result<(), Refused> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.stand_in {
+            return crate::programtrust::trusted_to_read_in_a_test(file).map_err(Refused::Other);
+        }
+        crate::programtrust::trusted_to_read(file).map_err(Refused::Other)
     }
 
     /// **Why each kubectl found before this one isn't used** (#11088): others could change it, in
@@ -1215,7 +1230,11 @@ impl Kubectl {
                 ("PATH".into(), path.clone()),
                 ("KUBERC".into(), "off".into()),
             ],
-            CLEARED.iter().map(std::ffi::OsString::from).collect(),
+            CLEARED
+                .iter()
+                .filter(|_| !self.every_file)
+                .map(std::ffi::OsString::from)
+                .collect(),
         )
     }
 
@@ -1235,6 +1254,15 @@ impl Kubectl {
             folders.insert(0, folder.to_path_buf());
         }
         self.path = std::env::join_paths(folders).ok().or(Some(path));
+        self
+    }
+
+    /// **This kubectl, reading the kubeconfig as the person's own terminal does**: every file
+    /// `KUBECONFIG` names. Only for `kubectl config view`, which reaches no cluster: a run that does
+    /// names its one file ([`Kubectl::with_kubeconfig`], #3292).
+    #[must_use]
+    pub fn reading_every_file(mut self) -> Kubectl {
+        self.every_file = true;
         self
     }
 

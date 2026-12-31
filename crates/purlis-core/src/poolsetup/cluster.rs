@@ -127,6 +127,11 @@ pub struct ClusterFacts {
     pub plugin: Option<PluginFacts>,
     /// Why nothing was asked of the chosen context's cluster ([`Reaching::on`]), where it wasn't.
     pub held_back: Option<String>,
+    /// The program the chosen context signs in with, where nothing was asked of its cluster
+    /// because the person hasn't said yes to it ([`super::signin`]).
+    pub asks: Option<super::signin::Question>,
+    /// Why the chosen context's sign-in is never run, whatever the person says.
+    pub never: Option<super::plugin::Unusable>,
     /// Whether the chosen context's cluster didn't answer in time (#11087), so what it holds and
     /// lacks isn't known.
     pub no_answer: bool,
@@ -584,6 +589,22 @@ pub struct Reaching {
     /// The credential plugin the way's context signs in with, where it signs in with one, or why
     /// that couldn't be read.
     pub plugin: Result<Option<PluginFacts>, String>,
+    /// Why that sign-in is never run, where it isn't.
+    pub never: Option<super::plugin::Unusable>,
+    /// All the kubeconfig says of that sign-in, for the question about it.
+    wanted: Option<super::plugin::Wanted>,
+    /// The kubeconfig file its runs read, where there is one.
+    kubeconfig: Option<std::path::PathBuf>,
+    /// The config home the person's yeses are kept in.
+    config: std::path::PathBuf,
+}
+
+/// Why nothing runs on a context.
+enum Held {
+    /// Something has to be put right first, in a sentence.
+    Refused(Refused),
+    /// The person hasn't said yes to the program it signs in with.
+    Unasked(Box<super::signin::SignsIn>),
 }
 
 impl Reaching {
@@ -598,15 +619,44 @@ impl Reaching {
 
     /// **The same kubectl, on `context`, once it may reach the cluster** (#11088): how the context
     /// signs in was read, the program it signs in with was found, and only the person and the
-    /// system can change that program and kubectl ([`crate::programtrust`]). Else a sentence that
-    /// says what to do, and nothing ran on the cluster.
+    /// system can change that program, kubectl and the kubeconfig ([`crate::programtrust`]), and
+    /// the person said yes to the program ([`super::signin`]). Else a sentence that says what to
+    /// do, and nothing ran on the cluster.
     pub fn on(&self, context: &str) -> Result<Kubectl, Refused> {
+        self.checked(context).map_err(|held| match held {
+            Held::Refused(why) => why,
+            Held::Unasked(signs_in) => Refused::Other(ask_first(&signs_in)),
+        })
+    }
+
+    /// **The question about the program `context` signs in with**, where the person's yes to it is
+    /// all that is missing.
+    #[must_use]
+    pub fn asks(&self, context: &str) -> Option<super::signin::Question> {
+        let signs_in = self.unasked(context)?;
+        match super::signin::asked(&self.config, &signs_in) {
+            Ok(question) => question,
+            Err(why) => {
+                tracing::warn!("purlis: a sign-in program can't be asked about: {why:?}");
+                None
+            }
+        }
+    }
+
+    /// What `context` signs in with, where the person's yes to it is all that is missing.
+    #[must_use]
+    pub fn unasked(&self, context: &str) -> Option<super::signin::SignsIn> {
+        match self.checked(context) {
+            Err(Held::Unasked(signs_in)) => Some(*signs_in),
+            Ok(_) | Err(Held::Refused(_)) => None,
+        }
+    }
+
+    fn checked(&self, context: &str) -> Result<Kubectl, Held> {
+        let refused = |why: String| Held::Refused(Refused::Other(why));
         let on = self.kubectl.clone().with_context(context);
-        let on = match self
-            .plugin
-            .as_ref()
-            .map_err(|why| Refused::Other(why.clone()))?
-        {
+        let mut signs_in = None;
+        let on = match self.plugin.as_ref().map_err(|why| refused(why.clone()))? {
             None => on,
             Some(plugin) => {
                 // By the path a run of this kubectl finds it at, which is the one it starts.
@@ -614,32 +664,80 @@ impl Reaching {
                     .found
                     .as_ref()
                     .and_then(|_| on.plugin_at(&plugin.command))
-                    .ok_or_else(|| Refused::Other(super::plugin::needs(&plugin.command)))?;
+                    .ok_or_else(|| refused(super::plugin::needs(&plugin.command)))?;
+                signs_in = Some(super::signin::SignsIn {
+                    kubeconfig: self.kubeconfig.clone().unwrap_or_default(),
+                    context: context.to_owned(),
+                    program: program.clone(),
+                    wanted: self.wanted.clone().unwrap_or_default(),
+                });
                 on.holding([program])
             }
         };
-        on.trusted()
-            .map_err(|why| Refused::Other(why.to_string()))?;
-        Ok(on)
+        on.trusted().map_err(|why| refused(why.to_string()))?;
+        if let Some(file) = &self.kubeconfig {
+            on.trusted_to_read(file)
+                .map_err(|why| refused(why.to_string()))?;
+        }
+        match signs_in {
+            Some(signs_in) if !super::signin::confirmed(&self.config, &signs_in) => {
+                Err(Held::Unasked(Box::new(signs_in)))
+            }
+            _ => Ok(on),
+        }
     }
+}
+
+/// What a run on a context whose program the person hasn't said yes to is refused with.
+fn ask_first(signs_in: &super::signin::SignsIn) -> String {
+    format!(
+        "context {} signs in with a program, {}, that you haven't said purlis may run. Look at it \
+         in Pool setup, on Where chats run, or in the pool's settings, and press Run this program \
+         if you expected it.",
+        crate::shown::short(&signs_in.context),
+        crate::shown::readable(&signs_in.program.to_string_lossy(), MOST_OF_A_REFUSAL),
+    )
 }
 
 /// **This machine's kubectl, by `way`** (#11086): every read and every write of a cluster's setup
 /// goes through here. Only the way's kubeconfig is read, `KUBECONFIG` is never inherited (#3292),
 /// and the folder its context's credential plugin was found in joins the runs' `PATH` (#7192).
 #[must_use]
-pub fn reaching(kubectl: &Kubectl, way: Way<'_>, home: Option<&std::path::Path>) -> Reaching {
+pub fn reaching(
+    config: &std::path::Path,
+    kubectl: &Kubectl,
+    way: Way<'_>,
+    home: Option<&std::path::Path>,
+) -> Reaching {
     let pointed = pointed(kubectl, way.kubeconfig);
-    let plugin = match way.context {
-        Some(context) => plugin_facts(&pointed, context, way.plugin_dir, home),
+    let wanted = match way.context {
+        Some(context) => wanted_by(&pointed, context),
         None => Ok(None),
     };
+    let plugin = wanted.as_ref().map_err(Unread::said).map(|wanted| {
+        wanted
+            .as_ref()
+            .map(|wanted| plugin_facts(wanted, way.plugin_dir, home))
+    });
     let found = plugin.as_ref().ok().and_then(Option::as_ref);
     let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
         Some(folder) => pointed.with_plugin_folder(folder),
         None => pointed,
     };
-    Reaching { kubectl, plugin }
+    Reaching {
+        kubectl,
+        plugin,
+        never: match &wanted {
+            Err(Unread::Never(why)) => Some(*why),
+            _ => None,
+        },
+        wanted: wanted.ok().flatten(),
+        kubeconfig: way
+            .kubeconfig
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| Some(home?.join(".kube").join("config"))),
+        config: config.to_path_buf(),
+    }
 }
 
 /// `kubectl`, reading `kubeconfig` alone, where one is named.
@@ -663,21 +761,54 @@ pub fn kubeconfig_shown(
     })
 }
 
-/// **The credential plugin `context` signs in with, and where it is** (#7192), read through
-/// kubectl, which leaves every credential out: none where the context signs in another way, and
-/// why, where how it signs in couldn't be read.
-pub fn plugin_facts(
-    kubectl: &Kubectl,
-    context: &str,
+/// **Where the credential plugin a context signs in with is** (#7192), with the names of its
+/// variables alone.
+fn plugin_facts(
+    wanted: &super::plugin::Wanted,
     named: Option<&std::path::Path>,
     home: Option<&std::path::Path>,
-) -> Result<Option<PluginFacts>, String> {
+) -> PluginFacts {
+    PluginFacts {
+        command: wanted.command.clone(),
+        env: wanted.names().into_iter().map(str::to_owned).collect(),
+        found: match super::plugin::find(&wanted.command, named, home) {
+            super::plugin::Where::In(folder) => Some(folder),
+            super::plugin::Where::Missing => None,
+        },
+    }
+}
+
+/// Why what a context signs in with can't be said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unread {
+    /// It couldn't be read, in a sentence.
+    Why(String),
+    Never(super::plugin::Unusable),
+}
+
+impl Unread {
+    #[must_use]
+    pub fn said(&self) -> String {
+        match self {
+            Unread::Why(why) => why.clone(),
+            Unread::Never(why) => never_run(*why).to_owned(),
+        }
+    }
+}
+
+/// **What `context` signs in with**, read through `kubectl config view`, which starts nothing:
+/// none where the context signs in without a program, and why, where how it signs in couldn't be
+/// read or is never run.
+pub fn wanted_by(
+    kubectl: &Kubectl,
+    context: &str,
+) -> Result<Option<super::plugin::Wanted>, Unread> {
     let unread = |why: &str| {
-        format!(
+        Unread::Why(format!(
             "purlis couldn't read how context {} signs in, so it asked nothing of the cluster: {}",
             crate::shown::short(context),
             crate::shown::readable(why, MOST_OF_A_REFUSAL)
-        )
+        ))
     };
     let view = kubectl
         .clone()
@@ -693,18 +824,22 @@ pub fn plugin_facts(
     }
     let view: serde_json::Value = serde_json::from_str(&view.printed)
         .map_err(|_| unread("kubectl config view did not answer JSON"))?;
-    let Some(wanted) = super::plugin::wanted(&view) else {
-        return Ok(None);
-    };
-    let found = match super::plugin::find(&wanted.command, named, home) {
-        super::plugin::Where::In(folder) => Some(folder),
-        super::plugin::Where::Missing => None,
-    };
-    Ok(Some(PluginFacts {
-        command: wanted.command,
-        env: wanted.env,
-        found,
-    }))
+    super::plugin::wanted(&view).map_err(Unread::Never)
+}
+
+/// What a sign-in that is never run is refused with.
+fn never_run(why: super::plugin::Unusable) -> &'static str {
+    match why {
+        super::plugin::Unusable::LineBreak => {
+            "purlis doesn't run the sign-in program in this kubeconfig: its name has a line break \
+             in it. Ask whoever gave you the file for a correct one, or choose another context."
+        }
+        super::plugin::Unusable::OldGoogle => {
+            "purlis doesn't use this context: it signs in with kubectl's old Google sign-in, which \
+             newer versions of kubectl removed. Ask whoever gave you the file for one that signs \
+             in with gke-gcloud-auth-plugin, or choose another context."
+        }
+    }
 }
 
 /// The most of a refusal that is shown: the command that puts it right is its end.
@@ -915,6 +1050,21 @@ pub(super) fn where_reading(facts: &Facts, choices: &Choices) -> Reading {
                 "Use Docker instead",
                 "Saves your choice. Nothing on this machine changes yet.",
             ),
+        );
+    }
+    if let Some(why) = cluster.never {
+        return Reading::attention(never_run(why), None);
+    }
+    // Before the pool this machine keeps, too: a pool made before the person was asked is asked
+    // about where it is set up.
+    if let Some(asks) = &cluster.asks {
+        return Reading::attention(
+            if asks.changed.is_empty() {
+                format!("Context {} signs in with a program.", asks.context)
+            } else {
+                format!("How context {} signs in changed.", asks.context)
+            } + " Nothing runs on the cluster until you say purlis may run it.",
+            None,
         );
     }
     if let Some(kept) = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref()) {
