@@ -379,6 +379,19 @@ fn settings_that_would_ride_on_the_forward_are_named_from_what_ssh_g_prints() {
     );
 }
 
+/// **A setting purlis won't connect with is refused with a way out that works wherever it stands**,
+/// under `Host *` too, and with no claim of what purlis can't turn off: it can, for some.
+#[test]
+fn a_setting_purlis_wont_connect_with_is_refused_with_a_way_out_under_every_host_entry() {
+    for settings in [&["Tunnel"][..], &["LocalForward", "Tunnel"]] {
+        let why = connect::carried_refused("box", settings);
+        assert!(why.contains(&settings.join(", ")), "{why}");
+        assert!(why.contains("another Host entry"), "{why}");
+        assert!(why.contains("Host * !NAME"), "{why}");
+        assert!(!why.contains("can't turn"), "{why}");
+    }
+}
+
 /// An `ssh` whose `-G` prints `settings`.
 #[cfg(unix)]
 fn an_ssh_set_to(folder: &Path, settings: &str) -> std::path::PathBuf {
@@ -1347,8 +1360,7 @@ fn each_run_that_signs_in_has_the_time_to_approve_it() {
     )
     .unwrap_err();
     let ran = RAN.take();
-    let signs_in =
-        |args: &[String]| args.iter().any(|arg| arg == "StrictHostKeyChecking=yes");
+    let signs_in = |args: &[String]| args.iter().any(|arg| arg == "StrictHostKeyChecking=yes");
     assert!(ran.iter().any(|(args, _)| signs_in(args)), "{ran:?}");
     assert!(ran.iter().any(|(args, _)| !signs_in(args)), "{ran:?}");
     for (args, within) in ran {

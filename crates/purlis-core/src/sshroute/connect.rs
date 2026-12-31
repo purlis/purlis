@@ -377,9 +377,10 @@ const CLEARED_BY_A_SIGN_IN: [&str; 4] =
 pub fn carried_refused(host: &str, settings: &[&str]) -> String {
     let it = if settings.len() == 1 { "it" } else { "them" };
     format!(
-        "Your SSH settings for {host} set {}. SSH would do the same on purlis's own connection to \
-         {host}, and purlis can't turn {it} off there. In ~/.ssh/config, add another Host entry \
-         for this machine without {it}, then use that name here.",
+        "Your SSH settings for {host} set {}, and purlis connects there only without {it}. In \
+         ~/.ssh/config, add another Host entry for this machine without {it}, then use that name \
+         here. Where Host * sets {it} for every name, make that line Host * !NAME, with the new \
+         name for NAME.",
         settings.join(", "),
     )
 }
