@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798739966321,
+  "lastUpdate": 1798740263844,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94752,6 +94752,48 @@ window.BENCHMARK_DATA = {
             "value": 102.17737550000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.746, 101.030, 102.177, 102.679, 103.564 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d4b80fdf38339256b15f3cc4af5282f90d10687e",
+          "message": "A task the person took over never waits on its request, and one that can never sleep ends at rest (#11132) (#11154)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5GYG22X8ZCYWRMSNEQFA0F\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T15:04:20Z",
+          "tree_id": "500fbe7c0c2d157ee02b27a668dd4b90c3164cdd",
+          "url": "https://github.com/purlis/purlis/commit/d4b80fdf38339256b15f3cc4af5282f90d10687e"
+        },
+        "date": 1798740244242,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5674575000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.564, 0.567, 0.570, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.266686,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.259, 16.267, 16.295, 16.313 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.069226,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.872, 101.025, 101.069, 101.548, 102.234 ms"
           }
         ]
       }
