@@ -385,6 +385,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "clear_finished_tasks",
             "close_browser",
             "close_plane",
+            "check_cluster_pool_network",
             "cluster_contexts",
             "cluster_pool_key",
             "copy_branch_path",
