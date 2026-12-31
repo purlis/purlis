@@ -92,6 +92,176 @@ describe("the merge view", () => {
   });
 });
 
+describe("the merge view given another answer (#11107)", () => {
+  // Few enough that a side is drawn whole with nothing folded: past some 36 lines, jsdom's window
+  // draws a view made afresh only so far.
+  const many = (what: string, count = 12) =>
+    Array.from({ length: count }, (_, at) => `${what} ${at + 1}`);
+  const file = (...all: string[]) => [...all, ""].join("\n");
+  const [above, below] = [many("above"), many("below")];
+  const base = file(...above, "old", ...below);
+  const head = file(...above, "new", ...below);
+  const merged = (from: string, to: string, marks?: { line: number }[]) => (
+    <MergeViewer
+      path="notes.txt"
+      base={from}
+      head={to}
+      hunks={gitHunks(from, to)}
+      marks={marks?.map(({ line }) => ({ line, severity: "error", said: `said of ${line}` }))}
+    />
+  );
+  /** What each side draws, top to bottom: its lines and folds, and which are changed. */
+  const drawn = (root: Element) =>
+    [...root.querySelectorAll(".cm-editor")].map((side) =>
+      [...side.querySelectorAll(".cm-line, .cm-collapsedLines")].map((one) => [
+        one.classList.contains("cm-changedLine"),
+        one.textContent,
+      ]),
+    );
+
+  const inside = [...above.slice(0, 5), "in the fold", ...above.slice(5)];
+  const answers: [string, string, string][] = [
+    ["a longer change", base, file(...above, "new", "and more", ...below)],
+    ["a line added inside a fold", base, file(...inside, "new", ...below)],
+    ["lines added at the top", base, file("first", "second", ...above, "new", ...below)],
+    ["a last line with no newline", base, [...above, "new", ...below, "last"].join("\n")],
+    ["the change moved to the end", base, file(...above, "old", ...below, "new")],
+    ["a base that moved with the head", file(...inside, "old"), file(...inside, "new")],
+    ["every line of it another", base, file(...many("other", 5))],
+    ["an emptied head", base, ""],
+    ["an empty base", "", head],
+  ];
+
+  it.each(answers)("draws %s as a view made afresh does, both ways", (_, from, to) => {
+    const kept = render(merged(base, head));
+    const view = kept.container.querySelector(".cm-mergeView");
+    const afresh = render(merged(from, to));
+
+    kept.rerender(merged(from, to));
+    expect(drawn(kept.container)).toEqual(drawn(afresh.container));
+
+    afresh.unmount();
+    const first = render(merged(base, head));
+    kept.rerender(merged(base, head));
+    expect(drawn(kept.container)).toEqual(drawn(first.container));
+    expect(kept.container.querySelector(".cm-mergeView")).toBe(view);
+  });
+
+  it("keeps a check result on its line, and takes one away", () => {
+    const said = (root: Element) =>
+      [...root.querySelectorAll<HTMLElement>(".cm-check-mark")]
+        .map((mark) => mark.title)
+        .filter((title) => title !== "");
+    /** How far down the gutter each mark is drawn. */
+    const lineMarked = (root: Element) =>
+      [...root.querySelectorAll<HTMLElement>(".cm-check-gutter .cm-gutterElement")]
+        .filter((one) => one.textContent !== "")
+        .map((one) => one.style.marginTop);
+    const { container, rerender } = render(merged(base, head, [{ line: 13 }]));
+    expect(said(container)).toEqual(["said of 13"]);
+
+    const longer = file("first", ...above, "new", ...below);
+    rerender(merged(base, longer, [{ line: 14 }]));
+    expect(said(container)).toEqual(["said of 14"]);
+    const afresh = render(merged(base, longer, [{ line: 14 }]));
+    expect(lineMarked(container)).toEqual(lineMarked(afresh.container));
+
+    rerender(merged(base, file("first", ...above, "new", ...below), []));
+    expect(said(container)).toEqual([]);
+  });
+
+  const foldsOf = (root: Element) => [
+    ...root.querySelectorAll<HTMLElement>(".cm-merge-b .cm-collapsedLines"),
+  ];
+  const said = (folds: HTMLElement[]) => folds.map((fold) => fold.textContent);
+
+  it("forgets a stretch that was unfolded once its lines are gone", () => {
+    const { container, rerender } = render(merged(base, head));
+    expect(said(foldsOf(container))).toEqual(["9 unchanged lines", "10 unchanged lines"]);
+    fireEvent.click(foldsOf(container)[0]);
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+
+    rerender(merged(file("old", ...below), file("new", ...below)));
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+
+    rerender(merged(base, head));
+    expect(said(foldsOf(container))).toEqual(["9 unchanged lines", "10 unchanged lines"]);
+  });
+
+  it("shows the whole of a stretch that an unfolded one became part of", () => {
+    const middle = many("middle");
+    const from = file(...above, "one", ...middle, "two", ...below);
+    const { container, rerender } = render(
+      merged(from, file(...above, "ONE", ...middle, "TWO", ...below)),
+    );
+    expect(foldsOf(container)).toHaveLength(3);
+    fireEvent.click(foldsOf(container)[1]);
+
+    // The change between the first two stretches is taken back, so the two are one.
+    rerender(merged(from, file(...above, "one", ...middle, "TWO", ...below)));
+
+    expect(said(foldsOf(container))).toEqual(["10 unchanged lines"]);
+    const [, after] = container.querySelectorAll(".cm-editor");
+    expect(lines(after)).toEqual(expect.arrayContaining(["above 1", "middle 5"]));
+  });
+
+  it("stays at its top when it stood there, so a change that comes above is seen", async () => {
+    const { rerender } = render(merged(base, head));
+    const box = screen.getByTestId("merge-viewer");
+    expect(box.scrollTop).toBe(0);
+
+    rerender(merged(base, file("first", "second", ...above, "new", ...below)));
+    expect(box.scrollTop).toBe(0);
+
+    // The merge view levels its sides on the next frame, and the place is put back after it.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(box.scrollTop).toBe(0);
+  });
+
+  /** Opens the find bar over the diff and looks for `term`. */
+  async function lookFor(container: HTMLElement, term: string) {
+    const content = container.querySelector(".cm-content") as HTMLElement;
+    const mac = onAMac();
+    fireEvent.keyDown(content, { key: "f", metaKey: mac, ctrlKey: !mac });
+    await userEvent.type(await screen.findByRole("searchbox", { name: "Find" }), term);
+  }
+
+  it("finds what came to the side that held no match", async () => {
+    const { container, rerender } = render(merged("one\ntoken\n", "one\n"));
+    await lookFor(container, "token");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
+
+    rerender(merged("one\ntoken\n", "one\nanother token\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2");
+  });
+
+  it("finds nothing once the match is gone from both sides", async () => {
+    const { container, rerender } = render(merged("one\n", "one\ntoken\n"));
+    await lookFor(container, "token");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
+
+    rerender(merged("one\n", "one\nother\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("No matches");
+  });
+
+  it("finds in the text as it is now, once it changed under the bar", async () => {
+    const { container, rerender } = render(merged("one\n", "one\ntwo\n"));
+    await lookFor(container, "two");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 1");
+
+    rerender(merged("one\n", "one\nand two\ntwo\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2");
+    const marked = [...container.querySelectorAll(".cm-find-match, .cm-find-match-active")];
+    expect(marked.map((one) => one.textContent)).toEqual(["two", "two"]);
+  });
+});
+
 describe("find in a file (#946)", () => {
   /** Opens the bar from the editor's text, as the key would: ⌘F on a Mac, Ctrl+F elsewhere. */
   async function openFind(container: HTMLElement) {

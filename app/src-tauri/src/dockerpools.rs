@@ -196,6 +196,10 @@ pub struct NativeHostAdding {
 pub struct NativeHostKey {
     pub fingerprint: String,
     pub algorithm: String,
+    /// The file the machine keeps it in, for the check there.
+    pub file: String,
+    /// What the person's own ssh knows of it, and what to check, in a sentence or two.
+    pub says: String,
 }
 
 /// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
@@ -395,6 +399,43 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
         .into_iter()
         .map(PoolPinChanged::from)
         .collect())
+}
+
+/// The event a pool's runner found with no room, or with room again, moves its Notice on (#10752).
+pub const POOL_NO_ROOM: &str = "pool-no-room";
+
+/// **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+/// window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolNoRoom {
+    pub pool: String,
+    pub said: String,
+    /// Which refusal it was: one put away is drawn again only for a later one.
+    pub refusal: u32,
+}
+
+/// **The pools that had no room at the last send or start there** (#10752), each as its Notice
+/// says it. No runner is asked. The window's alone (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_no_room() -> Result<Vec<PoolNoRoom>, String> {
+    crate::answer("pools_no_room", "reading the pools with no room", || {
+        Ok(purlis_core::poolroom::found_now()
+            .into_iter()
+            .map(
+                |purlis_core::poolroom::NoRoom {
+                     pool,
+                     said,
+                     refusal,
+                 }| PoolNoRoom {
+                    pool,
+                    said,
+                    refusal,
+                },
+            )
+            .collect())
+    })
+    .await
 }
 
 /// The event [`pools_sign_in_again`] may answer otherwise on (#10174).

@@ -1369,6 +1369,7 @@ fn a_drained_line_is_recorded_under_the_chat_and_run_it_ran_in_and_says_it_was_s
             chat: 3,
             seq: 1,
             line: Spooled::Tool(call),
+            heard: false,
         },
         Drained::Gap {
             chat: 3,
@@ -1485,21 +1486,25 @@ fn a_spooled_event_says_spooled_after_what_it_always_said() {
             chat: 3,
             seq: 1,
             line: Spooled::Report(report(3, crate::state::Event::SessionStart)),
+            heard: false,
         },
         Drained::Line {
             chat: 3,
             seq: 2,
             line: Spooled::Refused(refused(3)),
+            heard: false,
         },
         Drained::Line {
             chat: 9,
             seq: 3,
             line: Spooled::Report(report(9, crate::state::Event::Stop)),
+            heard: false,
         },
         Drained::Line {
             chat: 9,
             seq: 4,
             line: Spooled::Refused(refused(9)),
+            heard: false,
         },
     ] {
         recorder.spooled(plane, item).unwrap();
@@ -1535,6 +1540,7 @@ fn a_drained_line_of_a_chat_the_host_cannot_name_is_recorded_under_its_number() 
                 chat: 9,
                 seq: 1,
                 line: Spooled::Report(report(9, crate::state::Event::Stop)),
+                heard: false,
             },
         )
         .unwrap();

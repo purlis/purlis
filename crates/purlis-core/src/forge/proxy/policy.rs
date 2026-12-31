@@ -763,12 +763,14 @@ pub(super) enum MergedHead<'a> {
     /// It merges, and which pull request, or its head, could not be read: read as a delete.
     Unread,
     /// It merges the pull request whose head the forge says is `head`, in `repo`, and
-    /// `asks_delete` where the merge itself asks the forge to delete the head. `pin` is the head
-    /// the merge names, where it names one.
+    /// `asks_delete` where the merge itself asks the forge to delete the head, and `jumps` the
+    /// key by which it asks to go ahead of the merges that wait, where it does. `pin` is the head the
+    /// merge names, where it names one.
     Head {
         repo: &'a AllowedRepo,
         head: PullHead,
         asks_delete: bool,
+        jumps: Option<&'static str>,
         pin: Option<String>,
     },
 }
@@ -1508,6 +1510,11 @@ impl ChatPolicy {
     /// anybody else's head is the person's. Deleting it only adds to why: a deleted branch ends
     /// its owner's record, so the merging chat could take the name over (#7848).
     ///
+    /// **It asks for no more than the merge** (#10668): one that jumps the queue, or on GitLab goes
+    /// past the merge train, is refused, on the chat's own head too, and so is one that itself asks
+    /// the forge to delete a head a chat below pushed. That the request, or the repository, already
+    /// deletes it is not the merge's asking.
+    ///
     /// **Then only into a base no other chat's record holds** (#10663, [`Self::held_by_its_base`]),
     /// and last only with a *ready* vouch at that commit (#10660), the chat's own head included.
     ///
@@ -1536,16 +1543,20 @@ impl ChatPolicy {
             Class::MergeWrite => self.rest_merged_head(head, body, objects),
             _ => return Merging::NotAMerge,
         };
-        let (repo, head, asks_delete, pin) = match merged {
+        let (repo, head, asks_delete, jumps, pin) = match merged {
             MergedHead::Nothing => return Merging::NotAMerge,
             MergedHead::Unread => return Merging::Held(MergeHeldBy::HeadUnread),
             MergedHead::Head {
                 repo,
                 head,
                 asks_delete,
+                jumps,
                 pin,
-            } => (repo, head, asks_delete, pin),
+            } => (repo, head, asks_delete, jumps, pin),
         };
+        if let Some(key) = jumps {
+            return Merging::Refused(merging::jumps(key));
+        }
         let (Some(request), Some(base)) = (head.number, head.base_ref.clone()) else {
             return Merging::Held(MergeHeldBy::HeadUnread);
         };
@@ -1558,8 +1569,11 @@ impl ChatPolicy {
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
         let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
             Ok(at) => at,
-            Err(why) => return Merging::Held(why),
+            Err(why) => return Merging::Held(why.with_more_wanting(asks_delete)),
         };
+        if let (true, Some(below)) = (asks_delete, &at.below) {
+            return Merging::Refused(merging::deletes_anothers(below));
+        }
         if let Some(why) = self.held_by_its_base(repo, &base, &at) {
             return Merging::Held(why);
         }
@@ -1723,6 +1737,8 @@ impl ChatPolicy {
                 repo,
                 head: pull,
                 asks_delete: rest::asks_to_delete_head(body, head.content_type.as_deref()),
+                // No carried REST route joins a queue, but GitLab's merge can go past a train.
+                jumps: rest::jumps_the_queue(body, head.content_type.as_deref()),
                 pin: rest::merge_pin(kind, body, head.content_type.as_deref()),
             },
             None => MergedHead::Unread,

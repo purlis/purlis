@@ -550,8 +550,8 @@ pub fn held_from_chats(files: &Files, chats_write: &[PathBuf], host: &str) -> Re
         .chain(files.key_file().map(|key| (key, true)));
     for (file, is_key) in named {
         let instead = if is_key {
-            "keep the key in a vault instead (--tls-key-in VAULT/KEY), which purlis hands each run \
-             alone"
+            "keep the key in a vault instead (In a vault entry in Pool setup, --tls-key-in \
+             VAULT/KEY on the command line), which purlis hands each run alone"
         } else {
             "move it to a folder only you write, such as ~/.docker, and name it there"
         };

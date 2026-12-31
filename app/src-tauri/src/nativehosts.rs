@@ -62,10 +62,12 @@ fn row(pool: &HostPool, kept: Option<&HostKept>, older: &[(String, NativeOlder)]
 
 /// The host key the machine at `on` shows, for a pool named `name`.
 pub fn key_shown(config: &Path, name: &str, on: &str) -> Result<NativeHostKey, String> {
-    let key = native::key_shown(config, name, on).map_err(|why| why.to_string())?;
+    let (key, says) = native::key_shown(config, name, on).map_err(|why| why.to_string())?;
     Ok(NativeHostKey {
         fingerprint: key.fingerprint(),
         algorithm: key.algorithm().to_owned(),
+        file: key.file_there().to_owned(),
+        says,
     })
 }
 

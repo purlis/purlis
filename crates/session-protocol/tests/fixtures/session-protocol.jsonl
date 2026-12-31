@@ -507,3 +507,5 @@
 {"reply":{"re":319,"ok":{"typed_if_empty":{"typed":true}}}}
 {"call":{"id":320,"command":"home_masks","project":"01J9PRJCT00000000000000000","list":"01MAYKZ4G0T7Q2N8R5V3X6B9CD","at":0}}
 {"reply":{"re":320,"ok":{"home_masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}}
+{"reply":{"re":229,"refused":{"code":"no_room","why":"there is no room for the bundle: it needs 432013312 bytes and 94371840 are free","data":{"needs":432013312,"free":94371840,"holders":[{"kind":"branch_folders","bytes":310000000000},{"kind":"caches","bytes":12000000000},{"kind":"repositories","bytes":4000000000}]}}}}
+{"pushed":{"making_room":{"going":true}}}

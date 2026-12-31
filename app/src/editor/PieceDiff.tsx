@@ -14,7 +14,8 @@
  * **It reads again when the branch moves** (#1189): the window's `branch-changed` for this
  * branch asks once more, one read at a time, and the comparison drawn stays until the new one
  * comes, marked busy with *Comparing … again…* said as a status; its *Open at line N* buttons
- * stay usable meanwhile (they land in the file tab, which reads the file as it is now). The tab
+ * stay usable meanwhile (they land in the file tab, which reads the file as it is now). The new
+ * one is drawn in the diff there is, and one that is the same changes nothing (#11107). The tab
  * never asks the core to watch a branch (`branch_watch` sets the window's whole
  * watched set, which is the explorer's): it hears a branch the explorer watches, and a branch
  * nobody watches is compared again with *Compare again*.

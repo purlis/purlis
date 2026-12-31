@@ -93,7 +93,6 @@ const NOT_ROWS: Record<string, string> = {
   "RunnerWriteTab.tsx": TAB,
   "settings/DispatchGrants.tsx": SETTINGS,
   "settings/NetworkLists.tsx": SETTINGS,
-  "settings/olderChats.tsx": SETTINGS,
   "settings/phones.tsx": SETTINGS,
   "settings/sandbox.tsx": SETTINGS,
   "settings/teamPolicy.tsx": SETTINGS,

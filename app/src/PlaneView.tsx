@@ -563,7 +563,7 @@ import { usePlaneEdits } from "./PlaneEdits";
 import { MemoryStores, useMemoryEdits, useMemoryStores } from "./MemoryEdits";
 import { PlacingHere, usePaneDrag } from "./paneDrag";
 import { PANES_ROOM } from "./paneHeld";
-import { firstPaneNameOf, type DropContext } from "./paneDrop";
+import { firstPaneNameOf, type DropContext, type Size } from "./paneDrop";
 import type { MemoryTargets } from "./memoryMoves";
 import { AddToAChat } from "./AddToAChat";
 import { handReferences } from "./referencesMany";
@@ -725,7 +725,16 @@ import {
 import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, showPool, usePools } from "./pools";
 import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
-import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
+import {
+  fitTheSame,
+  LEAST,
+  LEAST_CHIP,
+  leastAt,
+  pinnedFirst,
+  type StripRoom,
+  useRoom,
+} from "./fits";
+import { useMadeOf } from "./madeOf";
 import type { Naming } from "./tabFace";
 import { tabPanelOf, tabsPart } from "./ui/tabs/Tabs";
 import { panelRoot } from "./ui/panel/Panel";
@@ -800,7 +809,7 @@ import {
   type TasksOn,
   type UsingOn,
 } from "./LayoutPanes";
-import { drawnOf } from "./paneFold";
+import { drawnOf, drawsTheSame } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
 import { keptKey, letGoOfKeptTerminal } from "./keptTerminals";
@@ -3810,12 +3819,7 @@ export const PlaneView = memo(function PlaneView({
    * what is left: it is never one of the things that collapse. The show-more button is a
    * sibling at the right end of the bar, and appears only once the strip is full.
    */
-  const {
-    strip: measured,
-    controls: chatControls,
-    width: room,
-    gap: chatGap,
-  } = useRoom(onStrip.length);
+  const { strip: measured, controls: chatControls, room: stripRoom } = useRoom(onStrip.length);
   /** The chat tabs' ids, which the strip's tablist owns them by (#1204). */
   const chatTabId = useTabIds();
   /** The chat strip itself. */
@@ -3835,18 +3839,20 @@ export const PlaneView = memo(function PlaneView({
     },
     [measured],
   );
-  const { shown, hidden, pinsIconOnly } = useMemo(
+  const fitted = useCallback(
     // Each tab and chip costs the room between it and the next too (the theme's gap, #2914),
     // the last one's before the `+`. **A pinned tab never collapses** (#4762; ADR 0039, amended
     // 2026-11-02): only the others go behind 'N more', and the pins go to their icons only
     // when they alone would take more than half the strip.
-    () =>
-      pinnedFirst(onStrip, tabs.inFront, room, chatLeast + chatGap, {
+    ({ width, gap }: StripRoom) =>
+      pinnedFirst(onStrip, tabs.inFront, width, chatLeast + gap, {
         is: isPinned,
-        iconWidth: chipWidth + chatGap,
+        iconWidth: chipWidth + gap,
       }),
-    [onStrip, room, tabs.inFront, chatLeast, chatGap, isPinned, chipWidth],
+    [onStrip, tabs.inFront, chatLeast, isPinned, chipWidth],
   );
+  // Drawn again where a tab comes or goes, not at each pixel of the strip (#11106).
+  const { shown, hidden, pinsIconOnly } = useMadeOf(stripRoom, fitted, fitTheSame);
   /** Where the tab in front is drawn on the strip, or -1 where it is not. */
   const frontPlace = tabs.inFront === undefined ? -1 : shown.indexOf(tabs.inFront);
   /** The id of the tab in front, which names the panel under it. */
@@ -6244,17 +6250,20 @@ export const PlaneView = memo(function PlaneView({
     },
     [measurePanes],
   );
-  const focusedRoom = useMemo(
-    () =>
-      frontTab === undefined || paneRoom === undefined
+  const drawnIn = useCallback(
+    (room: Size | undefined) =>
+      frontTab === undefined || room === undefined
         ? undefined
         : drawnOf(
             zoomedLayout(tabs, frontTab.id, layoutShown(tabs, frontTab.id) ?? frontTab.layout),
             frontTab.focused,
-            paneRoom,
-          ).sizes[frontTab.focused],
-    [tabs, frontTab, paneRoom],
+            room,
+          ),
+    [tabs, frontTab],
   );
+  // Drawn again where a side folds or a split is refused, not at each pixel of an edge (#11106).
+  const frontDrawn = useMadeOf(paneRoom, drawnIn, drawsTheSame);
+  const focusedRoom = frontTab && frontDrawn?.sizes[frontTab.focused];
   /** What a folded pane's rail shows (#4766): a chat by its row's name and its persona and
    *  state icon, as its tab wears them; a view and an empty pane as the panes name them. */
   const paneFace = useCallback(
@@ -13252,7 +13261,7 @@ export const PlaneView = memo(function PlaneView({
                                         frontTab.id,
                                         layoutShown(tabs, frontTab.id) ?? frontTab.layout,
                                       )}
-                                      room={paneRoom}
+                                      drawn={frontDrawn}
                                       faceOf={paneFace}
                                       crumbs={frontCrumbs}
                                       placed={frontPlaced}
