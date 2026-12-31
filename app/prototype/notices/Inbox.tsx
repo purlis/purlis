@@ -10,6 +10,7 @@ import { noticesIn, updatesIn } from "../whole/data";
 import { openChat, set, wsOf, type Scope } from "../whole/store";
 import { More, Parts, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
+import { Left } from "./Card";
 import { keyTo } from "./place";
 import { belongs, grave, inScope, put, q, urgent, useQ } from "./queue";
 
@@ -29,7 +30,7 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
         <Came />
         <More label="More for Asks" groups={[{ rows: [{ id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) }] }, ...groups]} />
       </header>
-      <div className="w-line w-scopes">
+      <div className="w-line w-scopes" data-none={every.length === 0 || undefined}>
         <Parts label="Whose asks" parts={SCOPES} now={all.scope} choose={(scope) => put({ scope })} />
         <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{SCOPES.find(([scope]) => scope === all.scope)![1]}</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: SCOPES.map(([scope, says]) => ({ id: scope, says, act: () => put({ scope }) })) }]} />
       </div>
@@ -45,12 +46,12 @@ function Came() {
   const mine = all.came.flatMap((id) => all.asks.find((one) => one.id === id) ?? []);
   if (mine.length === 0) return null;
   const now = mine.filter((one) => urgent(one));
-  const [first] = now.length ? now : [...mine].sort((a, b) => Number(grave(b)) - Number(grave(a)));
+  const [first] = now.length ? [...now].sort((a, b) => a.until! - b.until!) : [...mine].sort((a, b) => Number(grave(b)) - Number(grave(a)));
   return (
     <button type="button" className="one-came" onClick={() => {
       put((was) => ({ turned: { ...was.turned, [first.id]: true } }));
       keyTo(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${first.id}"]`); card?.scrollIntoView({ block: "nearest" }); return card; });
-    }}>{[now.length && `${now.length} urgent`, mine.length > now.length && `${mine.length - now.length} new`].filter(Boolean).join(", ")}, <b>show</b></button>
+    }}>{now.length > 0 && <Left until={Math.min(...now.map((one) => one.until!))} />}{now.length > 1 ? `, ${mine.length - 1} more` : mine.length > now.length ? `${now.length ? ", " : ""}${mine.length - now.length} new` : ""}, <b>show</b></button>
   );
 }
 

@@ -81,6 +81,7 @@ export function FinishedWork({ id }: { id: string }) {
   const unsent = n > 0 || words !== "";
   const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : refused ? "clash" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
+  const done_ = s.saysRead ? "Read" : "Done";
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
@@ -90,7 +91,7 @@ export function FinishedWork({ id }: { id: string }) {
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
         : state === "failed" && !fin.shown ? ["Show what failed", () => putFin(id, { shown: true })]
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
-            : [next ? "Done, next" : "Done", () => setNote(doneWith(id) ?? "")];
+            : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
   // A second press within a double press goes nowhere: the button says something else by then.
   const go = (act: () => void) => onePress(() => { setNote(""); act(); });
   const hands = since ? files.length : t.many, unseen = t.unseen.length, waits = notMerged(s);
@@ -215,9 +216,9 @@ export function FinishedWork({ id }: { id: string }) {
       </div>
       <footer className="fw-foot">
         <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })} />
-        <span className="fw-acts">
+        <span className="fw-acts" data-tips="below">
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
-          {state === "failed" || state === "clash" ? <Button variant="ghost" data-done="" onPress={() => go(() => setNote(doneWith(id) ?? ""))}>{next ? "Done, next" : "Done"}</Button>
+          {state === "failed" || state === "clash" ? <Button variant="ghost" data-done="" onPress={() => go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>
             : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
               : canMerge && !tight && <Button variant="ghost" onPress={merge}>Merge…</Button>}
           {more.length > 0 && <More label="More for this work" groups={[{ rows: more }]} />}

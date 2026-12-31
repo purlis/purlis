@@ -93,7 +93,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .one-came b { font-weight: var(--w6); text-decoration: underline; text-underline-offset: 2px; }
 .w-window .n-asker .one-same { min-inline-size: 0; }
 /* The pane that has the keyboard says so by its edge; the others do not. */
-.w-window .w-pane:has(.n-term :focus)::after { content: ""; position: absolute; inset: 0; border: 1px solid color-mix(in srgb, var(--text-secondary) 55%, transparent); border-radius: inherit; pointer-events: none; z-index: 2; }
+.w-window .w-pane:has(.n-term :focus)::after { content: ""; position: absolute; inset: 0; border: 1px solid color-mix(in srgb, var(--text-secondary) 55%, transparent); border-block-start: 0; border-radius: inherit; pointer-events: none; z-index: 2; }
 .w-window .w-pane { position: relative; }
 @media (forced-colors: active) {
   .w-window .w-tab [role="tab"][aria-selected="true"], .w-window :is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .w-tab[data-on]), .w-palette [aria-selected="true"], .sf-side [aria-current] { outline: 2px solid Highlight !important; outline-offset: -2px; }
@@ -175,14 +175,19 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* ---- A pane that is no chat: the pane's head and foot, and between them the page ------------------------ */
 .pg { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: var(--d4) 0 var(--d24); outline: none; user-select: text; font-size: var(--t13); line-height: var(--l20); }
 .w-window .n-term-box:has(> .pg) { margin-inline: 0; }
-.w-window .w-pane:has(.pg:focus-visible)::after { content: ""; position: absolute; inset: 1px; z-index: 2; border: 2px solid var(--focus-ring); border-radius: calc(var(--round) - 1px); pointer-events: none; }
+/* No line between the front tab and its pane, ever (200 A1): a page that has the keyboard has a bar at its left. */
+.w-window .w-pane:has(.pg:focus-visible)::after { content: ""; position: absolute; inset: var(--d8) auto var(--d8) 1px; z-index: 2; inline-size: 3px; border-radius: 2px; background: var(--focus-ring); pointer-events: none; }
 .w-window .w-pane[data-page] .w-who { display: grid; place-items: center; }
 .pg-code { margin: 0; padding: 0; list-style: none; font: var(--t13)/var(--l18) var(--font-mono); min-inline-size: max-content; }
 .pg-code > li { display: flex; padding-inline-end: var(--d16); white-space: pre; }
 .pg-code i { flex: none; inline-size: 44px; box-sizing: border-box; padding-inline-end: var(--d8); text-align: end; font-style: normal; color: var(--text-muted); user-select: none; }
 .pg-code b { flex: none; inline-size: 16px; font-weight: var(--w4); color: var(--text-secondary); user-select: none; }
-.pg-code > [data-is="new"] { background: color-mix(in srgb, var(--terminal-ansi-green) 14%, transparent); }
-.pg-code > [data-is="gone"] { background: color-mix(in srgb, var(--terminal-ansi-red) 14%, transparent); }
+/* Told apart without red and green: the sign is strong, what is gone is dim on a darker ground, what is new is bright with a bar. */
+.pg-code > [data-is] > b { color: var(--text-primary); font-weight: 700; }
+.pg-code > [data-is="gone"] > code { color: var(--text-secondary); }
+.pg-code > [data-is="new"] { background: color-mix(in srgb, var(--terminal-ansi-green) 22%, transparent); }
+.pg-code > [data-is="new"] > i { box-shadow: inset 3px 0 0 var(--terminal-ansi-green); }
+.pg-code > [data-is="gone"] { background: color-mix(in srgb, var(--terminal-ansi-red) 9%, transparent); }
 .w-window .pg h3 { margin: 0; font-size: var(--t13); font-weight: var(--w6); }
 .pg-file + .pg-file { margin-block-start: var(--d16); }
 .w-window .pg-file > h3 > button { display: flex; align-items: center; gap: var(--d8); box-sizing: border-box; inline-size: 100%; min-block-size: 36px; padding: 0 var(--d16) !important; font: inherit; text-align: start; }
@@ -950,7 +955,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* Finished work: the look of the try, way C. One column, the change first in sight, the foot always there. */
 .n-term-box:has(> .fw) { margin: 0 !important; }
 .fw { container-type: inline-size; flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; outline: 0; background: var(--front, var(--window-background)); }
-.fw-body { position: relative; flex: 1 1 0; min-block-size: 0; overflow: auto; }
+.fw-body { position: relative; isolation: isolate; z-index: 0; flex: 1 1 0; min-block-size: 0; overflow: auto; }
 .fw-top { padding: var(--d8) var(--d24) var(--d12); } .fw-top > h2 { padding-inline-end: 180px; }
 .w-window .fw-proof { display: flex; align-items: center; gap: var(--d8); margin: 0 0 var(--d8); font-size: 15px; line-height: var(--l20); font-weight: var(--w6); }
 .fw-proof > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--text-muted); }
@@ -976,15 +981,16 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .fw-tick { flex: none; display: flex; align-items: center; gap: var(--d4); padding-inline-end: var(--d16); font-size: var(--t12); font-weight: var(--w4); color: var(--text-secondary); }
 .fw-hunk { overflow: visible; }
 .fw .pg-code { min-inline-size: 0; }
-.fw .pg-code > li { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
-.fw .pg-code > li > code { flex: 1 1 0; min-inline-size: 0; }
+.fw .pg-code > li { position: relative; flex-wrap: wrap; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.fw .pg-code > li > code { flex: 1 1 calc(100% - 80px); min-inline-size: 0; }
 .fw .pg-code > li:not([data-is]):hover { background: var(--step-1); }
 .fw .pg-code > li:hover > i { color: var(--text-primary); }
 .fw .pg-code > li[data-marked] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-.fw .pg-code > li:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--r4); }
-.w-window .fw .pg-code button.fw-chip:not([data-scope]) { position: absolute; inset: 0 var(--d8) auto auto; display: inline-flex; align-items: center; gap: var(--d4); max-inline-size: 46%; block-size: 18px; padding: 0 var(--d8); border-radius: var(--r4); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong); color: var(--text-primary); font: 400 var(--t12)/18px var(--font-ui); }
-.fw-chip > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); } .fw-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fw .fw-chip > b { inline-size: auto; flex: none; font-weight: var(--w6); }
-.fw-write { position: absolute; z-index: 4; inset: calc(100% + 2px) var(--d8) auto auto; inline-size: min(340px, calc(100% - 72px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--d8); padding: var(--d8); border-radius: var(--r8); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); font-family: var(--font-ui, inherit); cursor: auto; white-space: normal; }
+.w-window .fw.fw .pg-code > li:focus-visible, .fw:focus-visible .pg-code > li[tabindex="0"] { outline: none !important; background: color-mix(in srgb, var(--focus-ring) 22%, transparent); box-shadow: inset 3px 0 0 var(--focus-ring); }
+/* A remark is a line of its own under its line, and covers no code. */
+.w-window .fw .pg-code button.fw-chip:not([data-scope]) { flex: 0 1 auto; display: flex; align-items: flex-start; gap: var(--d8); margin: var(--d4) 0 var(--d4) 60px; max-inline-size: min(92ch, calc(100% - 76px)); padding: var(--d4) var(--d8); white-space: normal; text-align: start; border-radius: var(--r4); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong); color: var(--text-primary); font: 400 var(--t12)/18px var(--font-ui); }
+.fw-chip > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); } .fw .pg-code button.fw-chip > svg { margin-block-start: 3px; } .fw .pg-code button.fw-chip > span { white-space: normal; overflow-wrap: anywhere; } .fw-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fw .fw-chip > b { inline-size: auto; flex: none; font-weight: var(--w6); }
+.fw-write { flex: 0 0 auto; margin: var(--d4) 0 var(--d8) 60px; inline-size: min(480px, calc(100% - 76px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--d8); padding: var(--d8); border-radius: var(--r8); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); font-family: var(--font-ui, inherit); cursor: auto; white-space: normal; }
 .fw-write > span { display: flex; justify-content: flex-end; gap: var(--d8); }
 .fw textarea { box-sizing: border-box; inline-size: 100%; resize: none; padding: 5px var(--d8); border: 1px solid var(--border-strong); border-radius: var(--r6); background: var(--window-background); color: var(--text-primary); font: 400 var(--t13)/var(--l20) var(--font-ui); }
 .fw-foot textarea { field-sizing: content; min-block-size: 32px; max-block-size: 120px; }
@@ -1035,25 +1041,37 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 [data-few-edges] .w-window :is(.w-view-icon, .w-parts, .sf-levels, .w-end) { --pick-line: transparent; }
 [data-few-edges] .w-window .w-seg[aria-pressed="true"], [data-few-edges] .w-window .w-view-icon[data-lit="open"] > [data-scope="button"] { background: var(--step-3) !important; }
 [data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--step-3); box-shadow: none; }
+/* Quieter window, to be judged (Try), with Fewer edges: one blue button, never in a card; the hand at the count and in the waiting row only. */
+[data-quieter] .w-window :is(.n-ask, .n-view, .n-over) [data-variant="primary"][data-scope="button"] { background: var(--step-3) !important; color: var(--text-primary) !important; border-color: transparent !important; }
+[data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"] > svg { display: none; }
+[data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"] { display: inline-grid; place-items: center; }
+[data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"]::before { content: ""; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--needs-you-base); }
+[data-quieter] .w-window .w-scopes[data-none] { visibility: hidden; }
+/* The question over a chat, to be judged (Try): a line of its own under the head. Its room comes once and goes once, with the ask. */
+[data-question="line"] .w-pane > .w-pane-head { order: -2; }
+[data-question="line"] .w-pane > .n-line { order: -1; position: static; flex: none; flex-wrap: nowrap; inline-size: auto; max-inline-size: none; margin: var(--d8) var(--d8) var(--d4); box-shadow: none; background: var(--step-1); animation: none; }
 /* The versions of a folder. */
 .vs-none { margin: 0; color: var(--text-muted); }
 .vs { margin: 0; padding: 0; list-style: none; } .vs > li + li { border-block-start: 1px solid var(--border-subtle); }
-.vs > li > div { display: flex; align-items: center; gap: var(--d8); min-block-size: 52px; } .vs time { flex: none; inline-size: 48px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.vs > li > div { display: flex; align-items: center; gap: var(--d8); min-block-size: 52px; } .vs time { flex: none; inline-size: 64px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .vs > li > div > span { flex: 1 1 0; min-inline-size: 0; } .vs span > :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vs span > b { font-weight: var(--w4); } .vs small { color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
-.vs h3 { margin: 0 0 var(--d4) 56px; font-size: var(--t12); font-weight: var(--w6); } .vs section { padding-block-end: var(--d12); } .vs .pg-code { min-inline-size: 0; } .vs .pg-code > li { white-space: pre-wrap; } .vs .pg-code i { inline-size: 40px; }
+.vs h3 { margin: 0 0 var(--d4) 72px; font-size: var(--t12); font-weight: var(--w6); } .vs section { padding-block-end: var(--d12); } .vs .pg-code { min-inline-size: 0; } .vs .pg-code > li { white-space: pre-wrap; } .vs .pg-code i { inline-size: 40px; }
 .w-empty > button { margin-block-start: var(--d8); }
 .n-below[data-from="chats"] > button { inline-size: calc(100% - 3px); }
 .fw-foot { align-items: center; }
 .fw-foot:has(textarea:not(:placeholder-shown)) { align-items: end; }
 .vs-files { margin: var(--d8) 0 0; padding: 0; list-style: none; } .vs-files > li { display: flex; gap: var(--d8); align-items: baseline; min-block-size: 28px; } .vs-files small { color: var(--text-muted); }
 /* ---- Build 163 looked at: room for "9+" is always kept; a line that is gone; what came while one reads. */
-.w-hand[data-lit] > span { min-inline-size: 17px; text-align: center; }
+/* More than one waits in another project: their number stands at the hand (199, point 5). */
+.w-window .w-project-now > .w-elsewhere:has(> b) { display: flex; align-items: center; gap: 1px; inline-size: auto; padding-inline: 1px 3px; inset-inline-end: -8px; border-radius: 7px; }
+.w-elsewhere > b { color: var(--text-primary); font-size: 11px; line-height: 14px; font-weight: var(--w6); font-style: normal; font-variant-numeric: tabular-nums; }
+/* The room for "9+" is kept, shared left and right: hand and number stay together. */
+.w-hand[data-lit] { gap: var(--d4); min-inline-size: calc(36px + 1.35em); }
 .fw-hunk > div > .fw-chip { margin-inline-start: var(--d8); }
 .fw-newer { display: inline-flex; align-items: center; gap: var(--d8); color: var(--text-muted); }
-/* The ring stands over the bar that stays, so it is whole. */
+/* No line between the front tab and its pane: where the keyboard is, the lit line of code says it (200 A1). */
 .fw { position: relative; }
 .w-window .fw.fw:focus-visible { outline: none; }
-.fw:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 2px solid var(--focus-ring); border-radius: inherit; pointer-events: none; }
 /* Beside the verdict, one line for each fact. */
 .fw-now { margin: 0 0 var(--d8); padding: 0; list-style: none; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l20); }
 .fw-now > [data-warn] { color: var(--text-primary); }

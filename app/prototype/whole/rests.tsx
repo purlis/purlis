@@ -12,9 +12,9 @@ import { Shape } from "../calm/Shape";
 import { Working } from "../calm/Working";
 import { Button } from "../../src/ui/button/Button";
 import { tell } from "../notices/place";
-import { put as putAsks, q, withdraw } from "../notices/queue";
+import { marked, put as putAsks, q, withdraw } from "../notices/queue";
 import { terms } from "../notices/Term";
-import { sendTo, typeTo } from "../notices/told";
+import { answer, dim, sendTo, typeTo } from "../notices/told";
 import { askFor } from "./dialogs";
 import { CASES, type Act, type Case, type How } from "./cases";
 import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad, heldBack, HELD } from "./store";
@@ -33,6 +33,8 @@ export function rest(id: string, how: How | null) {
     const to = how === null ? { state: "idle" as const, doing: "Idle" } : { state: CASES[how].state, doing: CASES[how].head };
     return { rest: how === null ? others : { ...others, [id]: how }, chats: { ...s.chats, [id]: { ...chat, ...to, held: [] } } };
   });
+  // What it still asks stands over that.
+  marked(id);
 }
 /** What goes to it as soon as it is back. */
 const outbox = new Map<string, string>();
@@ -52,7 +54,12 @@ function goOn(id: string, how: How, ms = 2200) {
     outbox.delete(id);
     if (send) sendTo(id, send);
     if (typed) typeTo(id, typed);
-    if (here && frontOf(get()) === id) toTerminal();
+    // "It goes on" only when it does: with words it has something to do, else it waits for them.
+    const back = send ? "It is back and goes on with your words" : "It is back and waits for your word";
+    if (!send) { answer(id, dim("Back on the same conversation. The turn it was in did not finish.")); set((s) => (s.chats[id]?.state === "idle" ? { chats: { ...s.chats, [id]: { ...s.chats[id], doing: "Back, waits for you" } } } : {})); marked(id); }
+    putAsks((was) => ({ said: back, ended: was.ended.map((one) => (one.ask.kind === "stopped" && one.ask.chat === id && one.how === "answered" && !one.lasts && one.says === one.ask.yes?.done ? { ...one, says: back } : one)) }));
+    const on = document.activeElement;
+    if (frontOf(get()) === id && (here || on === null || on === document.body)) toTerminal();
   }, ms));
 }
 /** Resume in the ask is Resume in the pane: one event, one act. */

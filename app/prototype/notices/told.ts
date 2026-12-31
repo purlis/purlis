@@ -6,7 +6,8 @@ import type { Terminal } from "@xterm/xterm";
 import { get, say, set, wrote, heldBack } from "../whole/store";
 import { add, listen, make, q } from "./queue";
 
-const E = "\x1b[", dim = (text: string) => `${E}2m${text}${E}0m`, dot = `${E}32m●${E}0m`;
+export const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
+const E = "\x1b[", dot = `${E}32m●${E}0m`;
 /** By chat: all that was written after its first screen, and the words that are not sent yet. */
 export const told = new Map<string, string>();
 export const lines = new Map<string, string>();
@@ -17,7 +18,7 @@ export function tell(id: string, text: string) {
   shown.get(id)?.write(text);
 }
 /** The scripted answer writes over the empty prompt, and gives the words typed meanwhile back under it. */
-function answer(id: string, text: string) { tell(id, `\r${E}K${text}\r\n\r\n> ${lines.get(id) ?? ""}`); }
+export function answer(id: string, text: string) { tell(id, `\r${E}K${text}\r\n\r\n> ${lines.get(id) ?? ""}`); }
 
 /** Where each chat's answer stands, and what waits to come next. */
 const at = new Map<string, { step: number; next?: number; asked?: string }>();

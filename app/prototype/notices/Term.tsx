@@ -138,7 +138,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       for (const one of q().ended) {
         if (heard.has(one.ask.id)) continue;
         heard.add(one.ask.id);
-        if (program === "talk" && one.ask.chat === id && one.how === "answered" && !/:new\d+$/.test(id)) tell(id, `${one.says.replace(/^Answered: /, "").replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
+        if (program === "talk" && one.ask.chat === id && one.how === "answered" && one.ask.kind !== "stopped" && !/:new\d+$/.test(id)) tell(id, `${one.says.replace(/^Answered: /, "").replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
       }
     });
     const seen = new ResizeObserver(draw);

@@ -2,7 +2,7 @@
 // second question alike (attack 26, MUST 1). It reads a line as a shell does, as the app's own core does (crates/purlis-core/src/askrisk.rs),
 // and has that file's cases as its list (one/judge.mjs). In the app the core judges and the window only shows it. Imports nothing.
 
-export type Risk = { is: "push" | "host" | "delete"; /** On the card. */ why: string; /** Before the second press. */ confirm: string };
+export type Risk = { is: "push" | "host" | "delete" | "publish"; /** On the card. */ why: string; /** Before the second press. */ confirm: string };
 export type Facts = {
   /** Protected branches: names, or patterns with `*`. */ protect: readonly string[];
   /** Hosts this project calls production. */ production: readonly string[];
@@ -10,7 +10,7 @@ export type Facts = {
   /** How a name out of the command is drawn. */ show?: (name: string) => string;
 };
 type Step = { argv: string[]; piped: boolean };
-type Plain = { prog: string; args: string[]; piped: boolean; /** It was moved to another folder first. */ moved: boolean; /** Its last words come from a pipe. */ fed: boolean; sudo: boolean };
+type Plain = { prog: string; args: string[]; piped: boolean; /** It was moved to another folder first. */ moved: boolean; /** Its last words come from a pipe. */ fed: boolean; sudo: boolean; /** Another machine it runs on. */ on?: string };
 
 const closing = (text: string, from: string, to: string, at: number) => {
   let deep = 1, n = at;
@@ -163,20 +163,72 @@ function programs(line: string, deep = 0, moved = false): Plain[] {
     const script = SHELLS.test(one.prog) ? one.args[one.args.findIndex((two) => /^-[a-z]*c[a-z]*$/.test(two)) + 1 || -1] : undefined;
     if (script !== undefined) out.push(...programs(script, deep + 1, away));
     if (one.prog === "eval") out.push(...programs(one.args.join(" "), deep + 1, away));
+    if (one.prog === "ssh") { const said = one.args.findIndex((two, at) => !two.startsWith("-") && !VALUED.ssh.includes(one.args[at - 1] ?? "")); if (said >= 0 && said + 1 < one.args.length) out.push(...programs(one.args.slice(said + 1).join(" "), deep + 1, true).map((two) => ({ ...two, on: one.args[said] }))); }
     if (one.prog === "find") for (const argv of execs(one.args)) if (argv.length) take({ ...plainOf({ argv, piped: false }), fed: true });
   };
   for (const one of steps(line, inner)) take(plainOf(one));
   for (const one of inner) out.push(...programs(one, deep + 1, away));
   return out;
 }
+const VALUED: Record<string, readonly string[]> = {
+  kubectl: ["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "-l", "--selector", "-f", "--filename", "-k", "--grace-period", "--timeout", "--field-selector", "--user", "-s", "--server", "-o"],
+  helm: ["-n", "--namespace", "--kube-context", "--kubeconfig", "--timeout", "--description"], ssh: ["-p", "-i", "-o", "-l", "-L", "-R", "-D", "-J", "-F", "-b", "-c", "-e", "-m", "-S", "-W", "-w", "-E", "-Q", "-I", "-B", "-O"],
+  gh: ["-R", "--repo"], npm: ["-w", "--workspace", "--tag", "--access", "--registry", "--otp", "--prefix"], terraform: [],
+};
+/** The words of a program without its options and what they take. */
+const wordsOf = (prog: string, args: readonly string[]) => args.filter((one, at) => !one.startsWith("-") && !(VALUED[prog] ?? []).includes(args[at - 1] ?? ""));
+const valueOf = (args: readonly string[], ...names: string[]) => { for (let at = 0; at < args.length; at += 1) for (const name of names) { if (args[at] === name) return args[at + 1]; if (args[at].startsWith(`${name}=`)) return args[at].slice(name.length + 1); } return undefined; };
+const SQL = /^(psql|mysql|mariadb|sqlite3|clickhouse-client|clickhouse|sqlcmd|cockroach|duckdb)$/;
+/** What destroys or publishes something that is not on this Mac (attack 31): no trash and no branch holds it. */
+function ofOutside(prog: string, args: readonly string[], facts: Facts, all: readonly Plain[]): Risk | undefined {
+  const t = (one: string) => tick(facts, one), dry = args.some((one) => /^--dry-run(?!=none)/.test(one) || one === "--help" || one === "-h");
+  if (dry) return undefined;
+  const [does, what, name, ...more] = wordsOf(prog, args);
+  const destroys = (what_: string): Risk => ({ is: "delete", why: `It deletes: ${what_}`, confirm: `Allow deleting ${what_}?` });
+  if (prog === "kubectl" && does === "delete") {
+    const file = valueOf(args, "-f", "--filename", "-k"), near = valueOf(args, "-n", "--namespace"), where = near ? ` in ${t(near)}` : " in the cluster";
+    if (file) return destroys(`all that ${t(file)} names${where}`);
+    if (what && args.includes("--all")) return destroys(`every ${t(what)}${where}`);
+    return what ? destroys(`${t(name ? `${what} ${name}` : what)}${more.length ? ` and ${more.length} more` : ""}${where}`) : undefined;
+  }
+  if (/^(terraform|tofu)$/.test(prog) && (args.includes("destroy") || (args.includes("apply") && args.some((one) => /^--?destroy$/.test(one))))) {
+    const only = valueOf(args, "-target", "--target");
+    return destroys(only ? `${t(only)}, as ${prog === "tofu" ? "OpenTofu" : "Terraform"} runs it` : `everything ${prog === "tofu" ? "OpenTofu" : "Terraform"} runs from this folder`);
+  }
+  if (prog === "helm" && /^(uninstall|delete|del|un)$/.test(does ?? "") && what) return destroys(`${t(what)} from the cluster`);
+  if (prog === "gh" && does === "repo" && what === "delete") return destroys(`${name ? t(name) : "this repo"} on the forge, with its issues`);
+  if (prog === "gh" && does === "pr" && what === "merge" && args.includes("--admin")) return { is: "push", why: "It merges past the branch's rules: it has `--admin`", confirm: "Allow a merge past the rules?" };
+  if ((/^(npm|pnpm|bun|cargo)$/.test(prog) && does === "publish") || (prog === "yarn" && (does === "publish" || (does === "npm" && what === "publish")))) {
+    const to = prog === "cargo" ? "crates.io" : "npm";
+    return { is: "publish", why: `It publishes this package to ${to}, for everyone who can read it there`, confirm: `Allow publishing to ${to}?` };
+  }
+  if (SQL.test(prog)) {
+    const said = /\bdrop\s+(table|database|schema|view|index|role|user)\s+(?:if\s+exists\s+)?["`]?([\w.]+)/i.exec(all.flatMap((one) => one.args).join(" "));
+    if (said) return destroys(`the ${said[1].toLowerCase()} ${t(said[2])}, with what is in it`);
+  }
+  return undefined;
+}
+/** `*` says nothing to a person: what it stands for does. */
+const everything = (word: string, at: string | undefined): string | undefined => {
+  const dir = /^(.*?)\/?\*$/.exec(word)?.[1];
+  if (dir !== undefined && (word === "*" || word.endsWith("/*"))) return word === "/*" ? "/" : word === "*" || dir === "." ? at ?? "." : dir;
+  return /^(\/|~\/?|\.\/?|\$HOME\/?)$/.test(word) ? (word.startsWith(".") ? at ?? "." : word) : undefined;
+};
+
 /** The gravest thing a line does: a push to a protected branch or a delete, then a host that looks like production. */
 export function ofCommand(line: string, facts: Facts): Risk | undefined {
   const all = programs(line);
-  for (const { prog, args, moved, fed } of all) {
+  let into: string | undefined;
+  for (const { prog, args, moved, fed, on } of all) {
     if (prog === "git") { const risk = ofGit(args, facts, !moved); if (risk) return risk; }
+    if (/^(cd|pushd)$/.test(prog)) into = operands(args)[0] ?? "~";
+    const outside = ofOutside(prog, args, facts, all);
+    if (outside) return outside;
     if (/^(rm|rmdir|unlink)$/.test(prog)) {
-      const what = operands(args).filter((one) => one !== "{}");
-      if (what.length) return gone(facts, what[0], what.length);
+      const what = operands(args).filter((one) => one !== "{}"), on_ = on ? ` on ${tick(facts, on)}` : "";
+      const whole = what.map((one) => everything(one, into)).find((one) => one !== undefined);
+      if (whole !== undefined) { const says = `everything in ${whole === "." ? "this folder" : tick(facts, whole)}${on_}`; return { is: "delete", why: `It deletes ${says}`, confirm: `Allow deleting ${says}?` }; }
+      if (what.length) return gone(facts, what[0], what.length, on_);
       if (fed) return { is: "delete", why: "It deletes: what it is handed", confirm: args.includes("{}") ? "Allow deleting what find matches?" : "Allow deleting what it is handed?" };
     }
     if (prog === "find" && args.includes("-delete")) return { is: "delete", why: `It deletes: what find matches in ${tick(facts, args.find((one, at) => at === 0 && !/^[-(]/.test(one)) ?? ".")}`, confirm: "Allow deleting what find matches?" };
@@ -195,6 +247,7 @@ export function warnings(line: string, facts: Facts): string[] {
   if (piped) out.push(`It runs what it downloads: ${t(`| ${piped.prog}`)}`);
   if (all.some((one) => one.sudo)) out.push(`It has ${t("sudo")}`);
   if (all.some((one) => one.args.includes("--force") || (one.prog === "git" && one.args.includes("push") && one.args.includes("-f")))) out.push(`It has ${t("--force")}`);
+  else if (all.some((one) => one.prog === "git" && one.args.includes("push") && one.args.some((two) => /^\+\S/.test(two)))) out.push(`It overwrites what the forge has: ${t("+")}`);
   const key = /\$\{?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b\}?/.exec(line)?.[0], host = all.flatMap((one) => one.args).map(hostIn).find(Boolean);
   if (key) out.push(host ? `It sends ${t(key)} to ${t(host)}` : `It uses ${t(key)}`);
   const verb = all.filter((one) => one.prog === "curl").map((one) => /(?:-X|--request)[ =]?(?:POST|PUT|PATCH|DELETE)\b/.exec(one.args.join(" "))?.[0]).find(Boolean);

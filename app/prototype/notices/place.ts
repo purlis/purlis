@@ -283,7 +283,7 @@ addEventListener("keydown", (event) => {
 
 // ---- Where the keyboard rests ----------------------------------------------------------------
 /** An ask's first answer that is no Allow; its row, when it is closed. */
-export const firstOf = (on: Element | null | undefined) => on == null ? null : on.matches("button") ? (on as HTMLElement)
+export const firstOf = (on: Element | null | undefined) => on == null ? null : on.matches("button") ? (on as HTMLElement) : on.matches('[data-kind="stopped"]') ? on.querySelector<HTMLElement>("[data-yes]")
   : on.querySelector<HTMLElement>("[data-no], [data-write], .n-reply textarea") ?? on.querySelector<HTMLElement>(".w-answers button:not([data-yes]), button");
 /** It rests on an ask itself, or on a word that says how one ended: Enter there answers nothing, and
  *  one Tab goes to the first answer. */

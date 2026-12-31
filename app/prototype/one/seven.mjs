@@ -27,7 +27,7 @@ await part("another project", async () => {
   await wait(9000); const over = await run(() => document.querySelector('[data-view="asks"]').innerText); check("and when it is over one line stays", /ran out/i.test(over) && /told no/.test(over), over); await shot("2-over");
 });
 await part("stopped", async () => {
-  await fresh(); await run((id) => { window.notices.add(window.notices.make("permission", id)); window.whole.set({ stopped: Date.now(), stoppedHere: null, stoppedWs: null }); }, front); await wait(1950);
+  await fresh(); await run((id) => { window.notices.add(window.notices.make("permission", id)); window.whole.set({ stopped: ["1"], stoppedHere: null, stoppedWs: null }); }, front); await wait(1950);
   const card = page.locator(`${LIST} article[data-ask]`).first(); await card.locator("[data-yes]").first().click(); await wait(400);
   check("while stopped a yes does not count, and says why", (await ended()).length === 0 && /Chats are stopped/.test(await run(() => document.querySelector(".n-told")?.textContent ?? "")), await ended()); await shot("3-stopped"); await wait(2700);
   await card.locator("[data-yes]").first().focus(); await page.keyboard.press("Enter"); await wait(300); check("nor by key", (await ended()).length === 0, await ended());

@@ -59,7 +59,7 @@ export type S = {
   /** A folder without a repo: its texts, what each chat changed in them, the versions, and whether they are kept (off in Settings). */
   texts: Record<string, string>; edits: Edit[]; versions: Version[]; keeps: boolean;
   /** Finished work, by chat; where the person was before the first piece; whether files have a tick (Try). */
-  fin: Record<string, Fin>; walk: string | null; ticks: boolean;
+  fin: Record<string, Fin>; walk: string | null; ticks: boolean; /** Under Try: the button says "Read" in place of "Done". */ saysRead: boolean;
   /** The changes of a diff that were thrown away, until Undo. */
   discarded: string[];
   /** Pages with words that are not saved; what is asked to close with such words in it. */
@@ -134,7 +134,7 @@ export function begin(size: Size) {
     unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, texts: {}, edits: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, saysRead: false, texts: {}, edits: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }

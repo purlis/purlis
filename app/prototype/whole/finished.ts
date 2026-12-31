@@ -144,7 +144,7 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
   const unsaved = loose.length > 0 || (chat.loose === true && !none);
   const seen = seenOf(id);
   return {
-    id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state),
+    id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state) && !(chat.state === "needs" && s.rest[id]),
     unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
     merged, later, behind: fin.upToDate ? 0 : had.newer ?? 0, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
     doubt: !discarded && !undone && (merged === "some" || (merged === "no" && (proof.warn || unsaved))),

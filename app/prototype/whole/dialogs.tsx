@@ -21,7 +21,7 @@ import { SAID } from "../calm/Shape";
 import { PERSONAS, PROJECTS, REPOS } from "../world";
 import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
-import { sendTo } from "../notices/told";
+import { lines, sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
 import { frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
@@ -255,6 +255,8 @@ function End({ id }: { id: string }) {
   // One list by workspace and one count, as Stop has it: the choice is for all of them, wherever they work (146).
   const others = under(s, id).filter((one) => LIVE.includes(s.chats[one].state));
   const [theirs, setTheirs] = useState("keep");
+  const open = q().asks.filter((one) => one.chat === id && one.kind !== "stopped"), half = open.some((one) => q().drafts[one.id]?.trim());
+  const typed = [lines.get(id), s.words[id], s.fin[id]?.words].some((one) => one?.trim()), notes = s.fin[id]?.comments.length ?? 0;
   const end = (smart = false) => {
     close();
     stopTree(id, theirs === "stop" ? [id, ...others] : [id]);
@@ -265,7 +267,11 @@ function End({ id }: { id: string }) {
   };
   return (
     <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus="main"
-      description={<p>Ends the program it runs. There is no undo. Saving a record first lets the chat write what it did.</p>}
+      description={<>
+        {open.length > 0 && <p className="dg-open">It asks: {open[0].q.replaceAll("`", "")}{open.length > 1 ? ` And ${open.length - 1} more.` : ""} {half ? "Your answer is not sent." : "Nobody has answered."}</p>}
+        {(typed || notes > 0) && <p className="dg-open">{[typed && "Words you wrote to it", notes > 0 && `${notes} ${notes === 1 ? "comment" : "comments"}`].filter(Boolean).join(" and ")} {typed || notes > 1 ? "are" : "is"} not sent.</p>}
+        <p>Ends the program it runs. There is no undo. Saving a record first lets the chat write what it did.</p>
+      </>}
       alternative={{ children: "End now", variant: "danger", onPress: () => end() }}
       main={{ children: "Save a record, then end", onPress: () => end(true) }}>
       {others.length > 0 && <>

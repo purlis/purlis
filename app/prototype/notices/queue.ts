@@ -12,6 +12,7 @@ import { here, hold, STEP } from "./place";
 import { PROJECTS } from "../world";
 import { switches } from "./switches";
 import { put as putSettings } from "../settings/state";
+import { CASES } from "../whole/cases";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
 export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -68,15 +69,17 @@ export const q = () => state;
 /** D's own parts (the rail, the workspaces, "Stop everything under it") read their asks from the
  *  window's state, so it holds the same ones. */
 let mirrored: InD[] = [];
-/** The one record: every mark, count and line reads a chat's state, and a chat's state is its asks'. */
+/** ONE STATE OF A CHAT (199): what it is, read from the chat. Its program is gone: it is at rest, whatever became of its ask.
+ *  Chats are stopped: so is this one. Only a chat whose program runs goes on after an answer. */
+const PLANT = new URLSearchParams(location.search).get("plant") === "goeson";
 function agreed(ids: readonly (string | null)[]) {
-  const { chats = {}, stopped = null } = get() ?? {};
+  const { chats = {}, stopped = null, rest = {} } = get() ?? {};
   const now = { ...chats };
   for (const id of new Set(ids)) {
     const chat = id === null ? undefined : now[id];
     if (!chat) continue;
-    if (state.asks.some((one) => one.chat === id)) now[chat.id] = { ...chat, state: "needs", doing: "Needs you" };
-    else if (chat.state === "needs") now[chat.id] = { ...chat, ...(stopped !== null && heldBack(get(), chat) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
+    if (state.asks.some((one) => one.chat === id)) now[chat.id] = { ...chat, state: "needs", doing: rest[chat.id] ? CASES[rest[chat.id]].head : "Needs you" };
+    else if (chat.state === "needs") now[chat.id] = { ...chat, ...(rest[chat.id] && !PLANT ? { state: CASES[rest[chat.id]].state, doing: CASES[rest[chat.id]].head } : stopped !== null && heldBack(get(), chat) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
   }
   return now;
 }
@@ -92,6 +95,8 @@ export const waited = (since: number) => { const m = Math.floor((Date.now() - si
 export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   const was = state.asks;
   const given = typeof next === "function" ? next(state) : next;
+  // The same words twice are said twice: a screen reader hears only what changed.
+  if (given.said && given.said === state.said) given.said += "\u00a0";
   state = { ...state, ...given };
   if (state.asks !== was) {
     mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
@@ -245,7 +250,14 @@ export const askForge = (ask: Ask) => {
 };
 /** Whether its yes is off until the forge was read. */
 export const unsure = (id: string) => { const one = state.stops[id]; return one !== undefined && one.state !== "known"; };
-export const no = (ask: Ask) => act(ask, "no", ask.no!.says, ask.no!.done, () => wait(60));
+export const no = (ask: Ask) => act(ask, "no", ask.no!.says, ask.no!.done, () => wait(60)).then(() => {
+  // Dismissed, the chat stays stopped, and that can be taken back.
+  if (ask.kind !== "stopped" || !state.ended.some((one) => one.ask.id === ask.id && one.how === "answered")) return;
+  put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true } : one)) }));
+  const undo = {};
+  undoes.set(undo, () => takeBack(ask.id));
+  tellFoot("Dismissed. The chat stays stopped", undo);
+});
 
 /** What the forge says as a press reads it again: nothing when all is as it was shown. */
 export function readAgain(ask: Ask): string | undefined {
@@ -319,21 +331,22 @@ export function marked(id: string | null) {
   if (id !== null && get().chats[id]) setWindow({ chats: agreed([id]) });
 }
 let sayAt = 0;
-let recent: string[] = [];
+let recent: { says: string; left: number }[] = [];
 /** Said once to a screen reader; several within a moment are one sentence. */
 export function add(ask: Ask) {
   // A chat that asks again has moved on from what ran out.
   put((was) => ({ asks: [...was.asks, ask], ended: was.ended.filter((one) => one.how !== "over" || ask.chat === null || one.ask.chat !== ask.chat) }));
   marked(ask.chat);
   const away = ask.project !== get().project;
-  if (away && !urgent(ask)) return;
-  call(ask);
+  // In another project it is a number at that icon and once aloud; the hand does not hop for it.
+  if (!away || urgent(ask)) call(ask);
   const who = ask.chat === null ? undefined : get().chats[ask.chat]?.name;
   const left = ask.until === undefined ? 0 : Math.round((ask.until - Date.now()) / 1000);
-  recent.push(`${ask.short}${who ? `, asked by ${who}` : ""}${away ? ` in ${PROJECTS[ask.project]}` : ""}${left > 0 ? `. It runs out in ${left >= 120 ? `${Math.round(left / 60)} minutes` : `${left} seconds`}` : ""}`);
+  recent.push({ left, says: `${ask.short}${who ? `, asked by ${who}` : ""}${away ? ` in ${PROJECTS[ask.project]}` : ""}${left > 0 ? `. It runs out in ${left >= 120 ? `${Math.round(left / 60)} minutes` : `${left} seconds`}` : ""}` });
   clearTimeout(sayAt);
   sayAt = window.setTimeout(() => {
-    put({ said: recent.length > 1 ? `${recent.length} more need you` : `Needs you: ${recent[0]}` });
+    const soon = recent.map((one) => one.left).filter((one) => one > 0 && one <= 300).sort((a, b) => a - b);
+    put({ said: recent.length > 1 ? `${recent.length} more need you${soon.length ? `, ${soon.length === 1 ? "one" : soon.length} within ${soon[0] >= 120 ? `${Math.ceil(soon[0] / 60)} minutes` : `${soon[0]} seconds`}` : ""}` : `Needs you: ${recent[0].says}` });
     recent = [];
   }, 800);
 }
@@ -374,6 +387,12 @@ const ran = (says: string) => says.replace(/^Allow\b/, "Allowed");
 /** What the Undo of a pane's foot does, by what the window keeps for it. */
 export const undoes = new WeakMap<object, () => void>();
 export function takeBack(id: string) {
+  const gone = state.ended.find((one) => one.ask.id === id)?.ask;
+  if (gone?.kind === "stopped") {
+    const back = get().rest[gone.chat ?? ""] !== undefined && !state.asks.some((one) => one.chat === gone.chat && one.kind === "stopped");
+    put((was) => ({ asks: back ? [...was.asks, gone] : was.asks, ended: back ? was.ended.filter((one) => one.ask.id !== id) : was.ended.map((one) => (one.ask.id === id ? { ...one, lasts: false } : one)), said: back ? `It asks again: ${gone.short}` : "It is back already" }));
+    return tellFoot(back ? "It asks again" : "It is back already");
+  }
   putSettings((was) => ({ allowed: was.allowed.filter((one) => one.id !== id) }));
   // What was allowed has run, and no Undo takes that back.
   const ran = 1 + (state.ended.find((one) => one.ask.id === id)?.also ?? 0);

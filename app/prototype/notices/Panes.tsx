@@ -98,7 +98,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
   const lined = first !== undefined && opensLine(first, back) && !all.folded.includes(first.id);
   const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
-  const place = slim ? (spot === "head" ? "high" : spot) : low ? "head" : spot;
+  const place = document.documentElement.dataset.question === "line" ? "high" : slim ? (spot === "head" ? "high" : spot) : low ? "head" : spot;
   const which = first?.id ?? over?.ask.id;
 
   // ---- Where it stands

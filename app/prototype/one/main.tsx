@@ -42,7 +42,7 @@ import { Announcer, Asks } from "../notices/Inbox";
 import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
-import { add, fill, listen, make, put, q, useQ, withdraw } from "../notices/queue";
+import { add, fill, finish, listen, make, marked, no as answerNo, put, q, takeBack, useQ, withdraw, yes as answerYes } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
 import { Broke, restAs, resume } from "../whole/rests";
@@ -155,7 +155,7 @@ const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Prov
 const resumed = new Set<string>(), went = new Set<string>();
 listen(() => { for (const one of q().ended) if (one.ask.kind === "stopped" && one.how === "answered" && one.ask.chat && one.says === one.ask.yes?.done && !went.has(one.ask.id)) { went.add(one.ask.id); resume(one.ask.chat); } });
 /** And a pane whose ask says that it stopped rests, wherever the ask came from. */
-listen(() => { setTimeout(() => { for (const one of q().asks) if (one.kind === "stopped" && one.chat && get().chats[one.chat] && !get().rest[one.chat] && !resumed.has(one.id)) { resumed.add(one.id); set((s) => ({ rest: { ...s.rest, [one.chat!]: "host-turn" } })); } }); });
+listen(() => { setTimeout(() => { for (const one of q().asks) if (one.kind === "stopped" && one.chat && get().chats[one.chat] && !get().rest[one.chat] && !resumed.has(one.id)) { resumed.add(one.id); set((s) => ({ rest: { ...s.rest, [one.chat!]: "host-turn" } })); marked(one.chat); } }); });
 function App() {
   useSettings();
   const { broke } = useAll();
@@ -185,4 +185,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set, truth: (id: string) => truthOf(get(), id), seen: (id: string) => seenOf(id), ask: askFor, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
+Object.assign(window, { whole: { get, set, truth: (id: string) => truthOf(get(), id), seen: (id: string) => seenOf(id), ask: askFor, open: openChat, page: openPage, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, yes: answerYes, no: answerNo, finish, takeBack, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });

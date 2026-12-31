@@ -90,7 +90,10 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <div>{SCENES_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <div>{MORE_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <h2>The finish</h2>
-      <div><button type="button" onClick={after(() => document.documentElement.toggleAttribute("data-few-edges"))}>Fewer edges, on and off</button></div>
+      <div><button type="button" onClick={after(() => document.documentElement.toggleAttribute("data-few-edges"))}>Fewer edges, on and off</button>
+        <button type="button" onClick={after(() => { const on = document.documentElement.toggleAttribute("data-quieter"); document.documentElement.toggleAttribute("data-few-edges", on); set((s) => ({ byHand: { ...s.byHand, right: on ? s.byHand.right ?? false : null } })); })}>Quieter window, on and off</button>
+        <button type="button" onClick={after(() => { const root = document.documentElement; if (root.dataset.question) delete root.dataset.question; else root.dataset.question = "line"; set({}); if (root.dataset.question) { const id = frontOf(get()); if (id) add(make("question", id)); } })}>The question over a chat: floating, or a line of its own</button>
+        <button type="button" onClick={after(() => { set((s) => ({ saysRead: !s.saysRead })); openFinished("0:9101"); pickChat("0:9101"); })}>"Done, next", or "Read, next"</button></div>
       <h2>Finished work</h2>
       <div>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); })}>The first of the five</button>
