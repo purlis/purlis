@@ -83,7 +83,7 @@ export function SettingRow({ id }: { id: string }) {
   const rows: MenuRow[] = [
     ...(set ? [{ id: "reset", says: `Reset to ${one.beneathSays}`, act: () => reset(id) }] : []),
     { id: "key", says: "Copy key", act: () => copy(id, one.key) },
-    ...(one.policy ? [] : [{ id: "move", says: "Move to…", act: () => put({ told: { id, says: "Not drawn here" } }) }]),
+    ...(!set || one.policy ? [] : moves(id, one.label)),
   ];
   return (
     <div className="sf-row" data-setting={id} data-kind={one.kind} data-beneath={!set || undefined} data-policy={one.policy ? "" : undefined} data-aimed={s.aimed === id || undefined}>
@@ -101,6 +101,9 @@ export function SettingRow({ id }: { id: string }) {
     </div>
   );
 }
+/** What is set here goes to another level, and here what lies beneath it holds again. */
+const HOMES = { you: "You, on this machine", project: "The project, for everyone", workspace: "This workspace alone" };
+const moves = (id: string, label: string) => [{ id: "move", says: "Move to", act: () => undefined, under: [{ rows: (Object.keys(HOMES) as (keyof typeof HOMES)[]).filter((one) => !id.startsWith(one)).map((one) => ({ id: one, says: HOMES[one], act: () => { reset(id); put({ told: { id, says: `Moved to ${{ you: "You", project: "Project", workspace: "Workspace" }[one]}` }, said: `${label} is now set for ${HOMES[one].toLowerCase()}` }); } })) }] }];
 function copy(id: string, key: string) {
   void navigator.clipboard?.writeText(key).catch(() => undefined);
   put({ told: { id, says: "Copied" }, said: `Copied ${key}` });

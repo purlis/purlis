@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. A list with a page, as one part, in a pane: Saving and Skill studio.
 // Two columns stand where the pane has 640 px: the list 224, the page the rest. Under that the list goes first, alone, and a
 // press opens the page over it with a way back. The pane decides, not the window, so it holds in a split too.
+import { sized } from "../one/still";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
 import { Button, IconButton } from "../../src/ui/button/Button";
@@ -22,7 +23,7 @@ export function ListPage({ label, items, first, page }: { label: string; items: 
   useLayoutEffect(() => {
     const look = () => setBoth(box.current!.clientWidth >= BOTH);
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);

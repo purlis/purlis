@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
+import { sized } from "../one/still";
 import { fade } from "../one/glide";
 import { askFor } from "./dialogs";
 import { Ring } from "./gauge";
@@ -40,7 +41,7 @@ export function Work() {
   useLayoutEffect(() => {
     const look = () => setRoom({ width: box.current!.clientWidth, height: box.current!.clientHeight });
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
@@ -96,7 +97,7 @@ export function Tabs() {
   useLayoutEffect(() => {
     const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112) / 148)));
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
@@ -195,7 +196,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
     <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
       {chat.state === "working"
         ? <Icon aria-label="Interrupt" tooltip={two ? "Ends its turn, keeps the chat" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
-        : null}
+        : !kindOf(id) && <span className="w-no-stop" aria-hidden="true" />}
       <SplitTo id={id} dir="row" tab={tab} />
       <SplitTo id={id} dir="column" tab={tab} />
       <More

@@ -16,7 +16,7 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
+import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, stopsToo, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q } from "../notices/queue";
@@ -201,13 +201,14 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   return (
     <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }}>
-      <div className="dg-form"><p className="dg-says">{theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={theirs} whom /></div>
+      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{stopsToo(s, ids).length > 0 && `${stopsToo(s, ids).length === 1 ? "One more that waits on them stops" : `${stopsToo(s, ids).length} more that wait on them stop`} too. `}Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
 }
 export function pressStop(here: boolean | "ws" = false) {
   const s = get(), ids = s.stopped === null ? wouldStop(s, here) : [];
-  if (ids.some((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); })) askFor({ is: "stopping", ids, here });
+  // Always asked, as for one project: a press at the foot of the window stops many at once (160 S4, 170).
+  if (ids.length > 1 || ids.some((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); })) askFor({ is: "stopping", ids, here });
   else stopAll(here);
 }
 /** A workspace is not deleted while a chat runs in it, as today: who works there is named, those that work for others first. */

@@ -413,16 +413,26 @@ export const hibernate = (id: string) => set(change(id, { state: "hibernated", d
 /** The chats a press would stop: this project's, or every one. */
 export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
 export const wouldStop = (s: S, here: boolean | "ws") => running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
+let waited: Record<string, Partial<Chat>> = {};
+/** Those that wait on a chat, where every chat they wait on is stopped. */
+export const stopsToo = (s: S, ids: readonly string[]) => {
+  const out = new Set(ids);
+  const under = (id: string): string[] => Object.values(s.chats).filter((one) => one.from === id).flatMap((one) => [one.id, ...under(one.id)]);
+  return Object.values(s.chats).filter((one) => one.state === "waiting" && !out.has(one.id) && (under(one.id).some((id) => out.has(id)) || ids.some((id) => s.chats[id].ws === one.ws && s.chats[id].project === one.project))).map((one) => one.id);
+};
 export function stopAll(here: boolean | "ws" = false) {
   if (state.stopped !== null) {
     const chats = { ...state.chats };
-    for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking" };
+    for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking", ...waited[id] };
     return set({ chats, stopped: null, stoppedWs: null });
   }
   const ids = wouldStop(state, here);
   const chats = { ...state.chats };
-  for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
-  set({ chats, stopped: ids, stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
+  // One that waits on another is stopped too: no ring and no "Waiting" stays behind (170).
+  const waits = stopsToo(state, ids);
+  waited = Object.fromEntries(waits.map((id) => [id, { state: chats[id].state, doing: chats[id].doing }]));
+  for (const id of [...ids, ...waits]) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
+  set({ chats, stopped: [...ids, ...waits], stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
 }
 /** For a moment after an answer nothing is answered: the next ask stands where the last one did,
  *  so the second press of two would answer a question nobody has read. */

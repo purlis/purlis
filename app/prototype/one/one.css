@@ -19,7 +19,7 @@
 .one-decided ul { list-style: none; margin: 0; padding: 0; }
 .one-decided li { display: flex; align-items: center; gap: 12px; padding-block: 3px; border-block-start: 1px solid #d9c36a; }
 .one-decided li > span { flex: 1; }
-.one-try { display: grid; gap: 4px; inline-size: 300px; }
+.one-try { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; inline-size: 340px; max-inline-size: calc(100vw - 16px); }
 .one-try button { text-align: start; }
 .one-try h2 { margin-block: 8px 2px; }
 .one-try > div { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -40,8 +40,6 @@
 .w-window .w-todos > * { block-size: auto; min-block-size: 28px; flex: none; align-items: flex-start; white-space: normal; line-height: var(--l18); }
 /* A row keeps its marks under the pointer, and the three dots stand after them. */
 .w-window [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) :is(.calm-beside, .calm-fact) { opacity: 1; }
-.w-window [data-scope="tree"][data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) [data-part="trail"]:has(.calm-beside, .calm-fact) { margin-inline-end: calc(var(--more-at) + var(--d24)); }
-.w-window [data-scope="tree"][data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more):has(.calm-beside, .calm-fact) [data-part="label"] { mask-image: none; text-overflow: ellipsis; }
 /* A folded parent: the hand and how long. */
 .w-window .calm-asked[data-scope="button"][data-part="root"] { flex: none; inline-size: auto; block-size: 22px; min-inline-size: 24px; padding-inline: var(--d4); column-gap: var(--d4); color: var(--text-secondary); font-size: var(--t12); }
 .w-window [data-part="root"]:has(.calm-asked) { --more-at: 74px; --under: 48px; }
@@ -805,7 +803,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 .pg-new form { inline-size: min(560px, 100%); }
 /* A refusal stands under the buttons of its card, in room that is kept for it (154 a). */
-.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d24); }
+.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d12); }
+.n-ask .n-foot .n-told[data-inside]:not(:empty) { margin-block-end: calc(-1 * var(--d12)); }
 .n-told[data-inside] { max-inline-size: none; padding: 0; background: none; box-shadow: none; line-height: var(--l16); white-space: nowrap; }
 .n-told[data-inside]:not(:empty) { display: flex; gap: var(--d4); } .n-told[data-inside] > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .n-told[data-inside] > button { flex: none; }
 /* 152: an empty tab, where a change is kept, and what a trust row's own words are. */
@@ -832,3 +831,63 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* The words for a chat whose program is gone, on its card. */
 .w-rests-reply { display: block; inline-size: 100%; margin-block: var(--d8); }
 .w-rests-reply textarea { display: block; inline-size: 100%; box-sizing: border-box; }
+
+/* ---- Look 2 (159, 158): what stands still ---- */
+/* The strip has one width for each set of tabs, whatever is in front. */
+.w-window[data-tabs="head"] .w-strip > [role="tablist"] { flex: none; }
+.w-window[data-tabs="head"] .w-strip .w-tab.w-tab.w-tab { flex: none; inline-size: var(--each); min-inline-size: 0; max-inline-size: none; }
+.w-window[data-tabs="head"] .w-strip > .w-tab-acts.w-tab-acts { flex: none; justify-content: flex-end; min-inline-size: 0; }
+.w-strip[data-slim] .w-tab-acts .w-splits { display: none; }
+/* A row's three dots lie over the end of its name, before what the row says at its own end: nothing moves for them. */
+.w-window [data-part="trail"]:has(> .calm-more) { position: relative; }
+.w-window [data-part="trail"] > .calm-more { inset: 0 100% 0 auto; margin-inline-end: 2px; }
+.w-window [data-part="root"]:has([data-part="trail"] > .calm-more) { --under: 24px !important; }
+/* Every button of a pane's head has its place, seen or not: behind, they are out of sight and out of reach. */
+.w-window[data-joints] .w-pane:not([data-front]) .w-pane-buttons.w-pane-buttons > *.w-no-stop, .w-no-stop { display: block; flex: none; inline-size: 28px; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-buttons.w-pane-buttons { position: static; opacity: 1; }
+.w-window[data-joints] .w-pane:not([data-front]) .w-pane-buttons.w-pane-buttons.w-pane-buttons > :not([aria-label^="More for"]):not(:has([aria-label^="More for"])) { display: inline-flex; visibility: hidden; }
+.w-window[data-joints] .w-pane:not([data-front]):not(:hover, :focus-within, :has(.w-pane-buttons [data-open])) .w-pane-buttons.w-pane-buttons > * { opacity: 0; }
+.w-window .w-pane:not([data-front]) .w-keeps { visibility: hidden; }
+.w-keeps { flex: none; display: flex; }
+.w-window .w-pane.w-pane.w-pane:not([data-front]) .w-pane-words { flex: 0 1 auto; mask-image: none !important; }
+@container (width < 420px) { .w-window .w-pane .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > [aria-label^="Split"] { display: none !important; } }
+@container (width < 340px) { .w-window .w-pane .w-no-stop { display: none !important; } }
+/* The hand of a workspace stands where its square stands, in the same room. */
+.w-window .w-ws > .calm-shape { inline-size: 12px !important; block-size: 12px !important; margin-inline: -2.5px; }
+.w-window .w-tab-panes > small { margin-inline-start: auto; }
+.w-window .w-tab[data-split] > button[role="tab"][role="tab"] { padding-inline-end: var(--d24) !important; }
+.w-window [data-twist="trail"] [data-scope="tree"][data-part="root"][aria-expanded] > [role="gridcell"] > [data-part="trail"] { margin-inline-end: var(--d16) !important; }
+/* The asker, whom it holds and how long: one line. */
+.w-window .n-asker.n-asker { flex-wrap: nowrap; }
+.w-window .n-asker.n-asker > .n-asker-name { flex: 0 1 auto; max-inline-size: none; }
+.n-asker-time { white-space: nowrap; }
+@container asks (width < 250px) { .n-holds { display: none; } }
+/* Another project's hand: the same hand, on the window's ground. */
+.w-window .w-project-now > .w-elsewhere { background: var(--desk, var(--window-background)); }
+.w-window .w-project-now > .w-elsewhere .calm-shape.calm-shape { inline-size: 12px !important; block-size: 12px !important; color: var(--needs-you-base) !important; }
+/* The lock's room is kept on both sides, so the words stand in the middle. */
+[data-dialog-action="main"]:has(> [data-part="icon"] > .dp-lock) { position: relative; padding-inline: 28px !important; }
+[data-dialog-action="main"]:has(> [data-part="icon"] > .dp-lock) > [data-part="icon"] { position: absolute; inset: 0 auto 0 8px; margin: auto 0; }
+/* The dark comes with the list, and the list alone moves. */
+.w-window .w-scrim { animation: w-fade var(--ms100) ease-out; }
+.w-window .w-palette { animation: w-down var(--ms100) ease-out; }
+@keyframes w-down { from { transform: translateY(-4px); } }
+/* The bar at the end of Chats lies over the list, which ends above it. */
+.w-view[data-view="chats"] { position: relative; }
+.w-view[data-view="chats"] > .n-below[data-from="chats"] { position: absolute; z-index: 2; inset: auto 0 0; background: var(--desk, var(--window-background)); }
+.w-view[data-view="chats"]:has(> .n-below) > .w-scroll { padding-block-end: 36px; scroll-padding-block-end: 36px; }
+/* Undo, Changed and Not saved have their room from the start. */
+.sf-settings[data-v="c"] .r2-state { inline-size: 120px; }
+/* Seen while the button is down, in its first frame. */
+.w-window .w-side [data-part="root"]:is([data-scope="tree"], [data-scope="list"]):active:not(:has(button:active)) { background: var(--step-3) !important; }
+.w-window :is(.n-asker-name, .w-doing, .w-for-whom, .w-second button):active { color: var(--text-primary); background: var(--step-3); border-radius: var(--r4); }
+.w-window .w-ws:active::before { background: var(--step-3) !important; }
+/* A list is as wide with its scrollbar as without. */
+.w-window .w-side .w-scroll { scrollbar-gutter: stable; }
+@media (height < 472px) { .w-side[data-over] .n-below { display: none; } }
+.w-window[data-tabs][data-tabs] .w-strip .w-tab.w-tab[data-split] > button[role="tab"][role="tab"] { padding-inline: var(--d12) var(--d24) !important; }
+.w-window .w-pane-head > .w-pane-buttons { margin-inline-start: auto; }
+/* A folded ask's hand stands where Interrupt stands while a chat works: never both. */
+.w-pane-head > .n-bell { margin-inline: auto calc(-1 * var(--d4)); }
+.w-window .w-pane-head > .n-bell + .w-pane-buttons { margin-inline-start: 0; }
+.w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: none !important; }

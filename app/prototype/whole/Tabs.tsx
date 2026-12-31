@@ -2,6 +2,7 @@
 // `join` the open tab and the frame are one shape, `inside` the tabs are the frame's first line,
 // `head` the tab is the pane's own head. `tabs.css` draws them; `Work.tsx` asks `useTabs()` what a pane's
 // head still has to say. No name is said twice: one pane's name is in its tab, a split's in its panes.
+import { movedJustNow, sized } from "../one/still";
 import { Dot, ForWhom, placeOf } from "./place";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ShieldOff, ChevronDown, Pin, Plus, X } from "lucide-react";
@@ -71,7 +72,7 @@ export function useJoin() {
       work.dataset.first = String(tab !== null && Math.abs(tab.getBoundingClientRect().left - frame.getBoundingClientRect().left) < 2);
     };
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     for (const one of document.querySelectorAll(".w-panes, .w-tab")) seen.observe(one);
     return () => seen.disconnect();
   });
@@ -124,15 +125,12 @@ function place(id: string, before: string | null) {
   set({ tabs: [...rest.slice(0, at), one, ...rest.slice(at)] });
 }
 
-/** Kept for the pane's buttons and one act: a page's act is a word or two, a chat's is Undo or "3 files". */
-const actRoom = (tab: Tab | undefined, room: number) => {
-  if (!tab) return 224;
-  if (kindSays(tab.focus)) return 284;
-  // The same for every chat, so that no tab comes or goes with a choice; "cache cold" takes of the free room.
-  return room < SLIM ? 244 : 264;
-};
+/** Kept for the pane's buttons and one act. One number for a room, whatever is in front and in a split too, so that a press moves no tab (159, M1). */
+const actRoom = (room: number) => (room < SLIM ? 196 : room < 900 ? 244 : 284);
+/** A tab's least width: its mark, 96 px of its name and its cross. */
+const LEAST = 156, MOST = 264;
 /** Below this the ring stands alone, without its figure. */
-const SLIM = 620;
+const SLIM = 760;
 /** A tab that is one pane is its head: the fact, or what was just done; "No sandbox" never gives way. */
 function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   const s = useAll();
@@ -157,25 +155,29 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   useLayoutEffect(() => {
     const look = () => setRoom(box.current!.clientWidth);
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
   // As many as fit: the open one gives down to its name's 160 px and the others to 96 before another goes. The room of the
   // pane's buttons is kept only where they stand here; a split's stand in its panes.
   const split = front !== undefined && front !== null && panesOf(front.tree).length > 1;
-  const free = room - 44 - (split ? 0 : actRoom(front, room)), first = split ? 272 : 240;
-  const holds = (more: number) => Math.max(1, 1 + Math.floor((free - more - first) / 154));
+  const free = room - 48 - actRoom(room);
+  const holds = (more: number) => Math.max(1, Math.floor((free - more + 2) / (LEAST + 2)));
   const fits = holds(0) >= all.length ? all.length : holds(100);
+  const each = Math.floor(Math.min(MOST, Math.max(120, (free - (fits < all.length ? 100 : 0) + 2) / fits - 2)));
   useJoin();
   // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
   const hand = (one: Tab) => panesOf(one.tree).some((id) => s.chats[id].state === "needs");
-  const was = useRef<string[]>([]);
-  const rank = (one: Tab) => (one.id === front?.id ? 0 : hand(one) ? 1 : was.current.includes(one.id) ? 2 : 3);
+  // Each workspace's own: those in sight stay in sight, and one chosen from the menu takes the place of one that does not wait.
+  const where = `${s.project}/${front ? s.chats[front.focus]?.ws : ""}`;
+  const was = useRef<Record<string, string[]>>({});
+  const stays = (one: Tab) => was.current[where]?.includes(one.id);
+  const rank = (one: Tab) => (one.id === front?.id ? 0 : stays(one) ? (hand(one) || one.pinned ? 1 : 2) : hand(one) ? 3 : 4);
   const out = new Set([...all].sort((one, two) => rank(one) - rank(two) || all.indexOf(one) - all.indexOf(two)).slice(0, fits).map((one) => one.id));
   const shown = all.filter((one) => out.has(one.id));
-  useLayoutEffect(() => { was.current = shown.map((one) => one.id); });
+  useLayoutEffect(() => { was.current[where] = shown.map((one) => one.id); movedJustNow(box.current!.querySelector<HTMLElement>('[aria-label="New tab"]')); });
   const rest = all.filter((one) => !shown.includes(one));
   const waits = rest.some((one) => panesOf(one.tree).some((id) => ["needs", "stuck", "failed"].includes(s.chats[id].state)));
   const walk = (event: KeyboardEvent) => {
@@ -193,7 +195,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   };
   return (
     <div className="w-strip" ref={box} data-slim={room < SLIM || undefined} data-mid={room < 900 || undefined}>
-      <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk}>
+      <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk} style={{ "--each": `${each}px` } as CSSProperties}>
         {shown.map((tab) => {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
@@ -225,10 +227,10 @@ export function Joined({ actions }: { actions?: ReactNode }) {
         const loud = (one: Tab) => (hand(one) ? 0 : 1);
         return <More label={label} className="w-rest-tabs" icon={icon} groups={[{ rows: [...rest].sort((a, b) => loud(a) - loud(b)).map((tab) => ({ id: tab.id, says: called(s.chats[tab.focus], s.wrote), lead: <Lead chat={s.chats[tab.focus]} />, act: () => showTab(tab.id) })) }]} />;
       })()}
-      <Icon aria-label="New tab" tooltip="New tab, ⌘T" icon={<Plus aria-hidden="true" />} onPress={emptyTab} />
+      <Icon aria-label="New tab" tooltip="New tab, ⌘T" icon={<Plus aria-hidden="true" />} onPress={() => { if (!movedJustNow(box.current!.querySelector<HTMLElement>('[aria-label="New tab"]'))) emptyTab(); }} />
       {/* The head of a tab with one pane: its asker stands here whole, or not at all. */}
       <Head id={two && !split && front ? front.focus : undefined} />
-      {two && !split && <span className="w-tab-acts" style={{ minInlineSize: `${actRoom(front, room)}px` }}>{actions}</span>}
+      {two && <span className="w-tab-acts" style={{ inlineSize: `${actRoom(room)}px` }}>{!split && actions}</span>}
     </div>
   );
 }
@@ -238,7 +240,7 @@ function Head({ id }: { id?: string }) {
   useLayoutEffect(() => {
     const look = () => { const one = box.current, name = one?.querySelector<HTMLElement>(".w-for-whom"); if (one) one.toggleAttribute("data-out", name !== null && name !== undefined && name.offsetTop > (one.firstElementChild as HTMLElement).offsetTop + 8); };
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   });

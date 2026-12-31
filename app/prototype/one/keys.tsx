@@ -30,7 +30,7 @@ function step(by: 1 | -1) {
   }
 }
 /** Into a view that a key just showed. */
-const into = (id: string) => keyTo(() => { const view = $(`.w-view[data-view="${id}"]`); return view && (id === "search" ? $("input", view) : null) || (view && landIn(view)); });
+const into = (id: string) => keyTo(() => { const view = $(`.w-view[data-view="${id}"]`); return view && (id === "search" ? $("input", view) : null) || (view && ($('[role="row"][aria-current="true"], [role="row"]', view) ?? landIn(view))); });
 
 /** To the pane that lies that way, as the app's ⌥⌘ and an arrow. */
 function paneTo(key: string) {
@@ -47,7 +47,7 @@ const tabBy = (by: number) => {
   const s = get(), all = pinnedFirst(tabsOf(s)), at = all.findIndex((one) => one.id === tabOf(s)?.id);
   if (all.length > 1) { showTab(all[(at + by + all.length) % all.length].id); toTerminal(); }
 };
-const side = (which: Side) => { const shut = !get().shut[which]; set((s) => ({ shut: { ...s.shut, [which]: shut } })); setTimeout(() => { if (document.activeElement === document.body) toTerminal(); }, 30); };
+const side = (which: Side) => { const shut = !get().shut[which]; set((s) => ({ shut: { ...s.shut, [which]: shut } })); for (const ms of [30, 160, 400]) setTimeout(() => { const on = document.activeElement; if (on === null || on === document.body || !drawn(on as HTMLElement)) toTerminal(); }, ms); };
 
 /** The app's own test (`aModalIsUp`): under a question the window's keys do nothing. ⌘K's own field is no question. */
 const MODAL = '[data-scope="dialog"][data-part="root"], [role="alertdialog"]';
@@ -87,6 +87,8 @@ export function useWindowKeys() {
       if (code === "KeyP" && alt && !up && (!dialog || s.allWs) && !s.palette) return done(() => set({ allWs: !s.allWs }));
       if (code === "KeyP" && !up && !alt && !dialog) return done(() => set({ palette: true }));
       if (dialog) return undefined;
+      // Under Settings nothing behind it answers but Asks.
+      if ($(".sf-settings") && (code === "KeyB" || (!up && low === "j") || (up && /^[cefd]$/.test(low)))) return done(() => undefined);
       if (alt && key.startsWith("Arrow")) return done(() => paneTo(key));
       if (code === "KeyB" && !up) return done(() => side(alt ? "right" : "left"));
       if (alt) return undefined;

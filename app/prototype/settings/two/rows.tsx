@@ -137,13 +137,16 @@ export function SettingRow({ id }: { id: string }) {
         // Asked from its menu, the keyboard would go back to ⋯.
         ...(set ? [{ id: "reset", says: `Reset to ${backTo(one)}`, act: () => setTimeout(back, 60) }] : []),
         { id: "key", says: "Copy key", act: () => copy(id, one.key) },
-        ...(one.policy || id.startsWith("pool:") ? [] : [{ id: "move", says: "Move to…", act: () => put({ told: { id, says: "Not drawn here" } }) }]),
+        ...(!set || one.policy || id.startsWith("pool:") ? [] : moves(id, one.label)),
       ]}
     >
       <Control one={one} label={label} said={said} refused={refused} />
     </Row>
   );
 }
+/** What is set here goes to another level, and here what lies beneath it holds again. */
+const HOMES = { you: "You, on this machine", project: "The project, for everyone", workspace: "This workspace alone" };
+const moves = (id: string, label: string) => [{ id: "move", says: "Move to", act: () => undefined, under: [{ rows: (Object.keys(HOMES) as (keyof typeof HOMES)[]).filter((one) => !id.startsWith(one)).map((one) => ({ id: one, says: HOMES[one], act: () => { reset(id); put({ told: { id, says: `Moved to ${{ you: "You", project: "Project", workspace: "Workspace" }[one]}` }, said: `${label} is now set for ${HOMES[one].toLowerCase()}` }); } })) }] }];
 function copy(id: string, key: string) {
   void navigator.clipboard?.writeText(key).catch(() => undefined);
   put({ told: { id, says: "Copied" }, said: `Copied ${key}` });

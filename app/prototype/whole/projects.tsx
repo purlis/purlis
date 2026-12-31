@@ -55,14 +55,17 @@ export function ProjectIcon() {
     addEventListener("keydown", key, true); addEventListener("pointerdown", press, true);
     return () => { removeEventListener("keydown", key, true); removeEventListener("pointerdown", press, true); };
   }, [group]);
-  // What stands below goes down with it: the group grows, 180 ms, and gives its height back the same way.
+  // What stands below goes down with it: 150 ms, and comes back the same way.
   const tall = useRef(0);
   useLayoutEffect(() => {
     const on = rail.current, from = tall.current;
     if (!on) return;
     tall.current = on.offsetHeight;
     if (from === 0 || from === tall.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    on.animate([{ blockSize: `${from}px`, flexShrink: 0 }, { blockSize: `${tall.current}px`, flexShrink: 0 }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    // The room is there at once; what stands below only slides to its place (159, 18).
+    const by = from - tall.current, how = { duration: 150, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+    for (let one = on.parentElement!.nextElementSibling; one; one = one.nextElementSibling) if (!one.matches(".w-space") && one.getBoundingClientRect().top < innerHeight - 260) one.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], how);
+    for (const one of [...on.children].slice(1)) one.animate([{ opacity: 0 }, { opacity: 1 }], how);
   }, [group]);
   // Pressed, it has the keyboard: the field where there is one, else the project you are in.
   useEffect(() => { if (open) panel.current?.querySelector<HTMLElement>('input, [aria-selected="true"], [role="option"]')?.focus(); }, [open]);

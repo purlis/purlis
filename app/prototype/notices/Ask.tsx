@@ -14,7 +14,7 @@ import { TextField } from "../../src/ui/field/Field";
 import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
-import { AfterStop, NotYet, Answers, Breaks, Command, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
+import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
 import { faceOf, isSmall, liesIn } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
@@ -50,7 +50,7 @@ function Asker({ ask }: { ask: Ask }) {
     <>
     <p className="n-asker" data-heard="">
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
-      {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{[holds(ask) > 0 && holdsSays(holds(ask)), waited(ask.since)].filter(Boolean).join(", ")}</span>}
+      {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{holds(ask) > 0 && <span className="n-holds"><span className="sr-only">Holds {holds(ask)} {holds(ask) === 1 ? "chat" : "chats"}, </span><span aria-hidden="true">holds {holds(ask)}, </span></span>}{waited(ask.since)}</span>}
     </p>
     {chat && (by || placeOf(s, chat)) && <p className="n-asker-place" data-heard=""><Dot ws={chat.ws} /><span>in {chat.ws}{by && `, for ${plain(by.name)}`}</span></p>}
     </>

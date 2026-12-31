@@ -2,6 +2,7 @@
 // their answers, the rest are rows. While the pointer or the keyboard is in it every ask keeps its
 // place: an answered one leaves its room with a word in it, a new one comes last, and the foot says
 // what is out of sight.
+import { sized } from "../one/still";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Clock, TriangleAlert, Undo2, X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
@@ -186,7 +187,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   useEffect(() => {
     const el = box.current!;
     el.addEventListener("scroll", look);
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(el);
     return () => { el.removeEventListener("scroll", look); seen.disconnect(); if (from === "asks") put({ inSight: [], came: [] }); };
   }, [look, from]);

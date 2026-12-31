@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
+import { useKeeps } from "../one/keeps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
@@ -76,6 +77,7 @@ export function Shell() {
   const slot = useSlot();
   useKeys();
   useWindowKeys();
+  useKeeps();
   useStops();
   useGlide();
   useRoom(wide);
@@ -116,10 +118,13 @@ function useRoom(wide: number) {
   // Asks open: the chats fold first for them, for what waits is answered there.
   const order: readonly Side[] = right.top === "asks" ? ["left", "right"] : ["right", "left"];
   const was = useRef(shut), at = useRef(wide);
-  const itself = useRef<Side[]>([]);
+  const itself = useRef<Side[]>([]), began = useRef(false);
   useLayoutEffect(() => {
     const had = was.current;
-    if (at.current === wide && had !== shut && had.left === shut.left && had.right === shut.right) return;
+    if (began.current && at.current === wide && had.left === shut.left && had.right === shut.right) return;
+    // Nothing comes back while the window only gets narrower.
+    const grew = !began.current || wide >= at.current;
+    began.current = true;
     at.current = wide;
     const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : leastSide(s, "left", wide)) - (to.right ? 0 : leastSide(s, "right", wide)) >= WORK;
     const opened = (["left", "right"] as const).find((side) => had[side] && !shut[side]);
@@ -130,7 +135,7 @@ function useRoom(wide: number) {
       if (!fits(next) && !next[other]) { next[other] = true; itself.current.push(other); }
     } else {
       for (const side of order) if (!fits(next) && !next[side]) { next = { ...next, [side]: true }; itself.current.push(side); }
-      for (const side of [...order].reverse()) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
+      if (grew) for (const side of [...order].reverse()) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
     }
     was.current = next;
     if (next.left !== shut.left || next.right !== shut.right) set({ shut: next });
@@ -255,7 +260,7 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const most = Math.max(first, Math.min(480, window_ - BARS - WORK - drawn[other]));
   const resize = (by: number, _: DOMRect, from: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(most, Math.max(side === "right" && s.right.top === "asks" ? 260 : 180, from + (side === "left" ? by : -by))) } }));
   return (
-    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} data-over={over || undefined} style={{ inlineSize: over && window_ < 600 ? window_ - 96 : wide }}>
+    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} data-over={over || undefined} style={{ inlineSize: over && (window_ < 600 || !tall && innerHeight < 472) ? window_ - 96 : wide }}>
       {ends.on ? <Parts side={side} tall={tall} view={(id, isLow) => <ViewIn key={id} side={side} id={id} low={isLow} />} /> : <ViewIn key={only} side={side} id={only} low={false} />}
       <Handle label={`Width of the ${side} column`} dir="row" at={side} now={wide} onMove={resize} onReset={() => set((now) => ({ wide: { ...now.wide, [side]: 0 } }))} />
     </div>

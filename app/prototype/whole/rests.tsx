@@ -4,6 +4,7 @@
 // Nothing lies over the text: the line has the prompt's own rows, and where it needs more the screen goes up by whole rows.
 // A view or a page with nothing to show says so where its first row would stand: a sign, a line, one button. Being read is not
 // said before 300 ms; after 10 s the line says that it is slow.
+import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleAlert, CloudOff, Inbox } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
@@ -137,6 +138,7 @@ function promptRow(term: Terminal) {
 }
 /** A finished turn is no ended chat: its program is there and takes words. Only `rest` says that a program is gone (157a). */
 export const howOf = (s: ReturnType<typeof get>, id: string): How | undefined => s.rest[id] ?? (s.chats[id].state === "hibernated" ? "hibernated" : undefined);
+const stoodAt = new Map<string, { size: string; top: string; start: string; lift: number }>();
 /** It lies on the prompt's rows and on those below, or on the whole box where the app has no last screen. */
 export function Resting({ id }: { id: string }) {
   const s = useAll();
@@ -153,7 +155,19 @@ export function Resting({ id }: { id: string }) {
     if (!term || !it || !on || !box) return undefined;
     term.options.disableStdin = true;
     let lift = 0;
+    // Where it stood last in a box of this size, else out of sight until the terminal has its words: never at a place in between.
+    const size0 = `${box.clientWidth}x${box.clientHeight}`, had = stoodAt.get(id);
+    if (had?.size === size0) { on.style.insetBlockStart = had.top; on.style.paddingInlineStart = had.start; if (had.lift) { lift = had.lift; box.style.setProperty("--lift", `${-lift}px`); } }
+    // Until the terminal has stood still for a moment it stays where it stood last, or out of sight the first time.
+    if (had?.size !== size0) on.style.opacity = "0";
+    let calm = 0, ready = false;
     const place = () => {
+      if (ready) return put();
+      clearTimeout(calm);
+      calm = window.setTimeout(() => { ready = true; put(); on.style.opacity = ""; }, 80);
+    };
+    const put = () => {
+
       const grid = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect(), all = box.getBoundingClientRect();
       if (!grid?.height) return;
       const high = grid.height / term.rows, from = grid.top + lift - all.top;
@@ -165,13 +179,14 @@ export function Resting({ id }: { id: string }) {
       const next = term.buffer.active.viewportY < term.buffer.active.baseY || lack <= 0 ? 0 : Math.ceil(lack / high) * high;
       if (next !== lift) { lift = next; box.style.setProperty("--lift", `${-lift}px`); }
       on.style.insetBlockStart = `${top - lift}px`;
+      stoodAt.set(id, { size: `${box.clientWidth}x${box.clientHeight}`, top: on.style.insetBlockStart, start: on.style.paddingInlineStart, lift });
     };
     place();
-    const size = new ResizeObserver(place);
+    const size = sized(place);
     size.observe(box);
     if (on.firstElementChild) size.observe(on.firstElementChild);
     const seen = [term.onResize(place), term.onScroll(place), term.onRender(place)];
-    return () => { size.disconnect(); seen.forEach((one) => one.dispose()); box.style.removeProperty("--lift"); term.options.disableStdin = false; };
+    return () => { clearTimeout(calm); size.disconnect(); seen.forEach((one) => one.dispose()); box.style.removeProperty("--lift"); term.options.disableStdin = false; };
   }, [id, it, up]);
   // The terminal keeps the keyboard and takes no words: Tab goes on to the answer, and typing on a hibernated chat wakes it.
   useEffect(() => {

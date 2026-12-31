@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. The pinned workspaces in the title bar, as today's app has them
 // (`TitleBarSwitch.tsx`): the one in front, if it is not pinned, is a dashed chip whose press pins it; one control after them
 // opens every workspace.
+import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Pin, Plus, Search } from "lucide-react";
@@ -33,7 +34,7 @@ export function Workspaces() {
   useLayoutEffect(() => {
     const look = () => setRoom(box.current!.clientWidth);
     look();
-    const seen = new ResizeObserver(look);
+    const seen = sized(look);
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
@@ -57,7 +58,7 @@ export function Workspaces() {
           <span key={one} className="w-ws-slot">
             <Tooltip tip={dashed ? `Pin ${one}` : `${saidOf(one, n, works)}${at < 9 ? `, ⌘${at + 1}` : ""}`}>
               <button type="button" className="w-ws" data-dashed={dashed || undefined} aria-current={one === front || undefined} aria-label={dashed ? `${saidOf(one, n, works)}, not pinned. Pin it` : saidOf(one, n, works)} onClick={() => (dashed ? pinWs(one) : goWs(one))}>
-                <Colour of={one} /><span>{one}</span>{n > 0 && <Shape state="needs" alone />}{dashed && <Plus aria-hidden="true" />}
+                {n > 0 ? <Shape state="needs" alone /> : <Colour of={one} />}<span>{one}</span>{dashed && <Plus aria-hidden="true" />}
               </button>
             </Tooltip>
             <More

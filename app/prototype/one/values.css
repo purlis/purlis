@@ -16,9 +16,11 @@
   --surface-base: #141417 !important; --surface-sunken: #141417 !important; --surface-raised: #202026 !important; --surface-overlay: #2d2d33 !important;
   --frame-line: #55535f; --text-muted: #a4a2ae !important; --border-input: #83818d !important;
 }
+/* The hand has one colour everywhere, and never the red of what is lost (170). */
+:root[data-calm="dark"]:not([data-own-theme]):not([data-contrast]) { --needs-you-base: #efc14f !important; --needs-you-text: #1f1800 !important; --needs-you-count: #efc14f !important; --needs-you-count-text: #1f1800 !important; }
 /* On a dialog's lighter ground the window's inside line is not seen (1.03 to 1). */
 :root[data-calm="dark"]:not([data-own-theme]):not([data-contrast]) :is([data-scope="dialog"], [role="dialog"], [role="alertdialog"]) { --border-subtle: #46464e; --separator-color: #46464e; }
 :root[data-calm="light"]:not([data-own-theme]) { --chosen-line: #7e7d89; }
-:root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --border-input: #7e7d89 !important; --needs-you-base: #b23c32 !important; --needs-you-text: #ffffff !important; --needs-you-count: #b23c32 !important; --needs-you-count-text: #ffffff !important; }
+:root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --border-input: #7e7d89 !important; --needs-you-base: #7d5600 !important; --needs-you-text: #ffffff !important; --needs-you-count: #7d5600 !important; --needs-you-count-text: #ffffff !important; }
 :root[data-own-theme] { --frame-line: var(--tree-guide); --chosen-line: color-mix(in srgb, var(--tree-guide) 55%, var(--text-muted)); }
 :root[data-calm][data-contrast="more"] { --frame-line: var(--edge-front); --chosen-line: var(--edge-front) !important; }

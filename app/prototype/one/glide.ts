@@ -3,7 +3,7 @@
 // press, so nothing waits for it. A press on the way goes on from where the plate is; a held key moves it at once.
 import { useEffect } from "react";
 
-export const EASE = "cubic-bezier(0.2, 0, 0, 1)", MOVES = 160, FADES = 120;
+export const EASE = "cubic-bezier(0.2, 0, 0, 1)", MOVES = 150, FADES = 100;
 type Part = "::before" | "::after";
 type Kind = {
   /** What holds the choices, the chosen one in it, and what of that one carries the plate in its `::before`. */
@@ -50,11 +50,11 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || do
 function go(kind: Kind, box: Element, on: Element, from: Plate, to: Plate) {
   const host = kind.host ? on.querySelector(kind.host) ?? on : on;
   const how = { duration: MOVES, easing: EASE };
-  const by = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`;
+  const by = `translate(${from.left - to.left}px, ${from.top - to.top}px)`;
   const all = [host.animate([{ transform: by }, { transform: "none" }], { ...how, pseudoElement: "::before" })];
-  for (const [css, part, edge] of kind.edges ?? []) {
+  for (const [css, part] of kind.edges ?? []) {
     const what = css === null ? on : on.querySelector(css);
-    const far = edge === "left" ? from.left - to.left : from.left + from.width - to.left - to.width;
+    const far = from.left - to.left;
     if (what) all.push(what.animate([{ transform: `translateX(${far}px)` }, { transform: "none" }], { ...how, pseudoElement: part }));
   }
   on.setAttribute("data-glides", "");
@@ -68,7 +68,10 @@ function go(kind: Kind, box: Element, on: Element, from: Plate, to: Plate) {
   going.set(on, { all, from, to, since: performance.now(), end });
   all[0].onfinish = end;
 }
-export const fade = (some: Iterable<Element>) => { if (!still() && !repeats) for (const one of some) one.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: FADES, easing: EASE }); };
+/** What this change made. An ask that stands in the new list too stays as it is: only what came fades in (159, 14). */
+let made = new Set<Element>();
+const came = (one: Element): Element[] => { const asks = one.matches(".n-asks") ? [...one.children] : []; return asks.length && !made.has(one) && ![...made].some((two) => two.contains(one)) ? asks.filter((two) => made.has(two)) : [one]; };
+export const fade = (some: Iterable<Element>) => { if (!still() && !repeats) for (const one of [...some].flatMap(came)) one.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: FADES, easing: EASE }); };
 
 function look(box: Element) {
   const kind = KINDS.find((one) => box.matches(one.box));
@@ -95,7 +98,7 @@ export function useGlide() {
     for (const box of root.querySelectorAll(BOXES)) look(box);
     // Told before the next frame is painted, so the plate never stands at its new place first.
     const seen = new MutationObserver((all) => {
-      const boxes = new Set<Element>();
+      const boxes = new Set<Element>(); made = new Set(all.flatMap((one) => [...one.addedNodes]).filter((one): one is Element => one instanceof Element));
       for (const one of all) {
         const at = one.target as Element, box = at.closest(BOXES);
         if (box) boxes.add(box);

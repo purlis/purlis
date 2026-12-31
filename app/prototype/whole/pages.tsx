@@ -81,7 +81,7 @@ export function NewFiles({ id, front }: { id: string; front: boolean }) {
   const branch = branchOf(chats[id]);
   const n = branch && !sawFiles.includes(id) ? changedIn(branch.name, discarded).length : 0;
   if (n === 0) return null;
-  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed. View changes`} onPress={() => openPage("diff", branch!.name)}>{n} {n === 1 ? "file" : "files"}</Button>;
+  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed by this chat`} onPress={() => openPage("diff", branch!.name)}>{n} {n === 1 ? "file" : "files"}</Button>;
 }
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 

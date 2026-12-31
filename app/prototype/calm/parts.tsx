@@ -149,6 +149,18 @@ export function CalmTree({
     const key = JSON.stringify([line, open.has(node.id), chosen === node.id, node.name, node.who, node.state, node.news, node.fact, node.full, node.place, node.head, node.second, waiting, wrong, asked?.says, below, said, listed, parent, folded, count(node)]);
     const was = drawnRows.current.get(node.id);
     if (was && was.key === key && was.theme === theme && was.beside === node.beside && was.icon === node.icon && was.iconOpen === node.iconOpen && was.under.length === under.length && was.under.every((one, at) => one === under[at])) return was.el;
+    const ends = (folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined);
+    // It lies over the name's end, before what the row says at its own end: under the pointer nothing moves (158, 159).
+    const menu = acts !== undefined && (
+              <span className="calm-more">
+                <MenuTrigger>
+                  <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
+                  <Menu aria-label={`More for ${node.name}`} onAction={(key) => latest.current.onAct?.(String(key), node.id)}>
+                    {listed!.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
+                  </Menu>
+                </MenuTrigger>
+              </span>
+            );
     const el = (
       <TreeRow
         key={node.id}
@@ -195,10 +207,8 @@ export function CalmTree({
               </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
-            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
+            {ends && (
             <RowTrail>
-              {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
-              {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? asked ? (
                 <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={() => latest.current.waitsFor?.(asking(node))?.go()}><Shape state="needs" alone /><span className="calm-since">{asked.says}</span></Button>
               ) : (
@@ -209,19 +219,13 @@ export function CalmTree({
               ) : (
                 node.fact !== undefined && <span className="calm-fact">{node.fact}</span>
               )}
+              {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
+              {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {stateAt === "end" && node.state !== undefined && <Shape state={node.state} alone />}
+              {menu}
             </RowTrail>
             )}
-            {acts !== undefined && (
-              <span className="calm-more">
-                <MenuTrigger>
-                  <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
-                  <Menu aria-label={`More for ${node.name}`} onAction={(key) => latest.current.onAct?.(String(key), node.id)}>
-                    {listed!.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
-                  </Menu>
-                </MenuTrigger>
-              </span>
-            )}
+            {!ends && menu}
           </>
         }
       >
