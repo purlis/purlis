@@ -142,6 +142,9 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         made,
         "the signing key was replaced"
     );
+    // The operator's part may run again too: Try again after a slow cluster's wait ran out.
+    poolsetup::install_part(config.path(), &kubectl, PartId::Operator)
+        .unwrap_or_else(|why| panic!("the operator, pressed again: {why}"));
 
     let installed = poolsetup::read(&here, None).unwrap();
     assert_eq!(
