@@ -165,7 +165,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | A task waits on its request | yes (#10659) |
 | No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
-| `[merge_lineage] reach = "any"` | no: read, and acted on nowhere until #10671 |
+| `[merge_lineage] reach = "any"` | no: the merge rule for it is built, but the key is off in every build until #10671 is done |
 | `purlis worktree give` | no: #10674 |
 
 ### What a merge without your press needs
@@ -225,8 +225,9 @@ forge's to say.
 
 ### How far down: `[merge_lineage]`
 
-**Not built yet (#10671):** purlis reads the key and acts on it nowhere, so today every chat has the
-reach of one step, and there is nothing to accept.
+**Not in force yet (#10671):** the merge rule follows the key, but every build keeps the key off, so
+today every chat has the reach of one step, and there is nothing to accept. A merge from further
+above is held, and says that is why.
 
 ```toml
 [merge_lineage]
