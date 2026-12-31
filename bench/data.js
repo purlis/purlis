@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798761302466,
+  "lastUpdate": 1798761590203,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95256,6 +95256,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6836615,
             "unit": "ms",
             "extra": "median of 5 runs: 100.423, 101.058, 101.684, 102.440, 102.687 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "259c07857b65cef7d71ac9f6ff35e99c2baa832d",
+          "message": "A file with Windows line ends is compared line by line as it is shown (#11166)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB5T1X27KPRTYAMSNK7E322V\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T22:00:39Z",
+          "tree_id": "b9a470dce77185be70c047e00367f198bc2eb00f",
+          "url": "https://github.com/purlis/purlis/commit/259c07857b65cef7d71ac9f6ff35e99c2baa832d"
+        },
+        "date": 1798761562253,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7190455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.716, 0.716, 0.719, 0.721, 0.738 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.652794999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.347, 16.628, 16.653, 16.687, 16.696 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.565087,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.460, 100.949, 101.565, 101.693, 102.249 ms"
           }
         ]
       }
