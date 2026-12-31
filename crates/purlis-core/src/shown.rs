@@ -373,12 +373,38 @@ mod report_line_tests {
                 "...@build-box: Permission denied",
             ),
             ("one\nssh://me:pw@two\n", "one\nssh://...@two\n"),
+            // The address ended, and its reason names a user: the host and the reason stay.
+            (
+                "https://host:443/: denied for me@x",
+                "https://host:443/: denied for ...@x",
+            ),
+            (
+                "Get \"https://host:443/v2/\": denied for me@x",
+                "Get \"https://host:443/v2/\": denied for ...@x",
+            ),
+            // A password of digits alone, parted by a blank, is still one.
+            ("https://me:12 34@x", "https://... ...@x"),
             (
                 "Get \"https://a:b@one/\": then \"ssh://c@two\"",
                 "Get \"https://...@one/\": then \"ssh://...@two\"",
             ),
         ] {
             assert_eq!(without_userinfo(said), shown, "{said}");
+        }
+        // An image's digest hides no user before it, and is no user's host itself.
+        let digest = format!("@sha256:{}", "0f".repeat(32));
+        for (said, shown) in [
+            ("https://me:pw@reg/img", "https://...@reg/img"),
+            ("https://me:pw@reg/img:1.2", "https://...@reg/img:1.2"),
+            ("me:pw@reg/img", "...@reg/img"),
+            ("https%3A%2F%2Fme%3Apw%40reg/img", "https://...@reg/img"),
+            ("https://reg:5000/img:1.2", "https://reg:5000/img:1.2"),
+            ("reg/img:1.2", "reg/img:1.2"),
+        ] {
+            assert_eq!(
+                without_userinfo(&format!("{said}{digest}")),
+                format!("{shown}{digest}")
+            );
         }
         for whole in [
             "Get \"https://ghcr.io:443/v2/\": denied",

@@ -8,8 +8,9 @@
 /// `text` with the user and password before a host written `…`, word by word: in
 /// `scheme://user[:password]@host`, the whole of what stands between `://` and the word's last
 /// `@` (a password may hold a `/`), and in `user@host` without a scheme (as ssh writes it), what
-/// stands before the `@`, a password holding any character. An image named by its digest at its
-/// full length (`name[:tag]@sha256:…`) is kept whole ([`is_digest`]).
+/// stands before the `@`, a password holding any character. An image's digest at its full length
+/// (`name[:tag]@sha256:…`) is no host ([`is_digest`]): it is kept, and what stands before it is
+/// read as any other address.
 ///
 /// A word written in percent escapes (`%3A`, `%2F`, `%40`) is read as it would be written
 /// unescaped, and shown so where that hides a user. An address a blank parts
@@ -251,6 +252,10 @@ pub fn decoded(word: &str) -> String {
 /// with the `@` comes right after it, or where that word is itself hidden as a user's
 /// (`…@host`) or begins with its `@`: the words between go, and both are written `scheme://…` and `…@host`. A word
 /// `scheme://user:…` that no `@` follows is written `scheme://…`.
+///
+/// **An address that has ended is left whole**, whatever follows it: a host, a port and a path whose
+/// word ends as a report ends an address before its reason, `https://host:443/: denied` or
+/// `"https://host:443/v2/": denied`.
 fn parted_addresses(words: &mut Vec<String>) {
     let mut at = 0;
     while at < words.len() {
@@ -266,6 +271,11 @@ fn parted_addresses(words: &mut Vec<String>) {
             continue;
         }
         let hosted = is_host_and_port(authority);
+        let ended = rest.len() > authority.len() && (rest.ends_with("/:") || rest.ends_with("\":"));
+        if hosted && ended {
+            at += 1;
+            continue;
+        }
         let opened = read[..scheme + 3].to_owned();
         let next = words[at + 1..]
             .iter()
@@ -326,10 +336,10 @@ fn without_userinfo_in(word: &str) -> String {
     let Some(at) = word.rfind('@') else {
         return word.to_owned();
     };
-    // An image named by its digest (`name[:tag]@sha256:<64 hex>`) is kept whole: no host is
-    // spelled that way.
+    // An image's digest (`name[:tag]@sha256:<64 hex>`) is kept: no host is spelled that way. The
+    // address before it may have a user of its own.
     if is_digest(&word[at..]) {
-        return word.to_owned();
+        return format!("{}{}", without_userinfo_in(&word[..at]), &word[at..]);
     }
     if let Some(scheme) = word.find("://").filter(|scheme| scheme + 3 <= at) {
         return format!("{}…{}", &word[..scheme + 3], &word[at..]);
