@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798721661082,
+  "lastUpdate": 1798725953628,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94416,6 +94416,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8587455,
             "unit": "ms",
             "extra": "median of 5 runs: 100.589, 100.735, 100.859, 101.550, 101.868 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2408ad883512fe4dc9c725b997e54e45c05fd3fa",
+          "message": "The e2e driver lets go of elements that have left the page (#10589) (#11146)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB3DQX7DMMV3BENX4K4BWSJW\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T10:17:56Z",
+          "tree_id": "02c3578e08b3e447daf4560bc059bf3032884622",
+          "url": "https://github.com/purlis/purlis/commit/2408ad883512fe4dc9c725b997e54e45c05fd3fa"
+        },
+        "date": 1798725931030,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7181295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.711, 0.712, 0.718, 0.724, 0.746 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.365132000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.115, 16.147, 16.365, 16.461, 16.599 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.37568300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.284, 101.307, 101.376, 101.428, 102.515 ms"
           }
         ]
       }
