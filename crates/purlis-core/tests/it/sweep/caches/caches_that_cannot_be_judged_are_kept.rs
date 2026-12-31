@@ -7,6 +7,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use jiff::Timestamp;
+
 use super::{Bench, DAY};
 
 /// The file of the chats that closed in `project`, holding `text`.
@@ -16,9 +18,8 @@ fn closed(project: &Path, text: &str) {
     std::fs::write(file, text).unwrap();
 }
 
-/// A chat that closed and started `days` before the look, as its record keeps it.
-fn a_closed_chat(bench: &Bench, days: u32) -> String {
-    let at = bench.now().checked_sub(days * DAY).unwrap();
+/// A chat that closed and started `at`, as its record keeps it.
+fn a_closed_chat(at: Timestamp) -> String {
     format!(
         r#"{{"number":1,"id":"01JDQ8Z2X5M3N4P6Q7R8S9T0VC","title":"t","started":"{at}","ended":"{at}","started_by":{{"by":"person"}},"place":""}}"#
     )
@@ -57,7 +58,7 @@ fn a_chat_that_closed_and_started_lately_keeps_the_caches() {
     for (days, keeps) in [(29, true), (31, false)] {
         let bench = Bench::new(1);
         let project = bench.idle("idle", 39);
-        let chat = a_closed_chat(&bench, days);
+        let chat = a_closed_chat(bench.now().checked_sub(days * DAY).unwrap());
         closed(&project, &format!(r#"{{"v":1,"chats":[{chat}]}}"#));
 
         bench.look();
@@ -71,8 +72,15 @@ fn a_start_in_the_future_keeps_the_caches() {
     purlis_core::unsteered!();
     let bench = Bench::new(1);
     let project = bench.idle("idle", 39);
-    bench.started_at(&project, bench.now().checked_add(DAY).unwrap());
+    let future = bench.now().checked_add(DAY).unwrap();
+    bench.started_at(&project, future);
     kept(&bench, &project, "a clock was set back");
+
+    // One that only the record of a chat that closed gives: nothing in the caches is that new.
+    bench.started(&project, 39);
+    let chat = a_closed_chat(future);
+    closed(&project, &format!(r#"{{"v":1,"chats":[{chat}]}}"#));
+    kept(&bench, &project, "a closed chat's start is in the future");
 }
 
 #[test]

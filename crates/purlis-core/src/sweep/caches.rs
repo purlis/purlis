@@ -192,11 +192,12 @@ fn idle(with: &Clears<'_>) -> Vec<Idle> {
 }
 
 fn is_idle(last_started: Timestamp, now: Timestamp) -> bool {
-    u128::try_from(
-        now.as_nanosecond()
-            .saturating_sub(last_started.as_nanosecond()),
-    )
-    .is_ok_and(|idle| idle >= IDLE_FOR.as_nanos())
+    last_started > now
+        || u128::try_from(
+            now.as_nanosecond()
+                .saturating_sub(last_started.as_nanosecond()),
+        )
+        .is_ok_and(|idle| idle >= IDLE_FOR.as_nanos())
 }
 
 /// **When a chat of `project`, whose caches are `home`, last started** (see the module).
