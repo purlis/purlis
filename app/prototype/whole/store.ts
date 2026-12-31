@@ -81,8 +81,20 @@ let state: S;
 let isTwo = false;
 const heard = new Set<() => void>();
 export const get = () => state;
+/** What of the window belongs to the project in front (M, 31 December). */
+const LAYOUT = ["left", "right", "lastTop", "lastLow", "wide", "low", "lows", "shut", "byHand"] as const;
+const layouts = new Map<number, Partial<S>>();
+/** The tabs and the panes as they came to the front: what closes gives way to the one before it (attack 23). */
+const trail: string[] = [], focuses: string[] = [];
 export function set(next: Partial<S> | ((s: S) => Partial<S>)) {
-  state = { ...state, ...(typeof next === "function" ? next(state) : next) };
+  const to = typeof next === "function" ? next(state) : next;
+  if (state && to.project !== undefined && to.project !== state.project) {
+    layouts.set(state.project, Object.fromEntries(LAYOUT.map((one) => [one, state[one]])) as Partial<S>);
+    state = { ...state, ...layouts.get(to.project), ...to };
+  } else state = { ...state, ...to };
+  const now = state.tabs && tabOf(state);
+  if (now && trail.at(-1) !== now.id) { trail.push(now.id); if (trail.length > 200) trail.splice(0, 100); }
+  if (now && focuses.at(-1) !== now.focus) { focuses.push(now.focus); if (focuses.length > 200) focuses.splice(0, 100); }
   heard.forEach((one) => one());
 }
 export const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
@@ -91,6 +103,8 @@ export const listen = (one: () => void) => (heard.add(one), () => void heard.del
 const LOWS: Record<Side, string[]> = { left: ["repos", "skills"], right: ["memory", "todos", "personas", "sessions", "vaults"] };
 const remembered = (): Record<Side, string[]> => { try { return { ...LOWS, ...JSON.parse(localStorage.getItem("proto-lows") ?? "{}") }; } catch { return LOWS; } };
 export function begin(size: Size) {
+  layouts.clear();
+  trail.length = 0; focuses.length = 0;
   const chats: Record<string, Chat> = {};
   const order: string[] = [];
   const tabs: Tab[] = [];
@@ -235,11 +249,21 @@ export function openChat(id: string) {
   const page = id.startsWith("page:"), front = state.ws[chat.project] ?? WORKSPACES[0];
   const had = state.tabs.find((one) => one.project === chat.project && (!page || one.ws === chat.ws) && panesOf(one.tree).includes(id));
   const ws = had?.ws ?? (!page && state.project === chat.project && listedIn(state, front, id) ? front : chat.ws);
-  const at = `${chat.project}/${ws}`;
-  const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws, tree: { kind: "chat", id }, focus: id } as Tab];
-  set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });
+  const at = `${chat.project}/${ws}`, name = state.tabs.some((one) => one.id === `tab-${id}`) ? `tab-${id}-${++made}` : `tab-${id}`;
+  const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: name, project: chat.project, ws, tree: { kind: "chat", id }, focus: id } as Tab];
+  set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: ws }, tabs, front: { ...state.front, [at]: had?.id ?? name } });
   // Whatever brings a chat to the front brings the keyboard into its terminal.
   if (isTwo) toTerminal();
+}
+/** A press in the list: the chat stands in the tab in front (M, 31 December). One that is in sight somewhere is gone to; a split, a
+ *  pinned tab and a page are never taken away for it: then it has a tab of its own. */
+export function pickChat(id: string) {
+  const chat = state.chats[id], tab = tabOf(state), tree = tab?.tree;
+  const shown = state.tabs.some((one) => one.project === chat?.project && panesOf(one.tree).includes(id));
+  const page = tree?.kind === "chat" && tree.id.startsWith("page:") && !tree.id.startsWith("page:empty:");
+  if (!chat || !tab || shown || tab.pinned || tree?.kind !== "chat" || page || chat.project !== state.project || !listedIn(state, wsOf(state), id)) return openChat(id);
+  set({ ...lookedAt(id), tabs: putTab(tab.id, { tree: { kind: "chat", id }, focus: id }) });
+  toTerminal();
 }
 /** To the workspace it works in: its pane goes along, for it is never shown twice. */
 export function takeHome(id: string) {
@@ -265,7 +289,7 @@ export function closeTab(id: string) {
   if (whole && asksFirst(panesOf(whole.tree), () => closeTab(id))) return;
   const all = tabsOf(state);
   const at = all.findIndex((one) => one.id === id);
-  const next = all[at + 1] ?? all[at - 1];
+  const next = [...trail].reverse().map((one) => all.find((two) => two.id === one && one !== id)).find(Boolean) ?? all[at + 1] ?? all[at - 1];
   const before = { tabs: state.tabs, front: state.front };
   set((s) => ({ tabs: s.tabs.filter((one) => one.id !== id), front: tabOf(s)?.id === id && next ? { ...s.front, [`${s.project}/${wsOf(s)}`]: next.id } : s.front }));
   say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : "Tab closed. Its chats go on.", before);
@@ -376,7 +400,7 @@ export function closePane(id: string) {
   if (tree === null) return closeTab(tab.id);
   if (asksFirst([id], () => closePane(id))) return;
   const before = { tabs: state.tabs };
-  set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : panesOf(tree)[0] }) });
+  set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : [...focuses].reverse().find((one) => panesOf(tree).includes(one)) ?? panesOf(tree)[0] }) });
   say(id.startsWith("page:") ? "Closed" : "Pane closed. Its chat goes on.", before);
   back();
 }

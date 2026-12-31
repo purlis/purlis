@@ -16,9 +16,9 @@ import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
 import { Breaks, Command, holdsSays, Left, raw, Rich } from "./Card";
-import { harmOf, onOneLine, isSmall } from "./face";
+import { harmOf, onOneLine, isSmall, riskOf } from "./face";
 import { byKey, goBack, hold, keyTo, pointerAt } from "./place";
-import { dismiss, groupOf, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
+import { dismiss, groupOf, holds, put, q, soonAway, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
 import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
 
@@ -27,13 +27,19 @@ const folds = (ask: Ask) => switches.look === "last" && ask.long === true && ask
 
 /** One place in the list. It is the place that is kept, not the ask: what stood in it may be over. */
 type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number; /** The heading above it. */ head?: string };
+/** So long a receipt stands when nobody is in the list. */
+const RECEIPT = 8000;
+/** And at least so long, also when the pointer leaves while the answer is still at work. */
+const SEEN = 4000;
+/** What needs a second yes is reached on purpose, never by an answer to another one (189). */
+const twice = (ask: Ask) => riskOf(ask) !== undefined || ["push", "merge", "tag", "release", "login", "secret", "run"].includes(ask.kind);
 /** From this many on the order is said. */
 const MANY = 8;
 const idOf = (one: Slot) => one.ask.id;
 
-export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, onRest, onEmpty, shut }: {
+export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, restSays, onRest, onEmpty, shut }: {
   asks: readonly Ask[]; /** Those whose time ran out here. */ overs: readonly Ended[]; label?: string;
-  from: "asks" | "pane"; /** So many stand open. */ few?: number; rest?: number; onRest?: () => void;
+  from: "asks" | "pane"; /** So many stand open. */ few?: number; rest?: number; restSays?: string; onRest?: () => void;
   /** Nothing is left in it, and nobody is in it. */ onEmpty?: () => void;
   /** The first card's × closes the whole of it. */ shut?: () => void;
 }) {
@@ -53,6 +59,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   /** Answered ones whose room was given back, once they had gone out of sight above. */
   const slim = useRef(new Set<string>());
   const inside = useRef(false);
+  /** Receipts that had their time, or were left by the pointer. */
+  const read = useRef(new Set<string>());
   const focused = useRef<string | null>(null);
   /** The pointer left the list: the room of what was answered closes, also while the keyboard rests in it. */
   const close = useRef(false);
@@ -69,9 +77,11 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       if (now) { next.push({ ...one, ask: now, gone: undefined }); continue; }
       const gone = all.ended.find((two) => two.ask.id === idOf(one)) ?? (one.gone && { ...one.gone, says: "Dismissed", how: "answered" as const });
       // However it went, also dismissed: its room stays while the hand is here.
-      const shuts = close.current && gone?.how === "answered" && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement);
+      const shuts = close.current && gone?.how === "answered" && Date.now() - gone.at > SEEN && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement);
       if (gone && !shuts) next.push({ ...one, gone, high: one.high ?? heights.current.get(idOf(one)) });
     }
+    // What ran out in another project is said at the end, where it moves nothing.
+    for (const gone of overs) if (gone.ask.project !== s.project && !next.some((one) => idOf(one) === gone.ask.id)) next.push({ ask: gone.ask, open: false, gone });
     let first = asks.length > MANY;
     for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false, head: first && !was.some((two) => two.head === "Came just now") ? "Came just now" : undefined }); first = false; came.current.push(one.id); }
   } else {
@@ -79,11 +89,20 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
     asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     if (asks.length > MANY) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
-    for (const gone of overs) next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
+    // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
+    if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);
+    if (from === "asks") for (const [at, one] of was.entries()) {
+      const gone = all.ended.find((two) => two.ask.id === idOf(one) && two.how === "answered");
+      if (gone && !read.current.has(idOf(one)) && Date.now() - gone.at < RECEIPT) next.splice(Math.min(at, next.length), 0, { ask: one.ask, open: false, gone });
+    }
+    if (from === "asks") for (const gone of all.ended) if (gone.ask.id.startsWith("own-") && gone.ask.project === s.project && !read.current.has(gone.ask.id) && Date.now() - gone.at < RECEIPT && !next.some((one) => idOf(one) === gone.ask.id)) next.unshift({ ask: gone.ask, open: false, gone });
+    for (const gone of overs) if (gone.ask.project !== s.project) next.push({ ask: gone.ask, open: false, gone }); else next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
   }
   if (!held) came.current = [];
   close.current = false;
   slots.current = next;
+  const receipt = held ? undefined : next.find((one) => one.gone?.how === "answered")?.gone;
+  useEffect(() => { if (!receipt) return undefined; const timer = setTimeout(redraw, Math.max(50, RECEIPT - (Date.now() - receipt.at) + 30)); return () => clearTimeout(timer); }, [receipt, redraw]);
   const isOpen = (one: Slot) => all.turned[idOf(one)] ?? one.open;
   useLayoutEffect(() => {
     for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ask]")) heights.current.set(el.dataset.ask!, el.offsetHeight);
@@ -107,7 +126,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     let timer = 0;
     const settle = () => { clearTimeout(timer); still.current = performance.now() + 1000; timer = window.setTimeout(redraw, 1020); };
     const enter = () => { inside.current = true; clearTimeout(timer); };
-    const leave = () => { inside.current = false; settle(); clearTimeout(timer); timer = window.setTimeout(() => { close.current = !byKey; redraw(); }, 1020); };
+    const leave = () => { inside.current = false; settle(); clearTimeout(timer); const shut = () => { close.current = !byKey; redraw(); }; timer = window.setTimeout(() => { shut(); timer = window.setTimeout(shut, SEEN + 1100); }, 1020); };
     el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave); el.addEventListener("focusout", settle);
     if (el.matches(":hover")) inside.current = true;
     return () => { clearTimeout(timer); el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); el.removeEventListener("focusout", settle); };
@@ -135,7 +154,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     // Not by an answer, or by a no: it stays on the word that says how it ended.
     if (at >= 0 && (gone!.how !== "answered" || (from === "asks" && refused(gone!)))) return keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ghost="${idOf(next[at])}"]`));
     // Answered, by key or pointer: on to the next ask itself, never to one of its answers.
-    const to = [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone);
+    const to = [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone && !twice(one.ask));
     if (to) keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ask="${idOf(to)}"]`));
     else goBack(true);
   });
@@ -200,7 +219,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   // What the foot says as the pointer or the keyboard comes to it is what a press does, until it is left.
   const [kept, setKept] = useState<{ soon: string | null } | null>(null);
   const keep = () => setKept((was) => was ?? (out.soon || out.below ? { soon: out.soon } : null));
-  const footSoon = kept ? kept.soon : out.soon !== null && came.current.includes(out.soon) ? null : out.soon;
+  // One ask alone in a pane's card has no bar: it would lie over its own answers.
+  const footSoon = from === "pane" && next.length < 2 ? null : kept ? kept.soon : out.soon !== null && came.current.includes(out.soon) ? null : out.soon;
+  const away = from === "asks" ? soonAway(all.asks, s) : [];
   const soon = footSoon === null ? undefined : next.find((one) => idOf(one) === footSoon)?.ask;
   const showSoon = () => {
     const id = footSoon!;
@@ -210,32 +231,34 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   return (
     <div ref={area} className="n-area">
       <div
-        ref={box} className="w-scroll w-cards n-asks" data-from={from} role="group" aria-label={label} tabIndex={-1}
+        ref={box} className="w-scroll w-cards n-asks" data-from={from} data-many={next.length > 1 || undefined} role="group" aria-label={label} tabIndex={-1}
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
         {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
           : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Row ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
-        {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{rest} more in this project<span aria-hidden="true">›</span></button>}
+        {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{restSays ?? `${rest} waiting in this project`}<span aria-hidden="true">›</span></button>}
       </div>
       {/* Always this high, so what it says moves nothing. */}
       <div className="n-below" data-from={from} onPointerEnter={keep} onPointerLeave={() => setKept(null)} onFocus={keep} onBlur={(event) => { if (!event.currentTarget.matches(":hover")) setKept(null); }}>
-        {soon ? <button type="button" data-soon="" onClick={showSoon}><Left until={soon.until!} /><span><Breaks text={soon.short} /></span><b>Show</b></button>
-          : (out.below > 0 || kept) && <button type="button" onClick={() => box.current?.scrollBy({ top: box.current.clientHeight - 60 })}><span>{out.below > 0 ? `${out.below} more below` : "The end of the list"}</span><ChevronDown aria-hidden="true" /></button>}
+        {!soon && away.length > 0 ? <button type="button" data-soon="" onClick={() => { goAsks(away[0].project); put({ scope: "project" }); }}><Left until={away[0].until!} /><span>{away.length} in {PROJECTS[away[0].project]}</span><b>Show</b></button>
+          : soon ? <button type="button" data-soon="" onClick={showSoon}><Left until={soon.until!} /><span><Breaks text={soon.short} /></span><b>Show</b></button>
+          : (from === "asks" || next.length > 1) && (out.below > 0 || kept) && <button type="button" onClick={() => box.current?.scrollBy({ top: box.current.clientHeight - 60 })}><span>{out.below > 0 ? `${out.below} more below` : "The end of the list"}</span><ChevronDown aria-hidden="true" /></button>}
       </div>
     </div>
   );
 }
 /** Where an ask stood: its whole room while somebody is there, with what became of it. */
 function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: string; lasts?: boolean }) {
+  const far = ask.project !== useAll().project;
   const { how, says } = gone!;
   const answered = how === "answered";
   const sign = useSign(ask.id);
   return (
     <div className="n-ghost" data-over={how === "over" || undefined} data-ghost={ask.id} data-rest="" tabIndex={-1} role="group" aria-label={`${ask.short}: ${says.replaceAll("`", "")}`} style={high ? { blockSize: high } : undefined}>
       {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
-      <span><b>{answered ? <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span><Breaks text={raw(ask.short)} />{who && `, ${who}`}</span> : <span>{says}</span>}</span>
+      <span><b>{answered ? <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
       {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
       {who !== undefined && refused(gone!) && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={() => { hold(); dismiss(ask.id); goBack(true); }} />}
@@ -259,7 +282,7 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
         {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
         {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
-      <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>
+      <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ask.late ? "Timed out" : waited(ask.since)}</span>
     </button>
   );
 }
@@ -268,13 +291,11 @@ function NoAsk({ every }: { every: number }) {
   const s = useAll();
   const away = waitingAway(s);
   const all = useQ();
-  // It says what it looked at, and how many wait beside it: "nothing here" under a chip with a hand was no answer.
-  const near = all.asks.filter((one) => one.project === s.project && one.chat !== null && s.chats[one.chat]?.ws === wsOf(s)).length;
-  if (every > 0) return <div className="w-empty"><p>{all.scope === "chat" ? "Nothing in view." : `Nothing in ${wsOf(s)}.`}{all.scope === "chat" && near > 0 && ` ${near} in this workspace.`}</p>{all.scope === "chat" && near > 0 && <Button onPress={() => { put({ scope: "workspace" }); }}>Show {near === 1 ? "it" : "them"}</Button>}</div>;
+  if (every > 0) return <div className="w-empty"><p>{all.scope === "chat" ? "Nothing in view." : `Nothing in ${wsOf(s)}.`}</p></div>;
   return (
     <>
       <div className="w-empty"><p>{away.length === 0 ? "Nothing needs you." : `Nothing in ${PROJECTS[s.project]} needs you.`}</p></div>
-      {away.map(([project, n]) => <button key={project} type="button" className="w-rest" onClick={() => { goAsks(project); put({ scope: "project" }); }}>{n} in {PROJECTS[project]}<span aria-hidden="true">›</span></button>)}
+      {away.map(([project, n]) => <button key={project} type="button" className="w-rest" onClick={() => { goAsks(project); put({ scope: "project" }); }}>{n} in {PROJECTS[project]}{soonAway(all.asks, s).filter((one) => one.project === project).slice(0, 1).map((one) => <Left key={one.id} until={one.until!} />)}<span aria-hidden="true">›</span></button>)}
     </>
   );
 }

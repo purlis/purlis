@@ -417,10 +417,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-view[data-view="chats"] [data-row]:has(.calm-asked) [data-part="twist"] { max-inline-size: clamp(0px, calc((var(--slack) - 18px) * 999), 22px); overflow: hidden; }
 .w-view[data-view="chats"] [data-row]:has(.calm-asked)[aria-expanded="false"] [data-part="trail"] { margin-inline-end: clamp(0px, calc((var(--slack) - 18px) * 999), var(--d16)) !important; }
 @container (width < 240px) { .w-view[data-view="chats"] [data-row], [data-row] { --row-in: 8px; } }
-/* From the fourth level on: a number, and under the pointer or chosen whose it is, within the row's own height. */
-.calm-under { display: none; }
-[data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-under { display: block; }
-[data-deep]:is([data-hovered], [aria-current="true"], [data-focus-visible]) .calm-line-1 { line-height: var(--l18); }
 /* The rest of the tabs, and a chat's line in \2318K. */
 .w-menu-chat { display: flex; align-items: center; gap: var(--d8); min-inline-size: 0; }
 .w-palette [role="option"]:has(> .calm-mark) { justify-content: flex-start; gap: var(--d8); block-size: 36px; }
@@ -532,10 +528,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-seg[aria-pressed="true"] { background: var(--front) !important; box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line); color: var(--text-primary); }
 .w-seg:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 @container (width < 220px) { .w-scopes > .w-parts { display: none; } }
-/* 6. Two lines have 6 px and more above and below them. A second line comes with the choice, never under a passing pointer. */
-.w-window[data-new] { --pitch-two: 54px; --plate-two: 48px; }
-.w-window[data-new] [data-deep]:is([data-hovered], [data-focus-visible]):not([aria-current="true"]) .calm-under { display: none; }
-.w-window[data-new] [data-scope="tree"][data-part="root"][data-deep][aria-current="true"]:not([data-variant="card"], [data-size="touch"]) { --row: var(--pitch-two); --high: var(--plate-two); }
+/* 6. Two lines have 6 px and more above and below them. No line comes with the choice: a row's height never changes by a press (180). */
+.w-window[data-new] { --pitch-two: 52px; --plate-two: 48px; }
 .w-window[data-new] [data-part="root"] .calm-line-2 { -webkit-text-stroke: 0; }
 /* 7. The tree's lines: a grey of their own, quieter than every name. */
 [data-calm] { --calm-line: color-mix(in srgb, var(--text-muted) 34%, var(--window-background)); }
@@ -802,9 +796,12 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .lp-acts + p { margin-block-start: var(--d16); }
 
 .pg-new form { inline-size: min(560px, 100%); }
-/* A refusal stands under the buttons of its card, in room that is kept for it (154 a). */
-.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d24); }
-.n-ask .n-foot .n-told[data-inside]:not(:empty) { margin-block-end: calc(-1 * var(--d12)); }
+/* A refusal takes the place of the asker's line, or in a pane's card of its title (182). What has the keyboard keeps it. */
+.n-asker[data-told]:not(:focus-within) { visibility: hidden; }
+.n-asker[data-told]:focus-within { opacity: 0; }
+.w-window h3[data-told], .w-window h3[data-told] * { color: transparent !important; }
+/* What comes on top of the list is measured, never guessed: the ones below went 12 px too far for a frame. */
+.w-window .n-asks > :nth-child(-n+4) { content-visibility: visible; }
 .n-told[data-inside] { max-inline-size: none; padding: 0; background: none; box-shadow: none; line-height: var(--l16); white-space: nowrap; }
 .n-told[data-inside]:not(:empty) { display: flex; gap: var(--d4); } .n-told[data-inside] > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .n-told[data-inside] > button { flex: none; }
 /* 152: an empty tab, where a change is kept, and what a trust row's own words are. */
@@ -872,10 +869,13 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-scrim { animation: w-fade var(--ms100) ease-out; }
 .w-window .w-palette { animation: w-down var(--ms100) ease-out; }
 @keyframes w-down { from { transform: translateY(-4px); } }
-/* The bar at the end of Chats lies over the list, which ends above it. */
+/* A bar at the foot lies over its list and never changes its size: the list always has the same room at its end (187). */
 .w-view[data-view="chats"] { position: relative; }
 .w-view[data-view="chats"] > .n-below[data-from="chats"] { position: absolute; z-index: 2; inset: auto 0 0; background: var(--desk, var(--window-background)); }
-.w-view[data-view="chats"]:has(> .n-below) > .w-scroll { padding-block-end: 36px; scroll-padding-block-end: 36px; }
+.w-view[data-view="chats"] > .n-below::before, .n-over .n-below:not(:empty)::before { content: ""; position: absolute; inset: auto 0 100%; block-size: var(--d24); background: linear-gradient(to top, var(--bar-ground, var(--desk, var(--window-background))), transparent); pointer-events: none; }
+.w-view[data-view="chats"] > .w-scroll:not(:has(> [data-in-part])), .w-view[data-view="chats"] > .w-scroll > [data-in-part] > [data-scope="tree"][data-part="body"] { padding-block-end: 36px; scroll-padding-block-end: 36px; }
+.n-over .n-below { --bar-ground: var(--surface-overlay); position: absolute; z-index: 2; inset: auto 0 0; background: var(--surface-overlay); }
+.n-over .n-asks[data-many] { padding-block-end: 36px; scroll-padding-block-end: 36px; }
 /* Undo, Changed and Not saved have their room from the start. */
 .sf-settings[data-v="c"] .r2-state { inline-size: 120px; }
 /* Seen while the button is down, in its first frame. */
@@ -940,7 +940,10 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .n-command > .n-cmd { display: block; }
 .w-window .n-never { margin: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
 .n-below[data-told] > * { visibility: hidden; }
-.n-row-harm { flex: 0 0 auto; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
+.n-row .w-second:has(> .n-row-harm) { display: block; overflow: hidden; text-overflow: ellipsis; }
 .w-window .n-one .n-note { margin: 0; padding-inline-start: var(--d24); color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
 .n-owner { font-weight: var(--w6); color: var(--text-primary); }
-.n-row .n-row-harm ~ * { min-inline-size: 0; }
+/* One ring on a field's own border, no second line with a gap. */
+.w-window :is([data-scope="text-input"], [data-scope="textarea"])[data-part="root"][data-focus-within], body > :not(#root) :is([data-scope="text-input"], [data-scope="textarea"])[data-part="root"][data-focus-within] { outline-offset: -1px; }
+/* While chats are stopped a yes has no ground: it does not count (attack 26). */
+.w-window [data-held] .w-answers button:not([data-no], [data-reads], [data-write], [data-back]) { border-color: var(--border-strong) !important; background: transparent !important; color: var(--text-secondary) !important; }

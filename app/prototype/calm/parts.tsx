@@ -202,11 +202,6 @@ export function CalmTree({
                 <span className="calm-line-1" dir="auto">{node.name}</span>
                 <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.again && <Repeat aria-hidden="true" />}{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
               </>
-            ) : deep ? (
-              <>
-                <span className="calm-line-1" dir="auto">{node.name}</span>
-                <span className="calm-line-2 calm-under" dir="auto">under {line.parent}</span>
-              </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
             {ends && (

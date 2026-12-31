@@ -20,7 +20,7 @@ import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -105,7 +105,7 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
     return () => { stop(); cancelAnimationFrame(frame); box.removeEventListener("wheel", stop); };
   }, [take]);
   const draft = useQ().drafts[ask.id] ?? "";
-  const send = () => void (draft.trim() && act(ask, "send", "Sending", "Answered", () => wait(90)));
+  const send = () => void (draft.trim() && act(ask, "send", "Sending", `Answered: ${draft.trim()}`, () => wait(90)));
   return (
     <form className="n-reply" onSubmit={(event) => { event.preventDefault(); send(); }}>
       <textarea ref={field} aria-label="Your answer" rows={3} value={draft}
@@ -207,7 +207,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const some = ask.more?.every((one) => /^Allow for /.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
   return (
-    <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1}>
+    <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-held={isHeld(ask) || undefined} data-rest="" tabIndex={-1}>
       {look === "c" && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
@@ -255,7 +255,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
               {ask.more && riskOf(ask) === undefined && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
-                  <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden"}>{some ? "Allow for…" : "Always…"}</Button>
+                  <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)}>{some ? "Allow for…" : "Always…"}</Button>
                   <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}
@@ -267,6 +267,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {/* On the answers' own line, and what it opens is under them: no answer moves. */}
         {four && more && !sure && !all.writing[ask.id] && <button type="button" className="n-fold n-fold-end" aria-expanded={open} onClick={toggle}><span>Details</span><ChevronRight aria-hidden="true" /></button>}
       </div>
+      {ask.late && <p className="n-note n-late" data-heard="">Timed out. Answer, and the chat is told to try again.</p>}
       {!sure && !working && !never && !all.writing[ask.id] && <Often ask={ask} others={same.filter((one) => one.chat === ask.chat)} />}
       {four && !read && folded}
     </article>

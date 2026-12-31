@@ -21,10 +21,10 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
+import { frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
-import { add, finish, q } from "../notices/queue";
+import { add, finish, q, receipt } from "../notices/queue";
 import type { Ask } from "../notices/cards";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
@@ -342,6 +342,7 @@ export function Dialogs() {
         return;
       }
       if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
+      if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return say(says.replaceAll("`", "")); }
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);

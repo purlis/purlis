@@ -1,6 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
 import { sized } from "../one/still";
-import { fade } from "../one/glide";
 import { askFor } from "./dialogs";
 import { Ring } from "./gauge";
 import { placeRows } from "./place";
@@ -57,7 +56,7 @@ export function Work() {
   useLayoutEffect(() => {
     if (came.current === place) return;
     came.current = place;
-    fade(box.current!.children);
+    // Drawn at once, at full strength: a pane that began at a quarter was a hole for one frame (180).
   }, [place]);
   const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
   return (

@@ -2,7 +2,7 @@
 import { themes } from "virtual:purlis-handed";
 import { tintVariables, type Theme, type Token } from "../../src/theme/theme";
 
-export const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom", "classic", "classic-light"] as const;
+export const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom"] as const;
 export type Look = (typeof LOOKS)[number];
 export const lookOf = (asked: string | null): Look => LOOKS.find((one) => one === asked) ?? "dark";
 export const isLight = (look: Look) => look.includes("light");
@@ -30,13 +30,8 @@ function custom(): Theme {
     }
   return own as unknown as Theme;
 }
-/** Purlis Classic keeps the colours it names, and takes the new shapes (#10898). */
-function classic(light: boolean): Theme {
-  const [was, now] = [themes["purlis-classic"], themes.purlis].map((one) => one[light ? "light" : "dark"] as Theme);
-  return { ...now, name: `${now.name} (classic)`, values: was.values, tint: was.tint } as Theme;
-}
 export const themeOf = (look: Look): Theme =>
-  look === "custom" ? custom() : look.startsWith("classic") ? classic(isLight(look)) : (themes.purlis[look] as Theme);
+  look === "custom" ? custom() : (themes.purlis[look] as Theme);
 
 /** `tokens` in a workspace's or a persona's colour. High contrast keeps the hue and its full colour, and moves
  *  only how light it is: the engine's own tint there turns green, sand and pink into one lavender. */
@@ -59,6 +54,6 @@ export function tinted(theme: Theme, colour: string | null | undefined, tokens: 
 export function setCalm(on: boolean, look: Look, to: HTMLElement = document.documentElement): void {
   if (on) to.dataset.calm = isLight(look) ? "light" : "dark";
   else delete to.dataset.calm;
-  to.toggleAttribute("data-own-theme", look === "custom" || look.startsWith("classic"));
+  to.toggleAttribute("data-own-theme", look === "custom");
   if (look.endsWith("high-contrast")) to.dataset.contrast = "more";
 }

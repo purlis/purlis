@@ -12,6 +12,8 @@ let word: HTMLElement | null = null;
 let hush = 0;
 /** What is read before an answer in it: the note never lies on one of these (143). */
 const READ = '[data-ask], .n-view, [role="dialog"], [role="alertdialog"], [role="menu"], .wi-step, [data-setting], .pg-hunk';
+/** The line a refusal stood in has its own words again. */
+const silent = () => { for (const one of document.querySelectorAll("[data-told]")) one.removeAttribute("data-told"); };
 /** Said beside what was pressed, over everything and moving nothing: why a press did nothing. */
 export function tell(says: string, x: number, y: number, on?: Element, go?: () => void) {
   if (!word) { word = document.createElement("p"); word.className = "n-told"; word.setAttribute("role", "status"); document.body.append(word); }
@@ -21,22 +23,27 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
   if (go) {
     const show = document.createElement("button");
     show.type = "button"; show.tabIndex = -1; show.textContent = "Show them";
-    show.addEventListener("click", () => { word!.textContent = ""; go(); });
+    show.addEventListener("click", () => { word!.textContent = ""; silent(); go(); });
     word.append(" ", show);
   }
-  // In a card it stands under the buttons, in the card's own free line: it covers no words, of this card or of the terminal.
+  // In a card it takes the place of the asker's line for as long as it is said (182): nothing moves, and no room is kept for it.
   const row = on?.closest(".n-ask")?.querySelector(".w-answers")?.getBoundingClientRect(), card = on?.closest(".n-ask")?.getBoundingClientRect();
   word.toggleAttribute("data-inside", row !== undefined && card !== undefined);
   if (row && card) {
     word.removeAttribute("data-beside");
     // Where the list cuts the card off, the line stands in the list's own foot, which is silent meanwhile: never over its words (178).
     const list = on!.closest(".n-asks"), foot = list?.parentElement?.querySelector<HTMLElement>(".n-below"), strip = foot?.getBoundingClientRect();
-    const low = list && row.bottom + 20 > list.getBoundingClientRect().bottom && strip && strip.height >= 16 ? strip : undefined;
-    for (const one of document.querySelectorAll(".n-below[data-told]")) one.removeAttribute("data-told");
+    const line = on!.closest(".n-ask")!.querySelector<HTMLElement>(".n-asker") ?? on!.closest(".n-ask")!.querySelector<HTMLElement>("h3");
+    const seen = list?.getBoundingClientRect(), own = line?.getBoundingClientRect();
+    const cut = seen && own && (own.bottom > seen.bottom || own.top < seen.top);
+    const low = (cut || !own) && strip && strip.height >= 16 ? strip : undefined;
+    silent();
     if (low) foot!.dataset.told = "";
+    else if (line) line.dataset.told = "";
+    const wide = line?.matches("h3") ? card.right - own!.left - 44 : card.right - (own?.left ?? 0) - 12;
     Object.assign(word.style, low
       ? { insetInlineStart: `${low.left + 12}px`, insetBlockStart: `${low.top + (low.height - 16) / 2}px`, inlineSize: `${low.width - 24}px` }
-      : { insetInlineStart: `${row.left}px`, insetBlockStart: `${row.bottom + 4}px`, inlineSize: `${card.right - row.left - 8}px` });
+      : { insetInlineStart: `${(own ?? row).left}px`, insetBlockStart: `${own ? own.top + (Math.min(own.height, 20) - 16) / 2 : row.bottom + 4}px`, inlineSize: `${wide}px` });
     // The reason is always whole: that it did not count is then only said to the ear.
     if (text.scrollWidth > text.clientWidth && says.startsWith("Not counted. ")) {
       const first = document.createElement("span");
@@ -44,9 +51,10 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
       text.replaceChildren(first, says.slice(13));
     }
     clearTimeout(hush);
-    hush = window.setTimeout(() => { word!.textContent = ""; for (const one of document.querySelectorAll(".n-below[data-told]")) one.removeAttribute("data-told"); }, go ? 6000 : 2500);
+    hush = window.setTimeout(() => { word!.textContent = ""; silent(); }, go ? 6000 : 2500);
     return;
   }
+  silent();
   word.style.inlineSize = "";
   const about = on?.closest(READ)?.getBoundingClientRect();
   word.toggleAttribute("data-beside", about !== undefined);

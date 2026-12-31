@@ -16,7 +16,6 @@ import { Changed, Row } from "./rows";
 type Kind = { id: string; name: string; from: string; looks: readonly [appearance: string, says: string, look: Look][] };
 export const THEMES: readonly Kind[] = [
   { id: "purlis", name: "Purlis", from: "Built in", looks: [["dark", "Dark", "dark"], ["light", "Light", "light"], ["dark-high-contrast", "Dark, high contrast", "dark-high-contrast"], ["light-high-contrast", "Light, high contrast", "light-high-contrast"]] },
-  { id: "classic", name: "Purlis Classic", from: "Built in", looks: [["dark", "Dark", "classic"], ["light", "Light", "classic-light"]] },
   { id: "ledger", name: "Ledger", from: "Yours, on this machine", looks: [["dark", "Dark", "custom"]] },
 ];
 const DEFAULT: Picked = { id: "purlis", appearance: "system" };
@@ -121,7 +120,7 @@ const page = (level: Level): Page2 => ({
       { id: `theme:${level}`, words: "Theme drawn now colours", set: (s) => s.themes[level] !== null, draw: () => <Now level={level} /> },
       { id: `theme-appearance:${level}`, words: "Dark or light appearance high contrast system", draw: () => <Appearance level={level} /> },
     ] },
-    ...(level === "you" ? [{ title: "Themes of your own", says: "A theme made on Purlis Classic keeps the colours it names, and takes the new shapes.", rows: [
+    ...(level === "you" ? [{ title: "Themes of your own", says: "A theme keeps the colours it names itself. All else is purlis's own.", rows: [
       { id: "theme-make", words: "Make a theme chat colour picture", draw: () => <Row id="theme-make" name="Make a theme" help="A chat makes it with you, from a colour, a picture or another theme."><Button onPress={() => told("A chat that makes a theme")}>Make a theme…</Button></Row> },
       { id: "theme-folder", words: "Themes folder", draw: () => <Row id="theme-folder" name="Its folder" help="What you change in a theme's file is drawn as you save it."><Button onPress={() => told("The folder")}>Open the folder</Button></Row> },
       { id: "theme-broken", words: "Paper lantern can't be chosen contrast", draw: () => <Broken /> },

@@ -58,6 +58,8 @@ export type Ask = {
   risk?: boolean;
   /** Runs out at (ms since 1970). */
   until?: number;
+  /** Its time is over, and the answer can still be used: the chat is told to try again (189). */
+  late?: boolean;
   /** The same request from so many chats. */
   same?: number;
   /** Longer than 7 rows: one row until pressed. */
@@ -112,7 +114,7 @@ const pushYes = (done: string, opens?: "changes"): Yes => ({ says: "Push", worki
 const push = (to: string, files: FileChange[], more: Partial<Made> = {}, what?: string): Made => { const all = files.length + (more.others ?? OTHERS).length, q = `Push ${what ?? (all === files.length ? `${all} CI ${all === 1 ? "file" : "files"}` : `${all} files, ${files.length} for CI,`)} to \`${to}\`?`; return ({
   kind: "push", short: q.replace(/`|\?$/g, ""), q, where: "acme/web-shop", long: true, files, others: OTHERS,
   quote: "Merge main into fix-login", heavy: "No undo",
-  yes: pushYes(`Pushed ${all} files`, "changes"), no: { says: "Don't push", done: "Not pushed" },
+  yes: pushYes(`Pushed ${all} ${all === 1 ? "file" : "files"} to \`${to}\``, "changes"), no: { says: "Don't push", done: "Not pushed" },
   details: [["Pushes", "4be1c07d92aa"], ["On main now", "9f30b1d4c5e8"], ["Sign-in", "The one that allows CI files, for this push only"], ["Sent in all", `${files.length + (more.others ?? OTHERS).length} files, as one commit`], ["Waits until", "Tomorrow, 14:02"]],
   ...more,
 }); };
@@ -125,11 +127,11 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
     ask: push("renovate/group-accessibility-and-build-tools", [BROWSERS, PICTURES, CI, RELEASE, NIGHTLY, SET_UP], { quote: "Group the accessibility and build tools, and run both sets of checks on every supported browser before a release" }),
   },
   ci2: { says: "CI push, 2 files", ask: push("fix-login", [CI, RELEASE]) },
-  small: { says: "CI push, 2 lines in all", ask: push("fix-login", [file(".github/workflows/ci.yml", ["-    timeout-minutes: 10", "+    timeout-minutes: 20"])], { others: [], quote: "Give the tests longer", yes: pushYes("Pushed 1 CI file") }) },
-  owners: { says: "CI push, only who reviews", ask: push("new-owners", [file(".github/CODEOWNERS", ["-/services/ledger  @acme/payments", "+/services/ledger  @acme/platform", "-*  @acme/reviewers", "+*  @acme/everyone"], "Decides who reviews. Now anyone in acme may.")], { others: [], quote: "Move ledger to platform", yes: pushYes("Pushed CODEOWNERS") }, "`CODEOWNERS`") },
+  small: { says: "CI push, 2 lines in all", ask: push("fix-login", [file(".github/workflows/ci.yml", ["-    timeout-minutes: 10", "+    timeout-minutes: 20"])], { others: [], quote: "Give the tests longer", yes: pushYes("Pushed 1 file to `fix-login`") }) },
+  owners: { says: "CI push, only who reviews", ask: push("new-owners", [file(".github/CODEOWNERS", ["-/services/ledger  @acme/payments", "+/services/ledger  @acme/platform", "-*  @acme/reviewers", "+*  @acme/everyone"], "Decides who reviews. Now anyone in acme may.")], { others: [], quote: "Move ledger to platform", yes: pushYes("Pushed 1 file to `new-owners`") }, "`CODEOWNERS`") },
   signin: { says: "CI push, a sign-in is missing", ask: push("fix-login", [CI, RELEASE], { signIn: true }) },
   refused: { says: "CI push, the press fails", ask: push("fix-login", [CI, RELEASE], { refuses: "The forge refused it: `fix-login` is protected. Nothing was pushed." }) },
-  slow: { says: "CI push, 20 seconds", ask: push("fix-login", [CI, RELEASE], { yes: { ...pushYes("Pushed 7 files", "changes"), ms: 20_000, steps: SENDING } }) },
+  slow: { says: "CI push, 20 seconds", ask: push("fix-login", [CI, RELEASE], { yes: { ...pushYes("Pushed 7 files to `fix-login`", "changes"), ms: 20_000, steps: SENDING } }) },
   permission: { says: "A command", ask: { kind: "permission", short: "Run npm test -- --coverage", q: "Run this command?", command: "npm test -- --coverage", inTerminal: true, yes: allow(), no: { says: "Deny", done: "Denied" }, more: ["Allow for this chat"] } },
   same: { says: "A command, from 3 chats", ask: { kind: "permission", short: "Run npm test", q: "Run this command?", command: "npm test", same: 3, inTerminal: true, yes: allow({ says: "Allow for all 3", done: "Allowed once, for 3 chats" }), no: { says: "Deny", done: "Denied for 3 chats" } } },
   risky: { says: "A command, high risk", ask: { kind: "permission", short: "Push to main", q: "Push to `main`, a protected branch?", command: "git push origin main", risk: true, heavy: "No undo", inTerminal: true, yes: allow({ again: "Push to `main`? There is no undo." }), no: { says: "Deny", done: "Denied" } } },
@@ -141,7 +143,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
       facts: [{ says: "From vault team, for `api.example.com`." }, { says: "Not the usual curl: `./bin/curl`", warn: true }],
       command: "curl --fail --silent --show-error --max-time 30 --retry 3 -H \"Authorization: Bearer $API_KEY\" -H \"Content-Type: application/json\" -X POST https://api.example.com/v2/projects/web-shop/releases --data '{\"tag\":\"v2.4.0\",\"notes\":\"Login keeps its session\",\"draft\":false}'",
       yes: allow({ again: "Give `API_KEY` to `./bin/curl`? It can read the key.", ms: 150 }), no: { says: "Don't allow", done: "Not allowed" }, details: [["Folder", "web-shop/"], ["Vault", "team, on this machine"]],
-      notes: ["Its program is web-shop/bin/curl", "It gets API_KEY in its environment", "This chat can reach api.example.com and nothing else", "It can leave the value where this chat reads it"],
+      notes: ["It gets API_KEY in its environment", "This chat can reach api.example.com and nothing else", "It can leave the value where this chat reads it"],
     },
   },
   question: { says: "A question with choices", ask: { kind: "question", short: "Which rounding is right?", q: "Which rounding is right?", words: "The two invoices round differently. The old one rounds half to even, the new one half up.", choices: ["Half to even", "Half up"] } },

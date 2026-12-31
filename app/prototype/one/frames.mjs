@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Attack 16 (159): `node one/frames.mjs [only]` reads every frame between a press and
 // rest. A box may go from where it stood to where it rests, straight; standing anywhere else, for one frame, is a fault. What is
 // new must first be drawn where it rests, unless an animation of its own carries it.
+import { bars } from "./bars.mjs";
 import { open } from "./look.mjs";
 const only = process.argv[2];
 const wait = (page, ms) => page.waitForTimeout(ms);
@@ -61,4 +62,5 @@ for (const [width, height] of [[1440, 900], [1024, 700]]) {
   if (errors.length) { bad += 1; console.log("BAD errors", errors.slice(0, 3)); }
   await browser.close();
 }
+if (!only) for (const [width, text] of [[1440, 13], [1440, 24], [1024, 13], [1024, 24]]) bad += await bars(width, text, width === 1440 && text === 13);
 console.log(bad ? `FAIL ${bad}` : "PASS");

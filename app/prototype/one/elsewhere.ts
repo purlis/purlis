@@ -53,7 +53,7 @@ listen(() => {
 export const SCENES_ELSEWHERE: [string, () => void][] = [
   ["1. Under the chat that asked", () => { place([{ ws: B, from: root() }]); seenFrom(A); }],
   ["2. In its own workspace", () => { place([{ ws: B, from: root() }]); seenFrom(B); }],
-  ["3. What a press on it does (A or B, in the bar)", () => { const [id] = place([{ ws: B, from: root() }]); seenFrom(A); setTimeout(() => openChat(id), 700); }],
+  ["3. What a press on it does", () => { const [id] = place([{ ws: B, from: root() }]); seenFrom(A); setTimeout(() => openChat(id), 700); }],
   ["4. Its ask", () => { const [id] = place([{ ws: B, from: root(), state: "needs" }]); add(make("question", id)); seenFrom(A); openChat(id); setTimeout(() => openAsks("chat", id), 300); }],
   ["5. Five at once, in five workspaces", () => { place([B, "mobile-onboarding", "docs-site", C, "design-refresh"].map((ws) => ({ ws, from: root() }))); seenFrom(A); }],
   ["6. When it ends", () => { const [id] = place([{ ws: B, from: root() }]); seenFrom(A); showEnd("right", "updates"); setTimeout(() => set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "idle", news: true, doing: "Finished" } } })), 1200); }],

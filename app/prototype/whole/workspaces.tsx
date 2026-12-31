@@ -39,7 +39,7 @@ export function Workspaces() {
     return () => seen.disconnect();
   }, []);
   // As many as fit whole, in their order; the one in front always stands.
-  const wide = (one: string) => Math.min(196, 36 + (waits.has(one) ? 19 : 0) + one.length * 7.1 + (one === front && loose ? 20 : 0));
+  const wide = (one: string) => Math.min(196, 36 + one.length * 7.1 + (one === front && loose ? 20 : 0));
   let used = wide(front) + 103;
   const out = new Set([front]);
   for (const one of chips) {

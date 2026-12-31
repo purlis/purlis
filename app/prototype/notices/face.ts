@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What the closed card of an ask says, for every kind in
 // the same few places: what happens, to what, the one thing that is grave, and what is folded.
 import type { Ask, FileChange } from "./cards";
+import { ofCommand, ofHost, warnings, type Facts } from "./judge";
 import { lies, linesOf, raw, withheldSays } from "./raw";
 
 /** Its own backticks are not ours. */
@@ -52,38 +53,23 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** Longer than this, a command is not read at a glance: its yes waits until it was opened. */
 const LONG = 90;
 
-/** What of a command can do harm, the gravest first, in its own letters. */
-const HARM: [RegExp, (part: string, all: string) => string][] = [
-  [/\brm\s+(?:-\S+\s+)*[^\s;|&-][^\s;|&]*|\bgit\s+(?:clean\s+-\w*f\w*|reset\s+--hard|branch\s+-D\s+\S+)|\s-delete\b/, (part) => `It deletes: \`${part.trim()}\``],
-  [/\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/, (part) => `It runs what it downloads: \`${part}\``],
-  [/--force\b(?!-with-lease)|\bsudo\b/, (part) => `It has \`${part}\``],
-  [/\$[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b/, (part, all) => { const host = /https?:\/\/([^/\s"']+)/.exec(all)?.[1]; return host ? `It sends \`${part}\` to \`${host}\`` : `It uses \`${part}\``; }],
-  [/-X\s+(?:POST|PUT|DELETE)\b/, (part) => `It changes something there: \`${part}\``],
-];
-const harmIn = (command: string) => { const all = HARM.flatMap(([is, says]) => { const part = is.exec(command)?.[0]; return part ? [says(part, command)] : []; }); return all.length ? { grave: all[0], short: all[0], also: all.slice(1) } : {}; };
+/** What the project itself knows: in the app the core's facts, from the inventory and `[risk]` in purlis.toml. */
+const FACTS: Facts = { protect: ["main", "release/*"], production: [], show: raw };
+/** What of a command can do harm, the gravest first, in its own letters: the one judge says it (judge.ts). */
+const harmIn = (command: string) => { const risk = ofCommand(command, FACTS), all = [...(risk ? [risk.why] : []), ...warnings(command, FACTS)]; return all.length ? { grave: all[0], short: all[0], also: all.slice(1) } : {}; };
 
 /** The gravest thing a command says of itself, at any length: it stands on its card and puts it among the grave ones (150). */
-export const harmOf = (ask: Ask) => (ask.kind === "permission" && ask.command && !/^Approve /.test(ask.short) ? harmIn(raw(ask.command)).grave : undefined);
+const hostHarm = (ask: Ask) => ofHost(ask.q.split("`")[1] ?? "", FACTS)?.why;
+export const harmOf = (ask: Ask) => (ask.kind === "reach" ? hostHarm(ask) : ask.kind === "permission" && ask.command && !/^Approve /.test(ask.short) ? harmIn(ask.command).grave : undefined);
 
-/** What of a yes asks a second time, by the classes of today's app (askrisk.rs): a delete, a protected push, a production host, a
- *  write outside the project, and every stored key or password that is handed over. Never offered as a rule (180). */
-const RISKS: [RegExp, (hit: RegExpExecArray) => string][] = [
-  [/(?:^|[;&|(`]|\bsudo |\bxargs )\s*(?:rm|rmdir|unlink|git rm(?! --cached))\s+((?:-\S+\s+)*)([^\s;|&`]+)/m, (hit) => `Allow deleting \`${hit[2]}\`?`],
-  [/\bfind\b.*\s-delete\b/, () => "Allow deleting what find matches?"],
-  [/\bgit\s+branch\s+(?:-\w*[dD]\w*|--delete)\s+(\S+)/, (hit) => `Allow deleting \`${hit[1]}\`?`],
-  [/\bgit\s+push\b.*(?:\s--delete\s+|\s:)(\S+)/, (hit) => `Allow deleting \`${hit[1]}\` on the host?`],
-  [/\bgit\s+push\b.*\s(?:--all|--mirror)\b/, () => "Allow a push of every branch?"],
-  [/\bgit\s+push\b.*[\s:](main|master|release\/\S+)(?:\s|$)/, (hit) => `Allow a push to \`${hit[1]}\`?`],
-  [/\b((?:[\w-]+\.)*(?:[\w-]+-)?(?:prod|production)(?:-[\w-]+)?(?:\.[\w-]+)+)\b/, (hit) => `Allow reaching \`${hit[1]}\`?`],
-  [/(?:>\s*|\btee\s+(?:-a\s+)?|\b(?:cp|mv)\s+\S+\s+)((?:~|\/(?!dev\/null)|\.\.\/)\S*)/, () => "Allow a write outside the project?"],
-];
+/** What of a yes asks a second time: what the one judge names, and every stored key or password that is handed over. Never offered as a
+ *  rule (180). */
 export function riskOf(ask: Ask): string | undefined {
   if (ask.kind === "login") return `Give the password to ${raw(ask.q.split("`")[1] ?? "this site")}?`;
   if (ask.kind === "run") return ask.yes?.again;
   if (ask.kind !== "permission" && ask.kind !== "reach") return undefined;
-  const said = ask.kind === "reach" ? ask.q.split("`")[1] ?? "" : ask.command ?? "";
-  for (const [is, asks] of RISKS) { const hit = is.exec(said); if (hit) return ask.yes?.again ?? raw(asks(hit)).replaceAll("\uE000", "`"); }
-  return undefined;
+  const risk = ask.kind === "reach" ? ofHost(ask.q.split("`")[1] ?? "", FACTS) : ofCommand(ask.command ?? "", FACTS);
+  return risk && (ask.yes?.again ?? risk.confirm);
 }
 
 /** Two rows at most: a place too long for them says its repo in the details. */
@@ -131,9 +117,9 @@ function face(ask: Ask): Face {
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
     case "permission": return /^Approve /.test(ask.short) ? { line: `${ask.short}: \`${raw(ask.command!)}\``, title: ask.short, what: raw(ask.command!), code: true } : ask.risk
       ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }
-      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...harmIn(raw(ask.command!)) };
-    case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends" };
-    case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
+      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...harmIn(ask.command!) };
+    case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends", grave: hostHarm(ask) };
+    case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is web-shop/bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
     case "login": return { line: `${raw(ask.short)} as bot`, title: raw(ask.short), what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
     case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };
     case "dispatch": return { line: `${ask.short} on this Mac`, title: ask.short, what: "On this Mac, with reviewer's tools and access", fold: `Its brief, ${ask.brief!.length} lines` };

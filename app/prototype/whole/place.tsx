@@ -18,6 +18,8 @@ export function Dot({ ws }: { ws: string }) {
 export const placeOf = (s: S, chat: Chat) => (chat.id.startsWith("page:") || chat.ws === wsOf(s) ? undefined : chat.ws);
 /** Who asked for it, where that chat works somewhere else. */
 export const askerOf = (s: S, chat: Chat) => { const from = chat.from === undefined ? undefined : s.chats[chat.from]; return from && from.ws !== chat.ws ? from : undefined; };
+/** The chat it is under in the tree. */
+const parentOf = (s: S, chat: Chat) => (chat.from === undefined ? undefined : s.chats[chat.from]);
 
 /** In a pane's head: a press goes there. */
 export function InPlace({ id }: { id: string }) {
@@ -28,13 +30,13 @@ export function InPlace({ id }: { id: string }) {
 /** The asker's name before the chat's own, which leads back. */
 export function AskedBy({ id }: { id: string }) {
   const s = useAll();
-  const asker = askerOf(s, s.chats[id]);
-  return asker && placeOf(s, s.chats[id]) ? <button type="button" className="w-asked-by" aria-label={`Asked for by ${asker.name}. Go there`} onClick={() => openChat(asker.id)}><span>{asker.name}</span> ›</button> : null;
+  const asker = parentOf(s, s.chats[id]);
+  return asker ? <button type="button" className="w-asked-by" aria-label={`Asked for by ${asker.name}. Go there`} onClick={() => openChat(asker.id)}><span>{asker.name}</span> ›</button> : null;
 }
 /** In the head's second line, where there is no room for the asker before the name. */
 export function ForWhom({ id }: { id: string }) {
   const s = useAll();
-  const asker = askerOf(s, s.chats[id]);
+  const asker = parentOf(s, s.chats[id]);
   return asker ? <button type="button" className="w-for-whom" aria-label={`For ${asker.name}. Go there`} onClick={() => openChat(asker.id)}>for {asker.name}</button> : null;
 }
 /** Files and repos are of the workspace in front: said while the chat in front works in another one. */

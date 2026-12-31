@@ -10,6 +10,8 @@ import { JUST, watchPlaces } from "../notices/place";
 
 /** Every answer that lets something run, by what its button says of itself: the one part that draws a yes writes `grants`,
  *  `danger` or `data-grants` (an ask's answer, what leaves this Mac), wherever it stands. No place is named, so none is left out. */
+/** While chats are stopped no yes counts: it would say that something goes on. No, reading and leaving do (attack 26). */
+const STOPPED = "[data-held] :is(.w-answers button, .one-often button, [data-typed]):not([data-no], [data-reads], [data-write], [data-back], [data-dismiss])";
 export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
   '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", "[data-no][data-waits]", '[data-variant="danger"]:not([data-asks])',
@@ -158,6 +160,7 @@ export function Settled() {
     document.addEventListener("visibilitychange", shown);
     watchPlaces({
       may: (on) => {
+        if (on.closest(STOPPED)) return false;
         const way = on.closest(GRANTS);
         if (!way || off(way)) return true;
         const now = performance.now();
@@ -165,6 +168,7 @@ export function Settled() {
         return counts(way, now);
       },
 why: (on) => {
+        if (on.closest(STOPPED)) return { says: "Chats are stopped. Let them start first" };
         const way = on.closest(GRANTS), card = way?.closest<HTMLElement>("[data-ask]"), now = performance.now();
         if (!way) return { says: JUST };
         const gap = card ? gaps.get(card) : undefined;

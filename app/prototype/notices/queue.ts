@@ -145,8 +145,10 @@ export const belongs = (ask: Ask, s: S, scope: Scope) => {
 };
 /** What a scope shows: its own, and above them whatever in the project is about to run out or is grave (150). */
 export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && (urgent(one) || grave(one)))));
-/** The narrowest scope that has a row of its own: chosen as Asks opens, and it stays. */
-export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one))) ?? "project";
+/** What runs out soon in the other projects: the hand counts it, wherever the person is (attack 26). */
+export const soonAway = (asks: readonly Ask[], s: S): Ask[] => asks.filter((one) => one.project !== s.project && urgent(one)).sort((a, b) => a.until! - b.until!);
+/** The narrowest view that holds all the hand counted here: a press on the hand opens it (189). */
+export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one)) && inScope(state.asks, get(), one).length === inScope(state.asks, get(), "project").length) ?? "project";
 
 const MANY = [
   "stopped", "permission", "ci2", "question", "save", "same", "merge", "reach", "dispatch", "risky", "login", "ci6", "permission", "question", "run",
@@ -175,10 +177,13 @@ const without = <T,>(all: Record<string, T>, id: string) => Object.fromEntries(O
 
 /** When the mark of a work was drawn: its second starts then, also where a frame came late. */
 export const drawnAt: Record<string, number> = {};
+/** Chats are stopped: a yes would say that something goes on, and nothing does. */
+export const isHeld = (ask: Ask) => ask.chat !== null && heldBack(get(), get().chats[ask.chat]);
 /** One press of one ask. `job` resolves with why it was refused, or nothing. */
 export async function act(ask: Ask, name: string, working: string, done: string | null, job: () => Promise<string | void>, more: Pick<Work, "steps" | "stop"> = {}) {
   const at = here();
   if (state.works[ask.id] || !state.asks.some((one) => one.id === ask.id)) return;
+  if (isHeld(ask) && (/^(yes|more|send)$/.test(name) || ask.choices?.includes(name))) return;
   const since = performance.now();
   delete drawnAt[ask.id];
   put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ends: done !== null, ...more } }, troubles: without(was.troubles, ask.id), stops: without(was.stops, ask.id) }));
@@ -202,7 +207,7 @@ export async function act(ask: Ask, name: string, working: string, done: string 
 export function yes(ask: Ask) {
   // Held here too, so that no way in, by pointer, key or menu, can give it (179).
   if (withheldOf(ask)) return Promise.resolve();
-  const { ms, steps, working, done } = ask.yes!;
+  const { ms, steps, working } = ask.yes!, done = ask.late ? `${ask.yes!.done}. The chat was told to try again` : ask.yes!.done;
   let stop = () => undefined as void;
   let stopped = false;
   const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Move the pointer away, then press", STEP); end(); }; });
@@ -320,11 +325,12 @@ export function add(ask: Ask) {
   // A chat that asks again has moved on from what ran out.
   put((was) => ({ asks: [...was.asks, ask], ended: was.ended.filter((one) => one.how !== "over" || ask.chat === null || one.ask.chat !== ask.chat) }));
   marked(ask.chat);
-  if (ask.project !== get().project) return;
+  const away = ask.project !== get().project;
+  if (away && !urgent(ask)) return;
   call(ask);
   const who = ask.chat === null ? undefined : get().chats[ask.chat]?.name;
   const left = ask.until === undefined ? 0 : Math.round((ask.until - Date.now()) / 1000);
-  recent.push(`${ask.short}${who ? `, asked by ${who}` : ""}${left > 0 ? `. It runs out in ${left >= 120 ? `${Math.round(left / 60)} minutes` : `${left} seconds`}` : ""}`);
+  recent.push(`${ask.short}${who ? `, asked by ${who}` : ""}${away ? ` in ${PROJECTS[ask.project]}` : ""}${left > 0 ? `. It runs out in ${left >= 120 ? `${Math.round(left / 60)} minutes` : `${left} seconds`}` : ""}`);
   clearTimeout(sayAt);
   sayAt = window.setTimeout(() => {
     put({ said: recent.length > 1 ? `${recent.length} more need you` : `Needs you: ${recent[0]}` });
@@ -344,6 +350,11 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
     drafts: without(was.drafts, id), troubles: without(was.troubles, id), stops: without(was.stops, id), works: without(was.works, id),
   }));
   marked(ask.chat);
+}
+/** What was done from another place than an ask: the same receipt in the list, and the same line in Log. */
+export function receipt(says: string, chat: string | null) {
+  const ask: Ask = { ...make("question", chat), id: `own-${Date.now()}`, kind: "push", short: says.replaceAll("`", ""), choices: undefined };
+  put((was) => ({ ended: [...was.ended, { ask, says, how: "answered" as const, at: Date.now() }].slice(-40), said: says.replaceAll("`", "") }));
 }
 export const drop = (id: string) => finish(id, "Answered");
 /** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
@@ -372,11 +383,16 @@ export function takeBack(id: string) {
 }
 export const dismiss = (id: string) => put((was) => ({ ended: was.ended.filter((one) => one.ask.id !== id) }));
 
+/** The app keeps the answer of these and tells the chat to try again. A held connection is the only thing that closes. */
+const LATER = ["permission", "run", "secret"];
 /** Nobody answered in time. An ask at work is being answered, so its time no longer runs. */
 let soon = "";
 setInterval(() => {
   const now = Date.now();
-  for (const one of state.asks) if (one.until !== undefined && one.until <= now && !state.works[one.id]) finish(one.id, `Its time ran out at ${clock()}. The chat was told no.`, "over");
+  for (const one of state.asks) if (one.until !== undefined && one.until <= now && !state.works[one.id]) {
+    if (LATER.includes(one.kind)) put((was) => ({ asks: was.asks.map((two) => (two.id === one.id ? { ...two, until: undefined, late: true } : two)), said: `${one.short}: timed out. You can still answer` }));
+    else finish(one.id, "Ran out. The chat was told no", "over");
+  }
   // One that comes under five minutes goes to the top.
   const near = state.asks.filter((one) => urgent(one, now)).map((one) => one.id).join();
   if (near !== soon) { soon = near; put({}); }

@@ -50,12 +50,14 @@ export function real(one: Modal, of: Of): Modal {
       ...one, title: `Push ${name} and open its pull request?`, answers: last(one, `Push ${many(is.commits, "commit")}`),
       lines: ["It is pushed to its own name and never forced. Then its pull request into main is opened, or found."],
       facts: undefined, lists: [{ label: "What is pushed", rows: [{ text: `${is.repo}: ${name}, ${many(is.commits, "commit")}`, says: `to origin/${name}` }] }],
-      secondStep: one.secondStep && { ...one.secondStep, title: `Pushed ${name}`, lines: [], lists: [{ label: "What happened", rows: [{ text: `${is.repo}: ${name} is pushed, and its pull request is open` }] }] },
+      // One act, one ending: a receipt in the list, no second dialog (attack 23).
+      secondStep: undefined,
     };
     if (one.row === 74) return !is.pushed ? nothing(one, "No pull request yet", `Push ${name} first. purlis opens its pull request then.`) : {
       ...one, title: `Merge the pull request of ${name} into main?`, lines: ["purlis merges it now, as it stands."],
       lists: [{ label: "The facts", rows: [{ text: "repo", says: is.repo }, { text: "branch", says: name }, { text: "commits", says: String(is.commits) }] }],
-      secondStep: one.secondStep && { ...one.secondStep, title: `Merged ${name}`, lines: [], lists: [{ label: "What happened", rows: [{ text: `The pull request of ${name} in ${is.repo} is merged` }] }] },
+      // One act, one ending: a receipt in the list, no second dialog (attack 23).
+      secondStep: undefined,
     };
     return {
       ...one, title: `Discard the folder of ${name}?`,

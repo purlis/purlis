@@ -2,8 +2,7 @@
    type and grounds are `calm.css`'s. Space is 4, 8, 12, 16, 24, 32. */
 /* The title bar, the rail and the status bar stay. */
 .sf-settings { position: fixed; inset: 40px 0 28px 52px; z-index: 10; display: flex; background: var(--ground-back); color: var(--text-primary); font: var(--t13)/var(--l20) var(--font-ui); user-select: none; }
-/* One solid ground at once; only its words fade in. */
-.sf-settings > * > * { animation: sf-in var(--ms150) ease-out; }
+/* Ground and words at once: a fade was one empty frame, then dark ones (180). */
 .sf-settings :is(h1, h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; }
 .sf-settings h3 { font: inherit; }
 .sf-settings h1:focus { outline: none; }

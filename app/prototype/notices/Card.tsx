@@ -16,7 +16,7 @@ import { byKey, goBack, hold, keyTo, STEP } from "./place";
 import { plain, raw } from "./raw";
 import { inWindow, keyOf, missingSays, useSeen, type Missing } from "./sight";
 export { raw };
-import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
+import { act, askForge, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange, isHeld } from "./queue";
 import { switches } from "./switches";
 
 /** Words in backticks are code. A long name may break after a slash. */
@@ -201,7 +201,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
     : missed.length > 0 ? `${missed.length} of ${files.length} files not seen yet.`
     : all.fresh[ask.id]?.waits ? "A new line to read."
     : `${ask.kind === "push" && switches.flow === "b" ? "No undo. " : ""}Opened at ${opened.at}.`;
-  const send = () => void (draft.trim() && act(ask, "send", "Sending", "Answered", () => wait(90)));
+  const send = () => void (draft.trim() && act(ask, "send", "Sending", `Answered: ${draft.trim()}`, () => wait(90)));
   return (
     <article ref={box} className="n-ask" data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1} aria-label={ask.short}>
       <div className="n-q">
@@ -362,7 +362,7 @@ export function Changes({ ask }: { ask: Ask }) {
   const runs = others.filter((one) => !open.includes(one.path) && RUNS.test(one.path));
   const show = (path: string) => { scroll.current!.querySelector(`[data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" }); };
   return (
-    <section ref={box} className="n-view" aria-label={ask.brief ? "The brief" : "Changes"} onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (sure) setSure(false); else leave(); } }}>
+    <section ref={box} className="n-view" data-held={isHeld(ask) || undefined} aria-label={ask.brief ? "The brief" : "Changes"} onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (sure) setSure(false); else leave(); } }}>
       <header>
         <Icon aria-label="Back to the ask" icon={<ArrowLeft aria-hidden="true" />} onPress={leave} />
         <h2>{ask.brief ? "What the task is told" : push ? <>What goes to <code>{into}</code></> : <Rich text={ask.q.replace("?", "")} />}</h2>

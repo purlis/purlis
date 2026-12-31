@@ -73,6 +73,14 @@ function clip(line: string, cols: number) {
   return `${out}${E}0m`;
 }
 
+/** Written and drawn at once. xterm draws a frame later by itself, and that frame was empty (180). PROTOTYPE: through its inner parts;
+ *  the app would keep the old text until `onRender`. `__late` is the planted fault of one/jumps.mjs. */
+function drawNow(pane: Terminal, text: string) {
+  const core = (pane as unknown as { _core?: { writeSync?: (data: string) => void; _renderService?: { _renderRows?: (from: number, to: number) => void } } })._core;
+  if ((window as { __late?: boolean }).__late || !core?.writeSync) return pane.write(text);
+  core.writeSync(text);
+  core._renderService?._renderRows?.(0, pane.rows - 1);
+}
 /** See-through, in the theme's own colour: text on an inverse bar takes the ground's colour. */
 const clear = (theme: Theme) => {
   const own = xtermTheme(theme);
@@ -112,7 +120,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`);
+      drawNow(pane, `\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();
@@ -122,7 +130,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       for (const one of q().ended) {
         if (heard.has(one.ask.id)) continue;
         heard.add(one.ask.id);
-        if (program === "talk" && one.ask.chat === id && one.how === "answered" && !/:new\d+$/.test(id)) tell(id, `${one.says.replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
+        if (program === "talk" && one.ask.chat === id && one.how === "answered" && !/:new\d+$/.test(id)) tell(id, `${one.says.replace(/^Answered: /, "").replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
       }
     });
     const seen = new ResizeObserver(draw);

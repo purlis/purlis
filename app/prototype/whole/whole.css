@@ -120,7 +120,8 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-window [data-files] [data-part="lead"] > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--text-muted); }
 .w-back { flex: none; display: flex; align-items: center; gap: var(--d4); margin: 0 var(--d8) var(--d8) !important; padding: 0 var(--d8) !important; block-size: 28px; border-radius: var(--radius-control); background: var(--step-1) !important; color: var(--text-secondary) !important; min-inline-size: 0; }
 .w-back > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
-.w-back > b { margin-inline-start: var(--d4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w4); color: var(--text-muted); }
+.w-back > span { flex: none; white-space: nowrap; }
+.w-back > b { min-inline-size: 0; margin-inline-start: var(--d4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w4); color: var(--text-muted); }
 .w-back:hover { background: var(--step-2) !important; }
 .w-todos { display: flex; flex-direction: column; padding-inline: var(--d16); }
 .w-todos > * { padding-block: var(--d4); }

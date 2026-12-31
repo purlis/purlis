@@ -8,7 +8,7 @@ import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { askFor, endAsks, stopAsks } from "./dialogs";
 import { colourOfWs } from "./place";
-import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, pickChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -24,6 +24,8 @@ const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "
 
 /** What was unfolded in each workspace, and how far it was scrolled: another one and back is where it was. */
 const places = new Map<string, { folds: Set<string> | null; top: number }>();
+/** The bar at the foot, as in one.css. */
+const BAR = 36;
 /** From here on only the rows in sight are drawn. */
 const MANY = 100;
 
@@ -140,6 +142,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   const act = (what: string, id: string) => {
     if (id.startsWith("finished:")) return turn(id);
     if (id.startsWith("for:")) return what.startsWith("Go to") ? openChat(id.slice(4)) : turn(id);
+    if (what === "Open in a new tab") return openChat(id);
     if (what.startsWith("Open in ")) return takeHome(id);
     if (two && id === "finished") return clearFinished();
     if (two && id.startsWith("finished/")) return openPage("note", id.split("/").at(-1)!, "Finished chat, its session record");
@@ -163,7 +166,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   };
 
   const withPlace = (id: string, list: string[] | undefined) => id.startsWith("for:") ? [...(order.includes(id.slice(4)) ? ["Go to the chat that asked"] : []), open.has(id) ? "Fold" : "Unfold"]
-    : chats[id] !== undefined && chats[id].ws !== ws ? [`Open in ${chats[id].ws}`, ...(list ?? [...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"])] : list;
+    : chats[id] !== undefined && chats[id].ws !== ws ? [`Open in ${chats[id].ws}`, ...(list ?? [...(asking ? ["Details"] : []), "Open in a new tab", "Open beside", "Stop", "Hibernate", "Close"])] : list;
   // Every row that is unfolded, drawn or not, and how many wait at it.
   const flat = useMemo(() => {
     const out: { id: string; waits: number }[] = [];
@@ -180,8 +183,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   const lastSeen = () => {
     const box = scroller.current;
     if (!box) return flat.length;
-    // Measured to where the list ends without the slot, so that the slot never brings itself about.
-    const edge = box.getBoundingClientRect().bottom + (box.parentElement?.querySelector<HTMLElement>(":scope > .n-below")?.offsetHeight ?? 0) - 20;
+    // Judged against one fixed line, whether the bar shows or not: what depends on a size must not change that size (187).
+    const edge = box.getBoundingClientRect().bottom - BAR - 20;
     const seen = new Set([...box.querySelectorAll<HTMLElement>("[data-row]")].filter((row) => row.getBoundingClientRect().top <= edge).map((row) => row.dataset.row));
     let last = flat.length - 1;
     while (last >= 0 && !seen.has(flat[last].id)) last -= 1;
@@ -335,7 +338,7 @@ export function Chats({ groups }: { groups: Group[] }) {
           <CalmTree
             label="Chats" nodes={nodes} theme={theme} open={open} onFold={setFolds} chosen={front}
             onOpen={(id) => {
-              if (chats[id] !== undefined) return openChat(id);
+              if (chats[id] !== undefined) return pickChat(id);
               if (id.startsWith("for:") && order.includes(id.slice(4))) return openChat(id.slice(4));
               return id.startsWith("finished/") ? openPage("note", id.split("/").at(-1)!, "Finished chat, its session record") : turn(id);
             }}
@@ -344,12 +347,12 @@ export function Chats({ groups }: { groups: Group[] }) {
               const first = q().asks.filter((one) => one.chat !== null && ids.includes(one.chat)).sort((a, b) => a.since - b.since)[0];
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
-            acts={[...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
+            acts={[...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open in a new tab", "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open in a new tab", "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
           />
         )}
       </div>
-      {/* Under the list, never over a row; there only while one that waits is out of sight. */}
+      {/* Over the list's foot: it takes no room from it, and the list's own end stands free of it. */}
       {below > 0 && (
         <div className="n-below" data-from="chats"><button type="button" onClick={toBelow}>
           <Shape state="needs" alone /><span>{below === 1 ? "1 more waits below" : `${below} more wait below`}</span><ChevronDown aria-hidden="true" />

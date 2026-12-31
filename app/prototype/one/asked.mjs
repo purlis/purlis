@@ -7,6 +7,7 @@ let bad = 0; const check = (says, ok, more = "") => { if (!ok) bad += 1; console
 for (const kind of ["small", "owners", "ci2", "ci6", "merge", "tag", "release", "dispatch", "save"]) {
   await run(() => { window.notices.put({ asks: [], ended: [], shows: null, works: {}, troubles: {}, stops: {} }); }); await wait(200);
   const has = await run((kind) => { try { const one = { ...window.notices.make(kind, window.notices.HIDDEN), until: undefined }; window.notices.put({ asks: [one], turned: { [one.id]: true }, scope: "project" }); return { short: one.short, where: one.where, n: (one.files?.length ?? 0) + (one.others?.length ?? 0) }; } catch { return null; } }, kind);
+  await page.mouse.move(700, 850);
   if (!has) { console.log("     no", kind); continue; }
   await wait(1900);
   const view = page.locator('[data-view="asks"] [data-ask]').getByRole("button", { name: /^(View|Read)/ }).first();

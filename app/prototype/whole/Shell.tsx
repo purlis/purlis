@@ -39,6 +39,8 @@ const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "lef
 /** Below 1400 a right side without asks gives way further, so that both sides stand at 1024. */
 const leastSide = (s: S, side: Side, wide: number) => side === "right" && wide < 1400 && s.right.top !== "asks" ? 200 : firstOf(side, wide);
 const WORK = 480, BARS = 108;
+/** From here on both sides stand beside the work. At about 1024 one folds by itself (M, 31 December). */
+const BOTH = 1100;
 /** Both sides as they are drawn: one that was dragged wide gives way down to its first width, the right one before the left. */
 function widthsOf(s: S, wide: number): Record<Side, number> {
   const out = (side: Side) => (s.shut[side] ? 0 : s.wide[side] || firstOf(side, wide));
@@ -126,7 +128,7 @@ function useRoom(wide: number) {
     const grew = !began.current || wide >= at.current;
     began.current = true;
     at.current = wide;
-    const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : leastSide(s, "left", wide)) - (to.right ? 0 : leastSide(s, "right", wide)) >= WORK;
+    const fits = (to: Record<Side, boolean>) => (wide >= BOTH || to.left || to.right) && wide - BARS - (to.left ? 0 : leastSide(s, "left", wide)) - (to.right ? 0 : leastSide(s, "right", wide)) >= WORK;
     const opened = (["left", "right"] as const).find((side) => had[side] && !shut[side]);
     let next = { ...shut };
     if (opened) {

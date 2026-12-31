@@ -68,10 +68,6 @@ function go(kind: Kind, box: Element, on: Element, from: Plate, to: Plate) {
   going.set(on, { all, from, to, since: performance.now(), end });
   all[0].onfinish = end;
 }
-/** What this change made. An ask that stands in the new list too stays as it is: only what came fades in (159, 14). */
-let made = new Set<Element>();
-const came = (one: Element): Element[] => { const asks = one.matches(".n-asks") ? [...one.children] : []; return asks.length && !made.has(one) && ![...made].some((two) => two.contains(one)) ? asks.filter((two) => made.has(two)) : [one]; };
-export const fade = (some: Iterable<Element>) => { if (!still() && !repeats) for (const one of [...some].flatMap(came)) one.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: FADES, easing: EASE }); };
 
 function look(box: Element) {
   const kind = KINDS.find((one) => box.matches(one.box));
@@ -89,7 +85,6 @@ function look(box: Element) {
   const seen = (box.closest(".w-scroll") ?? box).getBoundingClientRect();
   const sees = (one: Plate) => one.top + one.height > seen.top && one.top < seen.bottom && one.width > 0;
   if (!repeats && sees(from) && sees(at) && (Math.abs(from.left - at.left) > 1 || Math.abs(from.top - at.top) > 1)) go(kind, box, on, from, at);
-  fade(kind.opens?.(on, box) ?? []);
 }
 
 export function useGlide() {
@@ -98,7 +93,7 @@ export function useGlide() {
     for (const box of root.querySelectorAll(BOXES)) look(box);
     // Told before the next frame is painted, so the plate never stands at its new place first.
     const seen = new MutationObserver((all) => {
-      const boxes = new Set<Element>(); made = new Set(all.flatMap((one) => [...one.addedNodes]).filter((one): one is Element => one instanceof Element));
+      const boxes = new Set<Element>(); 
       for (const one of all) {
         const at = one.target as Element, box = at.closest(BOXES);
         if (box) boxes.add(box);

@@ -102,7 +102,7 @@ body textarea { overscroll-behavior-y: none; }
 .n-row .n-left { display: inline-block; }
 /* Where an ask stood: its room, held while somebody is in the list, with a word in it. */
 /* Its word stands at the top under a hairline: done, not a hole. */
-.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: var(--d8); min-block-size: 44px; margin-block-end: var(--d8); padding: var(--d8) var(--d12) var(--d4); border-block-start: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); animation: w-fade var(--ms100) ease-out; }
+.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: var(--d8); min-block-size: 44px; margin-block-end: var(--d8); padding: var(--d8) var(--d12) var(--d4); border-block-start: 1px solid var(--border-subtle); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
 .n-ghost > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
 .n-ghost > span { flex: 1 1 0; min-inline-size: 0; }
 .n-ghost b { display: block; font-weight: var(--w4); color: var(--text-secondary); }
@@ -110,7 +110,7 @@ body textarea { overscroll-behavior-y: none; }
 .n-area { display: contents; }
 .n-below { flex: none; block-size: 36px; box-sizing: border-box; padding: var(--d4) var(--d8); }
 .n-below:empty { visibility: hidden; }
-.w-window .n-below > button { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: 28px; padding-inline: var(--d8); border-radius: var(--radius-control); background: var(--step-1); color: var(--text-secondary); font-size: var(--t12); animation: w-fade var(--ms100) ease-out; }
+.w-window .n-below > button { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); inline-size: 100%; min-block-size: 28px; padding-inline: var(--d8); border-radius: var(--radius-control); background: var(--step-1); color: var(--text-secondary); font-size: var(--t12); }
 .w-window .n-below > button:hover { background: var(--step-2); color: var(--text-primary); }
 .w-window .n-below > button:active { background: var(--step-3); }
 .n-below svg { inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }

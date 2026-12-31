@@ -3,10 +3,11 @@ import { useEffect, useRef, type ComponentPropsWithRef } from "react";
 import { Hand } from "lucide-react";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { ends, get, set, showEnd, wsOf } from "../whole/store";
+import { PROJECTS } from "../world";
 import { useAll, useLook } from "../whole/ui";
 import { reduced } from "./Act";
 import { goBack, keyTo } from "./place";
-import { inOrder, inScope, narrowest, put, q, urgent, useQ } from "./queue";
+import { inOrder, inScope, narrowest, put, q, soonAway, urgent, useQ } from "./queue";
 import { Left } from "./Card";
 import { switches } from "./switches";
 
@@ -48,7 +49,7 @@ export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: Compone
   );
 }
 
-/** Asks opens at the narrowest scope that has a row of its own, what runs out first on top. From a
+/** Asks opens at the narrowest scope that holds all the hand counted, what runs out first on top. From a
  *  terminal the keyboard goes to that terminal's own ask, else to the first one's refusal. */
 export function openAsks(scope = narrowest(), own?: string) {
   const s = get();
@@ -62,11 +63,9 @@ export function openAsks(scope = narrowest(), own?: string) {
     return (mine && column?.querySelector<HTMLElement>(`[data-ask="${mine.id}"]`)) ?? column?.querySelector<HTMLElement>("[data-ask], .w-rest") ?? document.querySelector<HTMLElement>('[aria-label="Attention"] .w-scopes button');
   });
 }
-const WIDER = ["chat", "workspace", "project"] as const;
-const IN = { chat: "In view", workspace: "In this workspace", project: "In this project" };
 /** Those this walk was at. A walk ends where it began, in the terminal. */
 const walked = new Set<string>();
-/** ⌘⇧I, from anywhere: to the next ask in this view, else in the workspace, else in the project; and when
+/** ⌘⇧I, from anywhere: to the next ask in the chosen view, then its last line; and when
  *  none is left, back to where the keyboard was. */
 export function inWalk() {
   const on = document.activeElement;
@@ -77,14 +76,17 @@ export function inWalk() {
   const s = get();
   const own = inside ? undefined : on?.closest<HTMLElement>("[data-pane]")?.dataset.pane;
   const mine = own === undefined ? undefined : inOrder(q().asks.filter((one) => one.chat === own && !walked.has(one.id)))[0];
-  const from = inside ? WIDER.indexOf(q().scope as (typeof WIDER)[number]) : 0;
-  for (const scope of WIDER.slice(Math.max(0, from))) {
-    const next = mine ?? inScope(q().asks, s, scope).find((one) => !walked.has(one.id));
-    if (!next) continue;
+  // Only in the view the person chose. At its end the line that says what waits beside it, then back to where the keyboard was (189).
+  const scope = q().scope, seen = inScope(q().asks, s, scope);
+  const next = seen.find((one) => one.id === mine?.id) ?? seen.find((one) => !walked.has(one.id));
+  if (next) {
     walked.add(next.id);
-    if (scope !== q().scope || !inside) put({ said: `${IN[scope]}: ${next.short}` });
     openAsks(scope);
     return keyTo(() => document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${next.id}"]`));
+  }
+  if (!on?.matches(".w-rest") && (!inside || document.querySelector('[data-view="asks"] .w-rest'))) {
+    openAsks(scope);
+    return keyTo(() => { const line = document.querySelector<HTMLElement>('[data-view="asks"] .w-rest'); line?.scrollIntoView({ block: "nearest" }); return line ?? document.querySelector<HTMLElement>('[data-view="asks"] .w-scopes button'); });
   }
   walked.clear();
   return goBack();
@@ -98,8 +100,8 @@ export function TheHand() {
   const by = new Map<string, number>();
   for (const one of mine) { const ws = one.chat === null ? "This project's setup" : s.chats[one.chat]?.ws ?? ""; by.set(ws, (by.get(ws) ?? 0) + 1); }
   const list = [...by].sort(([a, n], [b, m]) => Number(b === wsOf(s)) - Number(a === wsOf(s)) || m - n);
-  const n = mine.length;
-  const soon = mine.find((one) => urgent(one));
+  const run = soonAway(all.asks, s), n = mine.length + run.length;
+  const soon = mine.find((one) => urgent(one)) ?? run[0];
   // Nothing opens by hover (#10903): the hand's tooltip is its name and its key.
   const tip = choices.card === "ask" ? "Asks, ⌘⇧I" : n === 0 ? (far > 0 ? `Nothing here. ${far} in other projects` : "Nothing needs you") : (
     <span className="w-hand-tip">
@@ -109,7 +111,7 @@ export function TheHand() {
       {s.quiet && <span className="w-hand-rest"><span>Quiet is on</span></span>}
     </span>
   );
-  const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} need you, open Asks${s.quiet ? ". Quiet is on" : ""}`;
+  const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} ${n === 1 ? "needs" : "need"} you${run.length ? `, ${run.length} of ${run.length === 1 ? "it" : "them"} in ${PROJECTS[run[0].project]}` : ""}, open Asks${s.quiet ? ". Quiet is on" : ""}`;
   return (
     <Tooltip tip={tip}>
       <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} aria-label={says} onClick={() => openAsks()} nine={choices.count === "nine" || switches.count === "nine"} />
