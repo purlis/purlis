@@ -1054,7 +1054,7 @@ mod tests {
         let mut none = told.clone();
         assert!(none.lets_go_of_one_closed());
         assert!((0..100).all(|chat| !none.keeps(chat)));
-        assert_eq!(none.gone, [last.clone()]);
+        assert_eq!(none.gone, std::slice::from_ref(&last));
     }
 
     /// The values of the open chats take the room of every closed one in one step.
@@ -1071,8 +1071,16 @@ mod tests {
             let [reader, asked, last] = std::array::from_fn(|_| crate::reopen::mint());
             told = closed(&told, at, usize::try_from(at).unwrap());
             marked::is_told(&told.chats[&at].list, Some(&reader), true);
-            assert!(!gives_words_unwritten(&[reader.clone()], true, &asked));
-            assert!(!gives_words_unwritten(&[asked.clone()], true, &last));
+            assert!(!gives_words_unwritten(
+                std::slice::from_ref(&reader),
+                true,
+                &asked
+            ));
+            assert!(!gives_words_unwritten(
+                std::slice::from_ref(&asked),
+                true,
+                &last
+            ));
             reached.extend([reader, asked, last]);
         }
         for at in 10..13 {
