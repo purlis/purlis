@@ -909,8 +909,8 @@ fn kept_reach(reach: &BrowserReach) -> purlis_core::browserposture::Reach {
 /// **Which chats purlis has a record of, for the project at `root`** (#7190): the chats the record
 /// of open chats names, as it is on disk now (another window of the project writes it too), the
 /// chats that closed and keep their card ([`purlis_core::chatrecords`]), `back` (the chats this
-/// launch put back) and those `open_here`. A closed chat is a chat that exists: its Reopen starts
-/// it again under its id, and it finds its kept answer. `None` where either record cannot be
+/// launch put back), those the project's home started and those `open_here`. A closed chat is a chat that exists: its Reopen starts
+/// it again under its id, and it finds its kept answer. `None` where one of the records cannot be
 /// read: a record that does not read is never "no chats", and nothing is pruned on it.
 pub(crate) fn chats_that_exist<'a>(
     root: &Path,
@@ -923,6 +923,13 @@ pub(crate) fn chats_that_exist<'a>(
     }
     known.extend(
         purlis_core::chatrecords::every_strictly(root)?
+            .into_iter()
+            .map(|chat| chat.id),
+    );
+    // And those the project's home started, which no window may have recorded (#10618).
+    known.extend(
+        purlis_core::homechats::every(root)
+            .ok()?
             .into_iter()
             .map(|chat| chat.id),
     );

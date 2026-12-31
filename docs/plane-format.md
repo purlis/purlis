@@ -9137,8 +9137,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on the
   folder that `closed.json` is written under: `{"v": 1, "chats": [...]}`. Each chat has `id` (a
   ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
-  `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd` and `sandbox` (`on`, `off` or
-  `none`). A `sandbox` that is missing, or is another word, is not known: such a chat is never
+  `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd`, `sandbox` (`on`, `off` or `none`),
+  `process` (its program's, once started) and `home` (that of the home that started it), each
+  `{"pid": <int>, "started": "<when the kernel says it started>", "boot": "<the boot>"}`, the last
+  two where the system says them: a process that started at another time, or in another boot, is
+  another one, given the number again. A chat with no `process` whose `home` is not there, or runs no
+  more, is not known by its program. A `sandbox` that is missing, or is another word, is not known: such a chat is never
   started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
   again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat
@@ -9150,7 +9154,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   files say. Where `closed.json` cannot be read, it is as where this file cannot. What is swept by
   age at the project's open spares the chats it names, and spares every chat's where it cannot be
   read. So does what settles the dispatches of chats that
-  are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. **One that cannot be read, holds an id or a number twice, or is
+  are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. A chat is found here too wherever one is looked up by its
+  record: by its process for which chat a command runs in, else by its number, folder or id. **One that cannot be read, holds an id or a number twice, or is
   of another version is never written over**: the window then ends no chat left running, takes none
   back by it, and says so on the project's row. Opened from the project's root following no link.
   Denied a sandboxed chat's reading and writing under every harness, as the rest of the folder is.

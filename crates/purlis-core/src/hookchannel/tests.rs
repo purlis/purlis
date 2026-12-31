@@ -1463,6 +1463,15 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
     let token = tokens.issue(4).unwrap();
     tokens.issue(5).unwrap();
+    // Chat 6 is one the project's home started (#10618).
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(
+        homes,
+        r#"{"v":1,"chats":[{"id":"01K6W0RKER000000000000000C","number":6}]}"#,
+    )
+    .unwrap();
     let line = a_report(4, crate::state::Event::Stop);
     spool::append(&dir, 4, &token, &line).expect("spooled");
     let log = a_log_in(logs.path());
@@ -1484,7 +1493,7 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
         &|_| {},
     );
 
-    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4]);
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4, 6]);
     assert!(crate::hookwire::armed::ArmedKey::read(&socket, 4).is_some());
     let recorded = crate::eventlog::read(logs.path()).expect("the log reads");
     assert!(
@@ -1493,6 +1502,33 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
             .any(|event| event.run.as_deref() == Some("01K6W0RKRUN00000000000000B")),
         "{recorded:?}"
     );
+}
+
+/// #10618: whose key is an ended chat's cannot be told, so none goes.
+#[cfg(unix)]
+#[test]
+fn no_key_goes_where_the_chats_of_the_projects_home_cannot_be_read() {
+    use crate::hookwire::spool;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = project.path();
+    let app = root.join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let socket = app.join("hooks.sock");
+    let dir = spool::dir_for(&socket);
+    let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(&homes, "not json").unwrap();
+    let log = a_log_in(logs.path());
+    let drains = || drain_at_open_beside(&socket, root, log.recorder().as_deref(), &[], &|_| {});
+
+    drains();
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [6]);
+
+    std::fs::remove_file(&homes).unwrap();
+    drains();
+    assert!(spool::chats_with_keys(&dir).unwrap().is_empty());
 }
 
 /// What the looks of a host whose log is in `logs` found, as a window reads each.
