@@ -3674,11 +3674,22 @@ impl Docker {
     /// machine** (#2050, [`settings::engine_on_this_machine`]): read as a run reads it, from
     /// this process's `DOCKER_HOST`, else the system's or an installer's socket.
     pub fn engine_on_this_machine() -> Result<std::path::PathBuf, String> {
+        Docker::looking_here(settings::engine_on_this_machine)
+    }
+
+    /// **The Docker socket of this machine passed over for the one at `used`**
+    /// ([`settings::passed_over`]), where one was.
+    pub fn passed_over_for(used: &std::path::Path) -> Option<std::path::PathBuf> {
+        Docker::looking_here(|window, places| settings::passed_over(window, places, used))
+    }
+
+    /// What `look` finds with this process's `DOCKER_HOST` and the places its sockets are.
+    fn looking_here<T>(look: impl FnOnce(Option<&str>, &settings::Places<'_>) -> T) -> T {
         let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
         let docker_host = crate::envvar::var("DOCKER_HOST");
         let tmp = crate::envvar::var_os("TMPDIR").map(std::path::PathBuf::from);
         let runtime = crate::envvar::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
-        settings::engine_on_this_machine(
+        look(
             docker_host.as_deref(),
             &settings::Places {
                 home: home.as_deref(),

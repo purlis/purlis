@@ -207,19 +207,62 @@ fn at_socket(socket: &Path) -> String {
 /// ([`machine_sockets`]). Of several, the first an engine listens on: one that ended leaves its
 /// socket, or the system's link to it, behind. Each is held to [`trusted`] before it is asked, so
 /// purlis connects to none it wouldn't use, and **is named as it was judged**: by the path it
-/// resolved to. One that isn't trusted gives way to a trusted one an engine listens on; where none
-/// does, the first refusal is given. `None` too where none is, and `docker` then says it
-/// reaches no engine. A `docker context` is never followed.
+/// resolved to. One that isn't trusted gives way to a trusted one an engine listens on, which is
+/// logged, and Pool setup says so ([`passed_over`]); where none does, the first refusal is given.
+/// `None` too where none is, and `docker` then says it reaches no engine. A `docker context` is
+/// never followed.
 ///
 /// **The socket is used only where no chat can put another in its place** ([`trusted`]): as it
 /// resolves, in a folder only root writes, or in one every chat's sandbox holds. One elsewhere,
 /// the window's own included, is refused, naming its folder.
 pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String>, Refused> {
+    let (engine, passed_over) = chosen(window, places)?;
+    if let (Some(engine), Some(first)) = (&engine, passed_over) {
+        log_passed_over(&first, engine);
+    }
+    Ok(engine)
+}
+
+/// **The socket a run would have used and doesn't**: the first there is, where it isn't trusted and
+/// [`engine`] names the engine at `used` in its place. It may be another engine than the one the
+/// person's own `docker` reaches, so they are told of both.
+pub fn passed_over(window: Option<&str>, places: &Places<'_>, used: &Path) -> Option<PathBuf> {
+    match chosen(window, places) {
+        Ok((Some(engine), first)) if engine == at_socket(used) => first,
+        _ => None,
+    }
+}
+
+/// Logs that `first` was passed over for `engine`, once for as long as it stays so: every run of
+/// `docker` asks.
+fn log_passed_over(first: &Path, engine: &str) {
+    static LOGGED: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
+    let now = Some((first.to_path_buf(), engine.to_owned()));
+    let mut logged = LOGGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *logged != now {
+        tracing::warn!(
+            passed_over = %first.display(),
+            used = %engine,
+            "purlis passed over a Docker socket it doesn't use for the next one it does"
+        );
+        *logged = now;
+    }
+}
+
+/// [`engine`], and the socket passed over for it.
+fn chosen(
+    window: Option<&str>,
+    places: &Places<'_>,
+) -> Result<(Option<String>, Option<PathBuf>), Refused> {
     if let Some(host) = window.filter(|host| !host.is_empty()) {
         return match host.strip_prefix("unix://") {
-            Some(socket) => trusted(Path::new(socket), places).map(|at| Some(at_socket(&at))),
+            Some(socket) => {
+                trusted(Path::new(socket), places).map(|at| (Some(at_socket(&at)), None))
+            }
             // A host on the network is the person's own to name: nothing here can be swapped.
-            None => Ok(None),
+            None => Ok((None, None)),
         };
     }
     let homes = places.home.into_iter().flat_map(|home| {
@@ -239,19 +282,20 @@ pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String
         match trusted(at, places) {
             // The only one there is named without being asked: docker says what it finds.
             Ok(socket) if there.len() == 1 || !dead(&socket) => {
-                return Ok(Some(at_socket(&socket)));
+                let passed_over = first_refused.map(|(at, _): (PathBuf, Refused)| at);
+                return Ok((Some(at_socket(&socket)), passed_over));
             }
             Ok(socket) => {
                 first_silent.get_or_insert(socket);
             }
             Err(why) => {
-                first_refused.get_or_insert(why);
+                first_refused.get_or_insert((at.clone(), why));
             }
         }
     }
     match first_refused {
-        Some(why) => Err(why),
-        None => Ok(first_silent.as_deref().map(at_socket)),
+        Some((_, why)) => Err(why),
+        None => Ok((first_silent.as_deref().map(at_socket), None)),
     }
 }
 

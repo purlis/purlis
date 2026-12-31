@@ -642,6 +642,12 @@ function NewPool({
             : "Pick any short name you'll recognise. The rest is already set to what we recommend."
         }
       />
+      {/* The first says there is no pool yet, which this page is for. */}
+      {step.findings.slice(1).map((finding) => (
+        <p key={finding} className="pool-setup-p">
+          {finding}
+        </p>
+      ))}
       {adding.making ? (
         <MakingLine pool={name.trim() === "" ? recommended : name.trim()} readStep={readStep} />
       ) : (

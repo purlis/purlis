@@ -402,6 +402,13 @@ fn a_socket_that_is_not_trusted_gives_way_to_a_trusted_one_that_answers() {
         engine(None, &places),
         Ok(Some(format!("unix://{}", colima.display())))
     );
+    // Both are named to the person, for as long as it is so: the one passed over, and the one used.
+    assert_eq!(passed_over(None, &places, &colima), Some(system.clone()));
+    assert_eq!(passed_over(None, &places, &left), None);
+    let window = format!("unix://{}", colima.display());
+    assert_eq!(passed_over(Some(&window), &places, &colima), None);
+    std::fs::remove_file(&system).unwrap();
+    assert_eq!(passed_over(None, &places, &colima), None);
 }
 
 /// **A pool's engine is this machine's only on a local socket** (#2050): a browser login is

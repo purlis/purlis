@@ -18,6 +18,7 @@ fn remote_facts(connect: Connecting) -> Facts {
     Facts {
         engine: Engine::Ready,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(connect),
         pool: None,

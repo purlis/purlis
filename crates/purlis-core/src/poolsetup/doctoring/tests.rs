@@ -446,6 +446,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
     Facts {
         engine: Engine::Ready,
         stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(Connecting {
             route: Some(route.to_owned()),
