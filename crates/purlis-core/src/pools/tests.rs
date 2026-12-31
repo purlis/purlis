@@ -3957,7 +3957,7 @@ mod cluster {
         )
         .unwrap_err();
         assert!(
-            why.to_string().contains("can be written by others"),
+            why.to_string().contains("can be written by everyone"),
             "{why}"
         );
         assert!(runners::pool_names(config.path()).unwrap().is_empty());
