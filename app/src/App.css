@@ -4114,11 +4114,6 @@ body {
   border-radius: var(--radius-md);
 }
 
-.brief-panel .brief-text:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: calc(var(--focus-ring-offset) / 2);
-}
-
 .ending {
   margin: 0 0 var(--space-5);
   padding: 0;

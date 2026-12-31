@@ -96,6 +96,8 @@ export function DeleteWorkspace({
           branch folder made in it, its memory and its todos. There is no undo.
         </p>
       }
+      // What purlis found that nothing else holds, said with it (#11105).
+      alsoDescribedBy={[risky.length > 0 && "delete-workspace-discards"]}
       main={{
         children: deleting ? "Deleting…" : forces ? discarding(risky) : "Delete workspace",
         variant: "danger",
@@ -139,7 +141,7 @@ export function DeleteWorkspace({
           {/* The core's sentences, one per row, and never a count. `svc: 2 unpushed commit(s)` is
               what a terminal shows and what the refusal repeats — and once there has been a
               refusal these rows ARE the refusal's own list. */}
-          <ul className="at-risk" data-testid="at-risk">
+          <ul className="at-risk" id="delete-workspace-discards" data-testid="at-risk">
             {risky.map((risk) => (
               <li key={risk.what}>{risk.said}</li>
             ))}

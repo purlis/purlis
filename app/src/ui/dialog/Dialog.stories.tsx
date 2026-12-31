@@ -27,6 +27,7 @@ import { TextField } from "../field/Field";
 import { AlertDialog, Dialog, type DialogSize } from "./Dialog";
 import { ListFilter, noMatchSaid, useListFilter } from "../list/ListFilter";
 import { Reserved } from "./Reserved";
+import { ScrollBox } from "./ScrollBox";
 
 /** What a person reads after answering: which answer was taken, in words. */
 function Said({ said }: { said: string }) {
@@ -495,6 +496,40 @@ export const AnAlertReadToTheEndByTheKeyboard: Story = {
   render: () => <OnlyText alert />,
   parameters: { screenshot: false },
   play: () => readToTheEnd("alertdialog"),
+};
+
+/** **A box in it that scrolls by itself is read to its end the same way**, though the dialog fits. */
+export const ABoxInItReadToTheEndByTheKeyboard: Story = {
+  render: () => (
+    <Opened label="Updates">
+      {(close) => (
+        <Dialog onClose={() => close("Closed")} title="Updates" cancel={{ children: "Close" }}>
+          <ScrollBox aria-label="What 2.1 brings" className="max-h-48 overflow-y-auto">
+            {LINES.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </ScrollBox>
+        </Dialog>
+      )}
+    </Opened>
+  ),
+  parameters: { screenshot: false },
+  play: async () => {
+    const page = within(document.body);
+    const dialog = await page.findByRole("dialog", { name: "Updates" });
+    const close = () => page.getByRole("button", { name: "Close" });
+    await untilFocused(close, "the keyboard starts on Close, not on the box");
+    const box = within(dialog).getByRole("group", { name: "What 2.1 brings" });
+    await expect(within(dialog).queryByRole("group", { name: "Updates" })).toBeNull();
+    if (!(await keysOnTheEnginesKeyboard("{Tab}"))) return;
+    await untilFocused(() => box, "the box is a stop, and the body, which fits, is none");
+    expectFocusInSight();
+    await keysOnTheEnginesKeyboard("{End}");
+    const last = page.getByText(LINES[LINES.length - 1]);
+    await waitFor(() =>
+      expect(inside(last.getBoundingClientRect(), box.getBoundingClientRect())).toBe(true),
+    );
+  },
 };
 
 const PERSONAS = [

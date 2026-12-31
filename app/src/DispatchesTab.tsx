@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { LoaderCircle, Send } from "lucide-react";
 import type { Catalogued, Offer } from "./actions";
 import { ChatAsk } from "./ChatAsk";
@@ -51,6 +51,7 @@ import { SigningRefusal, useSigningWaiting } from "./SigningRefusal";
 import { Twist } from "./ui/disclosure/Disclosure";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 
 /** How often the list is read again while a dispatch in it is still running, and the window is
  *  shown. */
@@ -555,6 +556,7 @@ function NotStarted({ rows }: { rows: NotStartedRow[] }) {
  *  loses for good), what git keeps for the folder alone (#1472), then what becomes of the
  *  branch. */
 export function Loss({ loss }: { loss: WorktreeLoss }) {
+  const id = useId();
   const lost = lostSaid(loss);
   const nested = nestedSaid(loss);
   const own = ownSaid(loss);
@@ -567,47 +569,57 @@ export function Loss({ loss }: { loss: WorktreeLoss }) {
       )}
       {loss.changes.length > 0 && (
         <>
-          <p className="honest">
+          <p className="honest" id={`${id}-changes`}>
             {`${counted(loss.changes.length, "uncommitted file", "uncommitted files")} would be lost:`}
           </p>
-          <pre>{loss.changes.join("\n")}</pre>
+          <ScrollBox as="pre" aria-labelledby={`${id}-changes`}>
+            {loss.changes.join("\n")}
+          </ScrollBox>
         </>
       )}
       {nested !== undefined && (
         <>
-          <p className="honest" data-testid="discard-loses-repositories">
+          <p className="honest" id={`${id}-nested`} data-testid="discard-loses-repositories">
             {nested}
           </p>
-          <pre>{loss.nested.join("\n")}</pre>
+          <ScrollBox as="pre" aria-labelledby={`${id}-nested`}>
+            {loss.nested.join("\n")}
+          </ScrollBox>
         </>
       )}
       {loss.ignored.length > 0 && (
         <>
-          <p className="honest">
+          <p className="honest" id={`${id}-ignored`}>
             {`${counted(loss.ignored.length, "ignored path goes", "ignored paths go")} with it:`}
           </p>
-          <pre>{loss.ignored.join("\n")}</pre>
+          <ScrollBox as="pre" aria-labelledby={`${id}-ignored`}>
+            {loss.ignored.join("\n")}
+          </ScrollBox>
         </>
       )}
       {lost !== undefined && (
         <>
-          <p className="honest" data-testid="discard-loses-commits">
+          <p className="honest" id={`${id}-lost`} data-testid="discard-loses-commits">
             {lost}
           </p>
-          <pre>
+          <ScrollBox as="pre" aria-labelledby={`${id}-lost`}>
             {loss.lost.join("\n")}
             {loss.unmerged > loss.lost.length
               ? `\n… and ${loss.unmerged - loss.lost.length} more`
               : ""}
-          </pre>
+          </ScrollBox>
         </>
       )}
       {own !== undefined && (
         <>
-          <p className="honest" data-testid="discard-loses-own">
+          <p className="honest" id={`${id}-own`} data-testid="discard-loses-own">
             {own}
           </p>
-          {loss.own && loss.own.length > 0 && <pre>{loss.own.join("\n")}</pre>}
+          {loss.own && loss.own.length > 0 && (
+            <ScrollBox as="pre" aria-labelledby={`${id}-own`}>
+              {loss.own.join("\n")}
+            </ScrollBox>
+          )}
         </>
       )}
       <p className="honest" data-testid="discard-branch">

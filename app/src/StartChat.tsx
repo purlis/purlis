@@ -34,6 +34,7 @@ import { usePressed } from "./ui/button/pressed";
 import { Checkbox } from "./ui/choice/Checkbox";
 import { OptionCard, OptionCards } from "./ui/choice/Radio";
 import { Dialog } from "./ui/dialog/Dialog";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 import { TextField } from "./ui/field/Field";
 import { submits as chordSends } from "./ui/field/submitKey";
 import { HarnessIcon, ownIconsOf } from "./ui/harness-icon/HarnessIcon";
@@ -995,7 +996,7 @@ export function StartChat({
           </ListBox>
         </div>
 
-        <section className="start-chat-details" aria-labelledby={whoId}>
+        <ScrollBox as="section" className="start-chat-details" aria-labelledby={whoId}>
           <div className="start-chat-who" data-testid="start-chat-who">
             {persona === null ? (
               <span className="start-chat-no-mark" aria-hidden="true">
@@ -1309,7 +1310,7 @@ export function StartChat({
               </ul>
             </details>
           )}
-        </section>
+        </ScrollBox>
       </div>
     </Dialog>
   );

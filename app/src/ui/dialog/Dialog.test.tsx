@@ -15,6 +15,7 @@ import { ProjectShownProvider } from "../../projectShown";
 import { Button } from "../button/Button";
 import { AlertDialog, Dialog, DialogAnswers, DialogSurface } from "./Dialog";
 import { Reserved } from "./Reserved";
+import { ScrollBox } from "./ScrollBox";
 import { Menu, MenuItem, MenuTrigger, MenuWords, Submenu } from "../menu/Menu";
 import { List, ListRow } from "../list/List";
 import { RowLabel } from "../list/Row";
@@ -839,6 +840,7 @@ describe("an alert dialog", () => {
       <AlertDialog
         onClose={() => {}}
         title="Delete persona steward?"
+        description="Its memory goes with it."
         cancel={{ isDisabled: true }}
         main={{ children: "Delete", variant: "danger" }}
       />,
@@ -855,6 +857,7 @@ describe("an alert dialog", () => {
       <AlertDialog
         onClose={closed}
         title="Delete persona steward?"
+        description="Its memory goes with it."
         main={{ children: "Delete", variant: "danger", onPress: deleted }}
       />,
     );
@@ -1097,5 +1100,93 @@ describe.each([
     render(asked());
     await waitFor(() => expect(cancel()).toHaveFocus());
     expect(walk()).toEqual(['button "Delete"', 'button "Cancel"']);
+  });
+
+  it("answers nothing with Return on its body, though Return in a field is its main action", async () => {
+    layOut(isTheBody);
+    const answered = vi.fn();
+    render(asked({ onClose: answered, main: { children: "Delete", onPress: answered } }));
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    pressTab(true);
+    expect(said(document.activeElement as Element)).toBe('group "Delete workspace writing?"');
+    await userEvent.keyboard("{Enter}");
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keyboard, on itself, when its body comes to fit with the keyboard on it", async () => {
+    layOut(isTheBody);
+    const { rerender } = render(asked({ children: "A long list" }));
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    pressTab(true);
+    layOut(() => false);
+    rerender(asked({ children: "A short list" }));
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("data-part", "root"));
+    expect(walk().slice(0, 2)).toEqual(['button "Cancel"', 'button "Delete"']);
+  });
+
+  it("has a box in it that scrolls by itself as a stop too, and one that fits as none", async () => {
+    layOut((element) => element.dataset.testid === "long");
+    render(
+      asked({
+        children: (
+          <>
+            <ScrollBox aria-label="What goes" data-testid="long">
+              Many lines
+            </ScrollBox>
+            <ScrollBox aria-label="What stays">One line</ScrollBox>
+          </>
+        ),
+      }),
+    );
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    expect(walk()).toEqual(['button "Delete"', 'group "What goes"', 'button "Cancel"']);
+    expect(screen.queryByRole("group", { name: "What stays" })).toBeNull();
+  });
+
+  it("goes on from something in its body that is no stop, and back from it to the body", async () => {
+    layOut(isTheBody);
+    render(
+      asked({
+        children: (
+          <>
+            <Button>Before</Button>
+            <p tabIndex={-1}>Said now</p>
+            <Button>After</Button>
+          </>
+        ),
+      }),
+    );
+    screen.getByText("Said now").focus();
+    pressTab();
+    expect(said(document.activeElement as Element)).toBe('button "After"');
+    screen.getByText("Said now").focus();
+    pressTab(true);
+    expect(said(document.activeElement as Element)).toBe('button "Before"');
+    pressTab(true);
+    expect(said(document.activeElement as Element)).toBe('group "Delete workspace writing?"');
+  });
+
+  it("is described by what in its body says what else is lost, after what describes it", () => {
+    render(
+      asked({
+        alsoDescribedBy: ["lost", false],
+        children: <p id="lost">Two unpushed commits go with it.</p>,
+      }),
+    );
+    expect(
+      document.querySelector('[data-scope="dialog"][data-part="root"]'),
+    ).toHaveAccessibleDescription("Every chat in it ends. Two unpushed commits go with it.");
+  });
+});
+
+describe("a dialog that starts on the first thing it holds", () => {
+  it("starts on it, never on the body that scrolls it", async () => {
+    layOut(isTheBody);
+    render(
+      <Dialog onClose={() => {}} title="Workspace">
+        <Button>More</Button>
+      </Dialog>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toHaveFocus());
   });
 });

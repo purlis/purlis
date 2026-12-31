@@ -4,11 +4,12 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 /**
- * **Text a dialog holds to be read**, longer than the dialog may be (#10707): one stop of the
- * keyboard's, named by the dialog's title, so the arrows scroll it and Tab finds it again.
+ * **Text a dialog holds to be read**, longer than the dialog may be (#10707): the dialog's body
+ * scrolls it, and is its stop of the keyboard's (`ui/dialog/ScrollBox.tsx`).
  *
  * Where it takes the place of what the dialog showed (`arrives`), it takes the keyboard too, so it
- * is announced, and it is read from its start wherever the dialog had scrolled.
+ * is announced by the dialog's title and the arrows scroll it from there, and it is read from its
+ * start wherever the dialog had scrolled.
  */
 export function ReadingPane({
   title,
@@ -27,7 +28,11 @@ export function ReadingPane({
     here.current?.scrollIntoView?.({ block: "start" });
   }, [arrives]);
   return (
-    <div ref={here} role="group" aria-label={title} tabIndex={0} className="reading-pane">
+    <div
+      ref={here}
+      {...(arrives && { role: "group", "aria-label": title, tabIndex: -1 })}
+      className="reading-pane"
+    >
       {children}
     </div>
   );
