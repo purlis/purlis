@@ -1,12 +1,13 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work in the chat's own pane: one honest sentence, the change, one main button.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Act, wait } from "../notices/Act";
 import { Check, ChevronRight, MessageSquare, Minus, TriangleAlert } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { askFor, startWith } from "./dialogs";
 import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
-import { at, backTo, branchName, cannotMerge, changesOf, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, seenOf, send, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, seenOf, send, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -19,7 +20,7 @@ const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, shut: [],
 const changedFor = (id: string) => { const s = get(); return changesOf(s, s.chats[id], (name) => changedIn(name, s.discarded)); };
 /** The next piece is another page, and its button stands at the same place. So a press counts by when the hand made it, not by when a busy
  *  page came to it: none that was made before the next piece had stood there for half a second. A key that is held down is one press. */
-const press = { made: 0, shown: 0 };
+const press = { made: 0, shown: 0, on: "" };
 const makes = (event: Event) => { if (!(event as unknown as KeyboardEvent).repeat) press.made = event.timeStamp; };
 for (const one of ["pointerdown", "keydown", "click"]) addEventListener(one, makes, true);
 function onePress(act: () => void) {
@@ -28,6 +29,9 @@ function onePress(act: () => void) {
   act();
   requestAnimationFrame(() => requestAnimationFrame(() => { press.shown = performance.now(); }));
 }
+/** After a press nothing that does something else stands where it was pressed: where a button says another thing now, that takes no press
+ *  before it has stood there for 1.5 s. */
+const sameSpot = (says: string) => { if (press.on !== "" && press.on !== says && press.made < press.shown + 1500) return false; press.on = says; return true; };
 /** ⌘⇧D, wherever the keyboard is: a failed test stops it, and what is not sent does. */
 let said: ((says: string) => void) | null = null;
 export function doneByKey(id: string) { onePress(() => { const no = doneWith(id, true); if (no) setTimeout(() => said?.(no), 60); }); }
@@ -79,33 +83,35 @@ export function FinishedWork({ id }: { id: string }) {
   const failed = piece.proof.is === "failed", why = cannotMerge(t), refused = fin.clash && why?.sure && !t.gone ? why : undefined;
   const words = fin.words?.trim() ?? "", n = fin.comments.length;
   const unsent = n > 0 || words !== "";
-  const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : refused ? "clash" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
+  const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
   const done_ = s.saysRead ? "Read" : "Done";
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
-  const main: [string, () => void] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
-    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", sendIt]
-      : state === "asks" ? ["Open the ask", openAsk] : state === "clash" ? ["Ask it to fix", () => fix(refused!.fix ?? "")]
+  const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
+    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => wait(1000).then(sendIt)]
+      : state === "asks" ? ["Open the ask", openAsk]
         // Never "Done, next" under the finger that opened the failure: that stands beside it, all the time.
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
         : state === "failed" && !fin.shown ? ["Show what failed", () => putFin(id, { shown: true })]
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
             : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
   // A second press within a double press goes nowhere: the button says something else by then.
-  const go = (act: () => void) => onePress(() => { setNote(""); act(); });
+  const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says === "" || sameSpot(says)) onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
   const hands = since ? files.length : t.many, unseen = t.unseen.length, waits = notMerged(s);
   const last = !next && state !== "new" && state !== "failed" && state !== "asks";
-  const under = note || (state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(t.many, "file")} not in sight yet.`].filter(Boolean).join(" "));
+  const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(t.many, "file")} not in sight yet.`].filter(Boolean).join(" "));
   void seen;
   // A line about the last press goes with what it spoke of.
   const had = useRef(state);
   useEffect(() => { if (had.current !== state && had.current === "send") setNote(""); had.current = state; }, [state]);
+  // It has ended: the line that told to wait for that goes too.
+  useEffect(() => { if (!works) setNote((was) => (/^It works\./.test(was) ? "" : was)); }, [works]);
 
   // ---- Keys: a line, several, the file before and after
   const key = (event: KeyboardEvent) => {
     const on = event.target as HTMLElement;
-    if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (unsent) sendIt(); return; }
+    if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (unsent && fin.gone) again(); else if (unsent) sendIt(); return; }
     if (on.closest("textarea")) return;
     const lines = [...box.current!.querySelectorAll<HTMLElement>("[data-line]")], here = on.closest<HTMLElement>("[data-line]"), by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (by !== 0 && !event.metaKey && !event.ctrlKey) {
@@ -131,18 +137,18 @@ export function FinishedWork({ id }: { id: string }) {
   const merge = () => (why?.sure ? (putFin(id, { clash: true }), setNote("")) : why ? setNote(why.says) : askFor({ is: "modal", row: 70, name: branch, chat: id }));
   // Beside the verdict, never in its place: every line of these is one fact more.
   const facts: { says: string; warn?: boolean }[] = [
-    ...(works ? [{ says: `It works again. You see ${fin.seen ?? "what was there"}.` }] : []),
+    ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
     ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} never in sight` : ""}.` }] : []),
-    ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see what was pushed at ${fin.seen ?? "14:22"}.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
-    ...(refused ? [{ says: `Not merged: ${refused.says}.`, warn: true }] : []),
-    ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
+    ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
+    ...(!fin.gone && t.merged !== "all" ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
+    ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}, on this Mac, not pushed.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
   // The tick says that nothing is doubtful, and that what is read was in sight.
   const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unseen > 0);
   const hide = t.plant === "read" && !fresh && t.read, head = hide ? { says: `You read this at ${t.read}`, warn: false } : t.proof;
   const leaves = main[0].startsWith("Done");
   const more = [
-    ...(canMerge && (tight || state === "failed" || state === "clash") ? [{ id: "merge", says: "Merge…", act: merge }] : []),
+    ...(canMerge && (tight || state === "failed") ? [{ id: "merge", says: "Merge…", act: merge }] : []),
     ...(fin.gone && !unsent ? [{ id: "again", says: "Start from this record", act: again }] : []),
     ...(piece.files.length > 0 && t.merged !== "all" && !piece.bare && branch && !fin.gone ? [{ id: "discard", says: "Discard…", act: () => askFor({ is: "modal", row: 71, name: branch, chat: id }) }] : []),
   ];
@@ -155,7 +161,7 @@ export function FinishedWork({ id }: { id: string }) {
             {head.warn ? <TriangleAlert aria-hidden="true" /> : well || hide ? <Check aria-hidden="true" /> : <Minus aria-hidden="true" />}
             {piece.output ? <button type="button" aria-expanded={fin.shown === true} onClick={() => putFin(id, { shown: !fin.shown })}>{head.says}<ChevronRight aria-hidden="true" /></button> : <span>{head.says}</span>}
           </h2>
-          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{one.says}</li>)}</ul>}
+          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{/^A test lost/.test(one.says) && <TriangleAlert aria-hidden="true" />}{one.says}</li>)}</ul>}
           {fin.shown && piece.output && <pre className="fw-out" aria-label="What npm test wrote">{piece.output.map((line, n) => <span key={n} data-bad={/^✗|failed$|expected/.test(line.trim()) && !/ 0 failed/.test(line) || undefined}>{line}{"\n"}</span>)}</pre>}
           <dl className="fw-facts">
             {(back || piece.asked) && <><dt>You asked</dt><dd>{back ? fin.asked : piece.asked}</dd></>}
@@ -170,8 +176,8 @@ export function FinishedWork({ id }: { id: string }) {
           <div className="fw-bar">
             {works && fin.newer && <span className="fw-newer" role="status">{some(fin.newer.length, "file")} changed since. <Button size="sm" variant="ghost" onPress={() => putFin(id, { since: fin.newer, newer: undefined, all: false })}>Show</Button></span>}
             {back && <Parts label="Which changes" parts={[["since", "Since you looked"], ["all", "Everything"]] as const} now={since ? "since" : "all"} choose={(to) => putFin(id, { all: to === "all" })} />}
-            {files.length > 0 ? <More label={`${some(hands, "file")}, go to one`} className="fw-files" icon={<><span>{some(hands, "file")}{piece.bare && !/while this chat worked/.test(t.proof.says) ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+")} −{count(files, "-")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : null}
-            {since && fin.since!.length === 0 && <span className="fw-n">No file changed since you looked</span>}
+            {files.length > 0 ? <More label={`${some(hands, "file")}, go to one`} className="fw-files" icon={<><span>{some(hands, "file")}{piece.bare && !/while this chat worked/.test(t.proof.says) ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+") + (since ? 0 : piece.restLines?.[0] ?? 0)} −{count(files, "-") + (since ? 0 : piece.restLines?.[1] ?? 0)}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : null}
+            {since && fin.since!.length === 0 && <span className="fw-n">{files.length > 0 ? `${some(files.length, "file")} you have not seen. Nothing else changed.` : "No file changed since you looked"}</span>}
           </div>
         ) : t.lost.length > 0 ? <p className="fw-none">It had changed {t.lost.slice(0, 3).join(", ")}{t.lost.length > 3 && ` and ${t.lost.length - 3} more`}. purlis has no copy of them.</p>
           : t.undone ? <p className="fw-none">What it wrote is not in the folder now. Versions has it.</p> : t.discarded ? <p className="fw-none">Its folder is gone. The branch and its commits stay.</p>
@@ -218,13 +224,13 @@ export function FinishedWork({ id }: { id: string }) {
         <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })} />
         <span className="fw-acts" data-tips="below">
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
-          {state === "failed" || state === "clash" ? <Button variant="ghost" data-done="" onPress={() => go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>
+          {state === "failed" ? <Button variant="ghost" data-done="" onPress={() => void go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>
             : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
               : canMerge && !tight && <Button variant="ghost" onPress={merge}>Merge…</Button>}
           {more.length > 0 && <More label="More for this work" groups={[{ rows: more }]} />}
-          <Button variant={leaves && t.doubt ? "secondary" : "primary"} data-main="" onPress={() => go(main[1])}>{main[0]}</Button>
+          <Act variant={leaves && t.doubt ? "secondary" : "primary"} data-main="" counts={false} says={main[0]} working={state === "send" && !fin.gone ? "Sending" : main[0]} work={() => go(main[1], main[0])} />
         </span>
-        <p role="status">{under}{!note && last && !next && waits.length > 0 && <> <button type="button" className="n-link" onClick={() => set((now_) => ({ find: { ids: waits, says: "Finished, not merged" }, left: { ...now_.left, top: "chats" }, shut: { ...now_.shut, left: false } }))}>{waits.length} not merged</button></>}</p>
+        <p role="status">{under}{refused && !unsent && !note && refused.fix && <> <button type="button" className="n-link" onClick={() => fix(refused.fix!)}>Ask it to fix</button></>}{!note && last && !next && waits.length > 0 && <> <button type="button" className="n-link" onClick={() => set((now_) => ({ find: { ids: waits, says: "Finished, not merged" }, left: { ...now_.left, top: "chats" }, shut: { ...now_.shut, left: false } }))}>{waits.length} not merged</button></>}</p>
       </footer>
     </div>
   );

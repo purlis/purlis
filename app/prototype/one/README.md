@@ -48,3 +48,8 @@ Every size, distance, corner and time is a variable in `one/values.css`.
 
 No longer applying: "no name twice within 60 px" (a head always says its name now), the comparison of Settings' search
 with today's, and the looks of versions A, B and C of the window.
+
+## For testers
+
+Opened by a script the page stands without its frame, and there ⌘+, ⌘− and ⌘0 do nothing. Open it with `?frame=on` to
+change the size of the text by keys or in Settings. In a person's own browser the frame is always there.

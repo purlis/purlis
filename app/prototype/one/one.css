@@ -1089,6 +1089,11 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 /* Beside the verdict, one line for each fact. */
 .fw-now { margin: 0 0 var(--d8); padding: 0; list-style: none; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l20); }
 .fw-now > [data-warn] { color: var(--text-primary); }
+.fw-now svg { inline-size: var(--i16); block-size: var(--i16); margin-inline-end: var(--d8); stroke-width: var(--stroke); vertical-align: -3px; color: var(--state-unreadable); }
+/* A branch: what is said of it gives way before its name does. */
+.w-view[data-view="repos"] [data-part="label"] { flex: 0 1 auto; }
+.w-view[data-view="repos"] [data-part="trail"]:has(.calm-fact) { flex: 1 1000 0; min-inline-size: 0; justify-content: flex-end; }
+.w-view[data-view="repos"] .calm-fact { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What became of an ask keeps the room the ask had, so its words are one line each and never run into the next row; whole when spoken. */
 .w-window .n-ghost > span { min-inline-size: 0; overflow: hidden; }
 .w-window .n-ghost > span > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -241,7 +241,7 @@ function InTheWay({ ws }: { ws: string }) {
 }
 
 /** Closing takes work out of sight that is nowhere else: named first, and it stays where it is. */
-export const leaves = (id: string) => truthOf(get(), id).loose.length > 0;
+export const leaves = (id: string) => { const t = truthOf(get(), id); return t.loose.length > 0 || t.comments > 0 || t.words; };
 export function closeNow(id: string) {
   const s = get(), before = { order: s.order, tabs: s.tabs };
   if (frontOf(s) === id) closePane(id);
@@ -249,8 +249,8 @@ export function closeNow(id: string) {
   say(`Closed: ${s.chats[id].name}`, before);
 }
 function Leave({ id }: { id: string }) {
-  const s = useAll(), t = truthOf(s, id);
-  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{looseSays(t, "stays in its folder")} Repos still shows its branch, {t.branch}.</p>} main={{ children: "Close", onPress: () => { close(); closeNow(id); rowSoon(); } }} />;
+  const s = useAll(), t = truthOf(s, id), unsent = [t.comments ? `${t.comments} ${t.comments === 1 ? "comment" : "comments"}` : "", t.words ? "words you wrote" : ""].filter(Boolean).join(" and ");
+  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{unsent && `${unsent[0].toUpperCase()}${unsent.slice(1)} ${t.comments === 1 && !t.words ? "is" : "are"} not sent. `}{t.loose.length > 0 && `${looseSays(t, "stays in its folder")} `}{t.branch && `Repos still shows its branch, ${t.branch}.`}</p>} main={{ children: "Close", onPress: () => { close(); closeNow(id); rowSoon(); } }} />;
 }
 function End({ id }: { id: string }) {
   const s = useAll();

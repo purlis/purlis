@@ -58,8 +58,8 @@ await step("41 files", async () => {
   const now = await state(); await shot("9-41-files");
   check("41 files, 31 of them folded in one line", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("31 generated and lock files").count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(500); const no = await state(); await shot("11-not-merged");
-  check("what would surely be refused is said beside the verdict, before any question", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-now").innerText()) && no.main === "Ask it to fix", no);
-  await main.click(); await wait(400); check("it fills the field and sends nothing", /Merge main into/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
+  check("what would surely be refused is said in the line under the field, before any question, and no button changes", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-foot > p").innerText()) && /^Done/.test(no.main) && await fw.getByRole("button", { name: "Merge…" }).count() === 1, no);
+  await fw.getByRole("button", { name: "Ask it to fix" }).click(); await wait(400); check("it fills the field and sends nothing", /Merge main into .*then run npm test again/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
   await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false, upToDate: true } } }))); await wait(200);
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
