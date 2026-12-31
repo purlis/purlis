@@ -111,10 +111,12 @@ pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, 
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let known = connect::resolve(&met.ssh, &met.route)
         .ok()
-        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key));
+        .map(|resolved| connect::known_to_the_person(&resolved, home.as_deref(), &met.key))
+        .unwrap_or_default();
     Ok(super::connecting::Met {
         key: met.key,
-        known,
+        known: known.key,
+        revoked: known.revoked,
     })
 }
 

@@ -550,17 +550,22 @@ pub(crate) fn greets_as_ssh_within(resolved: &Resolved, within: Duration) -> boo
     })
 }
 
-/// **The key the person's own `known_hosts` holds for the machine**, where it holds one: what
-/// Connect holds `met` against ([`known_in`], ADR 0123 §3). Read by `ssh-keygen -F`, which reads
-/// hashed names too.
+/// **What the person's own `known_hosts` says of a machine's key**: the key to hold the one met
+/// against ([`known_in`]), and whether the one met is marked revoked there ([`revoked_in`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    pub key: Option<HostKey>,
+    pub revoked: bool,
+}
+
+/// **What the person's own `known_hosts` holds for the machine**: what Connect holds `met` against
+/// ([`Known`], ADR 0123 §3). Read by `ssh-keygen -F`, which reads hashed names too.
 #[must_use]
-pub fn known_to_the_person(
-    resolved: &Resolved,
-    home: Option<&Path>,
-    met: &HostKey,
-) -> Option<HostKey> {
+pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostKey) -> Known {
     // Only read: the person's own known hosts, by their own ssh-keygen.
-    let keygen = keygen_on(None)?;
+    let Some(keygen) = keygen_on(None) else {
+        return Known::default();
+    };
     let name = if resolved.port == 22 {
         resolved.hostname.clone()
     } else {
@@ -588,7 +593,21 @@ pub fn known_to_the_person(
             Some(ran.printed + "\n")
         })
         .collect();
-    known_in(&found, met)
+    Known {
+        key: known_in(&found, met),
+        revoked: revoked_in(&found, met),
+    }
+}
+
+/// **Whether `met` is marked `@revoked`** among the lines `ssh-keygen -F` printed (sshd(8)): ssh
+/// refuses such a key whatever else lists it.
+#[must_use]
+pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
+    printed
+        .lines()
+        .filter_map(|line| line.strip_prefix("@revoked")?.trim_start().split_once(' '))
+        .filter_map(|(_, key)| HostKey::parse(key).ok())
+        .any(|key| key == *met)
 }
 
 /// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it

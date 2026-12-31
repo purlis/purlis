@@ -49,6 +49,7 @@ const MET = {
   fingerprint: "SHA256:met",
   known: null as boolean | null,
   known_by_another_type: false,
+  revoked: false,
 };
 
 /** An answer a test gives when it says so. */
@@ -110,9 +111,18 @@ describe("What the person's own SSH knows of a machine checked", () => {
     render(<PoolConnection pool="known-otherwise" host="lab" plane="p" />);
     await press("Check this machine");
     expect(
-      await screen.findByText(/by a key of another type, not by this one/),
+      await screen.findByText(
+        /by a key of another type, not by this one.*can also mean something else/,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/why it changed/)).toBeNull();
+  });
+
+  it("warns of a key it marks as revoked", async () => {
+    meets = Promise.resolve({ ...MET, known: false, revoked: true });
+    render(<PoolConnection pool="revoked" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(await screen.findByText(/marks this key as revoked/)).toBeInTheDocument();
   });
 });
 

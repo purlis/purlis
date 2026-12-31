@@ -115,6 +115,7 @@ fn a_key_met_is_shown_by_its_fingerprint_with_trust_this_machine_as_the_next() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -134,6 +135,7 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
             met: Some(Met {
                 key: key(KEY),
                 known: Some(key(known)),
+                revoked: false,
             }),
             ..routed("ssh://me@build-box")
         }))
@@ -151,6 +153,56 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     assert!(said.contains("by a key of another type"), "{said}");
     assert!(said.contains("before you trust it"), "{said}");
     assert!(!said.contains("knows a different one"), "{said}");
+    assert!(
+        said.contains("can also mean something else is answering in its place"),
+        "{said}"
+    );
+}
+
+/// **A key the person's ssh marks revoked is warned of as that**, whatever else it knows, and the
+/// same where a made pool's machine is met again.
+#[test]
+fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows() {
+    for trusted in [None, Some(KEY), Some(OTHER)] {
+        for known in [None, Some(KEY), Some(OTHER), Some(ECDSA)] {
+            let connect = connect_of(&remote_facts(Connecting {
+                trusted: trusted.map(|trusted| Pin {
+                    host_key: key(trusted),
+                    engine: crate::sshroute::EnginePin::Docker("ABCD".to_owned()),
+                }),
+                met: Some(Met {
+                    key: key(KEY),
+                    known: known.map(key),
+                    revoked: true,
+                }),
+                ..routed("ssh://me@build-box")
+            }));
+            let said = &connect.findings[0];
+            assert!(said.contains("marks it as revoked"), "{said}");
+            assert!(
+                said.contains("something else may be answering in its place"),
+                "{said}"
+            );
+            assert_eq!(connect.machine.unwrap().known, Some(false));
+        }
+    }
+}
+
+/// **An address's password is taken out before Docker's words are cut**, wherever the cut falls.
+#[test]
+fn no_part_of_a_password_is_left_where_dockers_words_are_cut() {
+    for before in 0..2 * crate::shown::DISPLAY_LIMIT {
+        let said = format!(
+            "docker pull failed: {} https://me:secret-word@registry/v2/ denied",
+            "x".repeat(before)
+        );
+        for shown in [super::docker_said(&said).unwrap(), super::shown(&said)] {
+            assert!(!shown.contains("me:"), "{shown}");
+        }
+        let info = serde_json::json!({ "ServerErrors": [said] }).to_string();
+        let why = crate::dockerpool::engine_id_in(&info).unwrap_err().0;
+        assert!(!why.contains("me:"), "{why}");
+    }
 }
 
 const ECDSA: &str = "ecdsa-sha2-nistp256 \
@@ -1182,6 +1234,7 @@ fn a_machine_met_again_shows_the_key_it_shows_now_beside_the_one_trusted() {
         met: Some(Met {
             key: key(OTHER),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1205,6 +1258,7 @@ fn a_machine_met_again_with_the_key_trusted_says_its_engine_is_trusted_anew() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
         }),
         ..routed("ssh://me@build-box")
     }));

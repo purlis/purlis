@@ -38,12 +38,13 @@ pub struct PoolConnection {
 pub enum PoolMet {
     /// The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
     /// machine: `None` where it knows none. `known_by_another_type` where all it knows is a key of
-    /// another type, which is no mismatch.
+    /// another type, which is no mismatch. `revoked` where it marks this very key as revoked.
     Key {
         algorithm: String,
         fingerprint: String,
         known: Option<bool>,
         known_by_another_type: bool,
+        revoked: bool,
     },
     /// The authority a TLS machine's certificate is signed by, and the file it was read from.
     Ca {
@@ -59,8 +60,9 @@ pub enum PoolMet {
 impl From<&purlis_core::poolsetup::connecting::Met> for PoolMet {
     fn from(met: &purlis_core::poolsetup::connecting::Met) -> PoolMet {
         PoolMet::Key {
-            known: met.known.as_ref().map(|known| *known == met.key),
+            known: met.known_by_this_key(),
             known_by_another_type: met.known_by_another_type(),
+            revoked: met.revoked,
             algorithm: met.key.algorithm().to_owned(),
             fingerprint: met.key.fingerprint(),
         }

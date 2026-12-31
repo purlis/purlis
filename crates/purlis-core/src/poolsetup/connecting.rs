@@ -103,16 +103,30 @@ impl From<&crate::tlsroute::Files> for TlsShown {
 pub struct Met {
     pub key: HostKey,
     pub known: Option<HostKey>,
+    /// Whether the person's own ssh marks the key met as revoked for the machine.
+    pub revoked: bool,
 }
 
 impl Met {
+    /// **Whether the person's ssh knows the machine by the key met**: it does, it knows another or
+    /// marks this one revoked, or it knows none (`None`).
+    #[must_use]
+    pub fn known_by_this_key(&self) -> Option<bool> {
+        if self.revoked {
+            return Some(false);
+        }
+        self.known.as_ref().map(|known| *known == self.key)
+    }
+
     /// **Whether the person's ssh knows the machine only by a key of another type** than the one
     /// met: no mismatch, and not a machine it knows by this key either.
     #[must_use]
     pub fn known_by_another_type(&self) -> bool {
-        self.known
-            .as_ref()
-            .is_some_and(|known| known.algorithm() != self.key.algorithm())
+        !self.revoked
+            && self
+                .known
+                .as_ref()
+                .is_some_and(|known| known.algorithm() != self.key.algorithm())
     }
 }
 
@@ -301,14 +315,15 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
         );
     };
     machine.key = Some((&met.key).into());
-    machine.known = met.known.as_ref().map(|known| *known == met.key);
+    machine.known = met.known_by_this_key();
     let finding = match machine.known {
+        _ if met.revoked => revoked_said(&host),
         // Not a mismatch: a machine has a key of each type. Not a key its ssh knows either.
         Some(false) if met.known_by_another_type() => format!(
             "This is the key {host} shows. Your SSH knows {host} by a key of another type, not by \
              this one, so it can't tell you whether this is the same machine. Check it on {host} \
              before you trust it: run the command under See what this does there, and compare \
-             the two."
+             the two. It can also mean something else is answering in its place."
         ),
         Some(true) => format!(
             "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
@@ -514,6 +529,14 @@ pub(super) fn followed(connect: &Connecting) -> Option<super::Prefill> {
     })
 }
 
+/// What is said of a key the person's own ssh marks as revoked for `host`.
+fn revoked_said(host: &str) -> String {
+    format!(
+        "This is the key {host} shows, and your SSH marks it as revoked for {host}. Don't trust \
+         it unless you know why it was revoked: something else may be answering in its place."
+    )
+}
+
 /// **A made pool's machine, met again by Check and trust again** (#6270, ADR 0123 §3): the key it
 /// shows now beside the one trusted, and Trust this machine, which pins only what is confirmed.
 fn met_again(
@@ -523,7 +546,7 @@ fn met_again(
     met: &Met,
 ) -> (Reading, Machine, Option<&'static str>) {
     machine.key = Some((&met.key).into());
-    machine.known = met.known.as_ref().map(|known| *known == met.key);
+    machine.known = met.known_by_this_key();
     let (finding, does) = if met.key == pin.host_key {
         (
             format!(
@@ -548,6 +571,11 @@ fn met_again(
                  runs now, then checks that Docker answers there."
             ),
         )
+    };
+    let finding = if met.revoked {
+        revoked_said(host)
+    } else {
+        finding
     };
     (
         Reading::to_do(
@@ -2239,7 +2267,11 @@ pub fn meet(docker: &crate::dockerpool::Docker, route: &Route) -> Result<Met, Fi
     let key = crate::sshroute::connect::meet(&ssh, route, &resolved, &settings_in)?;
     let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
     let known = crate::sshroute::connect::known_to_the_person(&resolved, home.as_deref(), &key);
-    Ok(Met { key, known })
+    Ok(Met {
+        key,
+        known: known.key,
+        revoked: known.revoked,
+    })
 }
 
 /// **What Trust this machine does**: the machine at `route` met again, its key held to
