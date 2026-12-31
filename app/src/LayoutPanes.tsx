@@ -108,6 +108,7 @@ import {
 import {
   paneKindOf,
   paneLinesOf,
+  widthStep,
   FOOT_ROWS,
   WHOLE_ACTIONS,
   type ActionPart,
@@ -992,15 +993,24 @@ function harnessWord(head: ChatHead, glance: HarnessGlance | undefined): string 
  *  them where nothing says otherwise. */
 export const PaneActionsOf = createContext<readonly ActionPart[]>(WHOLE_ACTIONS);
 
-/** How wide the pane frame in `frame` is, in CSS pixels, as it is resized: none where it cannot
- *  be measured, or is not laid out, as in a test with no layout. */
+/** How wide the pane frame in `frame` is, as it is resized, by the width its lines drop parts at
+ *  (`paneHead.widthStep`): the pane is drawn again only where a part comes or goes, not at every
+ *  pixel of a drag (#11106). None where it cannot be measured, or is not laid out, as in a test
+ *  with no layout. */
 function usePaneWidth(frame: RefObject<HTMLDivElement | null>): number | undefined {
   const [width, setWidth] = useState<number>();
   useLayoutEffect(() => {
     const element = frame.current;
     if (element === null || typeof ResizeObserver === "undefined") return;
     // Nothing laid out (a pane not drawn yet, or a test with no layout) is not narrow.
-    const measure = () => setWidth(element.getBoundingClientRect().width || undefined);
+    let last: number | undefined;
+    const measure = () => {
+      const now = widthStep(element.getBoundingClientRect().width || undefined);
+      // Not left to React to see they are equal: it may draw once more before it does.
+      if (now === last) return;
+      last = now;
+      setWidth(now);
+    };
     measure();
     const watching = new ResizeObserver(measure);
     watching.observe(element);
