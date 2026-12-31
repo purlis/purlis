@@ -229,3 +229,108 @@ fn in_a_docker_pool() {
     assert!(!why.contains("hunter2"), "{why}");
     assert!(there.stands("second-3c4d"));
 }
+
+/// Each program of the runner's user whose working folder that user cannot read, as the host sees
+/// it from outside every sandbox: its name, its number and its parent's.
+const HIDES: &str = "for at in /proc/[0-9]*; do \
+     [ \"$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' \"$at/status\" 2>/dev/null)\" = \"$(id -u)\" ] \
+     && ! readlink \"$at/cwd\" >/dev/null 2>&1 && [ -e \"$at\" ] \
+     && sed -n 's/^\\(Name\\|Pid\\|PPid\\):[[:space:]]*/\\1=/p' \"$at/status\" | tr '\\n' ' ' && echo; \
+     done; true";
+
+/// **A folder leaves while another sandboxed chat runs that began after it was cut**, in a folder
+/// of its own, `with_a_browser` open or none: neither hides where it works from the host, which
+/// would keep every older folder of a busy runner for as long as they run.
+fn it_leaves_beside_a_running_chat(with_a_browser: bool) {
+    use crate::chatbrowsers::Driver as _;
+    let Ok(image) = std::env::var(DOCKER_POOL_IMAGE) else {
+        assert!(
+            std::env::var_os(PARITY).is_none(),
+            "{PARITY} is set and {DOCKER_POOL_IMAGE} names no runner image: the parity job built none"
+        );
+        return;
+    };
+    let docker = purlis_core::dockerpool::Docker::at(
+        std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
+    );
+    let (target, _machine, pool, again) = a_window_again_on_a_pool_of(&image, docker);
+    let desk = Desk::new(&target.root);
+    let bin = tempfile::tempdir().expect("a folder for the harness");
+    let program = stand_in::program(bin.path(), "codex", PROGRAM);
+    a_profile_of(&target, "codex", "work", &program);
+    let runner = target.runner.as_ref().expect("a pool's runner");
+    again.cut();
+    let window = again.sessions_of(&target.root);
+    let there = There {
+        runner,
+        workspace: format!(
+            "{}/workspaces/{WORKSPACE}",
+            target.project_on_its_runner(runner)
+        ),
+    };
+
+    let first = desk.folder("first-1a2b");
+    let ends = starts_at(&window, &first, &desk.tip());
+
+    // Another task, on a branch of its own, which goes on; and the browser it has open.
+    let other = desk.folders.join("other-7a8b");
+    let path = other.display().to_string();
+    git(
+        &desk.clone,
+        &["worktree", "add", "-q", "-b", "other", &path, "main"],
+    );
+    let goes_on = window
+        .open_named(
+            None,
+            &a_task(&other),
+            purlis_core::sandbox::plan::Hearing::default(),
+            &|_| {},
+        )
+        .expect("the other task starts on the runner")
+        .number;
+    let pane = Pane::of(&window, goes_on);
+    pane.shows("ON other.");
+    pane.shows("COMMITTED.");
+    let browser = with_a_browser.then(|| {
+        let browsers = crate::browsers::WindowBrowsers::new((again.connection)());
+        let browser = browsers
+            .start(
+                &target.root,
+                Some(&pool),
+                purlis_session_protocol::browsing::BrowserReach::default(),
+                None,
+            )
+            .unwrap_or_else(|why| panic!("a browser starts on the runner: {why:?}"));
+        (browsers, browser)
+    });
+
+    let hides = runner.prints(HIDES);
+    window.close(ends).expect("it closes");
+    assert_eq!(window.fetches_back_from(&pool, WORKSPACE), [] as [&str; 0]);
+
+    assert!(
+        !there.stands("first-1a2b"),
+        "its folder stayed. Who hides where it works from the runner's user:\n{hides}"
+    );
+    assert!(there.stands("other-7a8b"), "a chat is open in it");
+    if let Some((browsers, browser)) = browser {
+        browsers.close(&browser).expect("the browser ends");
+    }
+    window.close(goes_on).expect("it closes");
+}
+
+mod beside_a_running_chat {
+    /// Run by the parity job, which names a runner image; elsewhere it runs nothing.
+    #[test]
+    fn in_a_docker_pool() {
+        super::it_leaves_beside_a_running_chat(false);
+    }
+}
+
+mod beside_a_running_chat_with_a_browser {
+    /// Run by the parity job, which names a runner image; elsewhere it runs nothing.
+    #[test]
+    fn in_a_docker_pool() {
+        super::it_leaves_beside_a_running_chat(true);
+    }
+}
