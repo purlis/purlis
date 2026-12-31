@@ -426,6 +426,7 @@ export const commands = {
 	usageData: __WINDOW_ONLY_RESULT,
 	answerUsageData: __WINDOW_ONLY_RESULT,
 	changesLookedAt: __WINDOW_ONLY_RESULT,
+	gotStuck: __WINDOW_ONLY,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,
@@ -15414,6 +15415,8 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
 export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  A runner removed it once its desktop had fetched its work (#10328). */
+{ kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
 { kind: "build_outputs_cleared"; because: ClearedBecause };
 
@@ -21237,6 +21240,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -21277,6 +21283,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,

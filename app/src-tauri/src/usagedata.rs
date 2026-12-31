@@ -11,12 +11,16 @@
 //! really happens. What only an agent did is told as used, and never as the person's act: it makes
 //! no day active.
 //!
+//! **Where the person got stuck** (#10805) is told by the window, as a screen and a kind from closed
+//! lists: a word that is on neither reads as neither, so its command never runs.
+//!
 //! **No build has a recipient yet**, so a yes is refused, and nothing is kept or sent
 //! (`purlis_core::usagedata::this_build`). Such a build only ends what another build watches.
 
 use jiff::Timestamp;
 use purlis_core::usagedata::{
-    self, Agent, Build, Fact, Feature, Milestone, Outcome, Sends, Teller, UsageData, Used, used,
+    self, Agent, Build, Fact, Feature, Milestone, Outcome, Screen, Sends, Stuck, Teller, UsageData,
+    Used, used,
 };
 
 use crate::chats::{AgentStarted, InUse};
@@ -191,7 +195,7 @@ fn sample(build: &Build, now: Timestamp) -> std::io::Result<String> {
         .ok_or_else(|| std::io::Error::other("nothing was recorded"))
 }
 
-/// A made-up day whose summary shows every range.
+/// A made-up day whose summary shows every range, and every way of getting stuck.
 fn a_day_of_use() -> Vec<Fact> {
     let agents = [Agent::ClaudeCode, Agent::Codex].map(|agent| Fact::Used(Used::Agent(agent)));
     let features = [
@@ -204,9 +208,17 @@ fn a_day_of_use() -> Vec<Fact> {
     let things = features
         .into_iter()
         .flat_map(|(feature, count)| (0..count).map(move |id| used(feature, &id.to_string())));
+    let stuck = [
+        (Screen::Setup, Stuck::Refused),
+        (Screen::Setup, Stuck::Refused),
+        (Screen::StartChat, Stuck::LeftUnfinished),
+        (Screen::Settings, Stuck::PressedAgain),
+    ]
+    .map(|(screen, stuck)| Fact::Stuck(screen, stuck));
     std::iter::once(Fact::PersonActed)
         .chain(agents)
         .chain(things)
+        .chain(stuck)
         .collect()
 }
 
@@ -464,6 +476,58 @@ pub(crate) fn looked_at(held: &Held, what: &str) {
     tell(used(Feature::ChangeReview, &what));
 }
 
+/// A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageDataScreen {
+    Setup,
+    StartChat,
+    DispatchTask,
+    PairPhone,
+    ChangeReview,
+    Settings,
+}
+
+impl From<UsageDataScreen> for Screen {
+    fn from(screen: UsageDataScreen) -> Self {
+        match screen {
+            UsageDataScreen::Setup => Self::Setup,
+            UsageDataScreen::StartChat => Self::StartChat,
+            UsageDataScreen::DispatchTask => Self::DispatchTask,
+            UsageDataScreen::PairPhone => Self::PairPhone,
+            UsageDataScreen::ChangeReview => Self::ChangeReview,
+            UsageDataScreen::Settings => Self::Settings,
+        }
+    }
+}
+
+/// How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageDataStuck {
+    LeftUnfinished,
+    PressedAgain,
+    Refused,
+}
+
+impl From<UsageDataStuck> for Stuck {
+    fn from(stuck: UsageDataStuck) -> Self {
+        match stuck {
+            UsageDataStuck::LeftUnfinished => Self::LeftUnfinished,
+            UsageDataStuck::PressedAgain => Self::PressedAgain,
+            UsageDataStuck::Refused => Self::Refused,
+        }
+    }
+}
+
+/// **The person got stuck** on `screen`, in the way `stuck` says (#10805). The window says no more
+/// than those two words: not which control, what was typed or what was refused. The window's alone.
+#[tauri::command]
+#[specta::specta]
+pub fn got_stuck(planes: tauri::State<'_, Planes>, screen: UsageDataScreen, stuck: UsageDataStuck) {
+    planes.tell_got_stuck(screen.into(), stuck.into());
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -568,7 +632,9 @@ mod tests {
         let told = Fact::ALL.iter().map(|fact| match *fact {
             Fact::Milestone { milestone } => Happened::Milestone { milestone },
             Fact::SetupBlocked(blocked) => Happened::SetupBlocked(blocked),
-            Fact::PersonActed | Fact::Used(_) => panic!("{fact:?} is counted, and no event"),
+            Fact::PersonActed | Fact::Used(_) | Fact::Stuck(..) => {
+                panic!("{fact:?} is counted, and no event")
+            }
         });
         let mut every: Vec<String> = told.map(|happened| kind(&happened)).collect();
         every.push("daily summary".to_owned());
@@ -595,8 +661,28 @@ mod tests {
         for said in [
             r#""event":"daily_summary","claude_code":true,"codex":true,"opencode":false"#,
             r#""chats":"2-5","tasks":"1","browser":"0","skills":"6+""#,
+            // Where the person got stuck, and no screen on which they did not (#10805).
+            r#""phone":"1","setup_refused":"2-5","start_chat_left_unfinished":"1","settings_pressed_again":"1","day""#,
         ] {
             assert!(asked.sample.contains(said), "{said} in {}", asked.sample);
+        }
+    }
+
+    #[test]
+    fn the_window_names_every_screen_and_kind_and_no_other() {
+        for screen in Screen::ALL {
+            let word = serde_json::to_value(screen).expect("a word");
+            let read: UsageDataScreen = serde_json::from_value(word).expect("the window's");
+            assert_eq!(Screen::from(read), screen);
+        }
+        for stuck in [Stuck::LeftUnfinished, Stuck::PressedAgain, Stuck::Refused] {
+            let word = serde_json::to_value(stuck).expect("a word");
+            let read: UsageDataStuck = serde_json::from_value(word).expect("the window's");
+            assert_eq!(Stuck::from(read), stuck);
+        }
+        for other in ["vault", "sandbox", "permissions", "What was typed"] {
+            assert!(serde_json::from_value::<UsageDataScreen>(other.into()).is_err());
+            assert!(serde_json::from_value::<UsageDataStuck>(other.into()).is_err());
         }
     }
 

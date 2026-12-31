@@ -79,6 +79,7 @@ import {
 } from "../button/Button";
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
+import { GettingStuck, leftUnfinished, type UsageDataScreen } from "../gettingStuck";
 import { hearLayers, layersUp, useLayerUp } from "../layers";
 import { OnPage } from "../onPage";
 import { Reserved } from "./Reserved";
@@ -168,6 +169,14 @@ interface Surface {
   returnFocus?: () => boolean;
   /** A hook for what is inside it, and for the tests that find it. Never its size or place. */
   className?: string;
+  /**
+   * **Its place on Usage data's list of screens** (#10805, `ui/gettingStuck.ts`): where a person
+   * gets stuck in it is then counted, under a yes. None tells nothing. Never for a dialog about a
+   * vault, the sandbox or a permission.
+   */
+  screen?: UsageDataScreen;
+  /** What it is for is under way and goes on without it, so closing it leaves nothing unfinished. */
+  done?: boolean;
   "aria-describedby"?: string;
   "data-testid"?: string;
 }
@@ -459,6 +468,8 @@ function DialogModal({
   initialFocus,
   afterClose,
   returnFocus,
+  screen,
+  done,
   own = false,
   modal = true,
   busy = false,
@@ -536,6 +547,7 @@ function DialogModal({
         modal={modal}
         closing={closing}
       />
+      <GettingStuck screen={screen} root={root} done={done} />
       <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
         {/* On no page, whichever it was opened from: the page's styles stop at the page (#10937). */}
         <OnPage.Provider value={false}>{children}</OnPage.Provider>
@@ -957,8 +969,24 @@ function DialogRows({
 
 /** What of a dialog's props is its modal's. */
 function surfaceOf(props: DialogProps): Omit<Surface, "aria-describedby" | "data-testid"> {
-  const { isOpen, onClose, size, height, initialFocus, afterClose, returnFocus, className } = props;
-  return { isOpen, onClose, size, height, initialFocus, afterClose, returnFocus, className };
+  const { isOpen, size, height, initialFocus, afterClose, returnFocus, className, screen } = props;
+  // Esc: Cancel's own press is seen as one.
+  const onClose = () => {
+    if (props.cancel !== false) leftUnfinished(screen, props.done);
+    props.onClose();
+  };
+  return {
+    isOpen,
+    onClose,
+    size,
+    height,
+    initialFocus,
+    afterClose,
+    returnFocus,
+    className,
+    screen,
+    done: props.done,
+  };
 }
 
 function DialogFrame({

@@ -74,6 +74,12 @@
 //! retry is rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a
 //! tip is.
 //!
+//! **Whether a GitLab project has a merge train** (#10669), for a merge by a chat above the one
+//! that pushed the head: REST's `projects/<path>`, whose answer must be the recorded project's,
+//! and `metadata` only where that answer leaves `merge_trains_enabled` out, since a Community
+//! Edition instance has no trains. Neither answer is kept: a project's record may hold a secret.
+//! Fail closed: a train nobody could rule out answers `None`, and the core holds the merge.
+//!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
 use std::collections::{HashMap, VecDeque};
@@ -81,6 +87,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::forge::accounts::over_https;
+use crate::forge::gitlab::train_in;
 use crate::forge::http::TokenSource;
 use crate::forge::pr::{HeadAt, Pr};
 use crate::forge::proxy::{
@@ -264,6 +271,13 @@ pub trait NodeRepos: Send + Sync {
     ) -> Result<Option<CiRef>, String> {
         Err("this lookup does not read a job's or a pipeline's ref".to_owned())
     }
+
+    /// `Ok(Some(_))` where GitLab says whether `request`'s project has a merge train (#10669),
+    /// `Ok(None)` where its answers do not say, `Err` when it could not be asked. The default
+    /// cannot ask.
+    fn has_merge_train(&self, _request: &CredentialRequest) -> Result<Option<bool>, String> {
+        Err("this lookup does not read whether a project has a merge train".to_owned())
+    }
 }
 
 /// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
@@ -367,6 +381,21 @@ impl ForgeLookup {
         } else {
             Err(reply.said(kind))
         }
+    }
+
+    /// One REST `GET` of `path` as the run's credential, its answer kept nowhere: for a record
+    /// that may hold a secret. Any refusal is an error.
+    fn read_never_kept(
+        &self,
+        request: &CredentialRequest,
+        path: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, kind) = self.send(request, &Call::get(path, LOOKUP_TIMEOUT).never_kept())?;
+        if !reply.ok() {
+            return Err(reply.said(kind));
+        }
+        serde_json::from_str(&reply.out)
+            .map_err(|e| format!("the forge's answer was not JSON: {e}"))
     }
 
     /// The GitLab object `id` names: where it is, from GitLab's own read of it. A milestone is
@@ -585,6 +614,23 @@ impl NodeRepos for ForgeLookup {
             Some(answer) => gitlab_ci_ref_in(&answer, object, request.repo_id),
             None => Ok(None),
         }
+    }
+
+    fn has_merge_train(&self, request: &CredentialRequest) -> Result<Option<bool>, String> {
+        if request.kind != crate::forge::proxy::Kind::GitLab {
+            return Ok(None);
+        }
+        let path = gitlab_path_in(&request.repo)?;
+        let project = self.read_never_kept(request, &format!("projects/{}", quote(&path)))?;
+        // A project that took the recorded one's path since is not the one merged into.
+        if request.repo_id.is_some() && project["id"].as_u64() != request.repo_id {
+            return Ok(None);
+        }
+        if let Some(train) = train_in(&project, None) {
+            return Ok(Some(train));
+        }
+        let instance = self.read_never_kept(request, "metadata")?;
+        Ok(train_in(&project, Some(&instance)))
     }
 }
 
@@ -1151,6 +1197,23 @@ impl ObjectRepo for RunObjects {
             .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
         self.lookup
             .ci_ref(&self.request_for(recorded), object)
+            .ok()
+            .flatten()
+    }
+
+    fn has_merge_train(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_merge_train(&self.request_for(recorded))
             .ok()
             .flatten()
     }

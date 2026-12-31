@@ -18,6 +18,7 @@ use crate::hostedsessions::HostedSessions;
 use crate::runnercode::Sent;
 
 mod faults;
+mod fetchedfolders;
 
 /// git for the test's own fixtures: no template, no signer, a test's own identity.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -430,6 +431,8 @@ struct World {
     sessions: HostedSessions,
     /// Each bundle the pool's runner took, by its bytes, and the take a test holds.
     taken: Taken,
+    /// What the runner is asked to let go of (#10328), and what it answers.
+    folders: fetchedfolders::Folders,
     /// The fresh runner's host, where the world has one, for a window that comes to it anew.
     fresh: Option<Hosting>,
     /// The runner's links, and what goes wrong with them.
@@ -518,6 +521,7 @@ impl World {
         let projects = top.join("runner/projects");
         std::fs::create_dir_all(&projects).unwrap();
         let taken = Taken::default();
+        let folders = fetchedfolders::Folders::default();
         let runner = Hosting::running_with(
             crate::sessionhost::Composes::as_the_tests_ship(),
             StandIns::default(),
@@ -527,7 +531,8 @@ impl World {
         .moving_code_with(Counting {
             moves: purlis_core::codelink::Moves::in_home(top.join("runner")),
             taken: taken.clone(),
-        });
+        })
+        .clearing_with(folders.clone());
         let faults = faults::Faults::new(runner, versions.peer);
         let relay = faults.relay(versions.relay);
         let handle = match &runs {
@@ -542,6 +547,7 @@ impl World {
             sessions,
             _lets_go: OpensAtTheEnd(taken.gate.clone()),
             taken,
+            folders,
             fresh: None,
             faults,
             relay,

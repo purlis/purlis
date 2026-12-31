@@ -7,10 +7,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{ProgramKind, StartProgram};
+use purlis_session_protocol::session::{
+    Answer, FetchedFolder, FolderCameTo, Peer, ProgramKind, Refusal, StartProgram,
+};
 
 use super::{HeldAt, Hosting, is_a_probe};
-use crate::clearing::{ChatsHere, Clears, Hold, KnownChat, KnownChats, Looking, OpenHere};
+use crate::clearing::{ChatsHere, Clears, Hold, KnownChat, KnownChats, Leaves, Looking, OpenHere};
 
 impl Hosting {
     /// **A host that clears its chats' build outputs by itself, with `clears`** (#10748), in the
@@ -33,6 +35,33 @@ impl Hosting {
             };
             Some(clears.look(&host))
         }))
+    }
+
+    /// **A branch folder whose work `peer`'s desktop has fetched** (1.141, #10328): what became of
+    /// it, as the binary judged it ([`Clears::fetched`]). A host that clears nothing keeps it. It
+    /// goes on where the link ends: what it began it finishes.
+    pub(super) async fn let_folder_go(
+        &self,
+        project: &str,
+        fetched: FetchedFolder,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = self.kept_project_held(project, peer)?;
+        let Some(clears) = self.inner.clears.get().map(Arc::clone) else {
+            return Ok(Answer::FolderLetGo {
+                came_to: FolderCameTo::Kept {
+                    folder: fetched.folder.unwrap_or_default(),
+                    why: "this runner removes no folders".into(),
+                },
+            });
+        };
+        let host = self.clone();
+        let came_to = tokio::task::spawn_blocking(move || clears.fetched(&host, &at, &fetched))
+            .await
+            .map_err(|why| {
+                super::not_started(format!("what became of the folder is not known: {why}"))
+            })?;
+        Ok(Answer::FolderLetGo { came_to })
     }
 
     /// What clears its chats' build outputs, where something does.
@@ -125,6 +154,20 @@ impl Hosting {
         }
     }
 
+    /// `hosted` is closed and its program not gone yet: listed so until this is dropped.
+    pub(super) fn is_leaving(&self, hosted: &super::Hosted) -> Leaves {
+        self.inner.leaving.leaves(
+            &hosted.at.path,
+            OpenHere {
+                id: None,
+                number: hosted.number,
+                cwd: hosted.cwd.clone(),
+                builds: false,
+                open_for: hosted.since.elapsed(),
+            },
+        )
+    }
+
     /// Notes that its desktop closed the chat `program`, whichever host ran it last.
     pub(super) fn note_closed(&self, program: &str) {
         if let Some(known) = &self.inner.known_chats {
@@ -175,6 +218,19 @@ impl ChatsHere for Hosting {
                 open_for: hosted.since.elapsed(),
             })
             .collect()
+    }
+
+    fn leaving(&self, project: &Path) -> Vec<OpenHere> {
+        let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+        self.inner.leaving.of(&real)
+    }
+
+    /// Asked on a thread that may block, which [`Clears::fetched`] is given.
+    fn wait_for_the_leaving(&self, project: &Path) {
+        let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.block_on(self.inner.leaving.all_gone(&real, super::ENDS_WITHIN));
+        }
     }
 
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>> {

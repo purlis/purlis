@@ -129,6 +129,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       onClose={onClose}
+      screen="pair_phone"
       title="Pair a phone"
       subtitle="The phone will read this machine's Inbox and answer its chats' questions"
       cancel={step.at === "paired" ? false : undefined}

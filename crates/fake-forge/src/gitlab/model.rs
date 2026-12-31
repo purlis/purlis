@@ -464,6 +464,10 @@ pub(crate) struct Project {
     pub(crate) milestones: BTreeMap<u64, Milestone>,
     /// The user's role in the project.
     pub(crate) access_level: u64,
+    /// The project answer's `merge_trains_enabled`: left out where `None`.
+    pub(crate) merge_trains: Option<bool>,
+    /// Whether the instance says it is the Enterprise Edition.
+    pub(crate) enterprise: bool,
     next_pipeline_iid: u64,
     next_id: u64,
 }
@@ -487,6 +491,8 @@ impl Default for Project {
             labels: Vec::new(),
             milestones: BTreeMap::new(),
             access_level: MAINTAINER,
+            merge_trains: None,
+            enterprise: true,
             next_pipeline_iid: 1,
             next_id: 100,
         }

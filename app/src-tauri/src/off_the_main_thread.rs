@@ -149,6 +149,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "forget_chat_that_did_not_start",
             "forget_sandbox_block",
             "fresh_runners_kept",
+            "got_stuck",
             "hibernated_chats",
             "hide_window",
             "home_waits",

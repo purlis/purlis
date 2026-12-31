@@ -244,6 +244,7 @@ export function TaskChangesTab({
       {acts.asking}
       {deleting !== undefined && own !== null && (
         <ChatAsk
+          screen="change_review"
           title="Delete this task's branch?"
           says={deleteSays(own)}
           answer="Delete branch"
