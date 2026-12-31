@@ -46,8 +46,8 @@ await window_("", 1440, 900, async ({ page, wait, run, soon, opened }) => {
   const row = await run((id) => { const one = document.querySelector(`[data-view="chats"] [data-row="${id}"]`), tab = document.querySelector(".w-tab[data-on]"); return { row: one?.innerText, hand: Boolean(one?.querySelector('[data-state="needs"]')), tab: Boolean(tab?.querySelector('[data-state="needs"]')), asks: document.querySelector(`[data-back="${id}"]`)?.innerText, n: window.whole.get().asks.filter((ask) => ask.project === 0).length }; }, back);
   ok(/Back, waits for you/.test(row.row ?? "") && row.hand && row.tab, "back after a stop: row and tab say it, with the hand", row); ok(/Back, waits for you/.test(row.asks ?? ""), "and Asks has it", row); void before;
 });
-await window_("&text=24", 1024, 700, async ({ page, wait, run, soon, opened }) => {
-  const rest = await run(hand), id = await soon(); await wait(1000); const now = await run(hand); ok((TIME.test(now.says) || (await opened(id))?.open) && (!TIME.test(now.says) || now.wide === rest.wide || rest.says === "") && !now.cut, "1024 wide, text 24: the time or the ask is in sight", [rest, now, await opened(id)]);
+await window_("", 554, 379, async ({ page, wait, run, soon, opened }) => {
+  const rest = await run(hand), id = await soon(); await wait(1000); const now = await run(hand); ok((TIME.test(now.says) || (await opened(id))?.open) && (!TIME.test(now.says) || now.wide === rest.wide || rest.says === "") && !now.cut, "1024 by 700 at text 24, which is 554 by 379: the time or the ask is in sight", [rest, now, await opened(id)]);
   await page.screenshot({ path: `${shots}/runs-small-${theme}.png` });
 });
 console.log(bad ? `${bad} not as it should be` : "PASS");

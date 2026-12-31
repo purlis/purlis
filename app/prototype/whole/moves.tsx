@@ -60,7 +60,7 @@ export function Versions({ close, drop }: { close: () => void; drop?: boolean })
   const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`, busy = alsoHere(s);
   if (drop) return (
     <Dialog title={`Delete ${all.length === 1 ? "the version" : `the ${all.length} versions`} of ${name}?`} onClose={close} main={{ children: all.length === 1 ? "Delete the version" : `Delete ${all.length} versions`, variant: "danger", onPress: () => { set({ versions: [] }); close(); say(`The versions of ${name} are deleted`); } }}>
-      <p className="dg-says">Your files stay as they are. You can't go back to a version after this.</p>
+      <p className="dg-says">Your files stay as they are. You can't go back to a version after this. There is no undo.</p>
     </Dialog>
   );
   if (to) {

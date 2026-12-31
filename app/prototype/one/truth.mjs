@@ -46,7 +46,7 @@ async function look(page, facts) {
   must("the head says the verdict", now.head.startsWith(run ? RUNS[run][0] : "npm test passed after the last edit") && now.warn === Boolean(run));
   must("read stands beside it", has("read") === /You read this at 22:17/.test(now.facts) || has("works"));
   must("a test that lost lines alarms", (cut && !merged && !has("gone")) === /A test lost 4 lines: tax\.test\.ts/.test(now.facts));
-  must("after a merge it says where main is", !merged || /on this Mac, not pushed/.test(now.facts));
+  must("after a merge it says where main is", !merged || (/on this Mac\./.test(now.facts) && /main is ahead by \d+/.test(now.facts)));
   must("working stands beside it", has("works") === /It works again/.test(now.facts));
   must("a runner that is gone stands beside it", has("gone") === /Its runner is gone/.test(now.facts));
   must("merged, with where to", merged === /Merged into main of storefront at 22:20/.test(now.facts));

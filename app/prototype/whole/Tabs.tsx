@@ -227,7 +227,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
     requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
   return (
-    <div className="w-strip" ref={box} data-slim={acts <= ACTS[2] || undefined} data-tight={acts < ACTS[0] || undefined} data-short={short || undefined}>
+    <div className="w-strip" ref={box} data-slim={acts <= ACTS[2] || undefined} data-few={acts < ACTS[2] || undefined} data-tight={acts < ACTS[0] || undefined} data-short={short || undefined}>
       <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk}>
         {shown.map((tab) => {
           const chat = s.chats[tab.focus];

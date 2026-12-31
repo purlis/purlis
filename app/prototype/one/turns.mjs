@@ -33,7 +33,7 @@ async function one(page, id, kind, how) {
   await page.waitForFunction((id_) => !window.notices.q().asks.some((ask) => ask.chat === id_), id);
   await page.waitForTimeout(kind === "stopped" && how === "yes" ? 2700 : 170);
   const now = await read(page, id), stopped = kind === "stopped", back = stopped && how === "yes";
-  must(`row and tab agree (${now.row}, ${now.tab}, ${now.state})`, now.tab === now.state && (now.row === null || now.row === now.state));
+  must(`row and tab agree (${now.row}, ${now.tab}, ${now.state})`, (({ is }) => now.tab === is && (now.row === null || now.row === is))({ is: now.state === "idle" && /^Back, waits/.test(now.doing) ? "needs" : now.state }));
   must(`Stop counts it as it is (${asked.stop} then ${now.stop})`, now.stop === asked.stop + (now.state === "working" ? 1 : 0));
   if (back) {
     must("it is back and waits", now.state === "idle" && now.rest === null && /Back, waits for you/.test(now.doing));

@@ -68,13 +68,13 @@ async function live(name, words, answer, more = "") {
   ok(errors.length === 0, "no error on the page", errors); await browser.close();
 }
 { // Text 20 in a small window, with Asks folded.
-  const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}&way=welcome&text=20`, width: 1024, height: 700 });
+  const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}&way=welcome`, width: 665, height: 455 });
   const wait = (ms) => page.waitForTimeout(ms), run = (what) => page.evaluate(what);
   for (const one of [/^Open a folder/, /^lantern/]) { await page.locator(".wi").getByRole("button", { name: one }).first().click(); await wait(300); }
   await run(() => { const box = document.querySelector(".wi-main"); box.scrollTop = box.scrollHeight; }); await wait(1900); await page.getByRole("button", { name: "Open project" }).click(); await wait(900);
   await page.keyboard.type("Add a dark mode"); await page.keyboard.press("Enter"); await page.waitForFunction(() => window.notices.q().asks.length > 0, null, { timeout: 15_000 }); await wait(600);
   const at = await run(() => ({ asks: Boolean(document.querySelector('[data-view="asks"]')?.checkVisibility()), line: [...document.querySelectorAll(".n-line button, .n-asked-head button")].filter((one) => one.checkVisibility()).map((one) => one.innerText) }));
-  ok(at.asks || at.line.includes("Answer"), "text 20, 1024 wide: the ask can be answered in sight", at);
+  ok(at.asks || at.line.includes("Answer"), "text 20 at 1024 by 700, which is 665 by 455: the ask can be answered in sight", at);
   await page.screenshot({ path: `${shots}/hour-small-${theme}.png` }); ok(errors.length === 0, "no error on the page", errors); await browser.close();
 }
 console.log(bad ? `${bad} not as it should be` : "PASS");

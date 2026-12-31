@@ -48,7 +48,7 @@ await step("first chat", async () => {
   check("the question lists the files", /1 file changes\. What is here now is kept first\./.test(await box.innerText()) && /essay\.md/.test(await box.innerText()), await box.innerText());
   await wait(1700); await box.getByRole("button", { name: "Go back", exact: true }).click(); await wait(500);
   check("going back puts the text back and keeps a version first", (await run(() => window.whole.get().texts["essay.md"].startsWith("# Moving house"))) && /Before you went back/.test(await box.innerText()), await box.innerText());
-  await box.getByRole("button", { name: /^Go back to .*Before you went back/ }).click(); await wait(1900); await box.getByRole("button", { name: "Go back", exact: true }).click(); await wait(400);
+  await box.getByRole("button", { name: /^Undo going back/ }).click(); await wait(1900); await box.getByRole("button", { name: "Go back", exact: true }).click(); await wait(400);
   check("going back is undone the same way", await run(() => window.whole.get().texts["essay.md"].startsWith("# Three boxes")));
   await box.getByRole("button", { name: "Close", exact: true }).last().click(); await wait(400);
 });

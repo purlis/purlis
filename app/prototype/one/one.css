@@ -598,7 +598,9 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-ring:active { background: var(--step-3) !important; }
 .w-ring:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 @container (width < 420px) { .w-window .w-pane-head .w-ring { display: none; } }
-.w-window .w-strip[data-slim] .w-ring { display: none; }
+/* Where not every tab fits, the number alone: hidden, a full chat was never seen at 1440. */
+.w-strip[data-slim] .w-ring > :is(.w-level, em) { display: none; }
+.w-window .w-strip[data-few] .w-ring { display: none; }
 .w-card { inline-size: 300px; }
 .w-card > section { margin-block-start: var(--d12); }
 .w-card > section > h3 { margin: 0; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w6); line-height: var(--l16); }
