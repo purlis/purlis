@@ -3646,7 +3646,7 @@ mod cluster {
         assert_eq!(network(config.path()), crate::networktry::Said::not_yet());
 
         answers_a_try(&cluster, "pod-a", Some("10.244.0.7"));
-        cluster.write("tried.txt", "{\"rounds\":[[true,false,true]]}\n");
+        cluster.write("tried.txt", ENFORCED);
         link();
         assert_eq!(network(config.path()).answer, Answer::Enforced);
         assert!(
@@ -3711,6 +3711,157 @@ mod cluster {
             assert_eq!(ran, 1);
             assert!(more.contains("no clear answer"), "{more}");
         }
+        // One connection lost on its way looks the same as one a policy stopped, once.
+        let (ran, more) = tried(Some(Some("10.244.0.7")), Some(ONE_ROUND));
+        assert_eq!(ran, 1);
+        assert!(more.contains("no clear answer"), "{more}");
+        // An address outside the ranges the operator names is not tried, whoever wrote it.
+        for address in ["8.8.8.8", "100.64.0.7", "169.254.169.254", "2001:db8::7"] {
+            let (ran, more) = tried(Some(Some(address)), Some(ENFORCED));
+            assert_eq!(ran, 0, "{address}");
+            assert!(more.contains("can't use"), "{more}");
+        }
+    }
+
+    const ONE_ROUND: &str = "{\"rounds\":[[true,false,true]]}\n";
+    const ENFORCED: &str = "{\"rounds\":[[true,false,true],[true,false,true]]}\n";
+
+    /// The file holds `text` for this machine's network answers.
+    fn holds_answers(config: &Path, text: &str) {
+        purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config))
+            .and_then(|folder| folder.replace_file(crate::networktry::FILE, text.as_bytes()))
+            .unwrap();
+    }
+
+    /// The pool `team`'s kept answer is `found`, by `runner` at `at`, about the operator `pod-a`.
+    fn answered(config: &Path, found: &str, at: u64, runner: &str) {
+        let answers = serde_json::json!({"version": 1, "pools": {"team": {
+            "found": found, "at": at, "cluster": crate::clusterpool::tests::CLUSTER,
+            "operator": "pod-a", "runner": runner,
+        }}});
+        holds_answers(config, &answers.to_string());
+    }
+
+    /// `team` added, with an operator pod that answers a try and a runner that finds it enforced.
+    fn a_pool_that_tries() -> (tempfile::TempDir, FakeCluster) {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added(config.path(), &cluster);
+        answers_a_try(&cluster, "pod-a", Some("10.244.0.7"));
+        cluster.write("tried.txt", ENFORCED);
+        (config, cluster)
+    }
+
+    /// A clock set back leaves an answer from the future: it doesn't count, and the line says to
+    /// press Check again, which tries.
+    #[test]
+    fn check_again_tries_after_the_clock_was_set_back() {
+        use crate::networktry::Answer;
+        let (config, cluster) = a_pool_that_tries();
+        let ahead = runners::now() + 3600;
+        answered(config.path(), "enforced", ahead, &reached(config.path()));
+        let said = network(config.path());
+        assert_eq!(said.answer, Answer::NotChecked);
+        assert!(said.more.contains("Press Check again"), "{}", said.more);
+
+        crate::networktry::again(config.path(), &cluster.kubectl(), "team").unwrap();
+
+        assert_eq!(tries(&cluster), 1);
+        assert_eq!(network(config.path()).answer, Answer::Enforced);
+    }
+
+    /// A runner that hasn't tried does at its link, though the answer still counts, and once.
+    #[test]
+    fn a_new_runner_tries_at_its_link_once() {
+        let (config, cluster) = a_pool_that_tries();
+        let kubectl = cluster.kubectl();
+        let link = || crate::networktry::at_a_link(config.path(), &kubectl, "team").unwrap();
+        answered(config.path(), "enforced", runners::now(), "team/earlier@ab");
+        link();
+        assert_eq!(tries(&cluster), 1);
+        // The pool's other runner answered since: each has tried.
+        answered(config.path(), "enforced", runners::now(), "team/earlier@ab");
+        link();
+        assert_eq!(tries(&cluster), 1);
+    }
+
+    /// A try that told nothing doesn't stand for a day: the next runner tries, though it has
+    /// before, and so does the same one after a while.
+    #[test]
+    fn an_unclear_try_is_made_again_by_the_next_runner_or_after_a_while() {
+        let (config, cluster) = a_pool_that_tries();
+        let kubectl = cluster.kubectl();
+        let link = || crate::networktry::at_a_link(config.path(), &kubectl, "team").unwrap();
+        let ours = reached(config.path());
+        answered(config.path(), "unclear", runners::now() - 60, &ours);
+        link();
+        assert_eq!(tries(&cluster), 0, "it tried a minute ago");
+        answered(config.path(), "unclear", runners::now() - 660, &ours);
+        link();
+        assert_eq!(tries(&cluster), 1);
+        answered(config.path(), "unclear", runners::now(), "team/earlier@ab");
+        link();
+        assert_eq!(tries(&cluster), 2);
+    }
+
+    /// A file that isn't as purlis writes it holds no answer, and the next try writes it whole.
+    #[test]
+    fn a_damaged_file_of_answers_reads_as_none_and_is_written_whole() {
+        use crate::networktry::Answer;
+        for damaged in [
+            "{",
+            "",
+            "{\"version\":2,\"pools\":{}}",
+            "{\"version\":1,\"pools\":{\"team\":{\"found\":\"enforced\"}}}",
+        ] {
+            let (config, cluster) = a_pool_that_tries();
+            holds_answers(config.path(), damaged);
+            assert_eq!(
+                network(config.path()),
+                crate::networktry::Said::not_yet(),
+                "{damaged}"
+            );
+            crate::networktry::at_a_link(config.path(), &cluster.kubectl(), "team").unwrap();
+            assert_eq!(tries(&cluster), 1, "{damaged}");
+            assert_eq!(network(config.path()).answer, Answer::Enforced, "{damaged}");
+        }
+    }
+
+    /// What kubectl or the runner says of a try that failed is logged short and on one line.
+    #[test]
+    fn a_failed_trys_words_are_logged_short() {
+        #[derive(Clone, Default)]
+        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (config, cluster) = a_pool_that_tries();
+        std::fs::remove_file(cluster.path("tried.txt")).unwrap();
+        cluster.write("tried.said", &"many words\n".repeat(200));
+        let log = Log::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer({
+                let log = log.clone();
+                move || log.clone()
+            })
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            crate::networktry::again(config.path(), &cluster.kubectl(), "team").unwrap();
+        });
+        let written = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let said: Vec<_> = written
+            .lines()
+            .filter(|line| line.contains("could not try the network"))
+            .collect();
+        assert_eq!(said.len(), 1, "{written}");
+        assert!(said[0].contains("many words"), "{written}");
+        assert!(written.matches("many words").count() < 20, "{written}");
     }
 
     #[test]

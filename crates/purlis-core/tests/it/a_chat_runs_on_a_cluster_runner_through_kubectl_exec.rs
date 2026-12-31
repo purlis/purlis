@@ -1068,9 +1068,9 @@ fn the_command(purlis: &str, machine: &std::path::Path, args: &[&str]) -> (bool,
 }
 
 /// **The pool `team`'s runner tells a cluster that enforces network policies from one that
-/// doesn't.** kind's own network plugin enforces them, so the answer is enforced as it comes. No
-/// plugin here leaves them unenforced: a policy beside the operator's, letting the runner reach the
-/// second port too, gives the try what it would meet there, and taking it away gives it back.
+/// doesn't.** kind's own network plugin enforces them, so the answer is enforced as it comes. A
+/// further policy makes both ports answer, and taking it away gives the first answer back. Each
+/// time the first clear answer must be the right one: only an unclear try is made again.
 fn network_policies_are_checked_from_the_runner(
     config: &std::path::Path,
     kubectl: &Kubectl,
@@ -1079,14 +1079,17 @@ fn network_policies_are_checked_from_the_runner(
     use purlis_core::networktry::{self, Answer};
     let ours = purlis_core::pools::kubectl_here(config).expect("kubectl on this machine");
     let checked = |what: &str, wanted: Answer| {
-        eventually(what, || {
+        let answer = eventually(what, || {
             networktry::again(config, &ours, "team").expect("the runner is vouched for");
             let pools = purlis_core::runners::cluster_pools(config).unwrap();
             let team = pools.iter().find(|pool| pool.name() == "team").unwrap();
             let said = networktry::said_of(config, team);
-            (said.answer == wanted).then_some(())
+            (said.answer != Answer::NotChecked).then_some(said.answer)
         });
+        assert_eq!(answer, wanted, "{what}");
     };
+    // The network plugin applies a policy a moment after the cluster takes it.
+    let applied = || std::thread::sleep(Duration::from_secs(15));
     checked("the cluster enforces network policies", Answer::Enforced);
 
     let both = serde_json::json!({
@@ -1106,6 +1109,7 @@ fn network_policies_are_checked_from_the_runner(
             64 * 1024,
         )
         .expect("a policy that lets the runner reach the second port");
+    applied();
     checked("both ports answer the runner", Answer::NotEnforced);
     kubectl
         .run(
@@ -1120,6 +1124,7 @@ fn network_policies_are_checked_from_the_runner(
             64 * 1024,
         )
         .expect("the policy is taken away");
+    applied();
     checked("the second port is out of reach again", Answer::Enforced);
 }
 

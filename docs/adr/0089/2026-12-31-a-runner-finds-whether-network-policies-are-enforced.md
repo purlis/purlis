@@ -11,10 +11,13 @@ port, and keeps everything else in them.
    manifests applied over such an install would otherwise take those rules away.
 2. **The operator makes a third NetworkPolicy in a runner namespace, `purlis-network-try`**: the way
    out to port 8444 of its own pod. The policy on runner namespaces holds it to that exact shape.
-   No policy of a runner names 8445.
-3. **The desktop runs one fixed command in its own vouched runner**: 8444, 8445, then 8444 again,
-   and once more where the policies may not be applied yet. 8444 alone answering is enforced, both
-   answering is not, and anything else is not checked.
+   No policy of a runner names 8445. Where the cluster refuses this policy, the operator logs it and
+   serves the person's claims as before: it only informs.
+3. **The desktop runs one fixed command in its own vouched runner**: 8444, 8445, then 8444 again, in
+   at most three rounds. Two rounds in a row that agree give the answer, so one lost connection
+   never does. Rounds before "not enforced" are some seconds apart, since a policy may be applied
+   late. Anything else is not checked, and doesn't stand: the next runner tries, or the same one at
+   a link ten minutes on.
 4. **The answer only informs.** Nothing opens, closes or loosens by it. It counts for 24 hours, for
    its own cluster and operator pod.
 5. **A Pool's status names the operator pod and its address**, the address only where it is in a

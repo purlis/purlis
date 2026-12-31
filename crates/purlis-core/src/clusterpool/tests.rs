@@ -1002,7 +1002,7 @@ impl FakeCluster {
              if [ -f \"$d/claim.$n.fails\" ]; then cat \"$d/claim.$n.fails\" >&2; exit 1; fi\n\
              if [ -f \"$d/claim.$n.json\" ]; then cat \"$d/claim.$n.json\"; else cat \"$d/claim.json\"; fi;;\n\
              *'get pods'*) cat \"$d/pod.json\";;\n\
-             *'--network-try'*) cat \"$d/tried.txt\";;\n\
+             *'--network-try'*) cat \"$d/tried.said\" >&2 2>/dev/null; cat \"$d/tried.txt\";;\n\
              *'exec -i'*) cat \"$d/paired.txt\";;\n\
              *'delete claims'*) echo deleted;;\n\
              *'patch claims'*) echo patched;;\n\

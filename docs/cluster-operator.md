@@ -728,7 +728,7 @@ and kept when the release is uninstalled, as that one is:
   start `system:` or as the service account a `system:serviceaccount:<namespace>:<name>`
   requester names, and never the operator itself;
 - the operator makes or changes a quota only in a runner namespace, and only `purlis-person`.
-- the operator makes or changes a network policy in a runner namespace only as `purlis-forge-mint`, the way out to the mint's port, as `purlis-network-try`, the way out to port 8444 of the operator's pod, or as `purlis-deny-egress`, which selects every pod for egress and lets none out. Each is held to its exact shape: another port, another target or a further rule is refused.
+- the operator makes or changes a network policy in a runner namespace only as `purlis-forge-mint`, the way out to the mint's port, as `purlis-network-try`, the way out to port 8444 of the operator's pod, or as `purlis-deny-egress`, which selects every pod for egress and lets none out. `purlis-network-try` is held to its exact shape: another port, another target or a further rule is refused.
 
 The operator uses a runner namespace only while that policy's binding is in force, and only one
 made after it was, 30 seconds after the binding was made, as with Claims. It makes one only then,
@@ -769,9 +769,10 @@ namespace.
 purlis sets network policies for its runners, and the cluster's network plugin is what applies
 them. Some plugins don't. purlis tells you which is true of your cluster: once a runner is up,
 whenever a new one comes up, and when you press Check again, it makes a few short connections from
-the runner to two ports on the cluster operator that are used for nothing else. One is a port the
-runner's network policies allow and the other is one they don't. If only the allowed one answers,
-network policies are enforced. If both do, they aren't. Anything else is shown as not checked.
+the runner to two ports on the cluster operator that are used for nothing else, and compares what
+it finds with the runner's network policies. It says enforced or not enforced only when two rounds
+in a row agree. Anything else is shown as not checked, and is tried again by the next runner, or
+when this one links again after ten minutes.
 
 The answer is kept for 24 hours, for that cluster and that operator pod. It only informs: the pool
 works the same either way. If yours says they aren't enforced, ask whoever runs the cluster whether
@@ -787,6 +788,11 @@ connection as soon as it takes it: it sends, reads and logs nothing of it. Both 
 connections at once, 4 from one address. A Pool's `status.networkTry` names the operator's pod and
 its address. The address is left out where it isn't in a private range (`10.0.0.0/8`,
 `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`), and the check then says it can't use it.
+
+If purlis still says the operator or its definitions are older than this check once you have
+upgraded the chart, apply `operator/deploy/crds.yaml` too: Helm never upgrades definitions. Where
+the cluster refuses `purlis-network-try`, the operator logs it and serves claims as before, and the
+check says not checked.
 
 ## What it makes
 
