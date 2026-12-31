@@ -107,7 +107,7 @@ impl Looks {
         at: u64,
         tell: &mut dyn FnMut(&str, Reading),
     ) -> Option<Vec<String>> {
-        if places.hidden() {
+        if places.hidden() && at == u64::MAX {
             return None;
         }
         let pools = match places.pools() {
@@ -127,12 +127,13 @@ impl Looks {
             }
             let runner = match linked {
                 true => places.runner(&pool.name),
+                false if pool.engine == EngineAt::ThisMachine => places.runner(&pool.name),
                 false => RunnersPart::NotLinked,
             };
             let engine = match pool.engine {
                 EngineAt::Nowhere => EnginesPart::NoEngine,
-                EngineAt::ACluster => EnginesPart::NotRead,
-                EngineAt::AnotherMachine if !linked => EnginesPart::NotRead,
+                EngineAt::ACluster => places.engine(&pool.name),
+                EngineAt::AnotherMachine if !linked && due == Due::Runner => EnginesPart::NotRead,
                 _ if due == Due::Runner => EnginesPart::NotRead,
                 _ => places.engine(&pool.name),
             };
@@ -169,7 +170,7 @@ impl Looks {
             return Due::Whole;
         };
         let since = |then: Instant| now.saturating_duration_since(then);
-        if since(was.whole) >= self.every || was.older != pool.older {
+        if since(was.whole) >= self.every / 2 || was.older.len() < pool.older.len() {
             return Due::Whole;
         }
         // Another machine's engine was not reached while there was no link.
@@ -179,7 +180,7 @@ impl Looks {
                 _ => Due::Runner,
             };
         }
-        if linked && was.measuring && since(was.asked) >= MEASURED_WITHIN {
+        if linked && was.measuring && since(was.asked) >= MEASURED_WITHIN * 4 {
             return Due::Runner;
         }
         Due::Nothing

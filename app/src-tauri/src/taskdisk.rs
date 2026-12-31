@@ -84,9 +84,10 @@ pub(crate) fn look_with(held: &Held, read: &Read<'_>, pools: &ReadPool<'_>) {
         }
         // Read with no lock held.
         let answer = if let Some(pool) = held.chats().pool_of(task) {
+            asked.clear();
             asked
                 .entry(pool)
-                .or_insert_with_key(|pool| pools(pool).ok())
+                .or_insert_with_key(|pool| pools(pool).ok().or(Some((u64::MAX, u64::MAX))))
                 .ok_or_else(|| io::Error::other("the pool's runner did not say"))
         } else {
             // The folder it was started in, its branch folder: never where a command of its went.
@@ -95,6 +96,9 @@ pub(crate) fn look_with(held: &Held, read: &Read<'_>, pools: &ReadPool<'_>) {
             };
             read(&folder)
         };
+        if matches!(&answer, Ok((free, _)) if *free < 1_000_000_000) {
+            held.tasks().disks().watch().forget(task);
+        }
         let found = held.tasks().disks().watch().look(task, answer);
         match found {
             Found::Nothing => {}

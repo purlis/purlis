@@ -158,7 +158,7 @@ fn measured(projects: &Path, outputs: bool, through: &Through) -> Vec<Holder> {
         let theirs: Option<u64> = sizes.by_ref().take(many).sum();
         says(HolderKind::BranchFolders, theirs);
         if outputs.is_some() {
-            says(HolderKind::BuildOutputs, sizes.sum());
+            says(HolderKind::BuildOutputs, Some(sizes.flatten().sum()));
         }
         says(
             HolderKind::Repositories,
@@ -176,7 +176,7 @@ fn measured(projects: &Path, outputs: bool, through: &Through) -> Vec<Holder> {
     ] {
         let kept: Vec<PathBuf> = dirs.iter().map(|dir| data.join(dir)).collect();
         if kept.iter().all(|dir| is_absent(dir)) {
-            says(kind, Some(0));
+            says(kind, None);
             continue;
         }
         let there: Vec<PathBuf> = kept.into_iter().filter(|dir| on_this_disk(dir)).collect();
