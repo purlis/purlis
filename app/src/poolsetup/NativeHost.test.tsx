@@ -92,6 +92,15 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     expect(adding.mock.calls).toEqual([[true], [false]]);
   });
 
+  it("counts the seconds of an install, and says a sign-in may wait on the person", async () => {
+    core({ add_native_host: () => new Promise(() => undefined) });
+    render(<NativeHost />);
+    await connect();
+    await userEvent.click(await screen.findByRole("button", { name: "Trust and add" }));
+    expect(await screen.findByText(/approve a sign-in, approve it there/)).toBeInTheDocument();
+    expect(await screen.findByText("1 s", undefined, { timeout: 3000 })).toBeInTheDocument();
+  });
+
   it("says why a machine could not be met, and keeps what was typed", async () => {
     core({
       native_host_key: () => {

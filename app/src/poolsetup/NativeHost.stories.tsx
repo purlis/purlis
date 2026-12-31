@@ -9,7 +9,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { expectFocusInSight, tabInto, untilFocused } from "../stories.testkit";
+import { expectFocusInSight, pinnedNow, tabInto, untilFocused } from "../stories.testkit";
 import { NativeHost } from "./NativeHost";
 
 const KEY = {
@@ -120,6 +120,8 @@ export const NotIt: Story = {
 
 /** purlis is being installed there: its button waits, and keeps the keyboard. */
 export const Adding: Story = {
+  // The seconds it has run are counted from the window's clock.
+  decorators: [pinnedNow("2026-12-31T12:00:00Z")],
   parameters: { adding: true },
   play: async (context) => {
     await trusted(context);

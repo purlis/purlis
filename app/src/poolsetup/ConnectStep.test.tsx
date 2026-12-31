@@ -483,6 +483,30 @@ describe("ConnectStep", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_trust_and_create")).toBe(false);
   });
 
+  it("says a sign-in may wait on the person's agent while Docker there is checked", async () => {
+    core({ pool_setup_trust: () => new Promise(() => undefined) });
+    draw(
+      step({
+        next: {
+          id: "trust-machine",
+          label: "Trust this machine",
+          does: "Keeps this key for the pool.",
+          command: null,
+          url: null,
+        },
+        machine: {
+          ...tlsMachine(),
+          route: "ssh://sam@build-box",
+          host: "build-box",
+          over: "ssh",
+          key: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT },
+        },
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Trust this machine" }));
+    expect(await screen.findByText(/approve a sign-in, approve it there/)).toBeInTheDocument();
+  });
+
   it("says why a refused add was refused, and keeps going from the pool the core kept", async () => {
     const IMAGE = "ghcr.io/purlis/runner@sha256:" + "b".repeat(64);
     const kept = shown(step({ state: "attention" }));

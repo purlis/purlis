@@ -9,10 +9,14 @@ import { Button } from "../ui/button/Button";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { TextField } from "../ui/field/Field";
 import { routeOf } from "./ConnectStep";
-import { Action, Busy, Say, SeeWhat } from "./parts";
+import { MakingLine } from "./PoolStep";
+import { Action, APPROVE_SIGN_IN, Say, SeeWhat } from "./parts";
 
 /** Prints the host key's fingerprint on the machine itself, as Connect says for a Docker one. */
 const CHECK_THERE = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
+
+/** The install names no step of its own: its line says what it does and how long it has run. */
+const noStep = () => Promise.resolve(null);
 
 /** The machine's name in `route`: no user, no port. */
 function hostOf(route: string): string {
@@ -123,7 +127,11 @@ export function NativeHost({
         />
         {refused}
         {now.at === "adding" && (
-          <Busy>Installing purlis on {host}. This can take a few minutes.</Busy>
+          <MakingLine
+            pool={name.trim()}
+            readStep={noStep}
+            says={`Installing purlis on ${host}. This can take a few minutes. ${APPROVE_SIGN_IN}`}
+          />
         )}
         <Action
           does={`Keeps this key for pool ${name.trim()}, installs purlis in your account on ${host} and starts it there. purlis connects only to a machine showing this key.`}

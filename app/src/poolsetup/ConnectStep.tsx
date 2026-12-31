@@ -23,6 +23,7 @@ import { CodeBlock } from "../ui/code/CodeBlock";
 import { TextField } from "../ui/field/Field";
 import {
   Action,
+  APPROVE_SIGN_IN,
   Busy,
   Options,
   Recommended,
@@ -1116,6 +1117,8 @@ export function ConnectStep({
   // TLS, the pick with Options open says how to name its files; chosen SSH, it is read again.
   const refused =
     (step.cause === "plain-tcp" && chosenOver === undefined) || step.cause === "not-a-route";
+  /** Said beside each wait that signs in. */
+  const approve = over === "ssh" ? ` ${APPROVE_SIGN_IN}` : "";
   // Plain TCP and an address that isn't one are refusals of what was typed, never findings of
   // the machine: once the person chose a route they are only stale until the next read.
   const declined = step.cause === "plain-tcp" || step.cause === "not-a-route";
@@ -1232,15 +1235,17 @@ export function ConnectStep({
         <MakingLine
           pool={naming.trim() === "" ? recommended : naming.trim()}
           readStep={readStep}
-          says={`Checking Docker on ${host}, then making the pool's runner there. If it lacks the runner image, purlis downloads it there first, which can take up to an hour on a slow connection.`}
+          says={`Checking Docker on ${host}, then making the pool's runner there. If it lacks the runner image, purlis downloads it there first, which can take up to an hour on a slow connection.${approve}`}
         />
       )}
-      {pressing === "trusting" && <Busy>Checking Docker on {host}. This only reads.</Busy>}
+      {pressing === "trusting" && (
+        <Busy>{`Checking Docker on ${host}. This only reads.${approve}`}</Busy>
+      )}
       {pressing === "checking" && (
         <Busy>
           {madePool
-            ? `Checking ${host} again. If it lacks the runner image, purlis downloads it there first, which can take a few minutes.`
-            : `Checking ${host} again. This only reads.`}
+            ? `Checking ${host} again. If it lacks the runner image, purlis downloads it there first, which can take a few minutes.${approve}`
+            : `Checking ${host} again. This only reads.${approve}`}
         </Busy>
       )}
       {refused && (
