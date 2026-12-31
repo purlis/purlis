@@ -71,15 +71,24 @@ fn a_fingerprint_is_kept_in_lower_hex_and_shown_as_openssl_prints_it() {
 // ---------------------------------------------------------------------------------------------
 // Certificates made for a test, with the system's openssl, as dind makes its own.
 
-struct Pki {
+pub(crate) struct Pki {
     dir: tempfile::TempDir,
 }
 
 impl Pki {
     fn new() -> Pki {
-        let pki = Pki {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Pki::made_in(tempfile::tempdir().unwrap())
+    }
+
+    /// In a folder no chat writes, as [`held_from_chats`] wants a machine's files: beside this test
+    /// binary, and in no temporary folder.
+    pub(crate) fn out_of_chats_reach() -> Pki {
+        let beside = crate::testrun::profile_dir().expect("where this test was built");
+        Pki::made_in(tempfile::tempdir_in(beside).unwrap())
+    }
+
+    fn made_in(dir: tempfile::TempDir) -> Pki {
+        let pki = Pki { dir };
         pki.ca("ca");
         pki.ca("other-ca");
         pki.signed("server", "ca", "localhost", "DNS:localhost", "serverAuth");
@@ -201,7 +210,7 @@ impl Pki {
         ]);
     }
 
-    fn files(&self, client: &str) -> Files {
+    pub(crate) fn files(&self, client: &str) -> Files {
         Files::new(
             self.at("ca.pem"),
             self.at(&format!("{client}.pem")),
@@ -210,7 +219,7 @@ impl Pki {
         .unwrap()
     }
 
-    fn fingerprint(&self, ca: &str) -> Fingerprint {
+    pub(crate) fn fingerprint(&self, ca: &str) -> Fingerprint {
         read_ca(&self.at(&format!("{ca}.pem")), "box")
             .unwrap()
             .fingerprint
@@ -357,7 +366,12 @@ fn a_cas_subject_is_read_to_show_beside_its_fingerprint() {
 
 /// Serves `tcp` with `server`'s certificate, asking for a client certificate signed by `ca`, and
 /// answers Docker's ping where the handshake holds.
-fn serve(pki: &Pki, server: &str, ca: &str, mut tcp: std::os::unix::net::UnixStream) {
+pub(crate) fn serve(
+    pki: &Pki,
+    server: &str,
+    ca: &str,
+    mut tcp: impl Read + Write + Send + 'static,
+) {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     let provider = Arc::new(crate::tlsroute::ring_provider());

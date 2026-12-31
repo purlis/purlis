@@ -178,6 +178,21 @@ fn a_pool_made_and_not_tried_stays_a_pool_not_tried_yet() {
     assert_eq!(on.as_deref(), Some("dev-box"), "and Pool setup stays on it");
 }
 
+/// The pools kept before chats counted as tried are counted as the setup is moved, so one added
+/// after it is not among them.
+#[test]
+fn a_pool_added_once_the_setup_is_moved_is_not_counted_as_tried() {
+    let config = config();
+    a_pool_kept(config.path(), "docker-local");
+    older_file(config.path(), &json!({"version": 1, "kind": "docker"}));
+    assert_eq!(drafts(config.path()).len(), 1);
+
+    a_pool_kept(config.path(), "dev-box");
+
+    let untried = BTreeSet::from(["dev-box".to_owned()]);
+    assert_eq!(unfinished(config.path()).unwrap(), untried);
+}
+
 #[test]
 fn a_pool_made_by_hand_under_the_name_typed_stays_a_pool() {
     let config = config();
@@ -272,6 +287,31 @@ fn a_setup_an_older_purlis_keeps_there_later_is_moved_beside_the_first() {
     assert_eq!(drafts(config.path()).len(), 1);
     older_file(config.path(), &json!({"version": 1, "kind": "docker"}));
     assert_eq!(drafts(config.path()).len(), 2);
+}
+
+/// The setup an older purlis kept is the one the person was at last, whatever the clock said as
+/// another draft was started.
+#[test]
+fn a_setup_moved_beside_a_draft_that_started_later_is_the_one_pool_setup_is_on() {
+    let config = config();
+    let first = start(config.path(), |draft| {
+        draft.name = Some("first".into());
+        Ok(())
+    })
+    .unwrap();
+    let mut ahead = first.clone();
+    ahead.started = now() + 100_000;
+    write(config.path(), first.id(), &to_json(&ahead)).unwrap();
+    older_file(config.path(), &json!({"version": 1, "kind": "docker"}));
+
+    let found = drafts(config.path());
+
+    assert_eq!(found.len(), 2);
+    let last = found.last().unwrap();
+    assert_eq!(
+        (last.name.as_deref(), last.place),
+        (None, Some(Kind::Docker))
+    );
 }
 
 /* ---------- what can't be read ---------- */
@@ -392,6 +432,22 @@ fn a_setup_whose_old_keys_cannot_be_cleared_does_not_come_back_once_it_is_finish
     assert!(drafts(config.path()).is_empty());
     assert_eq!(file_now(config.path()).get("kind"), None);
     assert_eq!(marks(config.path()), 0);
+}
+
+#[test]
+fn a_setup_whose_old_keys_cannot_be_cleared_does_not_come_back_once_it_is_discarded() {
+    let config = config();
+    older_file(config.path(), &a_whole_setup());
+    let in_the_way = the_old_file_cannot_be_written(config.path());
+    let draft = all(config.path()).drafts.remove(0);
+
+    discard(config.path(), &draft).unwrap();
+
+    assert!(all(config.path()).drafts.is_empty(), "it came back");
+    for one in in_the_way {
+        std::fs::remove_file(one).unwrap();
+    }
+    assert!(drafts(config.path()).is_empty());
 }
 
 #[test]

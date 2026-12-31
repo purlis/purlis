@@ -28,12 +28,14 @@ and every write waited on the pools' lock, which an add on Docker holds for as l
    while it runs, so work found with nothing holding it means purlis closed in the middle.
 6. **Discarding a draft removes its file**, and so all it owns: the machine and its trust, the wait
    for an admin, the operator's image. *Add a pool…* carries the machine, the wait and the image over
-   to the new draft. purlis's own copies of a machine's TLS files go once no pool and no draft names
-   them, and never while a pool is added or a machine contacted.
+   to the new draft, and while a pool is being added, the machine without its trust. purlis's own
+   copies of a machine's TLS files go once no pool and no draft names them and they are a day old,
+   and never while a pool is added or a machine contacted.
 7. **No credential is kept.** An address that carries one is refused, and a refusal is kept without
    what was typed.
 8. **A draft goes once its pool is made.** The pool's own row takes over, and
-   `<config>/pool-setup-on.json` says which pool Pool setup is open on.
+   `<config>/pool-setup-on.json` says which pool Pool setup is open on. A cluster pool's own steps
+   read its cluster through the kubeconfig copy the pool keeps.
 9. **A draft that can't be read stops nothing else.** Pool setup names it, and the person starts
    another.
 

@@ -11,9 +11,13 @@ use std::ffi::OsString;
 
 use super::*;
 
+const A_DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// **Removes each folder of copies that no pool and no draft names.** What can't be told is kept:
 /// nothing goes while a pool is added or a machine contacted, which runs on files nothing names
-/// yet, nor where a pool, a draft or an older purlis's setup can't be read.
+/// yet, nor where a pool, a draft or an older purlis's setup can't be read, nor where a lock can't
+/// be had. Copies kept in the last day stay too: an older purlis adding a pool marks nothing while
+/// it runs on them.
 ///
 /// Called without the drafts' lock. The pools' lock is tried and never waited for: whatever holds
 /// it may be making the very pool that runs on these. The next sweep takes what this one left.
@@ -22,15 +26,15 @@ pub(in super::super) fn sweep(config: &Path) {
     if !is_a_folder(&kept) {
         return;
     }
-    let Some(_pools) = crate::machine::Lock::named_within(
+    let Some(pools) = crate::machine::Lock::named_within(
         config,
         crate::machine::RUNNERS_LOCK,
         std::time::Duration::ZERO,
     ) else {
         return;
     };
-    let _drafts = lock(config);
-    if running::any(config) {
+    let drafts = lock(config);
+    if !pools.held() || !drafts.held() || running::any(config) {
         return;
     }
     let Some(named) = named(config) else {
@@ -47,6 +51,9 @@ pub(in super::super) fn sweep(config: &Path) {
         if !is_a_copy || named.contains(&name) || !is_a_folder(&entry.path()) {
             continue;
         }
+        if !is_a_day_old(&entry.path()) {
+            continue;
+        }
         if let Err(why) = std::fs::remove_dir_all(entry.path())
             && why.kind() != std::io::ErrorKind::NotFound
         {
@@ -58,6 +65,14 @@ pub(in super::super) fn sweep(config: &Path) {
 /// A folder itself, and no link to one.
 fn is_a_folder(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
+/// Whether the folder was last written over a day ago. One whose time can't be told, or is ahead of
+/// the clock, wasn't.
+fn is_a_day_old(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder)
+        .and_then(|found| found.modified())
+        .is_ok_and(|written| written.elapsed().is_ok_and(|age| age > A_DAY))
 }
 
 /// Every name in the path of a TLS file some pool or draft runs on, or none where one of them

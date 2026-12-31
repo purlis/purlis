@@ -54,6 +54,26 @@ fn an_image() -> String {
     format!("{}@sha256:{}", install::OPERATOR_REPOSITORY, "d".repeat(64))
 }
 
+/// Sets when `path` was last written, a link itself and not what it names.
+fn written(path: &Path, at: std::time::SystemTime) {
+    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+    let since = at.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let at = Timespec {
+        tv_sec: since.as_secs().try_into().unwrap(),
+        tv_nsec: 0,
+    };
+    let times = Timestamps {
+        last_access: at,
+        last_modification: at,
+    };
+    utimensat(CWD, path, &times, AtFlags::SYMLINK_NOFOLLOW).unwrap();
+}
+
+fn two_days_old(path: &Path) {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    written(path, std::time::SystemTime::now() - 2 * day);
+}
+
 /// A machine trusted over TLS, on purlis's own copies of the files its Docker context named.
 fn a_machine_on_copies(config: &Path) -> (Chosen, PathBuf) {
     let docker = tempfile::tempdir().unwrap();
@@ -69,6 +89,7 @@ fn a_machine_on_copies(config: &Path) -> (Chosen, PathBuf) {
     };
     let kept = crate::dockercontext::keep_tls(config, &named, "lab.example").unwrap();
     let folder = kept.ca.parent().unwrap().to_path_buf();
+    two_days_old(&folder);
     let machine = Chosen {
         route: "tcp://lab.example:2376".into(),
         identity: None,
@@ -441,6 +462,61 @@ fn a_pool_removed_leaves_no_proof_to_the_next_of_its_name() {
     assert!(proved.tried.is_empty() && proved.skipped.is_empty());
 }
 
+/// The older of two drafts stays, and shows nothing of itself in the new pool's setup.
+#[test]
+fn add_a_pool_beside_an_older_draft_starts_with_none_of_its_answers() {
+    let config = config();
+    let named = |name: &str| {
+        drafts::start(config.path(), |draft| {
+            draft.name = Some(name.into());
+            draft.place = Some(Kind::Cluster);
+            Ok(())
+        })
+        .unwrap()
+    };
+    let older = named("older");
+    named("newer");
+
+    let left = start_adding(config.path()).unwrap().expect("one was left");
+
+    assert_eq!(left.name.as_deref(), Some("newer"));
+    let found = resumed(&here(config.path())).unwrap();
+    assert_eq!(found.name, None);
+    assert_eq!(read_choices(config.path()).unwrap().kind, None);
+    assert_ne!(found.draft.as_deref(), Some(older.id().as_str()));
+    assert!(drafts_of(config.path()).contains(&older));
+}
+
+/// Trust and create keeps the pin before its add, and takes it back where the add fails. It can't
+/// take it back from a draft started meanwhile.
+#[test]
+fn add_a_pool_while_one_is_added_carries_its_machine_and_not_what_that_add_keeps_of_it() {
+    let config = config();
+    let (machine, _) = a_machine_on_copies(config.path());
+    let trusted = Chosen {
+        trusted_tls: Some(crate::tlsroute::Pin {
+            ca: crate::tlsroute::Fingerprint::of_der(b"ca"),
+            engine: "ENGINE".into(),
+        }),
+        owned: true,
+        ..machine.clone()
+    };
+    a_draft_on(config.path(), trusted.clone());
+    let choices = read_choices(config.path()).unwrap();
+    let adding = (drafts::WorkKind::AddPool, None);
+    under_way(config.path(), &choices, adding, |_| {
+        start_adding(config.path()).unwrap();
+    })
+    .unwrap();
+    assert_eq!(read_choices(config.path()).unwrap().connect, Some(machine));
+
+    // With none under way it is the person's own trust, and is carried.
+    let other = self::config();
+    a_draft_on(other.path(), trusted.clone());
+    start_adding(other.path()).unwrap();
+    assert_eq!(read_choices(other.path()).unwrap().connect, Some(trusted));
+}
+
 /* ---------- the copies of a machine's TLS files ---------- */
 
 fn a_draft_on(config: &Path, machine: Chosen) -> Draft {
@@ -477,6 +553,12 @@ fn a_draft_that_names_a_folder_above_the_copies_costs_nothing_there() {
     std::fs::write(outside.path().join("ca.pem"), "theirs").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), kept.join("c".repeat(32))).unwrap();
+    // Old enough to go, all of them.
+    for name in ["not-a-copy".into(), "A".repeat(32), "b".repeat(32)] {
+        two_days_old(&kept.join(name));
+    }
+    #[cfg(unix)]
+    two_days_old(&kept.join("c".repeat(32)));
     choose_operator_image(config.path(), Some(&an_image())).unwrap();
     let home = crate::machine::dir(config.path());
 
@@ -546,6 +628,44 @@ fn copies_stay_while_a_draft_cannot_be_read_or_a_pool_is_being_changed() {
     drop(held);
     drafts::copies::sweep(config.path());
     assert!(!folder.exists());
+}
+
+/// An older purlis that adds a pool runs on copies nothing names yet, and marks no work.
+#[test]
+fn copies_kept_in_the_last_day_stay_and_go_once_they_are_older() {
+    let config = config();
+    let (machine, folder) = a_machine_on_copies(config.path());
+    let hour = std::time::Duration::from_secs(60 * 60);
+    let now = std::time::SystemTime::now();
+    for fresh in [now - hour, now - 23 * hour, now + 48 * hour] {
+        written(&folder, fresh);
+        let draft = a_draft_on(config.path(), machine.clone());
+        drafts::discard(config.path(), &draft).unwrap();
+        assert!(folder.join("key.pem").exists());
+    }
+
+    written(&folder, now - 25 * hour);
+    resumed(&here(config.path())).unwrap();
+    assert!(!folder.exists(), "they go with a later look at Pool setup");
+}
+
+/// Both locks it takes: a pool or a draft may be written while one of them can't be had.
+#[test]
+fn copies_stay_where_a_lock_cannot_be_had() {
+    for lock in [crate::machine::RUNNERS_LOCK, "pool-drafts.lock"] {
+        let config = config();
+        let (_, folder) = a_machine_on_copies(config.path());
+        // Made by the first one to take it.
+        drop(drafts::lock(config.path()));
+        let file = crate::machine::charterd(config.path()).join(lock);
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir(&file).unwrap();
+        drafts::copies::sweep(config.path());
+        assert!(folder.exists(), "{lock}");
+        std::fs::remove_dir(&file).unwrap();
+        drafts::copies::sweep(config.path());
+        assert!(!folder.exists(), "{lock}");
+    }
 }
 
 #[test]
@@ -667,25 +787,241 @@ fn a_trust_or_a_refusal_that_ends_late_is_in_no_draft_started_since() {
     assert_eq!(drafts_of(config.path()), [second]);
 }
 
-/// The window names the first of two drafts.
+/// Does `press`, and starts another draft at the first thing it asks of Docker, which waits for it.
+fn with_another_started_meanwhile<T: Send>(
+    stand: &doctoring::tests::Stand,
+    config: &Path,
+    press: impl FnOnce() -> T + Send,
+) -> (T, Draft) {
+    stand.set("waits", "");
+    std::thread::scope(|scope| {
+        let pressed = scope.spawn(press);
+        while !stand.has("asked") && !pressed.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let second = drafts::start(config, |draft| {
+            draft.name = Some("second".into());
+            Ok(())
+        })
+        .unwrap();
+        stand.set("go", "");
+        let answer = pressed.join().unwrap();
+        assert!(stand.has("asked"), "Docker was asked nothing");
+        (answer, second)
+    })
+}
+
+/// A machine whose Docker answers over TLS on this one, its address and its files in a draft.
+fn a_machine_that_answers(config: &Path) -> (std::sync::Arc<crate::tlsroute::tests::Pki>, Chosen) {
+    let pki = std::sync::Arc::new(crate::tlsroute::tests::Pki::out_of_chats_reach());
+    let answers = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = format!("tcp://localhost:{}", answers.local_addr().unwrap().port());
+    choose_machine(config, Some(&route), None).unwrap();
+    choose_tls_files(config, Some(pki.files("client"))).unwrap();
+    let chosen = read_choices(config).unwrap().connect.unwrap();
+    let served = pki.clone();
+    std::thread::spawn(move || {
+        // Once: each press meets the machine once.
+        let (tcp, _) = answers.accept().unwrap();
+        crate::tlsroute::tests::serve(&served, "server", "ca", tcp);
+    });
+    (pki, chosen)
+}
+
+/// The engine of [`a_machine_that_answers`], and the pool asked for there.
+fn a_stand() -> doctoring::tests::Stand {
+    let stand = doctoring::tests::Stand::new();
+    stand.set(
+        "info",
+        r#"{"ID":"ENGINE","OSType":"linux","Architecture":"x86_64","KernelVersion":"6.14.0-29-generic","OperatingSystem":"Ubuntu 24.04.3 LTS"}"#,
+    );
+    stand.set("no-room", "");
+    stand
+}
+
+fn a_pool_asked_for() -> asked::Asked {
+    asked::Asked {
+        name: "lab".into(),
+        image: format!("ghcr.io/purlis/purlis-runner@sha256:{}", "0".repeat(64)),
+        ..Default::default()
+    }
+}
+
+/// The draft Pool setup is on, as a window names it in a press.
+fn on_the_one_shown(config: &Path) -> On<'_> {
+    let shown = drafts::current(config).unwrap();
+    On::named(config, Some(shown.id().as_str())).unwrap()
+}
+
 #[test]
-fn an_add_keeps_its_refusal_in_the_draft_it_was_asked_in() {
+fn a_machine_trusted_late_is_trusted_in_the_draft_it_was_pressed_in() {
+    crate::unsteered!();
+    let config = config();
+    let (pki, chosen) = a_machine_that_answers(config.path());
+    let (stand, on) = (a_stand(), on_the_one_shown(config.path()));
+    let (docker, ca) = (stand.docker(), pki.fingerprint("ca").spelled());
+    let (answer, second) = with_another_started_meanwhile(&stand, config.path(), || {
+        connecting::trust_chosen(on, &docker, &chosen, &ca)
+    });
+    answer.unwrap().unwrap();
+    let [first, last] = &drafts_of(config.path())[..] else {
+        panic!("two drafts")
+    };
+    assert_eq!(last, &second);
+    let machine = first.machine.as_ref().unwrap();
+    assert_eq!(machine.trusted_tls.as_ref().unwrap().engine, "ENGINE");
+}
+
+#[test]
+fn trust_and_create_refused_late_takes_back_the_trust_in_its_own_draft_and_says_so_there() {
+    crate::unsteered!();
+    let config = config();
+    let (pki, chosen) = a_machine_that_answers(config.path());
+    let (stand, on) = (a_stand(), on_the_one_shown(config.path()));
+    let (docker, ca) = (stand.docker(), pki.fingerprint("ca").spelled());
+    let (asked, desktop) = (
+        a_pool_asked_for(),
+        crate::runners::sshhost::tests::a_desktop(),
+    );
+    let (answer, second) = with_another_started_meanwhile(&stand, config.path(), || {
+        connecting::trust_and_create(on, &docker, &chosen, &ca, true, &asked, &desktop)
+    });
+    let why = answer.unwrap_err();
+    let [first, last] = &drafts_of(config.path())[..] else {
+        panic!("two drafts")
+    };
+    assert_eq!(last, &second);
+    assert_eq!(first.machine.as_ref(), Some(&chosen), "{why}");
+    let refused = first.refused.as_ref().unwrap();
+    assert_eq!((refused.pool.as_str(), &refused.on), ("lab", &chosen.route));
+}
+
+#[test]
+fn an_add_refused_late_keeps_its_refusal_in_the_draft_it_was_asked_in() {
+    crate::unsteered!();
     let config = config();
     choose_kind(config.path(), Kind::Docker).unwrap();
-    let first = drafts::current(config.path()).unwrap();
-    let second = drafts::start(config.path(), |_| Ok(())).unwrap();
-    let on = On::named(config.path(), Some(first.id().as_str())).unwrap();
-    declined::kept_after::<()>(
-        on.again().unwrap(),
-        "builds",
+    let (stand, on) = (a_stand(), on_the_one_shown(config.path()));
+    let (docker, asked) = (stand.docker(), a_pool_asked_for());
+    let desktop = crate::runners::sshhost::tests::a_desktop();
+    let (answer, second) = with_another_started_meanwhile(&stand, config.path(), || {
+        asked::create_in_setup(on, &docker, &asked, &desktop)
+    });
+    answer.unwrap_err();
+    let [first, last] = &drafts_of(config.path())[..] else {
+        panic!("two drafts")
+    };
+    assert_eq!(last, &second);
+    assert_eq!(first.refused.as_ref().unwrap().pool, "lab");
+}
+
+/* ---------- a cluster pool's own kubeconfig ---------- */
+
+/// A kubectl that knows the context `team` in the file `own` alone, where its cluster runs purlis's
+/// operator for a teammate, and signs in to it with `plugin`. What it was asked is in `ran`.
+#[cfg(unix)]
+fn a_kubectl_for(own: &str, plugin: &Path, folder: &Path) -> crate::clusterpool::Kubectl {
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> '{ran}'
+case "$*" in
+  *"--kubeconfig {own} "*) ;;
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"another"}}],"current-context":"another"}}'; exit 0 ;;
+  *) echo 'error: context "team" does not exist' >&2; exit 1 ;;
+esac
+case "$*" in
+  *"config view --minify --output json") printf '%s' '{{"contexts":[{{"name":"team","context":{{"user":"ada"}}}}],"users":[{{"name":"ada","user":{{"exec":{{"command":"{plugin}"}}}}}}],"current-context":"team"}}' ;;
+  *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
+  *"api-resources --api-group runners.purlis.dev --output name") printf 'claims.runners.purlis.dev\npools.runners.purlis.dev\n' ;;
+  *"auth can-i"*) echo no; exit 1 ;;
+  *) echo 'Error from server (Forbidden): forbidden' >&2; exit 1 ;;
+esac
+"#,
+        ran = folder.join("ran").display(),
+        plugin = plugin.display(),
+    );
+    crate::clusterpool::Kubectl::at(stand_in::program(folder, "kubectl", &script))
+}
+
+/// Its setup was on a kubeconfig that isn't the default one, with a plugin in a folder the person
+/// named, and the draft that said so went as the pool was made. So it did on an upgrade.
+#[cfg(unix)]
+#[test]
+fn a_made_cluster_pools_setup_reads_its_cluster_through_the_pools_own_kubeconfig() {
+    let own = "/home/ada/.kube/config";
+    for upgraded in [false, true] {
+        let (config, folder) = (config(), tempfile::tempdir().unwrap());
+        crate::runners::tests::a_cluster_pool_in(config.path());
+        let chosen = folder.path().join("chosen.yaml");
+        std::fs::write(&chosen, "apiVersion: v1\n").unwrap();
+        if upgraded {
+            older_file(
+                config.path(),
+                &serde_json::json!({
+                    "version": 1, "kind": "cluster", "context": "team", "kubeconfig": chosen,
+                    "plugin_dir": folder.path(), "pool": "team", "tried_from_chats": 4,
+                }),
+            );
+        } else {
+            choose_cluster_in(config.path(), Some(&chosen), "team").unwrap();
+            choose_pool(config.path(), "team").unwrap();
+        }
+        let plugin = stand_in::program(folder.path(), "a-plugin", "#!/bin/sh\n");
+        let kubectl = a_kubectl_for(own, &plugin, folder.path());
+        let here = Here {
+            kubectl: Ok(&kubectl),
+            ..here(config.path())
+        };
+
+        let setup = resumed(&here).unwrap().setup;
+
+        assert_eq!(setup.pool.as_deref(), Some("team"));
+        assert_eq!(setup.contexts.names, ["team"]);
+        assert_eq!(setup.contexts.kubeconfig.as_deref(), Some(own));
+        for id in [StepId::Where, StepId::Check, StepId::Install] {
+            let step = setup.step(id).unwrap();
+            assert_eq!(step.state, StepState::Done, "{step:?}");
+        }
+        assert_ne!(
+            setup.step(StepId::Signins).unwrap().state,
+            StepState::Later,
+            "Sign-ins opens"
+        );
+        let ran = std::fs::read_to_string(folder.path().join("ran")).unwrap();
+        for run in ran.lines() {
+            assert!(run.contains(&format!("--kubeconfig {own} ")), "{run}");
+        }
+    }
+}
+
+/* ---------- which pool Pool setup is on ---------- */
+
+/// It is where a window was, so it costs nothing but that.
+#[test]
+fn a_damaged_note_of_the_pool_pool_setup_is_on_is_none_and_is_written_over() {
+    let config = config();
+    a_pool_kept(config.path(), "dev-box");
+    for damaged in [
+        "{",
         "",
-        Err(Refused::Other("no room".into())),
-        |()| true,
-    )
-    .unwrap_err();
-    let found = drafts_of(config.path());
-    assert_eq!(found.iter().filter(|one| one.refused.is_some()).count(), 1);
-    assert_eq!(found.last(), Some(&second));
+        "[]",
+        r#"{"version":2,"pool":"dev-box"}"#,
+        r#"{"version":1}"#,
+    ] {
+        choose_pool(config.path(), "dev-box").unwrap();
+        purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+            .unwrap()
+            .replace_file("pool-setup-on.json", damaged.as_bytes())
+            .unwrap();
+        let found = resumed(&here(config.path())).unwrap();
+        assert_eq!(found.setup.pool, None, "{damaged}");
+        assert_eq!(found.setup.others, ["dev-box"], "the pool stands");
+        assert_eq!(start_adding(config.path()).unwrap(), None);
+
+        choose_pool(config.path(), "dev-box").unwrap();
+        let found = resumed(&here(config.path())).unwrap();
+        assert_eq!(found.setup.pool.as_deref(), Some("dev-box"), "{damaged}");
+    }
 }
 
 /* ---------- the name typed, as the window sends it ---------- */

@@ -362,6 +362,10 @@ function MadePool({
   );
 }
 
+/** What Create says where another window started another setup in the place of the one pressed in. */
+const SETUP_REPLACED =
+  "Another window changed this setup, so no pool was made. Check it, then create the pool.";
+
 /** The Pool step: a name and its own button, with image and limits under Options (#4481). */
 export function PoolStep({
   step,
@@ -387,6 +391,8 @@ export function PoolStep({
   // starts a draft, and the next is of that one before the setup is read again.
   const shownDraft = shown.draft ?? null;
   const holds = useRef({ draft: shownDraft, name: shown.name });
+  // The draft a name typed here started, where none was shown.
+  const started = useRef<string | null>(null);
   useEffect(() => {
     if (holds.current.draft !== shownDraft) holds.current = { draft: shownDraft, name: shown.name };
   }, [shownDraft, shown.name]);
@@ -404,6 +410,7 @@ export function PoolStep({
         const { draft, name: was } = holds.current;
         const answer = await commands.poolSetupName(draft, was, name);
         if (answer.status === "ok") {
+          if (draft === null) started.current = answer.data;
           holds.current = { draft: answer.data, name };
           return;
         }
@@ -412,7 +419,8 @@ export function PoolStep({
         if (now.status === "ok")
           holds.current = { draft: now.data.draft ?? null, name: now.data.name };
       } catch {
-        // It never reached purlis, so nothing changed there: the next one is held to the same.
+        // It never reached purlis, so nothing changed there: the next one is held to the same, and
+        // Create sends this one again.
       }
     };
     const mine: Promise<void> = (kept.current?.then(ask) ?? ask()).then(() => {
@@ -527,6 +535,7 @@ export function PoolStep({
     if (using === "") return adding.set({ making: false, refused: IMAGE_NOT_NAMED });
     if (wanted === undefined)
       return adding.set({ making: false, refused: "A limit under Options isn't a whole number." });
+    const from = holds.current.draft;
     keep();
     // This press's Start (#8489): the steps its make takes are read by it while it waits.
     const start = mintStartId();
@@ -541,8 +550,24 @@ export function PoolStep({
       changed();
       return;
     }
-    // The draft it is made from is the one the name just typed went to.
+    // The draft it is made from is the one the name just typed went to, and never one another
+    // window put in its place since the press: that one is shown first.
+    const replaced = () => {
+      const { draft } = holds.current;
+      if (draft === from || (from === null && draft === started.current)) return false;
+      adding.set({ making: false, refused: SETUP_REPLACED });
+      changed();
+      return true;
+    };
     await kept.current;
+    if (replaced()) return;
+    // A name refused or lost on its way is sent once more.
+    if (adding.typed !== undefined && (adding.typed.trim() || null) !== holds.current.name) {
+      unkept.current = adding.typed;
+      keep();
+      await kept.current;
+      if (replaced()) return;
+    }
     const answer = await commands.poolSetupCreate(holds.current.draft, wanted, start);
     if (answer.status === "error") return adding.set({ making: false, refused: answer.error });
     if (answer.data.breaks.length > 0)

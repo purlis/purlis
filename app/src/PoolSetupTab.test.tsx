@@ -553,6 +553,125 @@ describe("PoolSetup", () => {
     expect(kept().at(-1)).toEqual({ draft: null, shown: null, name: "dev-box" });
   });
 
+  // What the window sent of each name, with a clock the test moves.
+  const typing = async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const create = () => user.click(screen.getByRole("button", { name: "Create the pool" }));
+    return { box, user, create };
+  };
+  const sent = (calls: { cmd: string; args?: unknown }[], cmd: string) =>
+    calls.filter((call) => call.cmd === cmd).map((call) => call.args);
+
+  it("makes no pool from the draft another window put in this one's place, and shows that one", async () => {
+    let now = { ...CHOSEN, draft: "01mine", name: "dev" };
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        now = { ...CHOSEN, draft: "01theirs", name: "theirs" };
+        throw "This setup changed since it was shown.";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    const read = () => sent(calls, "pool_setup").length;
+    await user.type(box, "-box");
+    const before = read();
+    await create();
+    expect(await screen.findByText(/Another window changed this setup/)).toBeTruthy();
+    expect(sent(calls, "pool_setup_create")).toEqual([]);
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: "01mine", shown: "dev", name: "dev-box" },
+    ]);
+    // Read by the press, by the refused name, and to show what is there now.
+    await waitFor(() => expect(read()).toBeGreaterThanOrEqual(before + 3));
+    // Checked, it is made from the one shown now.
+    await create();
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([{ draft: "01theirs" }]),
+    );
+  });
+
+  it("sends a name again at Create where another window's name was in its place", async () => {
+    let now = { ...CHOSEN, draft: "01mine", name: "dev" };
+    let moved = true;
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        if (!moved) return "01mine";
+        moved = false;
+        now = { ...now, name: "theirs" };
+        throw "This setup changed since it was shown.";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "-box");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toHaveLength(1);
+    await create();
+    await waitFor(() => expect(sent(calls, "pool_setup_create")).toHaveLength(1));
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: "01mine", shown: "dev", name: "dev-box" },
+      { draft: "01mine", shown: "theirs", name: "dev-box" },
+    ]);
+  });
+
+  it("sends a name again at Create where it never reached purlis", async () => {
+    let reaches = false;
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => {
+        if (!reaches) throw new Error("the window lost purlis");
+        return "01first";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toHaveLength(1);
+    reaches = true;
+    await create();
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([{ draft: "01first" }]),
+    );
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: null, shown: null, name: "dev" },
+      { draft: null, shown: null, name: "dev" },
+    ]);
+  });
+
+  it("holds a second name until the first is answered, and names the draft that one started", async () => {
+    const answers: ((id: string) => void)[] = [];
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => new Promise((answer) => answers.push(answer)),
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    await user.type(box, "-box");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toEqual([{ draft: null, shown: null, name: "dev" }]);
+    await create();
+    answers[0]?.("01first");
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_name")[1]).toEqual({
+        draft: "01first",
+        shown: "dev",
+        name: "dev-box",
+      }),
+    );
+    expect(sent(calls, "pool_setup_create")).toEqual([]);
+    answers[1]?.("01first");
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([
+        { draft: "01first", adding: { name: "dev-box" } },
+      ]),
+    );
+    expect(sent(calls, "pool_setup_name")).toHaveLength(2);
+  });
+
   it("names a pool being set up that can't be read, and goes on with another (ADR 0144)", async () => {
     core(() => ({
       ...CHOSEN,

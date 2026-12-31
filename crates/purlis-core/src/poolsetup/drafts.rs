@@ -412,7 +412,7 @@ pub(super) fn save(config: &Path, shown: Option<&Draft>, mut draft: Draft) -> Re
 
 /// **Starts `next` in the place of the draft `shown`**, which is then discarded: `next` is written
 /// first, so what it carries over is never no draft's, and both under one lock, so no change to
-/// `shown` is lost between them.
+/// `shown` is lost between them. A blank one is written too: Pool setup is on it, and on no older one.
 pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(), Refused> {
     hold_no_credential(&mut next)?;
     {
@@ -421,14 +421,9 @@ pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(
             return Err(moved_since_shown());
         }
         next.started = after_every_other(config, next.started);
-        let starts = !next.is_blank();
-        if starts {
-            write(config, &next.id, &to_json(&next))?;
-        }
+        write(config, &next.id, &to_json(&next))?;
         remove(config, shown).inspect_err(|_| {
-            if starts {
-                let _ = std::fs::remove_file(folder(config).join(next.id.file()));
-            }
+            let _ = std::fs::remove_file(folder(config).join(next.id.file()));
         })?;
     }
     copies::sweep(config);
@@ -439,7 +434,8 @@ pub(super) fn replace(config: &Path, shown: &Draft, mut next: Draft) -> Result<(
 /// not the one shown; one already gone is discarded.
 ///
 /// purlis's copies of its machine's TLS files go with it, unless a pool or another draft runs on
-/// them, or a machine is being contacted or a pool added: then they go once that has ended.
+/// them, or a machine is being contacted or a pool added: then they go once that has ended. Copies
+/// kept less than a day ago go once they are a day old ([`copies::sweep`]).
 pub fn discard(config: &Path, shown: &Draft) -> Result<(), Refused> {
     {
         let _locked = lock(config);

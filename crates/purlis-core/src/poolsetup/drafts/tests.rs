@@ -666,32 +666,53 @@ fn only_started(config: &Path, draft: &Draft) -> u64 {
     on_disk(config, draft.id())["started"].as_u64().unwrap()
 }
 
-/// An answer given while a new pool's setup starts is refused or kept, and never dropped unsaid.
+/// An answer given while a new pool's setup starts is refused or kept, and never dropped unsaid:
+/// given first, given after, and given between the look at the draft and its going.
 #[test]
 fn an_answer_given_as_a_draft_is_replaced_is_never_lost_unsaid() {
-    for _ in 0..40 {
-        let config = config();
-        let shown = start(config.path(), a_cluster).unwrap();
-        let together = Barrier::new(2);
-        let (kept, replaced) = std::thread::scope(|scope| {
-            let answer = scope.spawn(|| {
-                together.wait();
-                change(config.path(), &shown, |one| {
-                    one.name = Some("builds".into());
-                    Ok(())
-                })
-                .is_ok()
-            });
-            together.wait();
-            let mut next = Draft::new();
-            next.cluster.image = Some("an image".into());
-            let replaced = replace(config.path(), &shown, next).is_ok();
-            (answer.join().unwrap(), replaced)
+    let answer = |config: &Path, shown: &Draft| {
+        change(config, shown, |one| {
+            one.name = Some("builds".into());
+            Ok(())
+        })
+    };
+    let next = || {
+        let mut next = Draft::new();
+        next.cluster.image = Some("an image".into());
+        next
+    };
+
+    let first = config();
+    let shown = start(first.path(), a_cluster).unwrap();
+    let answered = answer(first.path(), &shown).unwrap();
+    assert!(replace(first.path(), &shown, next()).is_err());
+    assert_eq!(all(first.path()).drafts, [answered]);
+
+    let after = config();
+    let shown = start(after.path(), a_cluster).unwrap();
+    replace(after.path(), &shown, next()).unwrap();
+    assert!(answer(after.path(), &shown).is_err());
+    assert_eq!(only(after.path()).name, None);
+
+    let between = config();
+    let shown = start(between.path(), a_cluster).unwrap();
+    let held = lock(between.path());
+    let (starts, started) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let replaced = scope.spawn(|| {
+            starts.send(()).unwrap();
+            replace(between.path(), &shown, next())
         });
-        assert_ne!(
-            kept, replaced,
-            "one of the two goes through, and the other is told"
-        );
-        assert_eq!(all(config.path()).drafts.len(), 1);
-    }
+        started.recv().unwrap();
+        // Long enough for all it would do without the lock.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let files = std::fs::read_dir(folder(between.path())).unwrap().count();
+        assert_eq!(files, 1, "nothing is written before it has the lock");
+        let mut answered = on_disk(between.path(), shown.id());
+        answered["name"] = json!("builds");
+        overwrite(between.path(), shown.id(), &answered.to_string());
+        drop(held);
+        assert!(replaced.join().unwrap().is_err());
+    });
+    assert_eq!(only(between.path()).name.as_deref(), Some("builds"));
 }

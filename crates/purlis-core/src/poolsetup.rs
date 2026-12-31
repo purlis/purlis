@@ -1741,6 +1741,10 @@ pub fn read_pressed(
             .find(|one| one.name() == name),
         None => None,
     };
+    let choices = match pool.filter(|_| kept.is_none()) {
+        Some(name) => on_its_own_kubeconfig(here.config, name, choices)?,
+        None => choices,
+    };
     // On another machine where the pool is, or a new pool's choice on Where says so; the other
     // kinds are told apart below, once the pool and the contexts are read ([`kind_of`]).
     let remote = match (&kept, pool) {
@@ -1972,6 +1976,22 @@ pub fn read_pressed(
         cluster,
     };
     Ok(of(kind, &facts, &choices))
+}
+
+/// **`choices`, for the steps of the cluster pool `name`**: its cluster is read through the copy of
+/// its kubeconfig's context that the pool keeps, as its runner is, whatever a draft says or no
+/// longer says. That copy names each credential plugin by its whole path, so no folder is needed.
+fn on_its_own_kubeconfig(config: &Path, name: &str, choices: Choices) -> Result<Choices, Refused> {
+    let pools = runners::cluster_pools(config)?;
+    Ok(match pools.iter().find(|one| one.name() == name) {
+        Some(own) => Choices {
+            kubeconfig: Some(own.kubeconfig().to_path_buf()),
+            context: Some(own.context().to_owned()),
+            plugin_dir: None,
+            ..choices
+        },
+        None => choices,
+    })
 }
 
 /// **What a finding of Connect says**, in Pool setup's words: the same wherever it is shown.
@@ -3213,6 +3233,8 @@ pub fn resumed_pressed(here: &Here<'_>, pressed: Option<Pressed>) -> Result<Resu
     let mut setup = read_pressed(here, on, pressed)?;
     let noticed = on.is_some() && on != choices.pool.as_deref();
     let recommended = recommended_name(&kept);
+    // What an earlier sweep left, as too new or in use.
+    drafts::copies::sweep(here.config);
     setup.others = kept
         .into_iter()
         .filter(|name| setup.pool.as_ref() != Some(name))
@@ -3382,13 +3404,23 @@ fn proved_since_chats(config: &Path, made: Option<&str>) -> Result<proved::Prove
 
 /// Discards the draft `choices` were read from, where anything was chosen in it that a new pool
 /// starts without. **The machine, the wait for an admin and the operator's image are carried into
-/// the new one**, as they name what the person checked, whatever pool is next.
+/// the new one**, as they name what the person checked, whatever pool is next. While a pool is being
+/// added from it, what that add keeps of the machine is its own until it is over, so the machine is
+/// carried as it is before it is trusted.
 fn replace_the_draft(config: &Path, choices: Choices) -> Result<(), Refused> {
     let Some(old) = choices.draft else {
         return Ok(());
     };
     let mut carried = drafts::Draft::new();
     carried.machine.clone_from(&old.machine);
+    let is_adding = |work: &drafts::Work| work.kind == drafts::WorkKind::AddPool;
+    if let Some(machine) = carried.machine.as_mut()
+        && old.work().iter().any(is_adding)
+    {
+        machine.trusted = None;
+        machine.trusted_tls = None;
+        machine.owned = false;
+    }
     carried.admin.clone_from(&old.admin);
     carried.cluster.image.clone_from(&old.cluster.image);
     if carried.has_the_answers_of(&old) {

@@ -907,4 +907,4 @@ pub fn engine_holds(
 pub mod pool;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
