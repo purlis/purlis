@@ -26,7 +26,8 @@ use purlis_core::dispatchrecord::{ABOVE_MAX_HOPS, Dispatches};
 use purlis_core::forge::accounts;
 use purlis_core::forge::confirmed::{self, Admission, AsThePerson, ConfirmedRepo, Serving};
 use purlis_core::forge::createdbranches::{
-    AtMerge, CreatedBranch, HeadToMerge, NameHold, Pushes, Standing, Via, merge_standing_in,
+    AtMerge, CreatedBranch, HeadToMerge, NameHold, NotOwned, Pushes, Standing, Via,
+    merge_standing_in,
 };
 use purlis_core::forge::credential::chatroute::ChatRoute;
 use purlis_core::forge::proxy::listener::PushGate;
@@ -617,9 +618,24 @@ impl ConfirmedRecorded {
             (Some(by), Vouched::NotReady(who)) if may_merge => by.title_of(who),
             _ => None,
         };
-        let base = may_merge
+        // Asked too of a merge that wants only the reach, so it is not said to want nothing else.
+        let wants_the_reach = matches!(
+            standing,
+            Standing::Not(Some(NotOwned::MoreThanOneStep {
+                the_key_alone: true,
+                ..
+            }))
+        );
+        let base = (may_merge || wants_the_reach)
             .then(|| {
                 pushes.base_held_from(project_id, chat, head, &|owner| {
+                    judged.as_ref().and_then(|by| by.title_of(owner))
+                })
+            })
+            .flatten();
+        let below = may_merge
+            .then(|| {
+                pushes.pushed_below(chat, head, &|owner| {
                     judged.as_ref().and_then(|by| by.title_of(owner))
                 })
             })
@@ -630,6 +646,7 @@ impl ConfirmedRecorded {
             who_can,
             not_ready_by,
             base,
+            below,
         }
     }
 }
@@ -1352,6 +1369,113 @@ mod tests {
         assert_eq!(owner("github.com", 77, "one").as_deref(), Some("chat-1"));
     }
 
+    /// **As shipped, two steps are held** (Q-B3): the project's committed key, with this thread the
+    /// app's, moves nothing through the records and the policy a route of the app reads. The gate
+    /// alone keeps it out: lifted, the same merge is the chat's to make, and no push is.
+    #[test]
+    fn as_shipped_a_chat_two_steps_above_a_head_does_not_stand_to_merge_it_whatever_the_key_says() {
+        use purlis_core::dispatchrecord::{
+            self, Asker, ChatRef, Mode, Opening, Place, Worker, Worktree,
+        };
+        use purlis_core::enforcement;
+        use purlis_core::forge::createdbranches::{HeadToMerge, NotOwned, Standing};
+
+        /// The thread is no longer the app's, however the test ends.
+        struct InTheApp;
+        impl Drop for InTheApp {
+            fn drop(&mut self) {
+                enforcement::merge_lineage_accepted_on_this_thread(None);
+                enforcement::in_the_app_on_this_thread(None);
+            }
+        }
+
+        let config = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        let key = "[merge_lineage]\nreach = \"any\"\n";
+        std::fs::write(project.join(purlis_core::plane::MANIFEST), key).unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        let chat = |id: &str| ChatRef {
+            chat: 1,
+            id: Some(id.to_owned()),
+            name: format!("the {id}"),
+            persona: Some("builder".into()),
+        };
+        for (asker, worker) in [("top", "middle"), ("middle", "low")] {
+            let opening = Opening {
+                mode: Mode::Task,
+                asker: Asker {
+                    chat: chat(asker),
+                    workspace: Some("alpha".into()),
+                    ..Asker::default()
+                },
+                persona: Some("builder".into()),
+                worker: Worker {
+                    chat: chat(worker),
+                    ..Worker::default()
+                },
+                task: None,
+                place: Place {
+                    workspace: Some("alpha".into()),
+                    worktree: Some(Worktree {
+                        repo: "app".into(),
+                        piece: worker.into(),
+                        branch: Some(format!("task/{worker}")),
+                        there_before: false,
+                        removed: None,
+                        kept: Vec::new(),
+                        rest: Default::default(),
+                    }),
+                    ..Place::default()
+                },
+                brief: "do it".into(),
+                report_owed: true,
+            };
+            dispatchrecord::open(&project, opening, jiff::Timestamp::now()).unwrap();
+        }
+        let tip = "1".repeat(40);
+        recorded.record_created(
+            &project,
+            "low",
+            &[CreatedBranch {
+                host: "github.com".into(),
+                repo: "acme/app".into(),
+                repo_id: Some(7),
+                branch: "task/low".into(),
+                tip: tip.clone(),
+                fast_forward_only: false,
+            }],
+        );
+        let stands = |chat: &str| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch: "task/low",
+                sha: &tip,
+                request: None,
+                base_ref: None,
+            };
+            recorded.standing(&project, chat, &head, &[]).standing
+        };
+
+        let _in_the_app = InTheApp;
+        enforcement::in_the_app_on_this_thread(Some(true));
+        enforcement::merge_lineage_accepted_on_this_thread(Some(&project));
+        assert_eq!(
+            stands("top"),
+            Standing::Not(Some(NotOwned::MoreThanOneStep {
+                owner: Some("the low".to_owned()),
+                the_key_alone: true,
+            }))
+        );
+        assert_eq!(stands("middle"), Standing::RunningTask(tip.clone()));
+
+        let _lifted = enforcement::lift_merge_lineage_gate();
+        assert_eq!(stands("top"), Standing::RunningTask(tip.clone()));
+        let pushes = |chat: &str| recorded.own_tip(&project, chat, "github.com", 7, "task/low");
+        assert_eq!(pushes("top"), None, "the reach is a merge's alone");
+    }
+
     /// The route's own closure (`own_tip`, what `with_tips` calls at every update): a parent takes
     /// up the branch purlis cut for its ended direct child (ADR 0128, amended 2026-11-24), and
     /// nothing wider, through the production wiring and the app's own dispatch records.
@@ -1438,6 +1562,18 @@ mod tests {
             };
             recorded.standing(&project, chat, &head, &[]).standing
         };
+        // Whether a chat below `chat` pushed the head (#10668).
+        let pushed_below = |chat: &str| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch: "task/work",
+                sha: &"1".repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            recorded.standing(&project, chat, &head, &[]).below
+        };
         let not = |why| Standing::Not(Some(why));
         let own = || {
             Standing::Own(OwnedTip {
@@ -1453,6 +1589,9 @@ mod tests {
             Standing::RunningTask("1".repeat(40))
         );
         assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
+        assert!(pushed_below("parent").is_some(), "running");
+        assert_eq!(pushed_below("child"), None, "its own push");
+        assert_eq!(pushed_below("stranger"), None, "not its to merge");
         let not_cut = NotOwned::NotCut {
             branch: "task/other".to_owned(),
         };
@@ -1477,6 +1616,8 @@ mod tests {
             own(),
             "its ended task's"
         );
+        assert!(pushed_below("parent").is_some(), "ended, and still not its");
+        assert_eq!(pushed_below("child"), None);
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);

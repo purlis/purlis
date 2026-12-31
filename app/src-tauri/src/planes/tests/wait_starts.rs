@@ -417,6 +417,33 @@ fn a_waiting_task_that_could_not_be_put_to_sleep_ends_and_its_asking_chat_is_tol
     assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
 }
 
+/// R-203 (#11136): one that waits already is not put to sleep over work it may have left running.
+#[test]
+fn a_waiting_task_on_a_harness_that_hides_its_own_work_ends_at_rest_and_is_never_put_to_sleep() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = a_task_heard_at_rest(&world.held, world.dir.path(), asker, Owed::Due);
+    world.dispatched_on_its_branch(asker, task, |_| {});
+    let record = world.record(task).id;
+    assert!(dispatchrecord::starts_waiting(world.held.root(), &record, 12).expect("written"));
+    world.held.chats().owes(task, Owed::Waiting { request: 12 });
+
+    world.turn_ends(task);
+
+    assert!(
+        !world.host.hibernated().contains(&task),
+        "it was put to sleep"
+    );
+    assert!(world.held.chats().recorded_chat(task).is_none(), "it ended");
+    let words = words_for(&world.held, asker);
+    assert_eq!(words.len(), 1, "{words:?}");
+    let why = format!(
+        "can't wait on request 12: its harness doesn't say what work it leaves running. For a fix \
+         round, dispatch a new task on `{BRANCH}`, or tell the person."
+    );
+    assert!(words[0].contains(&why), "{words:?}");
+}
+
 /// R-090, D7.1.
 #[test]
 fn a_task_with_no_open_chat_that_may_wake_it_ends_at_its_report() {
@@ -712,4 +739,179 @@ fn a_task_that_reported_blocked_and_then_done_with_no_open_request_ends_at_that_
     world.reports(task, Outcome::Done);
 
     world.ended_at_its_report(task);
+}
+
+impl World {
+    /// A task of `asker`'s that reported blocked and whose turn is over, its request open since.
+    fn a_blocked_task(&self, asker: u32) -> u32 {
+        let task = self.a_task(asker, |_| {});
+        self.reports(task, Outcome::Blocked);
+        self.turn_ends(task);
+        assert_eq!(self.owes(task), Some(Owed::Again), "precondition");
+        self.is_pushed();
+        self.opens_into("main");
+        task
+    }
+
+    /// `task`, which the person took over, reports `done`: it ends at that report and never waits,
+    /// and its chat stays open, as it is theirs.
+    fn reports_done_and_stays_the_persons(&self, task: u32) {
+        a_turn_begins(&self.held, task);
+        self.reports(task, Outcome::Done);
+        assert_eq!(self.owes(task), Some(Owed::Sent));
+        let record = self.record(task);
+        assert!(!record.running(), "its dispatch ended");
+        assert!(record.waits.is_none(), "{:?}", record.waits);
+        self.turn_ends(task);
+        assert!(!sleeps(&self.host, &self.held, task), "it sleeps");
+        assert!(self.held.chats().recorded_chat(task).is_some(), "it closed");
+        assert!(!self.held.tasks().ledger().ending(task), "it is to end");
+    }
+}
+
+/// #11132: the person is driving it.
+#[test]
+fn a_blocked_task_the_person_typed_in_never_waits_at_its_later_done_report() {
+    let world = World::new();
+    let task = world.a_blocked_task(world.a_chat());
+    crate::dispatched::person_typed(&world.held, task, b"go on\r", Some(Some(5)));
+
+    world.reports_done_and_stays_the_persons(task);
+}
+
+/// #11132: as [`a_blocked_task_the_person_typed_in_never_waits_at_its_later_done_report`], with no
+/// key of theirs.
+#[test]
+fn a_blocked_task_the_person_stopped_and_resumed_never_waits_at_its_later_done_report() {
+    let world = World::new();
+    let task = world.a_blocked_task(world.a_chat());
+    let id = world.held.chats().id_of(task);
+    let way = crate::stopping::Way::Now;
+    let acts = crate::stopping::record_in_a_test(&world.held, task, way, false, || ());
+    crate::stopping::carry_out_in_a_test(&world.held, acts.expect("pressed"));
+    crate::dispatched::woke_later::settled();
+    assert!(world.held.chats().recorded_chat(task).is_none(), "stopped");
+
+    let resumed = crate::resumed_ended(&world.held, task, STARTING).expect("it is resumed");
+
+    let task = resumed.session;
+    assert_eq!(world.held.chats().id_of(task), id, "the same chat");
+    assert_eq!(world.owes(task), Some(Owed::Again), "precondition");
+    heard_from_the_woken_run(&world.held, task);
+    world.reports_done_and_stays_the_persons(task);
+}
+
+impl World {
+    /// `task`, which waits on `request`, was not put to sleep as it came to rest: it ended, and its
+    /// asking chat was told `why` and what to do for a fix.
+    fn ended_unslept(&self, asker: u32, task: u32, request: u64, why: &str) {
+        assert!(
+            !self.host.hibernated().contains(&task),
+            "it was put to sleep"
+        );
+        assert!(self.held.chats().recorded_chat(task).is_none(), "it ended");
+        let words = words_for(&self.held, asker);
+        assert_eq!(words.len(), 1, "{words:?}");
+        let why = format!(
+            "can't wait on request {request}: {why}. For a fix round, dispatch a new task on \
+             `{BRANCH}`, or tell the person."
+        );
+        assert!(words[0].contains(&why), "{words:?}");
+    }
+
+    /// A task of `asker`'s on Codex, which says nothing of the work it leaves running, waiting on
+    /// request 12 in a turn.
+    fn a_codex_task_waiting(&self, asker: u32) -> u32 {
+        let task = a_task_heard_at_rest(&self.held, self.dir.path(), asker, Owed::Due);
+        self.dispatched_on_its_branch(asker, task, |_| {});
+        let record = self.record(task).id;
+        assert!(dispatchrecord::starts_waiting(self.held.root(), &record, 12).expect("written"));
+        self.held.chats().owes(task, Owed::Waiting { request: 12 });
+        task
+    }
+}
+
+/// R-204 (#11132): one that waits already, on a runner since.
+#[test]
+fn a_waiting_task_on_a_runner_ends_at_rest_and_its_asking_chat_is_told_why() {
+    let world = World::new();
+    let (asker, task, request) = world.a_waiting_task();
+    world.host.runs_on_pool(task, "builds");
+
+    world.turn_ends(task);
+
+    world.ended_unslept(asker, task, request, "it runs on a runner");
+}
+
+/// R-203 (#11132): one that waits already, whose conversation is not known any more.
+#[test]
+fn a_waiting_task_that_cannot_be_resumed_ends_at_rest_and_its_asking_chat_is_told_why() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = world.a_task_no_harness_resumes(asker);
+
+    world.turn_ends(task);
+
+    let why = "its harness can't pick its conversation up again";
+    world.ended_unslept(asker, task, 12, why);
+}
+
+/// #11132: a lasting reason ends no task under work of its own.
+#[test]
+fn a_waiting_task_that_can_never_sleep_waits_awake_while_work_of_its_own_is_out() {
+    let world = World::new();
+    let (asker, task, _) = world.a_waiting_task();
+    world.host.runs_on_pool(task, "builds");
+    let shell = purlis_core::ownwork::Said {
+        shells: 1,
+        ..Default::default()
+    };
+
+    its_turn_ends_with(&world.held, task, shell);
+
+    assert!(world.held.chats().recorded_chat(task).is_some(), "it ended");
+    assert_eq!(words_for(&world.held, asker), [""; 0]);
+}
+
+/// #11132: what lets it stay awake clears just before the act reads its facts.
+#[test]
+fn a_waiting_task_that_hides_its_own_work_is_not_put_to_sleep_as_what_held_it_awake_clears() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = world.a_codex_task_waiting(asker);
+    // A line of purlis's is about to start a turn of it.
+    let now = world.held.looked_now();
+    world.held.lines_typed().typed(task, now);
+    let gate = crate::planes::tests_pause::hold_a_hibernation_before_it_reads(world.held.root());
+
+    let ended = purlis_core::state::Event::Stop;
+    heard(&world.held, task, ended, Default::default());
+    gate.reached();
+    world.held.lines_typed().forget(task);
+    gate.open();
+    crate::dispatched::woke_later::settled();
+
+    let why = "its harness doesn't say what work it leaves running";
+    world.ended_unslept(asker, task, 12, why);
+}
+
+impl World {
+    /// A task of `asker`'s waiting on request 12 in a turn, on a program purlis knows no harness of.
+    fn a_task_no_harness_resumes(&self, asker: u32) -> u32 {
+        let mut chat = one_chat_on("/bin/cat").chats.remove(0);
+        chat.cwd = Some(self.dir.path().join("plane/workspaces/alpha"));
+        let started = self.held.chats().start(&chat, STARTING);
+        let task = started.expect("the host starts it");
+        let owes = HandedFrom {
+            report: Owed::Waiting { request: 12 },
+            ..owed_its_report_by(asker)
+        };
+        self.held.chats().handed_from_for_tests(task, owes);
+        self.dispatched_on_its_branch(asker, task, |_| {});
+        let record = self.record(task).id;
+        assert!(dispatchrecord::starts_waiting(self.held.root(), &record, 12).expect("written"));
+        let facts = crate::hibernation::facts_of(&self.held, task, false);
+        assert!(!facts.resumes_by_id, "precondition");
+        task
+    }
 }

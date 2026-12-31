@@ -364,14 +364,12 @@ again.
 - **A dialog goes in `DialogsInFront` (a project's) or `DialogEdges` (the window's)**. One whose way
   out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
   waits on is still given. Its Close mounts the part anew, so one that is always there and opens
-  itself (the palette) goes on listening.
+  itself (the palette) goes on listening. Each stands in a place of its own, by where it is
+  written, so one that fails as it closes leaves what is typed in another. Where Close gives an
+  answer, `closeSays` says which before it is pressed (#11035).
 - **A dialog a window's notice opens goes in `DialogEdges` by itself**, so the notice stays, and
   that stays drawn while no dialog is up: one may fail as it closes. `app/src/edges.guard.test.tsx`
-  reads what `NoticeList` holds, down to each dialog, and fails on one without. Eight places have
-  none yet, and an error there still takes the window (#11035): `MidTurn` from `SessionBusNotice`,
-  `RemovePool` from `PoolPinChangedNotice`, `ForgeGitLabSignIn` and `ForgeDeviceSignIn` from
-  `ForgeSignInEnded`, and on the welcome page `ForgeTokenSignIn` from `YourRepos` and from
-  `ForgeSignIn`, and `ForgeDeviceSignIn` and `ForgeGitLabSignIn` from `ForgeBrowserSignIn`.
+  reads what `NoticeList` holds, down to each dialog, and fails on one without.
 - **Add none for a smaller part.** A part gets one only where the rest can be used without it.
 
 ## Tables, list rows and tree rows share one style each (DS-3)
@@ -503,6 +501,8 @@ no list of roles or classes to let one through.
   all of them in every file, a busy `isDisabled` in a dialog's `main`, `alternative` or `cancel`
   (#9835; a `cancel` says `unavailable`), a `disabled` a function was given handed on to `isDisabled` (`props.disabled`, `disabled || x`),
   and a one-word button's `pendingSays`.
+- **`repeats`** marks a button that is meant to be pressed again and again (Next match, Zoom in), so
+  that it is never taken for a person who is stuck (#10805, `ui/gettingStuck.ts`).
 - **Stories hold it** (`Button.stories.tsx`, `docs/component-stories.md`): each variant, size and
   state, Allow beside Keep blocked, a row of one size, the icon buttons and a toggle, each walked
   by the keyboard and checked by axe in Chromium and WebKit.
@@ -1678,6 +1678,8 @@ Every other dialog stays modal, and a click outside one answers nothing.
 | `summary`                       | what the footer says before its answers, in the quiet tier                                                                                                                                                                                                                                    |
 | `size`, `height`                | the width's size, and a height of its own                                                                                                                                                                                                                                                     |
 | `className`                     | a hook for what is inside it and for the tests, never its size or place                                                                                                                                                                                                                       |
+| `screen`                        | its place on Usage data's fixed list of screens (#10805, `ui/gettingStuck.ts`), so that getting stuck in it is counted under a yes; none tells nothing, and a dialog about a vault, the sandbox or a permission never has one                                                                 |
+| `done`                          | what the dialog is for is under way and goes on without it (a question already sent), so closing it is not counted as leaving it unfinished                                                                                                                                                   |
 
 - **Answers a part of the body owns** (a guided sign-in's Test and Create, `VaultSignIn`) are
   drawn by it with `DialogAnswers`, in the footer, in their places, instead of the dialog's own.
@@ -1729,6 +1731,10 @@ answer has landed. It holds no content of its own (the first is an open prerequi
 | `cancel`, `main`, `alternative`              | the answers, as the family's, whose `onPress` may return a promise          |
 | `summary`, `size`, `className`, `afterClose` | as a dialog's                                                               |
 
+- **One question that comes by itself is not one**: a project's approval (`ApprovePlane.tsx`).
+  It follows the person's own opening of a project, so it is up at once rather than after a quiet
+  window, and only its yes waits `SETTLE_MS`, by the Inbox rows' `useSettledPlace`; Cancel
+  answers at once (#11035).
 - **Stories hold it** (`RaisedAlert.stories.tsx`): raised with no press, a press before it
   settles refused, Esc keeping the rules; and its content changing while it is up, in Chromium
   and WebKit, with axe.

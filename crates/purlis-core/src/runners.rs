@@ -1802,6 +1802,8 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
+    // So does what was said of its full disk (#10752).
+    crate::poolroom::had_room(name);
     // A choice left behind must never stop a removal, which has already changed the record.
     if let Err(why) = crate::poolsetup::forget_pool_locked(config_root, name) {
         tracing::warn!("purlis: pool {name}'s Pool setup choices are kept: {why}");
@@ -3374,9 +3376,13 @@ impl ClusterPool {
         }
     }
 
-    /// `kubectl`, pointed at this pool's kubeconfig and context.
+    /// `kubectl`, pointed at this pool's kubeconfig and context, and holding the programs its
+    /// runs start, which are judged again before the first of them (#11088).
     pub fn kubectl(&self, kubectl: &Kubectl) -> Kubectl {
-        kubectl.clone().pointed_at(&self.kubeconfig, &self.context)
+        kubectl
+            .clone()
+            .pointed_at(&self.kubeconfig, &self.context)
+            .holding(self.holds.iter().cloned())
     }
 }
 

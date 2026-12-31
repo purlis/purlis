@@ -15,8 +15,8 @@
 //! What being wrapped whole changes, from what [`super::claude`] says of a chat on its own:
 //!
 //! - **Its hooks, its MCP servers and its own process run inside.** So they reach the hook socket
-//!   through the wrap, and nothing that waits for a chat is denied
-//!   ([`super::Denied::and_what_waits_for_a_chat`]), as for Codex.
+//!   through the wrap, and are handed what waits for the chat over it, as Codex's are
+//!   ([`crate::dispatched::What::WaitingReports`]).
 //! - **Its traffic goes through the proxy**, its model's among it, whichever version it is, so
 //!   the project's hosts must list its model's (the `model-providers` preset does). What it
 //!   would send on its own account past that list is off ([`QUIET_ENV`]).

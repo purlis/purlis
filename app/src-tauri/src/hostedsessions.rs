@@ -147,6 +147,10 @@ pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Ve
 /// number of its own (#4470).
 pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
+/// How much longer a request for a folder waits than any other answer (#10328): the runner may
+/// first wait up to 20 seconds for a look at its disk and 5 for a closed program to end.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(30);
+
 /// How long the window waits for its host's word of what a chat's prompt holds, the wait for the link
 /// included (#10601). It asks more than once before it types the line for a phone's message, and the
 /// host waits 30 seconds for all of that: past them the phone is told that it is not known whether
@@ -453,6 +457,10 @@ struct Patience {
     waited: Duration,
     /// How much longer it may be made, once.
     more: Option<Duration>,
+    /// How much longer the runner's making room may make it (#10752): what a runner takes at most.
+    for_room: Duration,
+    /// When it was last asked whether the runner makes room.
+    looked: Instant,
     /// The step that says the start waits on a busy runner, while it does.
     busy: Option<purlis_session_protocol::steps::Step>,
 }
@@ -467,7 +475,22 @@ impl Patience {
                 .get()
                 .then(|| A_BUSY_RUNNER_HAS.saturating_sub(within))
                 .filter(|more| !more.is_zero()),
+            for_room: purlis_host::MAKING_ROOM_WITHIN,
+            looked: Instant::now(),
             busy: None,
+        }
+    }
+
+    /// **The time since the last look is not counted where the runner `makes_room`** (#10752): it
+    /// says that it works on this, and answers once it is done.
+    fn looks(&mut self, makes_room: bool) {
+        let since = self.looked.elapsed();
+        self.looked += since;
+        if makes_room {
+            let more = since.min(self.for_room);
+            self.for_room -= more;
+            self.until += more;
+            self.waited += more;
         }
     }
 
@@ -499,6 +522,34 @@ impl Patience {
         if let Some(busy) = self.busy.take() {
             busy.gave_up();
         }
+    }
+}
+
+/// **The step that says a pool's runner makes room on its disk** (#10752), while it says it does:
+/// asked on each look of a send's wait or a start's.
+#[derive(Default)]
+struct MakingRoom(Option<purlis_session_protocol::steps::Step>);
+
+impl MakingRoom {
+    fn looks(&mut self, shared: &Shared) {
+        use purlis_session_protocol::steps::{Name, begin};
+        if !shared.runner_makes_room.load(Ordering::SeqCst) {
+            self.ends();
+        } else if self.0.is_none() {
+            self.0 = Some(begin(Name::MakingRoom));
+        }
+    }
+
+    fn ends(&mut self) {
+        if let Some(step) = self.0.take() {
+            step.done();
+        }
+    }
+}
+
+impl Drop for MakingRoom {
+    fn drop(&mut self) {
+        self.ends();
     }
 }
 
@@ -2092,6 +2143,9 @@ pub(crate) struct NotSent {
     /// The commits its refusal is about: what the runner said it lacks (`missing_base`, 1.109), or
     /// what this window knows it does where it was sent no bundle (#10411).
     pub(crate) lacks: Vec<String>,
+    /// What a refusal for want of room says of the runner's disk (#10752), until its words are
+    /// said of the pool.
+    pub(crate) no_room: Option<Box<session::RefusalData>>,
 }
 
 impl NotSent {
@@ -2118,6 +2172,7 @@ impl From<String> for NotSent {
             code: String::new(),
             went: false,
             lacks: Vec::new(),
+            no_room: None,
         }
     }
 }
@@ -2157,6 +2212,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         .refusal()
         .and_then(|refusal| refusal.data.as_ref())
         .map_or_else(Vec::new, |data| data.oids.clone());
+    let no_room = why.refusal().and_then(no_room_of);
     // The link ended before the host answered (#8495).
     let ended = matches!(why, session::CallError::Closed(_));
     NotSent {
@@ -2168,7 +2224,14 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         code,
         went: false,
         lacks,
+        no_room,
     }
+}
+
+/// What `refusal` says of the runner's disk, where it is for want of room.
+fn no_room_of(refusal: &session::Refusal) -> Option<Box<session::RefusalData>> {
+    (refusal.code == session::NO_ROOM)
+        .then(|| Box::new(refusal.data.as_deref().cloned().unwrap_or_default()))
 }
 
 /// A send whose code stream or link ended under it (#8495), said as `why`.
@@ -2625,6 +2688,9 @@ struct Shared {
     runner_cuts: std::sync::atomic::AtomicBool,
     /// Whether it says it will not link to it again.
     runner_gave_up: std::sync::atomic::AtomicBool,
+    /// Whether the runner says it makes room on its disk for a send or a start of this link
+    /// (1.140, #10752). Two at once share the one word.
+    runner_makes_room: std::sync::atomic::AtomicBool,
     /// Who is told what this link hears of the runner its host relays it to (#2496).
     reconnects: Mutex<Vec<Reconnects>>,
     /// Who holds each project again once the host says the runner it relays this link to no
@@ -3813,6 +3879,8 @@ impl HostLink {
             purlis_session_protocol::steps::Name::StartProgramCall,
         );
         let start = with_this_threads_start(start);
+        // A shell is started on a full runner too, so one says nothing of its room.
+        let asks_for_room = start.kind == ProgramKind::Harness;
         let named = start
             .start
             .as_deref()
@@ -3837,7 +3905,12 @@ impl HostLink {
                 }
             }
         });
+        let mut making_room = MakingRoom::default();
         let said = loop {
+            step.inside(|| making_room.looks(&self.shared));
+            if let Some(waits) = &mut waits {
+                waits.looks(self.shared.runner_makes_room.load(Ordering::SeqCst));
+            }
             match answer.recv_timeout(LOOKS_FOR_A_CANCEL_EVERY) {
                 Ok(said) => {
                     if let Some(waits) = &mut waits {
@@ -3890,6 +3963,7 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         };
+        drop(making_room);
         let answer = said.map_err(|why| {
             why.refusal().cloned().unwrap_or_else(|| session::Refusal {
                 code: String::new(),
@@ -3897,6 +3971,21 @@ impl HostLink {
                 data: None,
             })
         });
+        // Said once for the pool, in the words its Notice has (#10752).
+        let answer = match (answer, self.pool_reached()) {
+            (Err(refusal), Some(pool)) => Err(match no_room_of(&refusal) {
+                Some(data) => session::Refusal {
+                    why: purlis_core::poolroom::refused(pool, &data),
+                    ..refusal
+                },
+                None => refusal,
+            }),
+            (Ok(answer), Some(pool)) if asks_for_room => {
+                purlis_core::poolroom::had_room(pool);
+                Ok(answer)
+            }
+            (answer, _) => answer,
+        };
         // A Cancel the host answers with its own refusal is a cancel, not a refused start.
         if matches!(&answer, Err(refusal) if refusal.code == CANCELLED) {
             step.cancelled();
@@ -3992,13 +4081,17 @@ impl HostLink {
         // pool's Code send time.
         step.gives_up_within(held.within);
         held.tells(progress.as_ref());
-        self.send_in_its_step(step, bundle, held, move |client, transfer| {
+        let sent = self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_cut(&project, &repo, transfer, refs, checkout, given, shallow)
                     .await
             })
-        })
+        });
+        if let (Ok(_), Some(pool)) = (&sent, self.pool_reached()) {
+            purlis_core::poolroom::had_room(pool);
+        }
+        sent
     }
 
     /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
@@ -4249,6 +4342,33 @@ impl HostLink {
         })? {
             Answer::Clones { repos, origins } => Ok(Some((repos, origins))),
             _ => Err("the runner did not say which clones it holds".to_owned()),
+        }
+    }
+
+    /// Whether the runner knows the request for a folder whose work is fetched (1.141, #10328).
+    pub(crate) fn lets_folders_go(&self) -> bool {
+        self.version() >= session::LETS_FOLDERS_GO
+    }
+
+    /// **What became of the branch folder `asked` names in `project`**, whose work this machine
+    /// has fetched (1.141, #10328): the runner decides it. `None` from a host before 1.141, which
+    /// keeps its folders. It waits longer than for any answer, as the runner may first wait for a
+    /// closed program to end, or for a look at its disk.
+    pub(crate) fn let_folder_go(
+        &self,
+        project: &str,
+        asked: session::FetchedFolder,
+    ) -> Result<Option<session::FolderCameTo>, String> {
+        if !self.lets_folders_go() {
+            return Ok(None);
+        }
+        let command = Command::LetFolderGo {
+            project: project.to_owned(),
+            fetched: asked,
+        };
+        match self.call_within(command, self.answer_within() + LETS_GO_WITHIN)? {
+            Answer::FolderLetGo { came_to } => Ok(Some(came_to)),
+            _ => Err("the runner did not say what became of a folder".to_owned()),
         }
     }
 
@@ -4524,6 +4644,13 @@ impl HostLink {
             went: went.load(Ordering::SeqCst),
             ..not_sent
         });
+        // Said once for the pool, in the words its Notice has (#10752).
+        let sent = sent.map_err(|mut not_sent| {
+            if let Some((data, pool)) = not_sent.no_room.take().zip(self.pool_reached()) {
+                not_sent.why = purlis_core::poolroom::refused(pool, &data);
+            }
+            not_sent
+        });
         // **The runner gave the send up at the time it was held to** (#9928): that is this pool's
         // Longest code send, said as the limit it is, with what to raise it to, and kept for the
         // attempt as one, never the runner's bare `out_of_time`.
@@ -4682,7 +4809,9 @@ impl HostLink {
             let _ = moved.send(moving.await);
         });
         let out_of_time = || E::from("the host did not finish moving the code in time".to_owned());
+        let mut making_room = MakingRoom::default();
         let outcome = loop {
+            making_room.looks(&self.shared);
             let left = until.saturating_duration_since(Instant::now());
             match outcome.recv_timeout(left.min(LOOKS_FOR_A_CANCEL_EVERY)) {
                 Ok(outcome) => break outcome,
@@ -4718,6 +4847,7 @@ impl HostLink {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
         };
+        drop(making_room);
         // However it ended, nothing of it is left running: one out of its time would otherwise
         // wait on, holding its stream (a fetch at its first read, say).
         moving.abort();
@@ -5907,6 +6037,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     hears.home().moved();
                 }
             }
+            Told::Pushed(Pushed::MakingRoom { going }) => {
+                shared.runner_makes_room.store(going, Ordering::SeqCst);
+            }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -5951,6 +6084,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 // The runner that comes back is asked what it can do before it is told.
                 shared.runner_resumes.store(false, Ordering::SeqCst);
                 shared.runner_cuts.store(false, Ordering::SeqCst);
+                shared.runner_makes_room.store(false, Ordering::SeqCst);
                 if key_changed || gone || refused || host_key_changed {
                     shared.runner_gave_up.store(true, Ordering::SeqCst);
                 }
@@ -6126,6 +6260,8 @@ pub struct HostedSessions {
     kept_on_the_runner: bool,
     /// What the runner held of each repository after the window last sent it (#2046).
     sent: Arc<crate::runnercode::Sent>,
+    /// What the runner was asked to let go of (#10328).
+    folders_asked: crate::runnercode::fetchedfolders::Asked,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::RunnerLinesHeard>>>,
@@ -6191,6 +6327,7 @@ impl HostedSessions {
             left_unread: std::sync::atomic::AtomicBool::new(false),
             kept_on_the_runner: false,
             sent: Arc::default(),
+            folders_asked: Default::default(),
             skill_runs: Arc::default(),
             asks: Arc::default(),
         }
@@ -6541,6 +6678,17 @@ impl HostedSessions {
             return Err(OLDER_THAN_BRANCH_FOLDERS.to_owned());
         }
         if !named.its_code_is_there {
+            // Before the branch is sent: one checked out there is not moved by a send (#10328).
+            if let Some(pool) = link.pool_reached().map(pool_named) {
+                let there = crate::runnercode::fetchedfolders::There {
+                    link,
+                    project,
+                    root: &self.root,
+                    pool,
+                    sent: &self.sent,
+                };
+                crate::runnercode::fetchedfolders::makes_way(&there, &workspace, &folder)?;
+            }
             crate::runnercode::send_branch(
                 link,
                 project,
@@ -8135,6 +8283,8 @@ const NOTHING_STARTED: &[&str] = &[
     // A relay's link to the runner that is down or stopped (1.109, #9345): nothing was sent on.
     session::NOT_LINKED,
     session::LINK_STOPPED,
+    // Refused before anything of it was made (1.140, #10752).
+    session::NO_ROOM,
 ];
 
 /// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).
@@ -8491,6 +8641,10 @@ impl SessionHost for HostedSessions {
             named.workspace.as_deref(),
             leaving,
         )?;
+        // Until the runner has the chat, no fetch asks for the folder it will stand in (#10328).
+        let _starting = stands_in
+            .as_ref()
+            .map(|(workspace, folder)| self.folders_asked.starts(workspace, folder));
         let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
@@ -9167,6 +9321,26 @@ impl SessionHost for HostedSessions {
 
     fn fetch_back_left(&self, workspace: &str, pool: &str) -> Vec<String> {
         self.fetches_back(workspace, pool, true)
+    }
+
+    fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+        if !self.kept_on_the_runner {
+            return;
+        }
+        if let Ok((link, project)) = self.link() {
+            let there = crate::runnercode::fetchedfolders::There {
+                link: &link,
+                project: &project,
+                root: &self.root,
+                pool,
+                sent: &self.sent,
+            };
+            crate::runnercode::fetchedfolders::let_go(&there, workspace, &self.folders_asked);
+        }
+    }
+
+    fn chat_ended_on(&self, _pool: &str) {
+        self.folders_asked.forget();
     }
 
     /// Over this project's own link to the chat's fresh runner.

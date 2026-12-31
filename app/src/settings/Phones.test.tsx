@@ -13,6 +13,7 @@ import type {
   PhoneShown,
   PhonesShown,
 } from "../bindings";
+import { SETTLE_MS } from "../noticeSettle";
 import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { agoSaid, routeSaid } from "./phones";
@@ -177,6 +178,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
   Reflect.deleteProperty(globalThis, GLOBAL);
 });
 
@@ -307,6 +309,7 @@ describe("the chats from before what purlis knows of their secrets", () => {
   });
 
   it("lets phones be shown the one pressed and no other, and takes it back, in its place", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     older = OLDER;
     const page = await phonesPage();
     const first = await press(page, "Footer links");
@@ -322,6 +325,7 @@ describe("the chats from before what purlis knows of their secrets", () => {
     expect(await press(page, "Release notes")).toBeVisible();
     expect(rows(page)).toEqual(["Footer links", "Release notes"]);
 
+    act(() => vi.advanceTimersByTime(SETTLE_MS + 1));
     await userEvent.click(back);
 
     expect(
@@ -329,6 +333,162 @@ describe("the chats from before what purlis knows of their secrets", () => {
     ).toBeVisible();
     expect(sent.at(-1)?.args).toEqual({ ...args, whole: false });
     expect(await press(page, "Footer links")).toBeVisible();
+  });
+
+  describe.each(["pointer", "keyboard"])("pressed twice by the %s", (by) => {
+    const pressIt = async (button: HTMLElement) => {
+      if (by === "pointer") await userEvent.click(button);
+      else {
+        act(() => button.focus());
+        await userEvent.keyboard("{Enter}");
+      }
+    };
+
+    it.each([
+      {
+        from: "Stop showing",
+        to: "Show on phones",
+        shown: true,
+        said: "Phones now show only the conversation of Footer links.",
+        next: "Press Show on phones to show all of it.",
+      },
+      {
+        from: "Show on phones",
+        to: "Stop showing",
+        shown: false,
+        said: "Phones now show all of Footer links.",
+        next: "Press Stop showing to take it back.",
+      },
+    ])("acts on $from once, and on $to once it was there to read", async (one) => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      older = [{ ...OLDER[0], shown: one.shown }, OLDER[1]];
+      const page = await phonesPage();
+      const button = await within(page).findByRole("button", {
+        name: `${one.from}: Footer links`,
+      });
+
+      await pressIt(button);
+      // The core has answered: the other press stands in its place, and is no longer held.
+      await waitFor(() => expect(button).toHaveAccessibleName(`${one.to}: Footer links`));
+      await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled", "true"));
+      await pressIt(button);
+
+      expect(sent.map(({ args }) => args.whole)).toEqual([!one.shown]);
+      expect(
+        await within(page).findByText(
+          `${one.said} The button had just changed, so your last press did nothing. ${one.next}`,
+        ),
+      ).toBeVisible();
+      expect(button).toHaveAccessibleName(`${one.to}: Footer links`);
+
+      act(() => vi.advanceTimersByTime(SETTLE_MS + 1));
+      await pressIt(button);
+      await waitFor(() =>
+        expect(sent.map(({ args }) => args.whole)).toEqual([!one.shown, one.shown]),
+      );
+    });
+  });
+
+  const HELD = /^Phones now show all of Footer links\. The button had just changed, so your last/;
+  /** The list read again finds Footer links shown whole, with no press here. */
+  const shownElsewhere = async (page: HTMLElement) => {
+    older = older.map((one) => (one.chat === "c3" ? { ...one, shown: true } : one));
+    await readAgain();
+    return within(page).findByRole("button", { name: "Stop showing: Footer links" });
+  };
+
+  it.each([
+    { does: "holds", when: "just before", after: SETTLE_MS - 1, whole: [true], said: HELD },
+    {
+      does: "acts on",
+      when: "just after",
+      after: SETTLE_MS + 1,
+      whole: [true, false],
+      said: "Phones now show only the conversation of Footer links.",
+    },
+  ])("$does a press $when the row has settled", async ({ after, whole, said }) => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    older = OLDER;
+    const page = await phonesPage();
+    await userEvent.click(await press(page, "Footer links"));
+    const back = await within(page).findByRole("button", { name: "Stop showing: Footer links" });
+    await waitFor(() => expect(back).not.toHaveAttribute("aria-disabled", "true"));
+
+    act(() => vi.advanceTimersByTime(after));
+    await userEvent.click(back);
+
+    expect(await within(page).findByText(said)).toBeVisible();
+    expect(sent.map(({ args }) => args.whole)).toEqual(whole);
+  });
+
+  it("holds nothing after a press that was refused, as the row did not change", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    older = OLDER;
+    const why = "Nothing was changed: that chat is busy.";
+    notShown = why;
+    const page = await phonesPage();
+    const button = await press(page, "Footer links");
+    await userEvent.click(button);
+    expect(await within(page).findByText(why)).toBeVisible();
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled", "true"));
+
+    notShown = undefined;
+    await userEvent.click(button);
+
+    expect(await within(page).findByText("Phones now show all of Footer links.")).toBeVisible();
+    expect(sent.map(({ args }) => args.whole)).toEqual([true, true]);
+  });
+
+  it("holds a press on a row that changed as the list was read again", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    older = OLDER;
+    const page = await phonesPage();
+    await press(page, "Footer links");
+    const back = await shownElsewhere(page);
+
+    await userEvent.click(back);
+
+    expect(await within(page).findByText(HELD)).toBeVisible();
+    expect(sent).toEqual([]);
+  });
+
+  it("says a held press again when the next one is held too", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    older = OLDER;
+    const page = await phonesPage();
+    await press(page, "Footer links");
+    const back = await shownElsewhere(page);
+    await userEvent.click(back);
+    const region = (await within(page).findByText(HELD)).closest('[role="status"]');
+    if (region === null) throw new Error("the line is in no status region");
+    const line = region.textContent;
+    const heard: (string | null)[] = [];
+    const observer = new MutationObserver(() => heard.push(region.textContent));
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
+
+    await userEvent.click(back);
+
+    await waitFor(() => expect(heard).toEqual([line]));
+    observer.disconnect();
+  });
+
+  it.each([
+    { does: "keeps", row: "another row", refusedOn: "Release notes", left: 1 },
+    { does: "clears", row: "the same row", refusedOn: "Footer links", left: 0 },
+  ])("$does why a press on $row was refused as it holds one", async ({ refusedOn, left }) => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    older = OLDER;
+    const why = "Nothing was changed: that chat has closed.";
+    notShown = why;
+    const page = await phonesPage();
+    await userEvent.click(await press(page, refusedOn));
+    expect(await within(page).findByText(why)).toBeVisible();
+    const back = await shownElsewhere(page);
+
+    await userEvent.click(back);
+
+    expect(await within(page).findByText(HELD)).toBeVisible();
+    expect(within(page).queryAllByText(why)).toHaveLength(left);
   });
 
   it.each(["pointer", "keyboard"])("moves no row while the %s is in the list", async (held) => {

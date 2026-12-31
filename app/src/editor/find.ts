@@ -15,7 +15,13 @@
  * sides, as a click on the fold does (#1797); a plain file has no folds, so nothing changes.
  */
 import { getChunks, mergeViewSiblings, uncollapseUnchanged } from "@codemirror/merge";
-import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
+import {
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Extension,
+  type Text,
+} from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { Finder, FoundAt } from "../FindBar";
 
@@ -53,6 +59,12 @@ const marks = StateField.define<DecorationSet>({
 /** What a view needs to be found in: the field its marks are kept in. */
 export const findable: Extension = marks;
 
+/** Whether a decoration folds a stretch away: a fold is a range, and the merge view's spacers are
+ *  points, so none of them folds. */
+export function isFold(from: number, to: number, deco: Decoration): boolean {
+  return deco.spec.block === true && deco.spec.widget !== undefined && from < to;
+}
+
 /**
  * Where each folded block in `view` that covers `at` starts. The merge view folds an unchanged
  * stretch as one block replacement, and unfolds it by that start (`uncollapseUnchanged`), so a
@@ -63,10 +75,7 @@ function foldsOver(view: EditorView, at: number): number[] {
   for (const source of view.state.facet(EditorView.decorations)) {
     const set = typeof source === "function" ? source(view) : source;
     set.between(at, at, (from, to, deco) => {
-      // A fold is a range; the merge view's spacers are points, and none of them folds.
-      if (deco.spec.block === true && deco.spec.widget !== undefined && from < to) {
-        starts.push(from);
-      }
+      if (isFold(from, to, deco)) starts.push(from);
     });
   }
   return starts;
@@ -127,6 +136,8 @@ export function placesOf(text: string, term: string): { from: number; to: number
 export function finderOver(views: () => readonly EditorView[]): Finder {
   let term = "";
   let found: Match[] = [];
+  /** Every view searched, those with no match too, and the document it had then. */
+  let searched: readonly { view: EditorView; doc: Text }[] = [];
   let on = -1;
   const listeners = new Set<(at: FoundAt) => void>();
 
@@ -149,8 +160,9 @@ export function finderOver(views: () => readonly EditorView[]): Finder {
 
   const search = (wanted: string) => {
     term = wanted;
-    found = views().flatMap((view) =>
-      placesOf(view.state.doc.toString(), wanted).map((at) => ({ view, ...at })),
+    searched = views().map((view) => ({ view, doc: view.state.doc }));
+    found = searched.flatMap(({ view, doc }) =>
+      placesOf(doc.toString(), wanted).map((at) => ({ view, ...at })),
     );
   };
 
@@ -158,9 +170,12 @@ export function finderOver(views: () => readonly EditorView[]): Finder {
   const order = (one: Match) => [views().indexOf(one.view), one.from] as const;
 
   /** Whether `wanted` must be searched for afresh: a new word, nothing found yet, or a view
-   *  drawn again since (the file moved under the bar), whose old matches point at nothing. */
+   *  drawn again or given another text since (the file moved under the bar), whose old matches
+   *  point at nothing and which may hold a match where it held none. */
   const afresh = (wanted: string) =>
-    wanted !== term || found.length === 0 || found.some((one) => !views().includes(one.view));
+    wanted !== term ||
+    found.length === 0 ||
+    searched.some(({ view, doc }) => !views().includes(view) || view.state.doc !== doc);
 
   return {
     next(wanted, incremental) {

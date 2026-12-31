@@ -22,14 +22,14 @@ use std::time::{Duration, Instant};
 use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
-    Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
-    RouteOpenedAgain, RunsOn, Started, ToCompose,
+    Channel, ChatAtHome, Compose, Ended, HandOn, HandedPrompt, Hear, HeldForIt, Homes, Hosting,
+    Left, Record, RouteAgain, RouteDoor, RouteOpenedAgain, RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram, Launch,
-    ProgramKind, ProgramNote, ReachChange, Reporting, StartProgram,
+    self, AtHome, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram,
+    Launch, ProgramKind, ProgramNote, PromptHolds, ReachChange, Reporting, StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::json;
@@ -51,9 +51,51 @@ struct Store(
     Arc<AtomicBool>,
     /// Whether what it kept is read as a service's host reads it, seals and all (#10495).
     Arc<AtomicBool>,
+    /// What it refuses to write down anything with, where it does.
+    Arc<Mutex<Option<&'static str>>>,
+    /// Whether it never says that it has taken what it was told.
+    Arc<AtomicBool>,
 );
 
+/// How what is written down of a chat says what its prompt holds.
+const ITS_PROMPT: &str = r#""prompt":{"#;
+
 impl Store {
+    /// All that is written down, as text.
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for one in self.0.lock().unwrap().values() {
+            let mut file = std::fs::File::from(one.try_clone().unwrap());
+            let mut whole = Vec::new();
+            if file.rewind().is_ok() && file.read_to_end(&mut whole).is_ok() {
+                text.push_str(&String::from_utf8_lossy(&whole));
+            }
+        }
+        text
+    }
+
+    /// Changes what is written down of the one program there is, as another version would have it.
+    fn rewrites(&self, change: impl FnOnce(&mut serde_json::Value)) {
+        let mut kept = self.0.lock().unwrap();
+        let name = kept.keys().find(|name| name.contains("state-")).unwrap();
+        let name = name.clone();
+        let mut file = std::fs::File::from(kept[&name].try_clone().unwrap());
+        let mut whole = Vec::new();
+        file.rewind().unwrap();
+        file.read_to_end(&mut whole).unwrap();
+        let (long, rest) = whole.split_first_chunk::<8>().unwrap();
+        let (left, drawn) = rest.split_at(u64::from_le_bytes(*long).try_into().unwrap());
+        let mut left = serde_json::from_slice(left).unwrap();
+        change(&mut left);
+        let left = serde_json::to_vec(&left).unwrap();
+        let mut whole = (left.len() as u64).to_le_bytes().to_vec();
+        whole.extend_from_slice(&left);
+        whole.extend_from_slice(drawn);
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&whole).unwrap();
+        kept.insert(name, file.into());
+    }
+
     fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
         names.sort();
@@ -97,8 +139,19 @@ impl Keep for Store {
         self.1.unwrap_or(usize::MAX)
     }
 
+    fn has_taken_it(&self) -> std::io::Result<()> {
+        if self.5.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("it does not answer"));
+        }
+        Ok(())
+    }
+
     /// In a file: not every sandbox a test runs in has memory files.
     fn written(&self, whole: &[u8]) -> std::io::Result<OwnedFd> {
+        let refused = *self.4.lock().unwrap();
+        if refused.is_some_and(|what| String::from_utf8_lossy(whole).contains(what)) {
+            return Err(std::io::Error::other("there is no room"));
+        }
         let mut file = tempfile::tempfile()?;
         file.write_all(whole)?;
         file.rewind()?;
@@ -220,7 +273,9 @@ fn a_forge() -> ForgeEgress {
 }
 
 /// What the hook channel was asked, in order, the run it says its chats are in now, whether
-/// it says their sessions are over, and what it holds of them, and of a stop of theirs, for the next host.
+/// it says their sessions are over, what it holds of them, of a stop of theirs, and of their
+/// prompts, for the next host, and who is told of the next line heard of the chat it was last asked
+/// the prompt of.
 #[derive(Clone, Default)]
 struct Hooks(
     Arc<Mutex<Vec<String>>>,
@@ -228,6 +283,8 @@ struct Hooks(
     Arc<AtomicBool>,
     Arc<Mutex<Option<serde_json::Value>>>,
     Arc<Mutex<Option<serde_json::Value>>>,
+    Arc<Mutex<Option<PromptHolds>>>,
+    Arc<Mutex<Option<purlis_host::WhenHeard>>>,
 );
 
 impl Hooks {
@@ -250,6 +307,13 @@ impl Hear for Hooks {
                 chat.run.unwrap(),
                 chat.token.unwrap()
             ));
+            if let Some(prompt) = chat.prompt {
+                self.say(format!(
+                    "the prompt of {} on {} holds {:?}",
+                    chat.started.number, prompt.harness, prompt.holds
+                ));
+                assert!(chat.prompt_key.is_some(), "its key comes with it");
+            }
         }
     }
 
@@ -322,6 +386,22 @@ impl Channel for Hooks {
 
     fn takes_a_stop_over(&self, number: u32, kept: &serde_json::Value) {
         self.say(format!("{number} goes on stopping by {kept}"));
+    }
+
+    fn prompt_to_keep(&self, _number: u32, heard: purlis_host::WhenHeard) -> Option<HandedPrompt> {
+        *self.6.lock().unwrap() = Some(heard);
+        self.5.lock().unwrap().map(|holds| HandedPrompt {
+            holds,
+            harness: "codex".into(),
+        })
+    }
+
+    fn typed(&self, number: u32, _whose: Option<session::Whose>, _bytes: &[u8]) {
+        self.say(format!("{number} is typed into"));
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.say(format!("the prompt of {number} is not known"));
     }
 
     fn replied(&self, _id: u64, _reply: serde_json::Value) {}
@@ -526,6 +606,81 @@ async fn a_program_the_last_host_left_running_is_the_next_ones_as_it_was() {
         (was.number, was.process, was.run, None)
     );
     assert_eq!(next.runs.taken_over()[0].seen().drawn_again, 1);
+}
+
+/// A chat that began: its id, its run and its process.
+type OneBegun = (String, Option<String>, Option<u32>);
+
+/// What a host was told began.
+#[derive(Clone, Default)]
+struct Began(Arc<Mutex<Vec<OneBegun>>>);
+
+impl Homes for Began {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &AtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn kept(&self) -> Result<Vec<AtHome>, String> {
+        Ok(Vec::new())
+    }
+    fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
+        Err("this test opens none".into())
+    }
+    fn dealt(&self, _: &Path) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn deals(&self, _: &Path, _: u32, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn starts(&self, _: &Path, _: &ChatAtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn began(
+        &self,
+        _: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
+        let one = (id.to_owned(), run.map(str::to_owned), process);
+        self.0.lock().unwrap().push(one);
+        Ok(())
+    }
+    fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn leave(&self, _: &Path) -> Left {
+        Left {
+            root: PathBuf::new(),
+            was: Ok(false),
+        }
+    }
+}
+
+/// The last host may have ended before it wrote that.
+#[tokio::test]
+async fn its_projects_home_is_told_the_process_it_runs_on_as() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    let program = window.start_program(a_chat("run-1")).await.unwrap();
+    let process = the_only_program(&window).await.process;
+    assert!(process.is_some());
+
+    let began = Began::default();
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(began.clone());
+    next.hosting.take_over_from_the_last_host();
+
+    assert_eq!(
+        *began.0.lock().unwrap(),
+        [(program, Some("run-1".to_owned()), process)]
+    );
 }
 
 #[tokio::test]
@@ -1171,6 +1326,303 @@ async fn what_is_kept_of_a_chats_stop_is_handed_to_the_next_ones() {
             .filter(|one| *one == "1 goes on stopping by {\"deadline\":1}")
             .count();
         assert_eq!(goes_on, usize::from(stop.is_some()), "{said:?}");
+    }
+}
+
+/// What `hooks` was told a prompt holds, of each chat that ran on.
+fn prompts_told(hooks: &Hooks) -> Vec<String> {
+    let mut said = hooks.said();
+    said.retain(|one| one.contains("holds"));
+    said
+}
+
+/// The service's host, which runs one program of `kind` whose prompt is known to hold `holds`.
+async fn a_host_of(
+    service: &Service,
+    kind: ProgramKind,
+    holds: PromptHolds,
+) -> (Host, Client, String) {
+    let host = service.host();
+    *host.hooks.5.lock().unwrap() = Some(holds);
+    let window = service.window(&host).await;
+    let program = window
+        .start_program(StartProgram {
+            run: (kind == ProgramKind::Harness).then(|| "run-1".into()),
+            ..StartProgram::of(PROJECT, kind)
+        })
+        .await
+        .unwrap();
+    (host, window, program)
+}
+
+/// `host` is told to stop, and to be started again.
+fn is_started_again(host: &Host) {
+    host.restarting.store(true, Ordering::SeqCst);
+    assert!(host.hosting.leaves_its_programs());
+}
+
+/// Whether a file under `folder` has `what` in it.
+fn a_file_says(folder: &Path, what: &str) -> bool {
+    std::fs::read_dir(folder).unwrap().any(|one| {
+        let one = one.unwrap();
+        if one.file_type().unwrap().is_dir() {
+            return a_file_says(&one.path(), what);
+        }
+        std::fs::read(one.path()).is_ok_and(|whole| String::from_utf8_lossy(&whole).contains(what))
+    })
+}
+
+/// #10601: what a prompt holds is said once, by a host that was only started again.
+#[tokio::test]
+async fn what_a_prompt_holds_is_handed_over_once_and_only_as_the_host_is_started_again() {
+    for holds in [PromptHolds::Nothing, PromptHolds::Something] {
+        let service = Service::new();
+        let (last, window, program) = a_host_of(&service, ProgramKind::Harness, holds).await;
+        // Written down again as something of it changes, which says nothing of its prompt.
+        let was = service.store.names();
+        let note = ProgramNote(json!({"tab": "one"}));
+        window.note_program(&program, note).await.unwrap();
+        until("it is written down again", || service.store.names() != was).await;
+        assert!(!service.store.text().contains(ITS_PROMPT), "{holds:?}");
+
+        is_started_again(&last);
+        assert!(service.store.text().contains(ITS_PROMPT), "{holds:?}");
+        for folder in [service.folder.path(), service.project.path()] {
+            assert!(!a_file_says(folder, ITS_PROMPT), "{}", folder.display());
+        }
+
+        let next = service.host();
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+        assert_eq!(
+            prompts_told(&next.hooks),
+            [format!("the prompt of 1 on codex holds {holds:?}")]
+        );
+        assert!(!service.store.text().contains(ITS_PROMPT), "{holds:?}");
+
+        // Killed: what was typed into it since is not known to the one after it.
+        *next.hooks.5.lock().unwrap() = Some(holds);
+        let after = service.host();
+        assert_eq!(after.hosting.take_over_from_the_last_host(), 0);
+        assert_eq!(prompts_told(&after.hooks), [""; 0]);
+    }
+}
+
+/// #10601: the host still hears its chats until it is gone, and the next one never hears that line.
+#[tokio::test]
+async fn a_line_heard_after_a_prompt_was_handed_over_takes_it_back() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    assert!(service.store.text().contains(ITS_PROMPT));
+
+    let heard = last.hooks.6.lock().unwrap().take();
+    heard.expect("it is told of a line")();
+
+    assert!(!service.store.text().contains(ITS_PROMPT));
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
+}
+
+#[tokio::test]
+async fn what_is_typed_into_a_shell_is_never_said_of_it() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Shell, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    assert_eq!(service.store.names().len(), 2, "it is kept");
+    assert!(!service.store.text().contains(ITS_PROMPT));
+}
+
+/// #10601: a key after what the prompt holds is written down would make it untrue.
+#[tokio::test]
+async fn a_key_typed_as_the_host_leaves_its_chats_is_refused_and_said_not_to_be_typed() {
+    let service = Service::new();
+    let (last, window, program) =
+        a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    window.write(&program, b"before").await.expect("typed");
+    is_started_again(&last);
+
+    let refused = window.write(&program, b"a-late-key").await.unwrap_err();
+
+    assert!(refused.to_string().contains("not typed"), "{refused}");
+    assert_eq!(last.runs.last().seen().typed, b"before");
+    assert!(!service.store.text().contains("a-late-key"));
+    // Nor is a phone's line, which its window is told.
+    let typed = window
+        .call(Command::TypeIfEmpty {
+            project: PROJECT.into(),
+            chat: program,
+            bytes: b"go on\r".to_vec(),
+            known_empty: true,
+        })
+        .await
+        .expect("answered");
+    assert_eq!(typed, session::Answer::TypedIfEmpty { typed: false });
+}
+
+/// #10601: what a prompt holds is asked once the last key taken is in it, never while one goes in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_goes_in_as_the_host_leaves_its_chats_is_in_before_its_prompt_is_asked() {
+    let service = Service::new();
+    let (last, window, program) =
+        a_host_of(&service, ProgramKind::Harness, PromptHolds::Something).await;
+    let gate = purlis_host::standin::Latch::default();
+    last.runs.last().seen().keys_wait = Some(gate.clone());
+    let goes_in = || {
+        until("a key goes in", || {
+            last.hooks.said().contains(&"1 is typed into".to_owned())
+        })
+    };
+    last.restarting.store(true, Ordering::SeqCst);
+
+    let (key, leaves, ()) = tokio::join!(
+        window.write(&program, b"x"),
+        async {
+            goes_in().await;
+            let hosting = last.hosting.clone();
+            tokio::task::spawn_blocking(move || hosting.leaves_its_programs())
+                .await
+                .unwrap()
+        },
+        async {
+            goes_in().await;
+            // Long enough for the prompt to be asked too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let is_asked = last.hooks.6.lock().unwrap().is_some();
+            gate.open();
+            assert!(!is_asked, "the key is not in yet");
+        }
+    );
+
+    key.expect("typed");
+    assert!(leaves);
+    assert_eq!(last.runs.last().seen().typed, b"x");
+    assert!(last.hooks.6.lock().unwrap().is_some(), "it is asked since");
+    assert!(service.store.text().contains(ITS_PROMPT));
+    window
+        .write(&program, b"y")
+        .await
+        .expect_err("it is closed");
+}
+
+/// What waits for its terminal is lost with the host, so the prompt is not as it was followed.
+#[tokio::test]
+async fn what_a_prompt_holds_is_not_known_while_a_key_is_not_in_its_terminal() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    last.runs.last().seen().keys_are_queued = true;
+    is_started_again(&last);
+    assert_eq!(service.store.names().len(), 2, "it is kept");
+    assert!(!service.store.text().contains(ITS_PROMPT));
+}
+
+#[tokio::test]
+async fn a_chat_takes_keys_again_where_its_prompt_could_not_be_handed_over() {
+    let service = Service::new();
+    let (last, window, program) =
+        a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    *service.store.4.lock().unwrap() = Some(ITS_PROMPT);
+    is_started_again(&last);
+
+    window.write(&program, b"on").await.expect("typed");
+    assert_eq!(last.runs.last().seen().typed, b"on");
+    let said = last.hooks.said();
+    assert!(
+        said.contains(&"the prompt of 1 is not known".to_owned()),
+        "{said:?}"
+    );
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
+}
+
+/// A host that cannot unsay it uses none of it, and keeps nothing that says it.
+#[tokio::test]
+async fn what_a_prompt_held_is_not_used_where_it_is_still_written_down() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    *service.store.4.lock().unwrap() = Some("begun");
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
+    assert!(!service.store.text().contains(ITS_PROMPT));
+}
+
+/// What was kept may say it still, as far as this host can tell.
+#[tokio::test]
+async fn what_a_prompt_held_is_not_used_where_nothing_says_that_it_was_let_go_of() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    service.store.5.store(true, Ordering::SeqCst);
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
+    assert!(!service.store.text().contains(ITS_PROMPT));
+}
+
+/// What another version wrote costs the chat nothing but what its prompt was known to hold.
+#[tokio::test]
+async fn a_chat_runs_on_whatever_another_version_said_of_its_prompt() {
+    type Changes = fn(&mut serde_json::Value);
+    let rows: [(&str, Changes, usize); 4] = [
+        (
+            "a field from later",
+            |left| left["later"] = json!({"a": 1}),
+            1,
+        ),
+        (
+            "none, as from before",
+            |left| assert!(left.as_object_mut().unwrap().remove("prompt").is_some()),
+            0,
+        ),
+        ("another shape", |left| left["prompt"] = json!("nothing"), 0),
+        (
+            "a field of its own from later",
+            |left| left["prompt"]["later"] = json!(1),
+            1,
+        ),
+    ];
+    for (what, change, told) in rows {
+        let service = Service::new();
+        let (last, _window, _) =
+            a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+        is_started_again(&last);
+        service.store.rewrites(change);
+
+        let next = service.host();
+
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "{what}");
+        assert_eq!(prompts_told(&next.hooks).len(), told, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_prompt_holds_counts_for_the_very_process_it_was_said_of() {
+    for (what, other) in [
+        ("process", json!(1)),
+        ("process_started", json!("another time")),
+        ("program", json!("another chat")),
+        ("run", json!("another run")),
+    ] {
+        let service = Service::new();
+        let (last, _window, _) =
+            a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+        is_started_again(&last);
+        service.store.rewrites(|left| {
+            let was = std::mem::replace(&mut left["begun"]["started"][what], other.clone());
+            assert_ne!(was, other, "{what} is another's");
+        });
+
+        let next = service.host();
+        next.hosting.take_over_from_the_last_host();
+
+        assert_eq!(prompts_told(&next.hooks), [""; 0], "{what}");
     }
 }
 

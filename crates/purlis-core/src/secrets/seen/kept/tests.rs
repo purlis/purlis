@@ -211,16 +211,25 @@ fn read(dir: &Path) -> Kept {
 fn tells(kept: &mut Kept, chat: u64, value: &str) {
     let telling = seen::Telling::of(&kept.keys.values, value);
     let next = kept.seen.told.taking(chat, telling).ok().flatten();
-    kept.now_told(next.expect("it is taken"), true, TOLD_AT);
+    let mut next = next.expect("it is taken");
+    next.settles();
+    kept.now_told(next, true);
 }
 
-/// When a chat of these tests tells a value.
-const TOLD_AT: u64 = 2_000;
+/// Closed chats tell so much that what any other closed one told is let go of.
+fn takes_all_the_room() {
+    for at in 0..seen::TOLD_AT_MOST / seen::A_CHAT_TELLS_AT_MOST {
+        // One byte over and over, so there is no part of it to look for.
+        let much = "z".repeat(seen::A_CHAT_TELLS_AT_MOST - at);
+        assert_eq!(seen::Teller::default().tell(&much), Ok(()));
+    }
+}
 
 /// Closes chat `chat`, in what `kept` holds.
 fn closes(kept: &mut Kept, chat: u64) {
-    let next = kept.seen.told.closing(chat);
-    kept.now_told(next, false, TOLD_AT);
+    let mut next = kept.seen.told.closing(chat);
+    next.settles();
+    kept.now_told(next, false);
 }
 
 /// Whether `kept` finds each part of `value`, told by a chat.
@@ -321,7 +330,7 @@ fn a_file_that_cannot_be_used_is_taken_as_empty_and_as_unknown_until_this_start(
         }),
         ("of an older version", &|text| {
             let body = text.split_once('\n').unwrap().1;
-            resealed(&body.replacen("\"v\":1", "\"v\":0", 1))
+            resealed(&body.replacen("\"v\":2", "\"v\":0", 1))
         }),
         ("sealed and not ours", &|_| resealed("{\"v\":1}")),
     ];
@@ -561,7 +570,8 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
     closes(&mut next, 1 << 32);
 
     assert!(finds_told(&next, value));
-    assert!(!finds_told(&next, "told-by-a-chat-closed-000"));
+    assert_eq!(next.seen.told.chats.len(), seen::CLOSED_KEPT + 1);
+    assert!(finds_told(&next, "told-by-a-chat-closed-000"));
     assert_eq!(next.unknown_before, None);
 }
 
@@ -647,16 +657,352 @@ fn what_a_window_takes_from_a_home_is_known_still_once_a_chat_that_told_the_same
         let parts: Vec<String> = (0..8).map(|part| format!("{at:02}{part}")).collect();
         parts.join(" ")
     };
-    for at in 0..=seen::CLOSED_KEPT {
-        let another = seen::Teller::default();
-        another.tell(&of_another(at)).expect("it is kept");
-    }
+    seen::Teller::default()
+        .tell(&of_another(0))
+        .expect("it is kept");
+    takes_all_the_room();
     assert!(seen::found_for_a_phone(&of_another(0)).is_empty());
     assert!(!seen::found_for_a_phone(value).is_empty());
 }
 
+/// #10619: so the next start knows which chats what it lets go of has reached.
 #[test]
-fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
+fn a_list_has_the_same_id_after_a_restart_and_one_of_an_older_file_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = read(dir.path());
+    for at in [1, 2] {
+        tells(&mut kept, at, &format!("told-by-chat-{at}-of-a-restart"));
+    }
+    let lists = |kept: &Kept| kept.seen.told.lists().cloned().collect::<Vec<String>>();
+    let before = lists(&kept);
+    assert_ne!(before[0], before[1]);
+    writes(&mut kept);
+
+    assert_eq!(lists(&read(dir.path())), before);
+    let older = || -> OfAChat {
+        let line = r#"{"bytes":1,"whole":"","short":{},"runs":""}"#;
+        let line: ChatLine = serde_json::from_str(line).unwrap();
+        line.chat(None).unwrap()
+    };
+    assert_ne!(older().list, older().list);
+    assert!(!older().list.is_empty());
+}
+
+/// #10619: they are looked through one by one, and no value of theirs is let go of for that.
+#[test]
+fn a_start_with_more_lists_from_before_than_are_kept_keeps_two_as_one_and_marks_no_chat() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    let mut kept = Kept {
+        unknown_before: None,
+        ..read(dir.path())
+    };
+    let reader = |at: u64| format!("{at:026}");
+    let value = |at: u64| format!("told-by-chat-{at:03}-of-many");
+    let many = FROM_BEFORE_KEPT as u64 + 2;
+    for at in 0..many {
+        tells(&mut kept, at, &value(at));
+        let list = &kept.seen.told.chats[&at].list;
+        seen::marked::is_told(list, Some(&reader(at)), true);
+    }
+    writes(&mut kept);
+
+    let mut next = read(dir.path());
+
+    assert_eq!(next.seen.told.chats.len(), FROM_BEFORE_KEPT);
+    assert!((0..many).all(|at| finds_told(&next, &value(at))));
+    assert!(!seen::any_is_marked());
+    assert_eq!(next.unknown_before, None);
+    // The first of them has reached the chats of both.
+    let key = next.keys.values.clone();
+    let told = Arc::make_mut(&mut Arc::make_mut(&mut next.seen).told);
+    assert!(told.lets_go_of_one());
+    let gone = (0..many)
+        .filter(|at| {
+            !told.chats.values().any(|one| {
+                let whole = seen::digest(&key, value(*at).as_bytes());
+                one.whole.contains_key(&whole)
+            })
+        })
+        .collect::<Vec<u64>>();
+    told.settles();
+    assert!(!gone.is_empty());
+    for at in 0..many {
+        assert_eq!(seen::is_marked(&reader(at)), gone.contains(&at), "{at}");
+    }
+}
+
+/// #10619: with the file open, and after the next start too.
+#[test]
+fn what_a_closed_chat_told_marks_the_chats_it_reached_as_it_makes_room_in_the_file() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-9p");
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    starts(dir.path());
+    let since = unknown_before();
+    let [first, asked, other] = std::array::from_fn(|_| crate::reopen::mint());
+    let tells = |at: usize, id: &str| {
+        let value = format!("told-by-closed-chat-{at:03}");
+        assert_eq!(
+            seen::Teller::default().tell_read_by(&value, Some(id)),
+            Ok(())
+        );
+    };
+    tells(0, &first);
+    seen::gives_words_unwritten(std::slice::from_ref(&first), true, &asked);
+    for at in 1..2 * seen::CLOSED_KEPT {
+        tells(at, &crate::reopen::mint());
+    }
+    assert!(!seen::any_is_marked(), "there is room for each");
+
+    takes_all_the_room();
+
+    assert!(seen::is_marked(&first) && seen::is_marked(&asked));
+    assert!(!seen::is_marked(&other));
+    assert_eq!(unknown_before(), since, "it is known whom it reached");
+    quits();
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    assert!(seen::is_marked(&first) && seen::is_marked(&asked));
+}
+
+/// #10619: before the file is open there is nothing yet that says since when something is unknown.
+#[test]
+fn what_is_let_go_of_before_the_file_is_open_marks_the_chats_there_were_and_leaves_the_file_whole()
+{
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-5p");
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    let (folder, started) = begins(true, Some(dir.path().to_path_buf())).expect("it keeps one");
+    let told = seen::Teller::default().tell("told-before-it-is-open-5q");
+    assert_eq!(told, Ok(()));
+    let (before, after) = (crate::reopen::mint(), crate::reopen::mint());
+    began_here(&before);
+    takes_all_the_room();
+    began_here(&after);
+
+    open(keys(), epochs(&folder), &folder, started);
+
+    assert!(seen::is_marked(&before) && !seen::is_marked(&after));
+    assert!(seen::holds("a-value-from-before-5p"));
+}
+
+/// #10619: one app over a month, with one chat that hands out tasks all along. Each task is given its words and
+/// gives it a report, so what any task read may have reached every task after it. Each reads one long value they
+/// all read, as a key file is, and a token of its own.
+#[test]
+fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_reached() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    const DAYS: usize = 30;
+    const TASKS_A_DAY: usize = 16;
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let place = || dir.path().to_path_buf();
+    let hands = |from: &String, to: &String| {
+        seen::gives_words_unwritten(std::slice::from_ref(from), true, to);
+        seen::marks_are_written();
+    };
+    let random = |many: usize| (0..many).map(|_| crate::reopen::mint()).collect::<String>();
+    let lead = crate::reopen::mint();
+    let mut everyones = random(4096 / 26 + 1);
+    everyones.truncate(4096);
+    let mut read: Vec<(String, String)> = Vec::new();
+    let mut tasks: Vec<String> = Vec::new();
+    let mut since = None;
+    let mut not_known = 0;
+
+    for day in 0..DAYS {
+        seen::starts_again_for_tests(Some(place()));
+        keyring.starts(dir.path());
+        if day == 0 {
+            began_here(&lead);
+            since = unknown_before();
+        }
+        seen::is_open(&lead);
+        let of_the_lead = seen::Teller::default();
+        assert_eq!(of_the_lead.tell_read_by(&everyones, Some(&lead)), Ok(()));
+        for _ in 0..TASKS_A_DAY {
+            let task = crate::reopen::mint();
+            began_here(&task);
+            seen::is_open(&task);
+            hands(&lead, &task);
+            let teller = seen::Teller::default();
+            let own = format!("tk_{}", random(2));
+            for value in [&everyones, &own] {
+                assert_eq!(teller.tell_read_by(value, Some(&task)), Ok(()));
+            }
+            read.push((own, task.clone()));
+            hands(&task, &lead);
+            drop(teller);
+            seen::is_closed(&task);
+            tasks.push(task);
+            not_known += seen::lists_not_known_for_tests();
+        }
+        assert!(
+            !seen::any_is_marked(),
+            "on day {day} a phone reads each of them"
+        );
+        quits();
+    }
+
+    seen::starts_again_for_tests(Some(place()));
+    keyring.starts(dir.path());
+    seen::is_open(&lead);
+    // No step of it left a list of which not every chat is known.
+    assert_eq!(not_known + seen::lists_not_known_for_tests(), 0);
+    // A phone reads each of them, and finds a mask for each value.
+    assert!(!seen::any_is_marked());
+    assert_eq!(unknown_before(), since);
+    assert!(tasks.iter().chain([&lead]).all(|id| began(id) >= since));
+    let is_masked = |value: &String| !seen::found_for_a_phone(value).is_empty();
+    assert!(is_masked(&everyones) && read.iter().all(|(value, _)| is_masked(value)));
+
+    // Then there is no more room for any.
+    takes_all_the_room();
+
+    assert!(
+        seen::lists_not_known_for_tests() > 0,
+        "those that took it have no known reader"
+    );
+    assert!(!is_masked(&everyones) && !read.iter().any(|(value, _)| is_masked(value)));
+    assert!(read.iter().all(|(_, reader)| seen::is_marked(reader)));
+    assert!(seen::is_marked(&lead));
+    let after = crate::reopen::mint();
+    began_here(&after);
+    assert!(!seen::is_marked(&after));
+    hands(&lead, &after);
+    assert!(seen::is_marked(&after));
+}
+
+/// What `many` chats told, closed or not: of each `runs` runs, from one for each of `at`.
+fn told_with_runs(many: usize, runs: usize, closed: bool, at: &dyn Fn(usize) -> usize) -> Told {
+    let mut told = Told::default();
+    for one in 0..many {
+        let digest = |at: usize| {
+            let mut one = [0u8; 32];
+            one[..size_of::<usize>()].copy_from_slice(&at.to_le_bytes());
+            one
+        };
+        let list = OfAChat {
+            list: format!("{one:026}"),
+            runs: (at(one)..at(one) + runs).map(digest).collect(),
+            ..OfAChat::default()
+        };
+        told.chats.insert(one as u64, Arc::new(list));
+        if closed {
+            told.closed.insert(one as u64);
+        }
+    }
+    told
+}
+
+/// #10619: as many runs as all that is kept in memory may have, none like another.
+#[test]
+fn the_file_holds_all_that_the_closed_chats_told_and_is_read_back() {
+    const MANY: usize = 4;
+    let runs = 2 * seen::A_CHAT_TELLS_AT_MOST;
+    assert_eq!(MANY * seen::A_CHAT_TELLS_AT_MOST, seen::TOLD_AT_MOST);
+    let told = told_with_runs(MANY, runs, true, &|at| at * runs);
+
+    let written = chat_lines(&told);
+
+    assert_eq!((written.lines.len(), written.left_out), (MANY, false));
+    let bytes: usize = written.lines.iter().map(|line| line.runs.len()).sum();
+    // With as much as there may be of the values the app read itself.
+    let most = written.runs.len() + bytes + DIGESTS_AT_MOST * 48;
+    assert!((most as u64) < MOST_BYTES, "{most}");
+    let table = parted(&written.runs).unwrap();
+    for (line, was) in written.lines.into_iter().zip(told.chats.values()) {
+        assert!(line.chat(Some(&table)).unwrap().runs == was.runs);
+    }
+}
+
+/// #10619: one value that many chats read is there once.
+#[test]
+fn a_run_that_many_chats_told_is_in_the_file_once() {
+    let one = chat_lines(&told_with_runs(1, 4_000, true, &|_| 0));
+
+    let many = chat_lines(&told_with_runs(64, 4_000, true, &|_| 0));
+
+    assert_eq!(one.runs, many.runs);
+    assert_eq!(many.lines.len(), 64);
+}
+
+/// The next start would not mask it, and says so.
+#[test]
+fn a_file_with_no_room_for_all_that_open_chats_told_says_that_more_was_known() {
+    let runs = TOLD_DIGESTS_AT_MOST / 2;
+    let told = told_with_runs(2, runs, false, &|at| at * runs);
+
+    let written = chat_lines(&told);
+
+    assert_eq!((written.lines.len(), written.left_out), (1, true));
+}
+
+/// #10619: an app from before wrote each chat's runs whole, and no value's size.
+#[test]
+fn a_file_of_the_version_before_is_read_and_a_place_that_is_not_there_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = Kept {
+        unknown_before: None,
+        ..read(dir.path())
+    };
+    let values = [
+        "told-by-an-app-from-before-1k",
+        "told-by-an-app-from-before-2k",
+    ];
+    for (at, value) in (0..).zip(values) {
+        tells(&mut kept, at, value);
+    }
+    writes(&mut kept);
+    let path = dir.path().join(FILE);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let of_now: File = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    let table = parted(&of_now.runs).unwrap();
+    let rewritten = |file: &File| {
+        let body = serde_json::to_string(file).unwrap();
+        let seal = BASE64.encode(kept.keys.seal_of(&body).finalize().into_bytes());
+        std::fs::write(&path, format!("{seal}\n{body}")).unwrap();
+    };
+    let mut before = File {
+        v: V_OF_RUNS_APART,
+        runs: String::new(),
+        ..of_now
+    };
+    for line in &mut before.chats {
+        line.runs = joined(&at_places(&line.runs, &table).unwrap());
+        line.sizes.clear();
+    }
+
+    rewritten(&before);
+
+    let next = read(dir.path());
+    assert!(values.iter().all(|value| finds_told(&next, value)));
+    assert_eq!(next.unknown_before, None);
+    assert_eq!(next.seen.told.bytes(), values.concat().len());
+
+    // The same lines in a file of now name places it has not.
+    before.v = V;
+    rewritten(&before);
+    let next = read(dir.path());
+    assert_eq!(next.unknown_before, Some(STARTED));
+    assert!(!finds_told(&next, values[0]));
+}
+
+#[test]
+fn what_a_chat_open_at_the_restart_told_marks_the_chats_there_were_once_it_makes_room() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let value = "told-by-a-chat-that-told-much-6v";
     let mut kept = Kept {
@@ -669,6 +1015,7 @@ fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     let told = Arc::make_mut(&mut seen.told);
     Arc::make_mut(told.chats.get_mut(&1).unwrap()).bytes = seen::TOLD_AT_MOST;
     writes(&mut kept);
+    seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
     let mut next = read(dir.path());
     assert!(finds_told(&next, value), "the restart keeps it");
     assert_eq!(next.unknown_before, None);
@@ -676,7 +1023,9 @@ fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     tells(&mut next, 1 << 32, "told-by-a-chat-of-this-start-6w");
 
     assert!(!finds_told(&next, value), "it made room");
-    assert_eq!(next.unknown_before, Some(TOLD_AT));
+    // Which chat that was is not known here, so neither is whom it reached.
+    assert!(seen::is_marked(&crate::reopen::mint()));
+    assert_eq!(next.unknown_before, None);
 }
 
 #[test]
@@ -1261,7 +1610,7 @@ fn what_the_person_said_of_a_chat_goes_as_more_becomes_unknown_and_needs_no_new_
 }
 
 #[test]
-fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
+fn a_file_with_no_room_for_all_the_app_read_says_that_more_was_known_and_has_all_the_chats_told() {
     let dir = tempfile::tempdir().unwrap();
     // Each is of text that never repeats, so it is a digest for each byte.
     let long = |at: usize, bytes: usize| -> String {
@@ -1282,10 +1631,11 @@ fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
     writes(&mut kept);
 
     let bytes = std::fs::metadata(dir.path().join(FILE)).unwrap().len();
-    assert!((9_000_000..11_500_000).contains(&bytes), "{bytes}");
-    assert!(kept.more_known, "the first made room");
+    assert!((11_500_000..13_500_000).contains(&bytes), "{bytes}");
+    assert!(kept.more_known, "the first it read made room");
     let next = read_at(dir.path(), STARTED + 3);
     assert_eq!(next.unknown_before, Some(STARTED + 3));
     assert!(finds(&next, &long(8, 16 * 1024)));
+    assert!(finds_told(&next, &long(16, 16 * 1024)));
     assert!(finds_told(&next, &long(24, 16 * 1024)));
 }

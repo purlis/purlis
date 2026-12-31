@@ -101,6 +101,7 @@ export function useTaskBranchActs({
     <>
       {merging !== undefined && (
         <ChatAsk
+          screen="change_review"
           title="Merge this task's branch?"
           says={mergeSays(merging.merge)}
           answer="Merge branch"
@@ -112,6 +113,7 @@ export function useTaskBranchActs({
       )}
       {discarding !== undefined && (
         <ChatAsk
+          screen="change_review"
           title="Discard this branch's folder?"
           says={discardSays(discarding.loss)}
           answer="Discard folder"

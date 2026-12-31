@@ -398,8 +398,14 @@ impl purlis_host::Homes for Homes {
         crate::homechats::starting(path, crate::homechats::HomeChat::of(chat))
     }
 
-    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        crate::homechats::began(path, id, run)
+    fn began(
+        &self,
+        path: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
+        crate::homechats::began(path, id, run, process)
     }
 
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {

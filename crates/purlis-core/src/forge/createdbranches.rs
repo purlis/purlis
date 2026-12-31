@@ -725,6 +725,23 @@ impl Pushes {
         }
     }
 
+    /// **The chat below `chat` that pushed `head`** (#10668), of a head `chat` may merge: `None`
+    /// where the line that stands is its own, and a chat with no name where that can't be told.
+    /// `name_of` says what a chat of this project is called.
+    pub fn pushed_below(
+        &self,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        name_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<PushedBelow> {
+        let owner = match self.newest_owner(head.host, head.repo_id, head.branch) {
+            Ok(Some(owner)) if owner.chat == chat => return None,
+            Ok(Some(owner)) => name_of(&owner.chat),
+            Ok(None) | Err(NewestUnread) => None,
+        };
+        Some(PushedBelow { owner })
+    }
+
     /// **Who pushed `branch` of the repo `repo_id` on `host`, ever**: for a vouch, which no chat
     /// that pushed the branch may give (#10645). A line that ended a record, or one another chat's
     /// push came after, takes no chat off it.
@@ -936,8 +953,18 @@ pub enum NotOwned {
     NotAbove { owner: Option<String> },
     /// `owner`, a task of the chat's, pushed it as another persona.
     AnotherPersona { owner: Option<String> },
-    /// A task of the chat's pushed `branch`, which purlis did not cut for it.
+    /// A task below the chat pushed `branch`, which purlis did not cut for it.
     NotCut { branch: String },
+    /// The chat is above `owner`, which pushed it, by more than one step, and the project's
+    /// `[merge_lineage]` is not in force. `the_key_alone` where nothing else holds the merge.
+    MoreThanOneStep {
+        owner: Option<String>,
+        the_key_alone: bool,
+    },
+    /// A task below the chat pushed it, and the project denies `[policy] lineage`.
+    LineageDenied,
+    /// A dispatch record on the way from the chat to `owner`, which pushed it, does not read.
+    DispatchUnread { owner: Option<String> },
     /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
     MovedSince,
 }
@@ -967,8 +994,9 @@ pub enum Standing {
     /// The chat has a tip of its own on the branch, by its own push, the person's Allow or a task
     /// of its that has ended: what [`owned_tip_for`] answers.
     Own(OwnedTip),
-    /// A task the chat gave, running now, last pushed the branch purlis cut for it, and left it at
-    /// this tip (lower-case; #9745; ADR 0128, amended 2026-12-25).
+    /// A task the chat gave, or with `[merge_lineage]` in force one further below it, running now,
+    /// last pushed the branch purlis cut for it, and left it at this tip (lower-case; #9745; ADR
+    /// 0128, amended 2026-12-25).
     RunningTask(String),
     /// Neither, and why, where the record says.
     Not(Option<NotOwned>),
@@ -986,6 +1014,17 @@ pub struct AtMerge {
     pub not_ready_by: Option<String>,
     /// What holds the branch the request merges into from this chat, whatever protects it.
     pub base: Option<BaseHeld>,
+    /// The chat below this one that pushed the head, where this chat did not ([`PushedBelow`]).
+    pub below: Option<PushedBelow>,
+}
+
+/// **The head is the merging chat's to merge, and a chat below it pushed it** (#10668): a task that
+/// runs, or one that has ended, whose head [`Standing::Own`] answers too. Such a merge does not ask
+/// the forge to delete the head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedBelow {
+    /// What that chat is called, and `None` where purlis has no name for it.
+    pub owner: Option<String>,
 }
 
 /// **Why the record holds a merge's base from the merging chat** (#10663).
@@ -999,9 +1038,12 @@ pub enum BaseHeld {
 }
 
 impl AtMerge {
-    /// `standing`, where no vouch counts and nothing is known of who can give one.
+    /// `standing`, where no vouch counts and nothing is known of who can give one. A running task's
+    /// head is one a chat below pushed, whose name is not known.
     pub fn unvouched(standing: Standing) -> Self {
         Self {
+            below: matches!(standing, Standing::RunningTask(_))
+                .then_some(PushedBelow { owner: None }),
             standing,
             vouched: super::requestvouch::Vouched::Nobody,
             who_can: super::requestvouch::WhoCan::Others,
@@ -1023,7 +1065,7 @@ impl AtMerge {
 /// read of the record of created branches and at most one load of the dispatch records (#10639).
 /// `project_id` is `None` where it could not be read, and then no line is the chat's.
 ///
-/// `link(owner)` says whether `owner`, another chat, is a task `chat` gave on this branch
+/// `link(owner)` says whether `owner`, another chat, is a task below `chat` on this branch
 /// ([`crate::dispatchrecord::link_on`]). It is asked once, and only of the owner by a
 /// route-confirmed push ([`Via::Route`]) of the same project: a line the person's Allow wrote is
 /// never lineage.
@@ -1064,6 +1106,15 @@ pub fn merge_standing_in(
                 }),
                 Link::AnotherPersona { name } => Some(NotOwned::AnotherPersona { owner: name }),
                 Link::NotAbove { name } => Some(NotOwned::NotAbove { owner: name }),
+                Link::MoreThanOneStep {
+                    name,
+                    the_key_alone,
+                } => Some(NotOwned::MoreThanOneStep {
+                    owner: name,
+                    the_key_alone,
+                }),
+                Link::Denied => Some(NotOwned::LineageDenied),
+                Link::Unread { name } => Some(NotOwned::DispatchUnread { owner: name }),
                 Link::Unsaid => None,
             };
         }
@@ -1245,6 +1296,21 @@ mod tests {
             (
                 Link::AnotherPersona { name: name() },
                 Some(NotOwned::AnotherPersona { owner: name() }),
+            ),
+            (
+                Link::MoreThanOneStep {
+                    name: name(),
+                    the_key_alone: true,
+                },
+                Some(NotOwned::MoreThanOneStep {
+                    owner: name(),
+                    the_key_alone: true,
+                }),
+            ),
+            (Link::Denied, Some(NotOwned::LineageDenied)),
+            (
+                Link::Unread { name: name() },
+                Some(NotOwned::DispatchUnread { owner: name() }),
             ),
         ] {
             assert_eq!(

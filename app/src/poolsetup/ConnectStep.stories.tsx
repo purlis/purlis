@@ -214,8 +214,8 @@ export const PickFromYourPodmanConnections: Story = {
   },
 };
 
-/** The person's Docker contexts beside their SSH hosts (#6268): one reached over SSH, kept, and
- * one on this machine's own socket, offered as this machine's Docker. */
+/** The person's Docker contexts beside their SSH hosts (#6268): one reached over SSH, kept. One on
+ * this machine's own socket is left out. */
 export const PickFromYourDockerContexts: Story = {
   beforeEach: faked(
     ["gpu"],
@@ -239,7 +239,7 @@ export const PickFromYourDockerContexts: Story = {
     const context = await canvas.findByRole("radio", { name: /build-box/ });
     await expect(context).toBeChecked();
     await expect(canvas.getByText("From your Docker contexts")).toBeVisible();
-    await expect(canvas.getByText(/This machine's own Docker/)).toBeVisible();
+    await expect(canvas.queryByRole("radio", { name: /desktop-linux/ })).toBeNull();
     context.focus();
     await userEvent.keyboard("{ArrowUp}");
     await expect(canvas.getByRole("radio", { name: /gpu/ })).toHaveFocus();

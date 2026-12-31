@@ -735,6 +735,11 @@ export const commands = {
 	 *  itself as the branch moves. The window's alone.
 	 */
 	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
+	/**
+	 *  **The person got stuck** on `screen`, in the way `stuck` says (#10805). The window says no more
+	 *  than those two words: not which control, what was typed or what was refused. The window's alone.
+	 */
+	gotStuck: (screen: UsageDataScreen, stuck: UsageDataStuck) => __TAURI_INVOKE<void>("got_stuck", { screen, stuck }),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -5233,6 +5238,11 @@ export const commands = {
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
 	/**
+	 *  **The pools that had no room at the last send or start there** (#10752), each as its Notice
+	 *  says it. No runner is asked. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	poolsNoRoom: () => typedError<PoolNoRoom[], string>(__TAURI_INVOKE("pools_no_room")),
+	/**
 	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
 	 *  (#10174), as this machine keeps them, or since a sign-in there ended
 	 *  ([`crate::signinsended`], #10438). No runner is asked. The window's alone
@@ -7024,6 +7034,8 @@ export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
+export const POOL_NO_ROOM = "pool-no-room" as const;
+
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
 export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
@@ -7062,7 +7074,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait","making_room"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -14598,6 +14610,11 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge has not
+	 *  given it, so the press may do nothing yet, and the row says so.
+	 */
+	lock_late: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
@@ -14628,6 +14645,11 @@ export type MergeShown = {
 	 *  them through here.
 	 */
 	unaccepted: boolean,
+	/**
+	 *  **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+	 *  nothing else holds it, and the row says the Accept is what is missing.
+	 */
+	key_only: boolean,
 	/**
 	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
 	 *  first. None where `guards.merge` alone holds it.
@@ -14880,6 +14902,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */
@@ -17458,6 +17484,17 @@ export type PoolNamedBy = {
 };
 
 /**
+ *  **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+ *  window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+ */
+export type PoolNoRoom = {
+	pool: string,
+	said: string,
+	/**  Which refusal it was: one put away is drawn again only for a later one. */
+	refusal: number,
+};
+
+/**
  *  **An older runner of a pool kept unchecked** (ruled 2026-11-08): its name, and what is left of
  *  it.
  */
@@ -19404,6 +19441,8 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
 export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  A runner removed it once its desktop had fetched its work (#10328). */
+{ kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
 { kind: "build_outputs_cleared"; because: ClearedBecause };
 
@@ -25227,6 +25266,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -25267,6 +25309,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,

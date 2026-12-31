@@ -1202,3 +1202,26 @@ fn a_forge_on_another_port_of_the_same_host_never_answers_for_this_one() {
     );
     assert_eq!(lookup.0.load(Ordering::SeqCst), 2);
 }
+
+/// #10670: a request from a fork's branch of the same name is not the branch's own, and a page full
+/// of those does not say that it has none.
+#[test]
+fn only_a_request_from_the_repos_own_branch_is_an_open_request_of_it() {
+    let github =
+        |repo: &str| serde_json::json!({"head": {"ref": "topic", "repo": {"full_name": repo}}});
+    let gitlab = |from: u64| {
+        serde_json::json!({"source_branch": "topic", "source_project_id": from,
+            "target_project_id": 42})
+    };
+    let read = |listed: Vec<serde_json::Value>| {
+        let listed = serde_json::Value::from(listed).to_string();
+        open_request_in(&listed, "acme/app", "topic")
+    };
+    assert_eq!(read(vec![]), Ok(false));
+    assert_eq!(read(vec![github("fork/app")]), Ok(false));
+    assert_eq!(read(vec![github("fork/app"), github("Acme/App")]), Ok(true));
+    assert_eq!(read(vec![gitlab(7)]), Ok(false));
+    assert_eq!(read(vec![gitlab(7), gitlab(42)]), Ok(true));
+    assert!(read(vec![github("fork/app"); A_PAGE]).is_err());
+    assert!(open_request_in(r#"{"message":"no"}"#, "acme/app", "topic").is_err());
+}

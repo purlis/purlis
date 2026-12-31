@@ -158,6 +158,29 @@ pub enum NotRested {
     LookedAt,
 }
 
+impl NotRested {
+    /// Whether it does not pass by itself: a reason [`never`] gives.
+    pub fn lasts(self) -> bool {
+        match self {
+            Self::CannotResume
+            | Self::CannotSeeItsOwnWork
+            | Self::Observed
+            | Self::OnARunner
+            | Self::ChildRun => true,
+            Self::Working
+            | Self::Asking
+            | Self::Paused
+            | Self::Hibernated
+            | Self::Ended
+            | Self::OwnWork
+            | Self::LineComing
+            | Self::TaskOpen
+            | Self::ReportOwed
+            | Self::LookedAt => false,
+        }
+    }
+}
+
 /// **Whether a chat may be hibernated by itself**, and if not, the first reason why.
 pub fn rested(facts: &Facts) -> Result<(), NotRested> {
     stands_apart(facts)?;
@@ -233,6 +256,22 @@ fn stands_apart(facts: &Facts) -> Result<(), NotRested> {
         return Err(NotRested::OnARunner);
     }
     Ok(())
+}
+
+/// **Whether a task waiting on its request may be put to sleep as it comes to rest** (#11132), and
+/// if not, why: nobody is there to be warned or asked. **Every reason that may pass is said
+/// first**, so one that lasts ([`NotRested::lasts`], [`never`]) is said only of a task that is at
+/// rest, and its caller may end the task for it.
+pub fn waiting_at_rest(facts: &Facts) -> Result<(), NotRested> {
+    rested(&Facts {
+        resumes_by_id: true,
+        reports_its_own_work: true,
+        observed: false,
+        on_a_runner: false,
+        child_run: false,
+        ..facts.clone()
+    })?;
+    never(facts).map_or(Ok(()), Err)
 }
 
 /// **[`by_hand`], once its caller has asked the person about the chat's own work** (SC-4d,

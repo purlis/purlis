@@ -1463,6 +1463,15 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
     let token = tokens.issue(4).unwrap();
     tokens.issue(5).unwrap();
+    // Chat 6 is one the project's home started (#10618).
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(
+        homes,
+        r#"{"v":1,"chats":[{"id":"01K6W0RKER000000000000000C","number":6}]}"#,
+    )
+    .unwrap();
     let line = a_report(4, crate::state::Event::Stop);
     spool::append(&dir, 4, &token, &line).expect("spooled");
     let log = a_log_in(logs.path());
@@ -1479,10 +1488,12 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
             folder: None,
             process: std::process::id(),
             sandboxed: false,
+            prompt: None,
         }],
+        &|_| {},
     );
 
-    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4]);
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4, 6]);
     assert!(crate::hookwire::armed::ArmedKey::read(&socket, 4).is_some());
     let recorded = crate::eventlog::read(logs.path()).expect("the log reads");
     assert!(
@@ -1491,6 +1502,33 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
             .any(|event| event.run.as_deref() == Some("01K6W0RKRUN00000000000000B")),
         "{recorded:?}"
     );
+}
+
+/// #10618: whose key is an ended chat's cannot be told, so none goes.
+#[cfg(unix)]
+#[test]
+fn no_key_goes_where_the_chats_of_the_projects_home_cannot_be_read() {
+    use crate::hookwire::spool;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = project.path();
+    let app = root.join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let socket = app.join("hooks.sock");
+    let dir = spool::dir_for(&socket);
+    let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(&homes, "not json").unwrap();
+    let log = a_log_in(logs.path());
+    let drains = || drain_at_open_beside(&socket, root, log.recorder().as_deref(), &[], &|_| {});
+
+    drains();
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [6]);
+
+    std::fs::remove_file(&homes).unwrap();
+    drains();
+    assert!(spool::chats_with_keys(&dir).unwrap().is_empty());
 }
 
 /// What the looks of a host whose log is in `logs` found, as a window reads each.
@@ -1558,6 +1596,7 @@ fn a_chat_that_ran_on_is_looked_at_as_its_channel_opens_and_at_its_turns_ends() 
         folder: None,
         process: std::process::id(),
         sandboxed: true,
+        prompt: None,
     };
     hear.ran_on.lock().unwrap().insert(
         root.clone(),
@@ -1626,6 +1665,7 @@ fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders
             process: std::process::id(),
             // Not looked at as the channel opens, so what is found is found at a turn's end.
             sandboxed: false,
+            prompt: None,
         }],
     );
     let _channel = hear
@@ -1666,6 +1706,272 @@ fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders
     assert_eq!(told.paths, ["work/.envrc"]);
 }
 
+/// #10601: what the last host said of a chat's prompt holds in the next one, unless a hook of the
+/// chat's kept anything while no host heard it.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_ran_on_has_its_prompt_as_the_last_host_left_it() {
+    use purlis_host::{HandedPrompt, Hear as _};
+    use session::{PromptHolds, PromptKey};
+    type Kept = fn(&Path);
+    let rows: [(&str, Kept, PromptHolds); 5] = [
+        ("nothing", |_| {}, PromptHolds::Nothing),
+        (
+            "a line of another chat's",
+            |spool| {
+                std::fs::create_dir_all(spool.join("5")).unwrap();
+                std::fs::write(spool.join("5").join("1.json"), "{}").unwrap();
+            },
+            PromptHolds::Nothing,
+        ),
+        (
+            "a line half written",
+            |spool| {
+                std::fs::create_dir_all(spool.join("4")).unwrap();
+                std::fs::write(spool.join("4").join("1.part"), "{").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+        (
+            "a line as an older hook kept it",
+            |spool| {
+                std::fs::create_dir_all(spool).unwrap();
+                std::fs::write(spool.join("4.jsonl"), "{}\n").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+        (
+            "what cannot be listed",
+            |spool| {
+                std::fs::create_dir_all(spool).unwrap();
+                std::fs::write(spool.join("4"), "").unwrap();
+            },
+            PromptHolds::NotKnown,
+        ),
+    ];
+    for (what, kept, holds) in rows {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+        kept(&crate::hookwire::spool::dir_for(
+            &socket_for(Some(&root)).socket,
+        ));
+        let handed = HandedPrompt {
+            holds: PromptHolds::Nothing,
+            harness: "codex".into(),
+        };
+        let ran_on = RanOn {
+            number: 4,
+            chat: "01K6W0RKER000000000000000B".into(),
+            run: None,
+            token: None,
+            folder: None,
+            process: std::process::id(),
+            sandboxed: false,
+            prompt: Some((handed, PromptKey::of("the-key-of-this-test"))),
+        };
+        assert!(!format!("{:?}", ran_on.prompt).contains("othing"));
+        let hear = HookChannels::keeping(a_log_in(logs.path()));
+        let ran_on = vec![ran_on];
+        hear.ran_on.lock().unwrap().insert(root.clone(), ran_on);
+
+        let channel = hear
+            .open("project", &root, std::sync::Arc::new(|_, _| false))
+            .expect("it opens")
+            .expect("a channel");
+
+        assert_eq!(channel.prompt_holds(4), holds, "{what}");
+    }
+}
+
+/// The channel of the project at `root` as the next host opens it: chat 4 ran on, and its prompt
+/// was known to be empty.
+#[cfg(unix)]
+fn opened_with_a_chat_that_ran_on(logs: &Path, root: &Path, sandboxed: bool) -> HookChannel {
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let handed = purlis_host::HandedPrompt {
+        holds: session::PromptHolds::Nothing,
+        harness: "codex".into(),
+    };
+    let ran_on = RanOn {
+        number: 4,
+        chat: "01K6W0RKER000000000000000B".into(),
+        run: None,
+        token: None,
+        folder: None,
+        process: std::process::id(),
+        sandboxed,
+        prompt: Some((handed, session::PromptKey::of("the-key-of-this-test"))),
+    };
+    let hear = HookChannels::keeping(a_log_in(logs));
+    let ran_on = vec![ran_on];
+    hear.ran_on
+        .lock()
+        .unwrap()
+        .insert(root.to_path_buf(), ran_on);
+    let channel = hear
+        .opened("project", root, Arc::new(|_, _| false))
+        .expect("it opens");
+    let opened = crate::state::Move::Opened {
+        reports_its_process: false,
+        conversation: None,
+        kept_from_the_window: false,
+    };
+    assert!(
+        channel
+            .board
+            .moved(4, serde_json::to_value(opened).unwrap())
+    );
+    channel
+}
+
+/// #10601: a hook that found no host keeps its line a moment later, which may be after this host
+/// looked. Whichever finds it, a look or a drain, and whatever line it is, the prompt is not known.
+#[cfg(unix)]
+#[test]
+fn a_line_kept_after_the_next_host_looked_leaves_the_prompt_not_known() {
+    use crate::hookwire::spool;
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    for event in [Event::Notification, Event::UserPromptSubmit, Event::Stop] {
+        for is_drained in [false, true] {
+            let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let root = std::fs::canonicalize(project.path()).unwrap();
+            let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, false);
+            assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
+            let dir = spool::dir_for(&channel.socket);
+            let token = channel.tokens.issue(4).unwrap();
+            spool::append(&dir, 4, &token, &a_report(4, event)).expect("spooled");
+            if is_drained {
+                channel.session_is_over(4);
+                assert!(!spool::may_hold_lines(&dir, 4), "no look finds it now");
+            }
+
+            assert_eq!(
+                channel.prompt_holds(4),
+                PromptHolds::NotKnown,
+                "{event:?}, drained: {is_drained}"
+            );
+        }
+    }
+}
+
+/// #10601: its hooks run in its sandbox, which denies them the spool, so a line of theirs that no
+/// host took leaves nothing to find.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_chats_prompt_is_not_known_until_its_turn_ends_or_its_session_starts_here() {
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    for (event, holds) in [
+        (Event::Notification, PromptHolds::NotKnown),
+        (Event::Stop, PromptHolds::Nothing),
+        (Event::SessionStart, PromptHolds::Nothing),
+    ] {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, true);
+        assert_eq!(channel.prompt_holds(4), PromptHolds::NotKnown);
+
+        let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+        // Refused, as no window is there to take it: this host has heard it all the same.
+        let _ = (hearing.each)(a_report(4, event));
+
+        assert_eq!(channel.prompt_holds(4), holds, "{event:?}");
+    }
+}
+
+/// #11121: with no window each line this host hears is kept by its hook too. None of those copies is a
+/// line that anyone missed, before they are drained and after.
+#[cfg(unix)]
+#[test]
+fn with_no_window_a_chats_prompt_is_known_once_its_turn_ended_here() {
+    use crate::hookwire::{Delivered, deliver, spool};
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, false);
+    let token = channel.tokens.issue_to_this_process(4).unwrap();
+    let dir = spool::dir_for(&channel.socket);
+
+    for event in [Event::UserPromptSubmit, Event::Stop] {
+        let kept = deliver(&channel.socket, Some(&token), &a_report(4, event)).expect("kept");
+        assert!(matches!(kept, Delivered::Spooled(_)), "{event:?}");
+    }
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while spool::holds_lines(&dir, 4) {
+        assert!(std::time::Instant::now() < deadline, "it is not drained");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing, "drained");
+}
+
+/// #10601: a line this host hears once it handed a prompt on is never heard by the next, so what was
+/// handed on is taken back, whatever the line is.
+#[cfg(unix)]
+#[test]
+fn whatever_is_heard_of_a_chat_takes_back_what_its_prompt_was_handed_on_with() {
+    use crate::harness::hooked::Source;
+    use crate::hookwire::permission::PermissionAsked;
+    use crate::hookwire::{Doing, Hearing};
+    use purlis_host::Channel as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    type Says = fn(&Hearing, u32);
+    let rows: [(&str, Says); 3] = [
+        ("a report", |hearing, chat| {
+            let _ = (hearing.each)(a_report(chat, crate::state::Event::Notification));
+        }),
+        ("a tool that begins", |hearing, chat| {
+            (hearing.doing)(Doing {
+                chat,
+                doing: crate::doing::Said::Began {
+                    kind: crate::doing::Kind::Command,
+                    name: None,
+                },
+                agent: None,
+                helpers_unnamed: false,
+                speaker: Default::default(),
+            });
+        }),
+        ("a permission it asks for", |hearing, chat| {
+            let _ = (hearing.permission)(PermissionAsked {
+                chat,
+                permission_request: Source::ClaudeCode,
+                payload: serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+                ran_for_ms: None,
+                speaker: Default::default(),
+            });
+        }),
+    ];
+    for (what, says) in rows {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, false);
+        let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+        // At rest on the board, or nothing of its prompt is handed on.
+        let _ = (hearing.each)(a_report(4, crate::state::Event::SessionStart));
+        let taken_back = Arc::new(AtomicUsize::new(0));
+        let counts = Arc::clone(&taken_back);
+        let heard = Box::new(move || {
+            counts.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(channel.prompt_to_keep(4, heard).is_some(), "{what}");
+
+        says(&hearing, 5);
+        assert_eq!(taken_back.load(Ordering::SeqCst), 0, "{what}: another's");
+        says(&hearing, 4);
+        assert_eq!(taken_back.load(Ordering::SeqCst), 1, "{what}");
+        says(&hearing, 4);
+        assert_eq!(taken_back.load(Ordering::SeqCst), 1, "{what}: once");
+    }
+}
+
 /// #10269, #10429: a chat the last host left running has its share of the runner's memory from the
 /// moment its project's channel opens, as one started here has, until the project is let go of.
 #[cfg(target_os = "linux")]
@@ -1697,6 +2003,7 @@ fn a_chat_that_ran_on_has_its_share_of_the_runners_memory() {
             folder: None,
             process: program.id(),
             sandboxed: false,
+            prompt: None,
         }],
     );
 
@@ -1971,4 +2278,164 @@ fn the_line_being_typed_is_in_nothing_the_next_host_is_handed() {
     assert!(!handed.unwrap_or_default().contains("made-up"));
     channel.forget(4);
     assert_eq!(channel.prompts.left(4), InPrompt::NotSeen);
+}
+
+/// A report of chat 4's own run, whose harness names its conversation and no process.
+fn a_report_of_its_run(event: crate::state::Event) -> crate::hookwire::Report {
+    crate::hookwire::Report {
+        conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        ..a_report(4, event)
+    }
+}
+
+/// A command that chat 4's own run began.
+fn a_tool_of_its_run() -> crate::hookwire::Doing {
+    crate::hookwire::Doing {
+        chat: 4,
+        doing: crate::doing::Said::Began {
+            kind: crate::doing::Kind::Command,
+            name: None,
+        },
+        agent: None,
+        helpers_unnamed: false,
+        speaker: crate::hookwire::Speaker {
+            pid: None,
+            conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        },
+    }
+}
+
+/// Has `board` know chat 4, whose harness names no process.
+fn chat_4_is_opened_on(board: &KeptBoard) {
+    let opened = crate::state::Move::Opened {
+        reports_its_process: false,
+        conversation: None,
+        kept_from_the_window: false,
+    };
+    assert!(board.moved(4, serde_json::to_value(opened).unwrap()));
+}
+
+/// #11120: the turn's prompt was not heard, and its first tool says that it runs. The host follows the
+/// chat's prompt by it, as the window does, whether or not a window takes the line.
+#[test]
+fn a_turn_that_begins_by_a_tool_is_followed_here_with_a_window_and_with_none() {
+    use crate::dispatched::InPrompt;
+    use crate::doing::{Kind, Said};
+    use crate::hookwire::relay::Heard;
+    use crate::hookwire::{Conversation, Doing, Speaker};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let own = a_tool_of_its_run;
+    let a_helper_s = Doing {
+        agent: Some("a-helper".to_owned()),
+        ..own()
+    };
+    let maybe_a_helper_s = Doing {
+        helpers_unnamed: true,
+        ..own()
+    };
+    let another_run_s = Doing {
+        speaker: Speaker {
+            pid: None,
+            conversation: Conversation::Named("another".to_owned()),
+        },
+        ..own()
+    };
+    let a_helper_begins = Doing {
+        doing: Said::Began {
+            kind: Kind::Helper,
+            name: None,
+        },
+        ..own()
+    };
+    let one_came_back = Doing {
+        doing: Said::Ended {
+            kind: Some(Kind::Command),
+        },
+        ..own()
+    };
+    for a_window in [false, true] {
+        for (said, left) in [
+            (own(), InPrompt::Nothing),
+            (a_helper_s.clone(), InPrompt::NotKnown),
+            (maybe_a_helper_s.clone(), InPrompt::NotKnown),
+            (another_run_s.clone(), InPrompt::NotKnown),
+            (a_helper_begins.clone(), InPrompt::NotKnown),
+            (one_came_back.clone(), InPrompt::NotKnown),
+        ] {
+            let what = format!("{said:?}, a window: {a_window}");
+            let project = tempfile::tempdir().unwrap();
+            let board = KeptBoard::of_project_at(project.path());
+            chat_4_is_opened_on(&board);
+            let prompts = Arc::new(prompts::Prompts::default());
+            prompts.starts_empty(4);
+            let takes = Arc::new(AtomicBool::new(false));
+            let hand_on: purlis_host::HandOn = {
+                let takes = Arc::clone(&takes);
+                Arc::new(move |_, _| takes.load(Ordering::SeqCst))
+            };
+            let hands_on = handing_on_what_prompts_hear(&board, Arc::clone(&prompts), hand_on);
+            let started = a_report_of_its_run(crate::state::Event::SessionStart);
+            hands_on(1, &Heard::Report(started));
+            takes.store(a_window, Ordering::SeqCst);
+            let board_says = prompts::chat_is(&board.board(), 4);
+            let person = Some(session::Whose::Person);
+            let now = std::time::Instant::now();
+            prompts.typed(4, person, b"go on\r", now, board_says);
+            assert_eq!(prompts.left(4), InPrompt::NotKnown, "{what}: no turn yet");
+
+            assert_eq!(hands_on(2, &Heard::Doing(said)), a_window, "{what}");
+
+            assert_eq!(prompts.left(4), left, "{what}");
+        }
+    }
+}
+
+/// #11120: a tool's line as its hook sends it, over the channel's socket: what it says is taken in by
+/// the time the hook is let go.
+#[cfg(unix)]
+#[test]
+fn a_tools_line_over_the_socket_is_taken_in_before_its_hook_is_let_go() {
+    use crate::dispatched::InPrompt;
+    use purlis_host::Channel as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .opened("project", &root, Arc::new(|_, _| false))
+        .expect("it opens");
+    chat_4_is_opened_on(&channel.board);
+    channel.bind(4, std::process::id());
+    let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+    // Refused, as no window is there to take it: this host has heard it all the same.
+    let _ = (hearing.each)(a_report_of_its_run(crate::state::Event::SessionStart));
+    channel.typed(4, Some(session::Whose::Person), b"go on\r");
+    assert_eq!(channel.prompts.left(4), InPrompt::NotKnown);
+
+    let token = channel.tokens.issue_to_this_process(4).unwrap();
+    crate::hookwire::tell_doing(&channel.socket, Some(&token), &a_tool_of_its_run()).expect("told");
+
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+}
+
+/// #11120: a tool that begins ends no doubt about a chat taken back in its sandbox. Only its turn's end
+/// does.
+#[cfg(unix)]
+#[test]
+fn a_tool_of_a_sandboxed_chat_that_ran_on_leaves_its_prompt_not_known_until_the_turn_ends() {
+    use crate::state::Event;
+    use purlis_host::Channel as _;
+    use session::PromptHolds;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, true);
+    let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+    let _ = (hearing.each)(a_report_of_its_run(Event::Notification));
+    let speaker = a_tool_of_its_run().speaker;
+    assert!(channel.board.board().spoken_by(4, &speaker));
+
+    (hearing.doing)(a_tool_of_its_run());
+    assert_eq!(channel.prompt_holds(4), PromptHolds::NotKnown);
+
+    let _ = (hearing.each)(a_report_of_its_run(Event::Stop));
+    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
 }

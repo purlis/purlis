@@ -975,7 +975,9 @@ _Avoid_: exporter (that is the harness's own sender), sink (that is the audit's)
 **Usage data**:
 The short, closed list of facts about how purlis itself is used that a computer or a phone sends
 if the person said yes: first-time milestones, where setup got stuck, and one summary per active
-day of which main features were used, in ranges. An **active day** is a UTC day in which the
+day of which main features were used and on which of purlis's own screens the person got stuck, in
+ranges. **Getting stuck** is leaving a flow unfinished, pressing one button again and again, or being
+refused, on a screen from a fixed list that no vault, sandbox or permission screen is on. An **active day** is a UTC day in which the
 person did something in purlis; agents working alone, or purlis left open, make none. A setup step
 is told as blocked once, with a reason from a fixed list, and only until that device's first chat
 is answered. It goes to PostHog in the EU, with the day and never the time, under a random ID that

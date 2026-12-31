@@ -437,6 +437,11 @@ pub trait Run: Send + Sync + 'static {
 pub trait Running: Send + Sync + 'static {
     /// Bytes typed to it, as they are.
     fn write(&self, bytes: &[u8]) -> Result<(), String>;
+    /// Whether everything typed to it so far is in its terminal, waiting at most `within`: what is
+    /// not is lost with this process. Not, where it cannot say.
+    fn has_typed_it_all(&self, _within: Duration) -> bool {
+        false
+    }
     /// Its terminal's new size.
     fn resize(&self, size: Size) -> Result<(), String>;
     /// What a view of it attaches to.
@@ -703,6 +708,10 @@ impl Running for Terminal {
         self.0.write(bytes).map_err(|why| why.to_string())
     }
 
+    fn has_typed_it_all(&self, within: Duration) -> bool {
+        self.0.has_typed_it_all(within)
+    }
+
     fn resize(&self, size: Size) -> Result<(), String> {
         self.0.resize(size).map_err(|why| why.to_string())
     }
@@ -883,8 +892,16 @@ struct Inner {
     known_chats: Option<crate::clearing::KnownChats>,
     /// The chats starting now, and the folders whose build outputs are being moved away.
     holds: Arc<crate::clearing::Holds>,
+    /// The programs closed and not gone yet (#10328).
+    leaving: Arc<crate::clearing::Leaving>,
     /// What clears its chats' build outputs (#10748): the binary's, or nothing.
     clears: OnceLock<Arc<dyn crate::Clears>>,
+    /// The clearing that runs for a send of code or a start (#10752).
+    making: Arc<crate::makingroom::Making>,
+    /// The sends that wait for it, for a `code_drop` to end.
+    waiting_for_room: crate::makingroom::Waiting,
+    /// How long one waits for room: a test's, else [`crate::MAKING_ROOM_WITHIN`].
+    making_room_within: OnceLock<std::time::Duration>,
     state: Mutex<State>,
     /// Held while a saver is started, so two windows asking at once start one.
     starting_a_saver: Mutex<()>,
@@ -1374,6 +1391,13 @@ struct OnlyIfEmpty {
     known_empty: bool,
 }
 
+/// Whether a program still takes what is typed into it.
+#[derive(Default)]
+struct Typing {
+    /// It takes nothing more from this host, which hands it to the next one (#10601).
+    closed: bool,
+}
+
 struct Hosted {
     kind: ProgramKind,
     /// The project it is in, at the place it was started there.
@@ -1383,7 +1407,7 @@ struct Hosted {
     running: Arc<dyn Running>,
     /// Held while bytes are typed into it, so its channel is told of them in the order its program
     /// reads them, whichever link each came over (#10601).
-    typing: Arc<Mutex<()>>,
+    typing: Arc<Mutex<Typing>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
@@ -1746,6 +1770,7 @@ impl Hosting {
                 host_record,
                 known_chats,
                 holds: Arc::default(),
+                leaving: Arc::default(),
                 clears: OnceLock::new(),
                 state: Mutex::default(),
                 starting_a_saver: Mutex::new(()),
@@ -1766,6 +1791,9 @@ impl Hosting {
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
+                making: Arc::default(),
+                waiting_for_room: Default::default(),
+                making_room_within: OnceLock::new(),
                 drains: OnceLock::new(),
                 runs_again: OnceLock::new(),
                 link_down_wait: OnceLock::new(),
@@ -3005,9 +3033,15 @@ impl Hosting {
                 channel.map(|channel| (channel, hosted.number)),
             )
         };
-        let _typing = typing
+        let typing = typing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if typing.closed {
+            return match only_if {
+                Some(_) => Ok(false),
+                None => Err(not_started(TYPES_NOTHING_MORE.into())),
+            };
+        }
         if let Some(only_if) = only_if {
             let holds = follows
                 .as_ref()
@@ -3473,6 +3507,13 @@ impl Hosting {
                     .into(),
             ));
         };
+        // Room on its disk, before anything of it is made (#10752).
+        let project = at_home::place_for(&self.state(), &start.project, asked).ok();
+        let _stands = project.as_ref().and_then(|at| self.is_to_stand(at, &start));
+        self.makes_room_for_a_start(&start, project.as_ref().map(|at| at.path.as_path()), asked)
+            .await?;
+        // A stop thrown while room was made starts nothing.
+        self.let_through(&start, scope)?;
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
         // so this line in the runner's log joins the window's.
@@ -4017,7 +4058,7 @@ impl Hosting {
         // Once its end is heard, the host record has it and it is kept for the next host: this may
         // wait on the file's lock, and an ask dropped meanwhile goes no further.
         if let Some(home) = kept_at {
-            self.its_chat_began(home, &program, start.run.as_deref())
+            self.its_chat_began(home, &program, start.run.as_deref(), process)
                 .await;
         }
         if windowless {
@@ -5143,7 +5184,7 @@ impl Hosting {
             chat: program.to_owned(),
             run: run.clone(),
         };
-        let (hosted, confinements) = {
+        let (hosted, leaves, confinements) = {
             let mut state = self.state();
             let Some(hosted) = state.programs.remove(program) else {
                 let left = state.not_taken_back.remove(program);
@@ -5164,10 +5205,12 @@ impl Hosting {
             };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
+            // Under the lock, so it is never neither listed nor leaving (#10328).
+            let leaves = self.is_leaving(&hosted);
             let confinements = take_confinements(&mut state, |owner| {
                 *owner == Owner::Program(program.to_owned())
             });
-            (hosted, confinements)
+            (hosted, leaves, confinements)
         };
         self.note_closed(program);
         // A line for it is not read from now on.
@@ -5182,6 +5225,7 @@ impl Hosting {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
+            drop(leaves);
         });
         Ok(closed)
     }
@@ -6227,6 +6271,9 @@ impl session::Host for Hosting {
                 repo,
                 waits,
             } => self.heads_held(&project, repo, waits, peer).await,
+            Command::LetFolderGo { project, fetched } => {
+                self.let_folder_go(&project, fetched, peer).await
+            }
             Command::FetchForge {
                 project,
                 repo,
@@ -7222,6 +7269,10 @@ pub const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// Why a start that lands as the host ends every program is refused (#6700).
 const STOPPING: &str = "the session host is stopping, so it starts nothing more";
+
+/// Why what is typed as the host leaves its programs to the next one is refused (#10601).
+const TYPES_NOTHING_MORE: &str =
+    "the session host is starting again, so this was not typed; type it again in a moment";
 
 impl Hosting {
     /// Ends every program, all at once, and returns once they are gone and each chat's end is

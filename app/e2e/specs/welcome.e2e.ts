@@ -7,7 +7,7 @@ import { $, browser, expect } from "@wdio/globals";
 import { press, untilSays } from "../acting.js";
 import { anAnswerIsWaiting, noAnswerWaits, theNextFolderPickAnswers } from "../dialogs.js";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
-import { closeProject } from "../opening.js";
+import { closeProject, untilTheQuestionTakesAPress } from "../opening.js";
 import { ask, inFront, PROJECTS } from "../switching.js";
 
 /**
@@ -316,6 +316,7 @@ describe("the welcome's doors and recents", function () {
         anAnswerIsWaiting() ? "never read" : "read"
       }`,
     });
+    await untilTheQuestionTakesAPress();
     await asking.$("button=Open project").click();
     await untilOpen(true, "the folder the Open door picked never opened");
 

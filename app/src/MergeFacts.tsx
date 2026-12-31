@@ -23,6 +23,14 @@ const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => s
 };
 
 /**
+ * **Merge is offered while the lock is still to be read** (#11125): the press reads it itself, and
+ * does nothing where the forge doesn't give it, so the row says so before it is pressed. Why it is
+ * not read, a slow forge or one that failed, is the sentence before this one's to say.
+ */
+const lockLate = (queues: boolean) =>
+  `${queues ? "Enqueue" : "Merge"} may not go through yet. purlis asks again by itself. You can also merge the request on the forge.`;
+
+/**
  * **The repo's lock changed while the ask waited** (#9491): the base may be covered as before, so
  * the ruleset sentence reads the same, and this says why Merge is asked again and where to look.
  */
@@ -36,6 +44,14 @@ export const LOCK_CHANGED =
  */
 export const HELD_UNACCEPTED =
   "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.";
+
+/**
+ * **A merge held only because the project's `[merge_lineage]` waits for its Accept** (R-241): the
+ * rule that held it comes first on the row, as every rule does, and this says the project already
+ * allows it and what is missing.
+ */
+export const HELD_KEY_UNACCEPTED =
+  "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.";
 
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
  *  takes two presses whichever it is (Q268): this says what the second is asked over. The
@@ -99,7 +115,7 @@ const checksSaid = (facts: MergeShown, queues: boolean) =>
       ? [
           facts.app_unchecked
             ? `Only a commit status passed ${namesOf(facts.unconfirmed)}, not the check of the app its rule names. The sign-in purlis uses can bypass that rule, so GitHub wouldn't check which app posted it. Merge it on GitHub, or wait for the app's own check.`
-            : `Passed, app not confirmed: ${namesOf(facts.unconfirmed)}. GitHub confirms which app posted a status when it merges.`,
+            : `Passed, app not confirmed: ${namesOf(facts.unconfirmed)}. ${facts.lock_late ? "purlis has not read yet whether GitHub confirms which app posted a status." : "GitHub confirms which app posted a status when it merges."}`,
         ]
       : []),
     ...(facts.other_red.length > 0
@@ -137,10 +153,11 @@ export function MergeFacts({ facts, queues }: { facts: MergeShown; queues: boole
         </>
       )}
       {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts, queues)} `}
-      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
+      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${facts.lock_late ? `${lockLate(queues)} ` : ""}${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
+      {facts.key_only && ` ${HELD_KEY_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && (
         <>

@@ -489,7 +489,9 @@ persona's default, unless the dispatch says one word about where:
   what is pushed. **Naming a branch gives no permission to push it**: the task's first push to it
   is the person's to allow. Its folder goes as any task's does; the branch stays, and is merged by
   its pull request, never by purlis. On a runner pool it is the same, but a second task on one
-  branch does not start on a runner that still has the first one's folder (#10328).
+  branch starts on the first one's runner only once the first has ended and its commits are on your
+  own branch: its folder leaves the runner then. Where the folder still holds something else, the
+  start is refused and says what (#10328).
 - **A persona whose definition says `dispatch-isolation: worktree`** gets a worktree by
   default, when the dispatch names no place. Where the asking chat works in no repo, or in a
   workspace's own folder that holds several, that default gives way to the asking chat's folder
@@ -951,8 +953,8 @@ prompt or anywhere else.
 
 Nothing a chat wrote is typed into another chat. A message waits in `.charter/handbacks/` in
 the project, in a folder of the chat it is for, until that chat's hook takes it; a folder there
-that is a link is not read, written or emptied. Those folders can be read by any chat of the
-project today, because a chat's own hook is what reads them.
+that is a link is not read, written or emptied. No sandboxed chat reads or lists those folders: a
+hook that runs inside its chat's sandbox is handed what waits by purlis's app.
 
 ### When a persona chat ends, or the chat that asked closes
 
