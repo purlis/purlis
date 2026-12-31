@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798749122792,
+  "lastUpdate": 1798751998287,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -68656,6 +68656,126 @@ window.BENCHMARK_DATA = {
             "value": 126,
             "unit": "ms",
             "extra": "median of 10 switches: 122, 132, 128, 125, 147, 121, 143, 127, 119, 124 ms; worst 147 ms; commit 964ba83fe717e9e1861b269b9314d2848899b1a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ed731a8eed60372ed7e854b2134ee8d8707288b9",
+          "message": "The deny rules' size test no longer fails by chance (#11184)\n\n* Test: the project's own branch folder in the deny rules' tests is one git keeps\n\nFails until its fix, which follows. The project these tests lay out has a worktree record with no\ngitdir file, which git takes for left over, so the maintenance its commit starts can delete it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: git keeps the project's own branch folder, whenever its maintenance ran\n\nThe dry run passed in CI without the fix: it finds nothing to delete where the maintenance has\ndeleted the record already. The test now looks for the record itself, before and after a prune.\n\nStill fails until its fix, which follows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The deny rules' size test no longer fails by chance\n\nThe branch folder of the project these tests lay out had a worktree record with no gitdir file. git\ntakes one for left over and deletes it, and the maintenance the setup's own commit starts could do so\nwhile a large project was still being laid out. The branch folder's rule on its .git went with it.\n\nThe record now has its gitdir, as git's own does, and the commit starts no maintenance.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T19:56:37Z",
+          "tree_id": "cb9ff5d3ef32b539d56cc5f419a99f1b5d51a9f6",
+          "url": "https://github.com/purlis/purlis/commit/ed731a8eed60372ed7e854b2134ee8d8707288b9"
+        },
+        "date": 1798751976251,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 45, 38, 54, 42, 41, 40, 41, 37 ms; worst 54 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 47, 42, 45, 45, 44, 58, 44, 42, 45 ms; worst 58 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 57, 51, 51, 51, 49, 50, 50, 51, 50 ms; worst 67 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 54, 45, 49, 49, 47, 51, 45, 52, 47 ms; worst 54 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 47, 44, 45, 35, 40, 46, 43, 41 ms; worst 47 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 88,
+            "unit": "ms",
+            "extra": "median of 10 switches: 92, 88, 88, 107, 88, 87, 88, 86, 107, 89 ms; worst 107 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 38, 41, 52, 49, 40, 45, 55, 54, 38 ms; worst 55 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 168, 120, 117, 120, 135, 149, 152, 128, 117, 120 ms; worst 168 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 40, 42, 43, 42, 42, 42, 40, 42 ms; worst 47 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 39, 39, 40, 36, 38, 39, 38, 47 ms; worst 47 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 43, 42, 43, 41, 43, 45, 41, 43, 42 ms; worst 45 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 36, 42, 41, 45, 39, 45, 38, 45, 41 ms; worst 45 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 39, 42, 45, 36, 54, 43, 44, 42 ms; worst 54 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 79,
+            "unit": "ms",
+            "extra": "median of 10 switches: 94, 78, 78, 79, 79, 78, 79, 81, 82, 84 ms; worst 94 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 36, 50, 46, 46, 41, 43, 43, 41, 48 ms; worst 50 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 123, 120, 125, 147, 112, 136, 128, 127, 121 ms; worst 147 ms; commit ed731a8eed60372ed7e854b2134ee8d8707288b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
