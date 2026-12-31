@@ -471,8 +471,10 @@ both.
 - **A clone whose worktrees git cannot list is named.** When `.git/worktrees` cannot be read,
   or git fails to answer, none of those worktrees gets the layer, and `reinit` and `clone`
   name the clone.
-- **`purlis workspace remove`** checks every piece for commits that exist nowhere else
-  before it deletes anything, and takes purlis's files out of every piece. It is refused,
+- **`purlis workspace remove`** checks every clone and every piece before it deletes anything.
+  It refuses over uncommitted changes, stashes, and commits that were never pushed, on any
+  branch or on none, and names each. `--force` removes the workspace anyway and says what went.
+  It also takes purlis's files out of every piece. It is refused,
   `--force` or not, while a chat is running in the workspace, as a rename is.
 
 The local file is written for the same reason a clone gets one, and one reading of it is not

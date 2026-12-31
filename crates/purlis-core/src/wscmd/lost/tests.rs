@@ -567,3 +567,87 @@ fn a_git_that_fails_part_way_is_said_and_never_read_as_nothing() {
         }
     }
 }
+
+fn over(root: &Path, discard: wscmd::remove::Discard<'_>) -> (Removal, Vec<String>) {
+    let mut said = Vec::new();
+    let mut say = |line: Say| said.push(line.to_string());
+    let done = wscmd::remove::remove_discarding(root, "beta", discard, &mut say);
+    (done, said)
+}
+
+#[test]
+fn a_branch_open_in_a_folder_is_named_by_that_folder_and_one_on_no_branch_too() {
+    let world = World::new();
+    let below = "project/workspaces/beta/.worktrees/svc";
+    let (task, loose, far) = (
+        world.at(&format!("{below}/task")),
+        world.at(&format!("{below}/loose")),
+        world.at("far"),
+    );
+    let path = |at: &PathBuf| at.to_str().unwrap().to_owned();
+    git(
+        &world.clone(),
+        &["worktree", "add", "-q", "-b", "task", &path(&task)],
+    );
+    git(
+        &world.clone(),
+        &["worktree", "add", "-q", "--detach", &path(&loose)],
+    );
+    git(
+        &world.clone(),
+        &["worktree", "add", "-q", "--detach", &path(&far)],
+    );
+    // `task`'s commit is on another local branch as well, which goes with the clone too.
+    commit(&task, "a");
+    git(&world.clone(), &["branch", "zz-copy", "task"]);
+    commits(&loose, &["b", "c"]);
+    commit(&far, "d");
+
+    let (done, _) = over(&world.root(), wscmd::remove::Discard::Nothing);
+
+    let mut names = named(&done);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "svc/loose: 2 commits on no branch that were never pushed",
+            "svc/task: 1 commit on task that was never pushed",
+            "svc: 1 commit on no branch that was never pushed",
+        ]
+    );
+}
+
+#[test]
+fn work_made_after_the_person_was_asked_stops_the_removal_they_said_yes_to() {
+    use wscmd::remove::Discard;
+    let world = World::new();
+    commit(&world.clone(), "a");
+    let (asked, _) = over(&world.root(), Discard::Nothing);
+    let shown = named(&asked);
+    assert_eq!(shown, ["svc: 1 commit on main that was never pushed"]);
+
+    commit(&world.clone(), "b");
+    let (again, said) = over(&world.root(), Discard::Shown(&shown));
+
+    assert_eq!(again.code, 2, "{said:?}");
+    assert!(world.clone().exists());
+    let now = named(&again);
+    assert_eq!(now, ["svc: 2 commits on main that were never pushed"]);
+    assert!(said[0].contains("changed after you were asked"), "{said:?}");
+
+    let (gone, said) = over(&world.root(), Discard::Shown(&now));
+    assert_eq!(gone.code, 0, "{said:?}");
+    assert!(!world.clone().exists());
+}
+
+#[test]
+fn a_forced_removal_names_what_goes() {
+    let world = World::new();
+    commit(&world.clone(), "a");
+    let (done, said) = over(&world.root(), wscmd::remove::Discard::Everything);
+    assert_eq!(done.code, 0, "{said:?}");
+    assert_eq!(
+        said[0],
+        "! Discarding work with 'beta': svc: 1 commit on main that was never pushed."
+    );
+}

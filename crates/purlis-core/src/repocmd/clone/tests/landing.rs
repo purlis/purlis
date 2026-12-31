@@ -473,6 +473,29 @@ fn a_folder_an_older_clone_left_unfinished_is_replaced() {
 }
 
 #[test]
+fn a_repo_on_a_branch_not_yet_born_is_never_replaced_while_another_branch_holds_work() {
+    // It reads as an unfinished clone, with no commit at HEAD and an empty tree, but the work
+    // on `trunk` is nowhere else (#11201).
+    let world = World::holding(&["widget"]);
+    let dest = world.dest("widget");
+    unfinished_at(&dest);
+    for argv in [
+        &["config", "user.email", "t@example.com"][..],
+        &["config", "user.name", "T"],
+        &["commit", "-q", "--allow-empty", "-m", "work"],
+        &["checkout", "-q", "--orphan", "fresh"],
+    ] {
+        let run = testgit::run(&dest, argv);
+        assert!(run.ok(), "{argv:?}: {run:?}");
+    }
+
+    let (_, said) = world.clone_plainly(&["widget"]);
+
+    let kept = testgit::run(&dest, &["log", "--format=%s", "trunk"]);
+    assert_eq!(kept.out.trim(), "work", "{said:?}");
+}
+
+#[test]
 fn an_unfinished_folder_purlis_wired_its_layer_into_is_replaced_too() {
     // The older clone's own run wired what it left: it listed as a clone (#4079, finding 4).
     let world = World::holding(&["widget"]);

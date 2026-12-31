@@ -37,7 +37,7 @@ import { levelRadio } from "./settings/levels.testkit";
  * inside the command. So what has to be true of the window is narrow and checkable:
  *
  * - the only thing it ever calls is `workspace_remove`;
- * - the first press passes `force: false`, always;
+ * - the first press discards nothing (`discard: null`), always;
  * - a refusal is shown in the core's own words, and **nothing is deleted**;
  * - forcing is a second press on a button that did not exist before the refusal, and it names
  *   what it is about to discard.
@@ -172,7 +172,7 @@ function core(
         live: false,
       };
     if (cmd === "workspace_remove") {
-      if (refuses && got.force !== true)
+      if (refuses && got.discard === null)
         throw { said: refusalOver(refusesOver), at_risk: refusesOver };
       gone.push(String(got.workspace));
       return [`✓ Removed workspace '${String(got.workspace)}' and its clones.`];
@@ -365,7 +365,7 @@ describe("deleting a workspace", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
 
     expect(calls("workspace_remove").map((one) => one.args)).toEqual([
-      { plane: PLANE, workspace: "alpha", force: false },
+      { plane: PLANE, workspace: "alpha", discard: null },
     ]);
   });
 
@@ -407,8 +407,40 @@ describe("deleting a workspace", () => {
 
     await userEvent.click(force);
 
-    expect(calls("workspace_remove").map((one) => one.args.force)).toEqual([false, true]);
+    // The second answer carries the list it was given to, so the core can tell what came since.
+    expect(calls("workspace_remove").map((one) => one.args.discard)).toEqual([
+      null,
+      ["svc: uncommitted changes"],
+    ]);
     await vi.waitFor(() => expect(strip()).toEqual(["beta"]));
+  });
+
+  it("lists every line about one repo, and the button names that repo once", async () => {
+    core({
+      refusesOver: [
+        { what: "svc", said: "svc: uncommitted changes" },
+        { what: "svc", said: "svc: 3 commits on fix-login that were never pushed" },
+        { what: "lib", said: "lib: 2 stashes" },
+      ],
+    });
+    render(<App />);
+    await settled();
+    const dialog = await askToDelete("alpha");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
+    await within(dialog).findByRole("alert");
+
+    expect(
+      within(within(dialog).getByTestId("at-risk"))
+        .getAllByRole("listitem")
+        .map((row) => row.textContent),
+    ).toEqual([
+      "svc: uncommitted changes",
+      "svc: 3 commits on fix-login that were never pushed",
+      "lib: 2 stashes",
+    ]);
+    within(dialog).getByRole("button", {
+      name: "Delete it anyway, discarding the work in 2: svc, lib",
+    });
   });
 
   /**

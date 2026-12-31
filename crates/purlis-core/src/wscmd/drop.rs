@@ -6,9 +6,10 @@
 //! ([`drop_membership`], #1228).
 //!
 //! **The same guard as [`super::remove`], narrowed to one clone, and inside the delete.** What
-//! [`super::work_at_risk`] names for this repo — uncommitted changes, unpushed commits, a clone
-//! charter could not read — refuses it, and there is no `force`: the picker that unticks a repo
-//! is not the place to throw work away, and `charter workspace remove --force` still is.
+//! [`super::clone_at_risk`] names for this repo — uncommitted changes, commits that were never
+//! pushed, a stash, a clone charter could not read — refuses it, and there is no `force`: the
+//! picker that unticks a repo is not the place to throw work away, and `charter workspace remove
+//! --force` still is.
 //!
 //! **A repo with any worktree is refused, clean or not.** A linked worktree keeps its objects
 //! in the clone's store, so deleting the clone breaks every one of them whatever they hold.
@@ -64,12 +65,12 @@ pub fn drop_repo(root: &Path, ws: &str, repo: &str, say: Sink) -> Removal {
             format!("'{repo}' does not resolve inside this plane, so nothing was removed ({why})."),
         );
     }
-    let is_a_clone = crate::repos::clones(root, ws)
-        .map(|found| found.repos.iter().any(|r| r.name == repo))
-        .unwrap_or(false);
-    if !is_a_clone {
+    let held = crate::repos::clones(root, ws)
+        .ok()
+        .and_then(|found| found.repos.into_iter().find(|r| r.name == repo));
+    let Some(held) = held else {
         return fail(say, format!("'{repo}' is not a clone in workspace '{ws}'"));
-    }
+    };
     match crate::worktree::list(root, ws, repo) {
         Ok(pieces) if pieces.iter().any(|p| p.prunable.is_none()) => {
             return fail(say, branches_with_folders(repo, pieces));
@@ -82,10 +83,7 @@ pub fn drop_repo(root: &Path, ws: &str, repo: &str, say: Sink) -> Removal {
             );
         }
     }
-    let risky: Vec<wscmd::AtRisk> = wscmd::work_at_risk(root, ws)
-        .into_iter()
-        .filter(|r| r.what == repo)
-        .collect();
+    let risky = wscmd::clone_at_risk(root, ws, &held);
     if !risky.is_empty() {
         let joined: Vec<String> = risky.iter().map(ToString::to_string).collect();
         say(Say::Fail(
@@ -331,6 +329,8 @@ mod tests {
         std::fs::write(at.join("README.md"), "hi\n").unwrap();
         git(at, &["add", "-A"]);
         git(at, &["commit", "-qm", "first"]);
+        // As a clone's is: its commit is on its remote, so it is not work of its own (#11201).
+        git(at, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         at.to_path_buf()
     }
 

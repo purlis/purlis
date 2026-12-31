@@ -13,11 +13,10 @@
 //! - **A clone charter could not read is at risk** (charter#917). A `git status` that FAILED
 //!   writes nothing to stdout, and `""` read as "clean" makes a clone charter could not look
 //!   at indistinguishable from one it looked at and found empty.
-//! - **Worktrees are checked, and on a different rule** (charter#91). The clone walk cannot
-//!   see them — a clone's `.git` is a directory, a linked worktree's is a file — and a
-//!   worktree is at risk when it holds commits reachable from no other ref, which is exactly
-//!   what `charter wt remove` refuses over. The two guards refuse on identical grounds on
-//!   purpose: a workspace that removed what `wt remove` would not have is charter#91 again.
+//! - **A clone and the worktrees cut from it are one rule** (charter#91, #11201): what would
+//!   cease to exist, that is every commit no remote-tracking ref reaches, from any branch or
+//!   none, and the stash ([`crate::wscmd::clone_at_risk`]). The checked-out branch and its
+//!   upstream were once all that was asked of a clone, and commits anywhere else went unnamed.
 //! - **Open todos are reported and never guarded on.** A todo is a note about the future, not
 //!   work that ceases to exist, and a workspace whose todos were all abandoned is precisely
 //!   the one worth deleting. Making that case demand `--force` teaches the habit of reaching
@@ -91,6 +90,18 @@ impl Removal {
     }
 }
 
+/// What the person said may be discarded with a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discard<'a> {
+    /// Nothing: any work in it refuses the removal.
+    Nothing,
+    /// The work in this list, each by the sentence they were shown ([`wscmd::AtRisk::said`]).
+    /// Work that is not in it, made since they were asked, refuses the removal again.
+    Shown(&'a [String]),
+    /// Whatever is there (`--force`), which is then named as it goes.
+    Everything,
+}
+
 /// `charter workspace remove <name> [--force]`, its exit code, and what it refused on.
 ///
 /// Exit 2 for the guard, as Python does: a refusal that protected work is not the same
@@ -100,11 +111,20 @@ impl Removal {
 /// removal must not leave a program running in a deleted directory. The chats are the ones the
 /// app has open in it ([`wscmd::rename::open_in_app`]), as a rename is refused over them.
 pub fn remove(root: &Path, name: &str, force: bool, say: Sink) -> Removal {
+    let discard = match force {
+        true => Discard::Everything,
+        false => Discard::Nothing,
+    };
+    remove_discarding(root, name, discard, say)
+}
+
+/// [`remove`], discarding what the person said may go.
+pub fn remove_discarding(root: &Path, name: &str, discard: Discard<'_>, say: Sink) -> Removal {
     let running = match wscmd::workspace_dir(root, name) {
         Some(_) => wscmd::rename::open_in_app(root, &[name]),
         None => Vec::new(),
     };
-    remove_unless_running(root, name, force, &running, say)
+    remove_unless_running(root, name, discard, &running, say)
 }
 
 /// [`remove`], with the chats running in the workspace already asked: `running`, by the name
@@ -112,7 +132,7 @@ pub fn remove(root: &Path, name: &str, force: bool, say: Sink) -> Removal {
 pub(crate) fn remove_unless_running(
     root: &Path,
     name: &str,
-    force: bool,
+    discard: Discard<'_>,
     running: &[String],
     say: Sink,
 ) -> Removal {
@@ -150,16 +170,35 @@ pub(crate) fn remove_unless_running(
     }
 
     let risky = wscmd::work_at_risk(root, name);
-    if !risky.is_empty() && !force {
-        let joined: Vec<String> = risky.iter().map(ToString::to_string).collect();
-        say(Say::Fail(
-            format!(
-                "Refusing to remove '{name}' — this would discard work: {}. Push/commit first, \
-             or pass --force.",
-                joined.join("; ")
-            )
-            .into(),
-        ));
+    let joined = || {
+        let each: Vec<&str> = risky.iter().map(|risk| risk.said.as_str()).collect();
+        each.join("; ")
+    };
+    let refusal = match discard {
+        _ if risky.is_empty() => None,
+        Discard::Nothing => Some(format!(
+            "Refusing to remove '{name}' — this would discard work: {}. Push/commit first, or \
+             pass --force.",
+            joined()
+        )),
+        Discard::Shown(shown) if !risky.iter().all(|risk| shown.contains(&risk.said)) => {
+            Some(format!(
+                "What '{name}' holds changed after you were asked, so nothing was removed. This \
+                 would discard work: {}. Push or commit it first, or delete it anyway.",
+                joined()
+            ))
+        }
+        Discard::Shown(_) => None,
+        // Nobody was shown this list, so it is named as it goes (#11201).
+        Discard::Everything => {
+            say(Say::Warn(
+                format!("Discarding work with '{name}': {}.", joined()).into(),
+            ));
+            None
+        }
+    };
+    if let Some(refusal) = refusal {
+        say(Say::Fail(refusal.into()));
         // The sentence and the list are made from one reading, here, and handed back together.
         // A caller that wanted to name what was refused over and read the guard again would be
         // naming a second, later answer — which is charter-app#182 with the clock the other
