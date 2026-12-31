@@ -3,7 +3,8 @@
 
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { useRoom, useWidth } from "./fits";
+import { type StripRoom, useRoom, useWidth } from "./fits";
+import { useMadeOf } from "./madeOf";
 
 /**
  * `useRoom` across a strip that goes and comes back, which is what a project's strips do each
@@ -30,9 +31,13 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
 });
 
+/** The width a strip is drawn by, as `PlaneView` reads it: by what it makes of the room. */
+const widthOf = ({ width }: StripRoom) => width;
+
 /** A strip that is drawn only while `shown`, writing down the width of every render. */
 function Strip({ shown, seen, holds = 3 }: { shown: boolean; seen: number[]; holds?: number }) {
-  const { strip, width } = useRoom(holds);
+  const { strip, room } = useRoom(holds);
+  const width = useMadeOf(room, widthOf, Object.is);
   seen.push(width);
   return shown ? <div aria-label="Strip" ref={strip} /> : null;
 }
@@ -104,7 +109,8 @@ describe("the room a strip has, when its own `+` is inside it", () => {
 
   /** A strip holding its controls, drawn only while `plusShown`. */
   function WithPlus({ plusShown, seen }: { plusShown: boolean; seen: number[] }) {
-    const { strip, controls, width } = useRoom(3);
+    const { strip, controls, room } = useRoom(3);
+    const width = useMadeOf(room, widthOf, Object.is);
     seen.push(width);
     return (
       <div aria-label="Strip" ref={strip}>

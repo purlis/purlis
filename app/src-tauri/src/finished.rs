@@ -700,6 +700,17 @@ pub(crate) fn taken_over(held: &Held, session: u32) {
     }
 }
 
+/// **The person resumed chat `session`, which had ended** (#11132): a task that may report once
+/// more is theirs from now on, as one they type in is ([`taken_over`]), so it never starts to wait
+/// on its request at a later report.
+pub(crate) fn resumed_by_the_person(held: &Held, session: u32) {
+    use purlis_core::reopen::{Mode, Owed};
+    let from = held.chats().handed_from(session);
+    if from.is_some_and(|from| from.mode == Mode::Task && from.report == Owed::Again) {
+        taken_over(held, session);
+    }
+}
+
 /// **Whether the next launch leaves task chat `chat` out of its put back**
 /// ([`put_back_without_the_finished`]): it had finished, by the app's own dispatch record of it,
 /// by the chat's id: ended with a report, not blocked, and not taken over by the person. What a

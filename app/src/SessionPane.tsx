@@ -15,6 +15,7 @@ import { PaneTerminalAt } from "./paneTerminal";
 import { FitAddon } from "@xterm/addon-fit";
 import { type OwnCells, TERMINAL_HOLDER, terminalInPane } from "./paneHeld";
 import { afterTheSlide } from "./railSlide";
+import { fitsOnceTheEdgeRests } from "./edgeDrag";
 import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 import { CHAT_KEYBOARD } from "./actions";
@@ -381,14 +382,16 @@ export function SessionPane({
     const undrawn = paneDrawn(plane, session, () => pane.focus());
     // Once the project rail's slide is over, not on each of its frames (`railSlide.ts`): the
     // program is told one new size per hide or show. Heard as the pane is first watched too, so
-    // a kept terminal is fitted to the pane it is put back in.
+    // a kept terminal is fitted to the pane it is put back in. And once a dragged edge rests, not
+    // at each of its steps (`edgeDrag.ts`, #11106).
     const refit = () => live.fit();
     // What a drag reckons the size this terminal would take from (`panePreview.gridIn`).
     const unmeasured = terminalInPane(where, () => ownCells(pane));
     let unqueue = () => {};
-    const watching = new ResizeObserver(() => {
+    const edges = fitsOnceTheEdgeRests(where.ownerDocument, () => {
       unqueue = afterTheSlide(refit);
     });
+    const watching = new ResizeObserver(edges.resized);
     watching.observe(where);
 
     return () => {
@@ -397,7 +400,8 @@ export function SessionPane({
       wheeling.dispose();
       undrawn();
       watching.disconnect();
-      // A pane gone before the slide's end fits nothing at it.
+      // A pane gone before the slide's end, or before a dragged edge rests, fits nothing then.
+      edges.forget();
       unqueue();
       live.owner = undefined;
       terminal.current = undefined;

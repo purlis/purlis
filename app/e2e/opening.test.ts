@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FIRST_ASK,
+  QUESTION_STANDS_MS,
   STARTS_WITHOUT_THE_SANDBOX,
   aDialogOffers,
   pressEndChat,
@@ -18,6 +19,7 @@ import {
   whatCameInsteadOfThePicker,
   whatThePickerOffers,
 } from "./opening";
+import { SETTLE_MS } from "../src/noticeSettle";
 
 /**
  * **The trust question is waited for by what it says, read again at every look** (#2126).
@@ -372,6 +374,10 @@ function scenarioSources(): { name: string; text: string }[] {
 }
 
 describe("a scenario that opens a project through the trust gate", () => {
+  it("lets the question stand for longer than its yes takes no press", () => {
+    expect(QUESTION_STANDS_MS).toBeGreaterThan(SETTLE_MS);
+  });
+
   it("never waits on the trust question's title itself", () => {
     // In any quotes: a template literal is the same wait.
     const title = new RegExp(`["'\`]${FIRST_ASK.replace("?", "\\?")}["'\`]`);

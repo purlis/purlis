@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { commands, type ListedRepo, type RepoListing, type RepoReach } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { ForgeTokenSignIn } from "./ForgeTokenSignIn";
 import { Field, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
@@ -86,16 +87,18 @@ export function YourRepos({
         Or pick one of your repos
       </h2>
 
-      {signingIn !== undefined && (
-        <ForgeTokenSignIn
-          forge={signingIn}
-          onCancel={() => setSigningIn(undefined)}
-          onSignedIn={() => {
-            setSigningIn(undefined);
-            askAgain();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {signingIn !== undefined && (
+          <ForgeTokenSignIn
+            forge={signingIn}
+            onCancel={() => setSigningIn(undefined)}
+            onSignedIn={() => {
+              setSigningIn(undefined);
+              askAgain();
+            }}
+          />
+        )}
+      </DialogEdges>
 
       <p className="pending" role="status" aria-busy={found === undefined}>
         {found === undefined && (

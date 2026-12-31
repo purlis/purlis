@@ -20,7 +20,8 @@ import type { AskSource } from "./bindings";
  *   `allows` for the guard, asks a settle guard, or is in {@link NOT_ROWS} with why.
  *
  * Read as text, so it holds that a file has the guard, not that each press asks it: that is
- * `Inbox.guard.window.test.tsx`'s and `HeldActsSettle.test.tsx`'s, by pressing.
+ * `Inbox.guard.window.test.tsx`'s and `HeldActsSettle.test.tsx`'s, by pressing, and
+ * `settings/Phones.test.tsx`'s for `settings/olderChats.tsx`.
  */
 
 const SRC = join(process.cwd(), "src");
@@ -80,7 +81,6 @@ const DEBT = "debt: drawn inside a Notice, and its press asks no guard. Outside 
 /** Each file that draws a grant and asks no settle guard, with why. */
 const NOT_ROWS: Record<string, string> = {
   "ApproveExtension.tsx": DIALOG,
-  "ApprovePlane.tsx": DIALOG,
   "ArtifactLinks.tsx": DIALOG,
   "ArtifactRegenerate.tsx": DIALOG,
   "RestartWithoutSandbox.tsx": DIALOG,

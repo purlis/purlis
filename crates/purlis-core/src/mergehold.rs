@@ -1786,6 +1786,13 @@ impl Waits {
             || self.asking.unread.contains(&Unread::Required)
     }
 
+    /// **Whether a press is offered while the lock is still to be read** (#11125): the watch asked
+    /// for the required checks on their own, and the press, whose one read gives both, may find
+    /// neither in time and do nothing. The row says so beside the offer.
+    pub fn lock_late(&self) -> bool {
+        self.facts.ruleset.still_to_read() && self.held_back().is_none()
+    }
+
     /// **Why which checks its base requires can't be read as things stand, and what to do**
     /// (#10785, [`crate::forge::checks::Required::stands`]). No press is offered or performed, and
     /// nothing asks for them again until the chat asks for the merge again.
@@ -1803,7 +1810,10 @@ impl Waits {
             return Some(NotMerged::RequiredRefused { why });
         }
         if self.required_unread() {
-            return Some(NotMerged::RequiredUnread { act: self.act });
+            return Some(NotMerged::RequiredUnread {
+                act: self.act,
+                stands: self.asked,
+            });
         }
         let (judged, act) = (self.facts.judged(), self.act);
         // One that failed is said first: no wait brings the press back, only a re-run or a fix.
@@ -1979,13 +1989,15 @@ pub enum NotMerged {
     )]
     ChecksUnknown { checks: NamedChecks, act: LandAs },
     /// **Which checks its base requires could not be read** (#10785): no press is offered until
-    /// they are, and the watch asks the forge for them each round.
+    /// they are, and the watch asks the forge for them each round. Where the person had said yes,
+    /// it `stands`, and the refusal says so (#11125): once they are read, one press is enough.
     #[error(
-        "purlis could not read which checks its base requires, so nothing was done. It asks the \
+        "purlis could not read which checks its base requires, so nothing was done. {}purlis asks the \
          forge again by itself, and offers {} once it knows",
+        if *.stands { "Your answer still stands. " } else { "" },
         .act.button()
     )]
-    RequiredUnread { act: LandAs },
+    RequiredUnread { act: LandAs, stands: bool },
     /// **Which checks its base requires can't be read as things stand** (#10785), for this reason
     /// and with what to do: no press is offered, and purlis does not ask by itself again.
     #[error("purlis can't read which checks its base requires, so nothing was done: {why}")]

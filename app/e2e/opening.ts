@@ -762,6 +762,15 @@ export function showsTheQuestion(title: string): boolean {
   return false;
 }
 
+/** How long the trust question stands before its yes takes a press: the window's `SETTLE_MS`
+ *  (`src/noticeSettle.ts`), and a little for the driver. `opening.test.ts` holds it past that. */
+export const QUESTION_STANDS_MS = 1_700;
+
+/** Waits until the trust question that is up now takes a press: it settles like an ask (#11035). */
+export async function untilTheQuestionTakesAPress(): Promise<void> {
+  await browser.pause(QUESTION_STANDS_MS);
+}
+
 /**
  * Waits for the trust question and answers it **Open project** (ADR 0035): the end of every
  * path that opens a project this machine has approved nothing about.
@@ -794,6 +803,7 @@ export async function openThroughTheTrustQuestion({
       throw why;
     });
   if (!asked) return;
+  await untilTheQuestionTakesAPress();
   // Found in the question, and only now that it is up: the opener's path box has an Open project
   // of its own.
   await $('[role="dialog"][aria-labelledby="approve-plane"]').$("button=Open project").click();
