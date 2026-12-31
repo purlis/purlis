@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import process from "node:process";
 import { config as base } from "./wdio.conf.js";
 import {
   CLAUDE_CODE_VERSION,
+  THE_RUNS_GIT_CONFIG_TEXT,
   THE_RUNS_GIT_IDENTITY,
   anEmptyRecord,
   built,
@@ -15,6 +17,7 @@ import {
   theRunsEnvironment,
 } from "./harness.js";
 import { PANIC_LOG } from "./processes.js";
+import { removeLeniently } from "./teardown.js";
 
 /** The variable naming the runner image the pool is made of, by digest (`.github/workflows/ci.yml`). */
 export const POOL_IMAGE_VARIABLE = "PURLIS_E2E_POOL_IMAGE";
@@ -30,6 +33,11 @@ if (!image)
 // repository of.
 const fresh = process.env.PURLIS_POOL_PLANE === undefined;
 const plane = (process.env.PURLIS_POOL_PLANE ??= copyFixturePlane());
+
+// The `$HOME` the app is given. purlis reads a kubeconfig only where nobody else on the machine can
+// change it, which a folder under a shared `/tmp`, as the run's own tree is on Linux, is not: this
+// one is in the home of whoever runs the scenario, as a person's own is.
+const home = (process.env.PURLIS_POOL_HOME ??= aHomeNobodyElseCanChange());
 
 /**
  * **Pool setup's Docker path, in the real window** (#4985, #4484's first acceptance criterion),
@@ -48,6 +56,7 @@ const plane = (process.env.PURLIS_POOL_PLANE ??= copyFixturePlane());
  * a start: a try whose chat ran here instead of on the pool never passes.
  */
 const environment = theRunsEnvironment(plane, {
+  HOME: home,
   CHARTER_PANIC_LOG: PANIC_LOG,
   PURLIS_NO_BACKGROUND_CHECKS: "1",
   // The agent the job's ssh signs in to the other machine with (#6266, tests/remote-docker/up.sh),
@@ -89,6 +98,9 @@ export const config: WebdriverIO.Config = {
   beforeSession() {
     anEmptyRecord(plane);
   },
+  async onComplete() {
+    await removeLeniently(home);
+  },
   services: [
     [
       "@wdio/tauri-service",
@@ -101,6 +113,15 @@ export const config: WebdriverIO.Config = {
     ],
   ],
 };
+
+/** A new home folder that only this user can write, with the run's git identity in it. */
+function aHomeNobodyElseCanChange(): string {
+  const caches = join(homedir(), ".cache");
+  mkdirSync(caches, { recursive: true, mode: 0o700 });
+  const made = mkdtempSync(join(caches, "purlis-scenario-home-"));
+  writeFileSync(join(made, ".gitconfig"), THE_RUNS_GIT_CONFIG_TEXT);
+  return made;
+}
 
 /**
  * A Claude Code profile `scenario` of this run's machine store, the plane's default, and the
