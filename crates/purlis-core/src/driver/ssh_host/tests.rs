@@ -26,7 +26,9 @@ impl Machine {
         let home = far.path().display();
         let ssh = format!(
             "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$*\" >> {home}/ssh.log\n\
-             case \" $* \" in *' -G '*) echo 'hostname 10.0.0.5'; echo 'port 22'; exit 0;; esac\n\
+             case \" $* \" in *' -G '*) echo 'hostname 10.0.0.5'; echo 'port 22'\n\
+             echo \"user ${{last%%@*}}\"\n\
+             case $last in *@behind-*) echo \"proxyjump gate-${{last##*-}}\";; esac; exit 0;; esac\n\
              unset PURLIS_CONFIG_HOME CHARTER_CONFIG_HOME XDG_CONFIG_HOME\n\
              PATH={home}/bin:$PATH HOME={home} exec /bin/sh -c \"$last\"\n"
         );
@@ -59,6 +61,14 @@ impl Machine {
         let (pool, _) = driver.adding.as_mut().unwrap();
         *pool = HostPool::new(name, pool.route().clone(), pool.host_key().clone()).unwrap();
         driver.pool = name.to_owned();
+        driver
+    }
+
+    /// [`Machine::adding_as`], where the pool is reached at `route`.
+    fn adding_at(&self, name: &str, route: &str, runner: &Pinned) -> OnSshHost {
+        let mut driver = self.adding_as(name, runner, 0);
+        let (pool, _) = driver.adding.as_mut().unwrap();
+        *pool = HostPool::new(name, Route::parse(route).unwrap(), a_host_key()).unwrap();
         driver
     }
 
@@ -390,6 +400,38 @@ fn a_machine_that_is_a_pool_already_keeps_its_service_when_added_under_another_n
     assert!(!said.contains("serve --remove"), "{said}");
     // It is told before anything is installed or paired there again.
     assert_eq!(said.matches("bridge --pair").count(), 1, "{said}");
+}
+
+/// **One host key and one address don't make two pools one machine's account**: a second account of
+/// the machine is a pool of its own, and so is a machine made from the same image that has the same
+/// address behind another jump host. The same account through the same jump host is refused.
+#[test]
+fn another_account_or_the_same_address_behind_another_jump_host_is_a_pool_of_its_own() {
+    crate::unsteered!();
+    for (first, second, one_and_the_same) in [
+        ("ssh://ada@build-box", "ssh://bob@build-box", false),
+        ("ssh://ada@behind-a", "ssh://ada@behind-b", false),
+        ("ssh://ada@build-box", "ssh://ada@behind-b", false),
+        ("ssh://ada@behind-a", "ssh://ada@behind-a", true),
+    ] {
+        let machine = Machine::new();
+        let desktop = a_desktop();
+        machine
+            .adding_at("first", first, &a_desktop_named("01JB0RUNNER0000000000000000"))
+            .prepare(&desktop)
+            .unwrap();
+        // What answers there is another purlis: only what is known before it is asked can refuse.
+        let added = machine
+            .adding_at("box", second, &a_desktop_named("01JB0RUNNER0000000000000001"))
+            .prepare(&desktop);
+        match (one_and_the_same, added) {
+            (false, Ok(())) => {}
+            (true, Err(why)) => {
+                assert!(why.to_string().contains("already pool first"), "{why}");
+            }
+            (_, added) => panic!("{first}, then {second}: {added:?}"),
+        }
+    }
 }
 
 #[test]

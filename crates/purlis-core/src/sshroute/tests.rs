@@ -947,6 +947,7 @@ fn resolved_at(port: u16, proxied: bool) -> connect::Resolved {
         port,
         user: "me".into(),
         proxied,
+        through: Vec::new(),
         known_hosts: Vec::new(),
     }
 }

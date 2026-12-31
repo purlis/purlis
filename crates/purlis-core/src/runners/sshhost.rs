@@ -457,8 +457,9 @@ pub fn no_pool_yet(config_root: &Path, pool: &HostPool, answered: &Pinned) -> Re
 }
 
 /// **Whether the machine of `pool` is a pool here already, by what is known before anything is
-/// installed there**: another pool pins the same host key, and is the `same` machine by the
-/// person's SSH settings. The key alone doesn't say so, as machines made from one image share it.
+/// installed there**: another pool pins the same host key, and is the `same` account of the same
+/// machine by the person's SSH settings. The key alone doesn't say so, as machines made from one
+/// image share it.
 pub fn no_pool_of_its_key(
     config_root: &Path,
     pool: &HostPool,

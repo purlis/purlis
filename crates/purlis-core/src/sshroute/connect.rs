@@ -284,7 +284,20 @@ pub struct Resolved {
     /// A `ProxyJump` or `ProxyCommand` reaches it, so this machine resolves and connects to
     /// nothing of it itself.
     pub proxied: bool,
+    /// The `ProxyJump` and the `ProxyCommand`, as ssh prints them: none where neither is set.
+    pub through: Vec<String>,
     pub known_hosts: Vec<String>,
+}
+
+impl Resolved {
+    /// **Whether it leads where `other` does**: the same account at the same address, through the
+    /// same jump host or command. An address behind one jump host is another machine's behind
+    /// another.
+    #[must_use]
+    pub fn leads_where(&self, other: &Resolved) -> bool {
+        (&self.hostname, self.port, &self.user, &self.through)
+            == (&other.hostname, other.port, &other.user, &other.through)
+    }
 }
 
 /// **`ssh -G`'s answer read** (`<key> <value>` lines, as ssh prints its settings). `None` where it
@@ -294,7 +307,7 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
     let mut hostname = None;
     let mut port = 22;
     let mut user = String::new();
-    let mut proxied = false;
+    let mut through = Vec::new();
     let mut known_hosts = Vec::new();
     for line in printed.lines() {
         let Some((key, value)) = line.split_once(' ') else {
@@ -304,7 +317,7 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
             "hostname" => hostname = Some(value.to_owned()),
             "port" => port = value.parse().unwrap_or(22),
             "user" => value.clone_into(&mut user),
-            "proxyjump" | "proxycommand" if value != "none" => proxied = true,
+            "proxyjump" | "proxycommand" if value != "none" => through.push(line.to_owned()),
             "userknownhostsfile" => {
                 known_hosts.extend(value.split_whitespace().map(str::to_owned));
             }
@@ -315,7 +328,8 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
         hostname: hostname?,
         port,
         user,
-        proxied,
+        proxied: !through.is_empty(),
+        through,
         known_hosts,
     })
 }

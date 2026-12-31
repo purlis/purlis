@@ -496,13 +496,12 @@ impl Driver for OnSshHost {
         let reach = self.reach(pool).map_err(Refused::Other)?;
         // Where each leads by the person's SSH settings; one that can't be read is told only once
         // the machine has answered ([`sshhost::no_pool_yet`]).
-        let leads_to = |pool: &HostPool| {
-            sshroute::connect::resolve_native(&reach.ssh, pool.route())
-                .ok()
-                .map(|at| (at.hostname, at.port))
-        };
+        let leads_to =
+            |pool: &HostPool| sshroute::connect::resolve_native(&reach.ssh, pool.route()).ok();
         sshhost::no_pool_of_its_key(config, pool, |other| {
-            leads_to(other).is_some_and(|at| Some(at) == leads_to(pool))
+            leads_to(other)
+                .zip(leads_to(pool))
+                .is_some_and(|(other, new)| other.leads_where(&new))
         })?;
         // Before anything is sent there: a sign-in refused is said as Docker's setup says it.
         connect::signs_in(&reach)
