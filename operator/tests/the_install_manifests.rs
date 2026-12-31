@@ -797,8 +797,13 @@ fn a_runner_namespace_and_what_the_operator_binds_and_caps_there_are_guarded_at_
                  !has(object.spec.ingress)&&\
                  !has(object.spec.podSelector.matchLabels)&&\
                  !has(object.spec.podSelector.matchExpressions)&&\
-                 size(object.spec.egress)==1&&size(object.spec.egress[0].to)==1&&\
+                 size(object.spec.egress)==1&&has(object.spec.egress[0].to)&&\
+                 has(object.spec.egress[0].ports)&&size(object.spec.egress[0].to)==1&&\
                  !has(object.spec.egress[0].to[0].ipBlock)&&\
+                 has(object.spec.egress[0].to[0].namespaceSelector)&&\
+                 has(object.spec.egress[0].to[0].podSelector)&&\
+                 has(object.spec.egress[0].to[0].namespaceSelector.matchLabels)&&\
+                 has(object.spec.egress[0].to[0].podSelector.matchLabels)&&\
                  object.spec.egress[0].to[0].namespaceSelector.matchLabels==\
                  {'kubernetes.io/metadata.name':'purlis-system'}&&\
                  !has(object.spec.egress[0].to[0].namespaceSelector.matchExpressions)&&\

@@ -5333,6 +5333,10 @@ async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
             Box::new(|spec| spec["egress"][0]["ports"] = serde_json::json!([])),
         ),
         (
+            "no target, which is everywhere",
+            Box::new(|spec| spec["egress"][0]["to"] = serde_json::json!([])),
+        ),
+        (
             "another pod",
             Box::new(|spec| {
                 spec["egress"][0]["to"][0]["podSelector"]["matchLabels"] =

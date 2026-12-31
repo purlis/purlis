@@ -128,8 +128,12 @@ spec:
         object.metadata.name == 'purlis-network-try' && object.spec.policyTypes == ['Egress'] &&
         !has(object.spec.ingress) &&
         !has(object.spec.podSelector.matchLabels) && !has(object.spec.podSelector.matchExpressions) &&
-        size(object.spec.egress) == 1 && size(object.spec.egress[0].to) == 1 &&
+        size(object.spec.egress) == 1 && has(object.spec.egress[0].to) && has(object.spec.egress[0].ports) &&
+        size(object.spec.egress[0].to) == 1 &&
         !has(object.spec.egress[0].to[0].ipBlock) &&
+        has(object.spec.egress[0].to[0].namespaceSelector) && has(object.spec.egress[0].to[0].podSelector) &&
+        has(object.spec.egress[0].to[0].namespaceSelector.matchLabels) &&
+        has(object.spec.egress[0].to[0].podSelector.matchLabels) &&
         object.spec.egress[0].to[0].namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': '{{ .Release.Namespace }}'} &&
         !has(object.spec.egress[0].to[0].namespaceSelector.matchExpressions) &&
         object.spec.egress[0].to[0].podSelector.matchLabels == {'app.kubernetes.io/name': 'purlis-cluster-operator'} &&
