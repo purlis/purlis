@@ -543,7 +543,7 @@ fn recovered(
     // Asked before the root moves: a move never writes over what no commit has.
     let in_the_way = super::update::in_the_way_of(root, &left, &snapshot, &result)?;
     if !in_the_way.is_empty() {
-        let held = super::held_among(&holding, &in_the_way);
+        let held = super::held_among(&holding, &in_the_way).files;
         return Ok(Err(Recovered::InTheWay(if held.is_empty() {
             in_the_way
         } else {

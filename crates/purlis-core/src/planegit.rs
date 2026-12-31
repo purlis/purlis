@@ -583,6 +583,9 @@ pub struct Standing {
     /// for them: what [`Standing::blocked`] says, where nothing else blocks. A save still commits
     /// here ([`Standing::saves_by_itself`]).
     pub waits_on: Vec<String>,
+    /// Whether those commits change none of [`Standing::waits_on`] itself, only files that wait
+    /// with them ([`WaitsFor::beside`]).
+    pub waits_beside: bool,
     /// Whether the save is blocked by the push record of a save's replay or bring-in that
     /// conflicted, git not being stopped part-way and no resolve open now: the window offers
     /// Resolve, which settles it in a resolve folder beside the project (#5824 F7, [`TO_RESOLVE`]).
@@ -650,6 +653,7 @@ pub fn standing(root: &Path) -> Standing {
             held: Vec::new(),
             waiting: Vec::new(),
             waits_on: Vec::new(),
+            waits_beside: false,
             resolve_offered: false,
             stopped_by: None,
             merge: None,
@@ -705,7 +709,7 @@ pub fn standing(root: &Path) -> Standing {
     if reads {
         heldbefore::looked(root, &remembered, &changed, &holding.files, true);
     }
-    let mut waits_on = Vec::new();
+    let mut waits_for = WaitsFor::default();
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
         // Where a save pushes to the branch the commits are on: a request's own branch is not
@@ -716,7 +720,7 @@ pub fn standing(root: &Path) -> Standing {
                 .value
                 .is_some_and(crate::planesave::Mode::opens_a_pr)
         {
-            waits_on = held_among(&holding, &changed_there(root, &branch));
+            waits_for = held_among(&holding, &changed_there(root, &branch));
         }
     }
     let blockedby::Holding {
@@ -831,9 +835,9 @@ pub fn standing(root: &Path) -> Standing {
         .or_else(|| resolving.as_ref().map(|_| SAID_RESOLVING.to_owned()))
         .or(blocked);
     if blocked.is_some() {
-        waits_on.clear();
+        waits_for = WaitsFor::default();
     }
-    let blocked = blocked.or_else(|| (!waits_on.is_empty()).then(|| said_waits_on(&waits_on)));
+    let blocked = blocked.or_else(|| (!waits_for.is_empty()).then(|| said_waits_on(&waits_for)));
     // A request mode's pull request carries the commit it was last pushed at; a commit made since
     // is not in it yet.
     let waiting = match outcome.as_deref() {
@@ -899,7 +903,8 @@ pub fn standing(root: &Path) -> Standing {
         head,
         held,
         waiting: beside,
-        waits_on,
+        waits_on: waits_for.files,
+        waits_beside: waits_for.beside,
         resolve_offered,
         stopped_by,
         merge,
@@ -1284,8 +1289,8 @@ pub enum Held {
     Ahead(u32),
     /// Changed files nobody has saved yet.
     Unsaved,
-    /// The next commit changes these files, which a save holds back here (ADR 0141).
-    HeldBack(Vec<String>),
+    /// The next commit waits for these files, which a save holds back here (ADR 0141).
+    HeldBack(WaitsFor),
     /// The next commit changes these files, which no commit has.
     InTheWay(Vec<String>),
     /// git could not say what is unsaved, in its words, so nothing says a move is safe.
@@ -1312,7 +1317,7 @@ impl Held {
                 counted(*n, "commit", "commits")
             ),
             Self::Unsaved => "the tree has unsaved changes, and a pull never moves them".into(),
-            Self::HeldBack(files) => said_waits_on(files),
+            Self::HeldBack(waits_for) => said_waits_on(waits_for),
             Self::InTheWay(files) => said_in_the_way(files),
             Self::Unread(why) => said_unread(why),
             Self::Refused(detail) => format!("git refused the fast-forward: {detail}"),
@@ -2284,12 +2289,33 @@ pub(crate) fn said_in_the_way(files: &[String]) -> String {
     )
 }
 
-/// Why the remote's commits and this project's pushes wait on the held files `held`, as a clause:
-/// the standing's block and a save's own words.
-pub(crate) fn said_waits_on(held: &[String]) -> String {
+/// The held files that commits wait for ([`held_among`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaitsFor {
+    pub files: Vec<String>,
+    /// Whether the commits change none of them, only files that wait with them: the old name of
+    /// one that was moved, or its memory's index.
+    pub beside: bool,
+}
+
+impl WaitsFor {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
+/// Why the remote's commits and this project's pushes wait on held files, as a clause: the
+/// standing's block and a save's own words.
+pub(crate) fn said_waits_on(waits_for: &WaitsFor) -> String {
+    let held = &waits_for.files;
     format!(
-        "the remote's commits change {}, which {} held back here, so they wait, and so does \
+        "the remote's commits change {}{}, which {} held back here, so they wait, and so does \
          every push from here. Settle {}, then save again",
+        if waits_for.beside {
+            "a file that waits with "
+        } else {
+            ""
+        },
         update::named(held),
         plural(held.len(), "is", "are"),
         plural(held.len(), "the file", "the files"),
@@ -2297,25 +2323,31 @@ pub(crate) fn said_waits_on(held: &[String]) -> String {
 }
 
 /// Those of what `holding` holds back that wait where `files` change: the held files among
-/// them, or all of them where only what waits with a held file is, such as its memory's index.
-fn held_among(holding: &blockedby::Holding, files: &[String]) -> Vec<String> {
-    let held = || holding.files.iter().map(|one| one.path.clone());
-    let own: Vec<String> = held().filter(|path| files.contains(path)).collect();
-    let beside = files
-        .iter()
-        .any(|path| holding.waiting.contains(path) || holding.indexes.contains_key(path));
-    if own.is_empty() && beside {
-        held().collect()
-    } else {
-        own
+/// them, or, where none is, those a changed file waits with, such as a memory's index.
+fn held_among(holding: &blockedby::Holding, files: &[String]) -> WaitsFor {
+    let those = |waits: &dyn Fn(&HeldFile) -> bool| -> Vec<String> {
+        let waiting = holding.files.iter().filter(|one| waits(one));
+        waiting.map(|one| one.path.clone()).collect()
+    };
+    let own = those(&|one| files.contains(&one.path));
+    if !own.is_empty() {
+        return WaitsFor {
+            files: own,
+            beside: false,
+        };
+    }
+    let with = those(&|one| files.iter().any(|path| holding.waits_with(one, path)));
+    WaitsFor {
+        beside: !with.is_empty(),
+        files: with,
     }
 }
 
 /// [`held_among`], asked of the tree at `root` as it is now: empty too where git cannot say what
 /// is unsaved.
-fn held_now_among(root: &Path, files: &[String]) -> Vec<String> {
+fn held_now_among(root: &Path, files: &[String]) -> WaitsFor {
     changed_paths(root).map_or_else(
-        |_| Vec::new(),
+        |_| WaitsFor::default(),
         |changed| {
             held_among(
                 &blockedby::holding(root, &changed, Chosen::default()),

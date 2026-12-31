@@ -194,6 +194,17 @@ impl Holding {
     pub(super) fn leaves_out(&self, path: &str) -> bool {
         self.files.iter().any(|one| one.path == path) || self.waiting.iter().any(|one| one == path)
     }
+
+    /// Whether `path` is a file that waits with the held file `one`: its old name, or the index of
+    /// the memory store it is in, where that index lists a held memory.
+    pub(super) fn waits_with(&self, one: &HeldFile, path: &str) -> bool {
+        if one.was.as_deref() == Some(path) {
+            return true;
+        }
+        let listed =
+            self.waiting.iter().any(|index| index == path) || self.indexes.contains_key(path);
+        listed && store_of(path).is_some_and(|dir| names_in(one, dir).next().is_some())
+    }
 }
 
 /// What the person themselves chose, by a press in the window: nothing for any other save.
@@ -327,6 +338,16 @@ fn store_of(path: &str) -> Option<&str> {
         .filter(|dir| dir.ends_with("/memory/"))
 }
 
+/// What the held file `one` is called in the memory store at `dir`, now and before it was moved:
+/// nothing for a file that is not in it.
+fn names_in<'f>(one: &'f HeldFile, dir: &str) -> impl Iterator<Item = &'f str> {
+    [Some(one.path.as_str()), one.was.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(move |file| file.strip_prefix(dir))
+        .filter(|name| !name.contains('/'))
+}
+
 /// What a save commits for a memory index that lists a held memory.
 enum Index {
     /// What `HEAD` has: the held memory's line is all that changed.
@@ -338,13 +359,7 @@ enum Index {
 /// where that is the file as it is on disk, or where it is not a file purlis reads.
 fn index_without_held(root: &Path, path: &str, files: &[HeldFile]) -> Option<Index> {
     let dir = store_of(path)?;
-    let held: Vec<&str> = files
-        .iter()
-        .flat_map(|one| [Some(one.path.as_str()), one.was.as_deref()])
-        .flatten()
-        .filter_map(|file| file.strip_prefix(dir))
-        .filter(|name| !name.contains('/'))
-        .collect();
+    let held: Vec<&str> = files.iter().flat_map(|one| names_in(one, dir)).collect();
     if held.is_empty() || super::not_read(root, path).is_some() {
         return None;
     }

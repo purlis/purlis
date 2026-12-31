@@ -9691,7 +9691,11 @@ mod one_run {
         let came = super::super::fetch(&scene.fixture.root, true).expect("fetched");
 
         assert_eq!((came.behind, came.brought, came.moved), (3, 1, true));
-        assert_eq!(came.held, Some(Held::HeldBack(vec!["held.md".to_owned()])));
+        let waits_for = super::super::WaitsFor {
+            files: vec!["held.md".to_owned()],
+            beside: false,
+        };
+        assert_eq!(came.held, Some(Held::HeldBack(waits_for)));
         only_the_first_came_in(&scene, "the fetch");
         assert_eq!(standing(&scene.fixture.root).stage, Stage::Blocked);
 
@@ -9755,6 +9759,84 @@ mod one_run {
             assert_eq!(scene.at("theirs.md"), b"theirs\n", "{said}");
             assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "{said}");
         }
+    }
+
+    /// Only what waits with a held file changed: that file is named, and no other held one is.
+    #[test]
+    fn a_memorys_index_waits_for_the_memories_it_lists_and_for_no_other_held_file() {
+        use super::super::{WaitsFor, held_now_among, said_waits_on};
+        let fixture = Fixture::plane();
+        let index = "workspaces/alpha/memory/MEMORY.md".to_owned();
+        let note = "workspaces/alpha/memory/note.md";
+        write(&fixture.root, &index, b"# Memory\n");
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "an index"]);
+        write(
+            &fixture.root,
+            &index,
+            b"# Memory\n- [Note](note.md) \xe2\x80\x94 a note\n",
+        );
+        write(&fixture.root, note, SECRET.as_bytes());
+        write(&fixture.root, "other.md", SECRET.as_bytes());
+        let seen = standing(&fixture.root);
+        assert_eq!(seen.held.len(), 2, "the premise: {:?}", seen.held);
+        assert_eq!(seen.waiting, [index.clone()], "the premise");
+
+        let waits_for = held_now_among(&fixture.root, std::slice::from_ref(&index));
+        let expected = WaitsFor {
+            files: vec![note.to_owned()],
+            beside: true,
+        };
+        assert_eq!(waits_for, expected);
+        let said = said_waits_on(&waits_for);
+        assert!(said.contains("change a file that waits with"), "{said}");
+
+        let itself = held_now_among(&fixture.root, &[index, "other.md".to_owned()]);
+        assert_eq!(
+            (itself.files, itself.beside),
+            (vec!["other.md".to_owned()], false)
+        );
+        assert!(held_now_among(&fixture.root, &["calm.md".to_owned()]).is_empty());
+    }
+
+    /// git takes no commit over an ignored file, so ignoring it would leave every push waiting with
+    /// nothing held back to settle.
+    #[test]
+    fn a_large_file_an_incoming_commit_changes_too_is_not_ignored_until_none_does() {
+        use crate::planegit::heldacts::{IgnoreAnswer, ignore};
+        let scene = Scene::new(&[("a.md", b"one\n")]);
+        scene.theirs("theirs", |dir| write(dir, "dump.bin", b"theirs\n"));
+        let root = &scene.fixture.root;
+        let file = std::fs::File::create(root.join("dump.bin")).unwrap();
+        file.set_len(11 << 20).unwrap();
+        super::super::fetch(root, true).expect("fetched");
+        assert_eq!(standing(root).waits_on, ["dump.bin"], "the premise");
+        let press = || {
+            let mut said = String::new();
+            let answer = ignore(root, "dump.bin", &mut |line: Say| {
+                said.push_str(&format!("{line}\n"));
+            });
+            (answer, said)
+        };
+        let list = || std::fs::read(root.join(".gitignore")).ok();
+        let before = (list(), ask(root, &["rev-parse", "HEAD"]));
+
+        let (answer, said) = press();
+
+        assert_eq!(answer, IgnoreAnswer::Refused, "{said}");
+        assert!(said.contains("an incoming commit changes it too"), "{said}");
+        assert_eq!(
+            (list(), ask(root, &["rev-parse", "HEAD"])),
+            before,
+            "{said}"
+        );
+        assert_eq!(standing(root).waits_on, ["dump.bin"], "{said}");
+
+        // As a fetch leaves it once no commit there changes the file.
+        run(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let (answer, said) = press();
+        assert_eq!(answer, IgnoreAnswer::Saved, "{said}");
+        assert!(standing(root).held.is_empty(), "{said}");
     }
 
     #[test]

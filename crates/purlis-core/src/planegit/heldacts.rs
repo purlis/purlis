@@ -334,7 +334,8 @@ pub enum IgnoreAnswer {
 ///
 /// Everything that refuses is asked before anything is written: [`IgnoreAnswer::Refused`] means
 /// that `.gitignore` is as it was. The line and the commit's message both hold the file's name, so
-/// each is read as a save reads what it takes, and a name that looks like a secret refuses.
+/// each is read as a save reads what it takes, and a name that looks like a secret refuses. So does
+/// a file that a commit already fetched, and not brought in, changes too.
 ///
 /// **An edit made to the file on disk between its being read here and the line being written is
 /// written over**, and is in no commit: the two are one after the other, and that is accepted.
@@ -375,6 +376,19 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
     let claim = Claim::of(root).ok_or(super::ALREADY_SAVING)?;
     if let Some(why) = crate::compat::read_only(root) {
         return Err(format!("nothing was written: {why}"));
+    }
+    // git writes no commit over an ignored file, so ignoring one an incoming commit changes would
+    // leave that commit, and every push, waiting with nothing in the window to settle. Asked of
+    // the commits already fetched.
+    let branch = super::standing(root).branch;
+    if super::changed_there(root, &branch)
+        .iter()
+        .any(|one| one == path)
+    {
+        return Err(format!(
+            "{named} was not ignored: an incoming commit changes it too, and could not come in over \
+             an ignored file. Move or rename the file, then save again."
+        ));
     }
     if let Some(list) = taken_back_by(root, path)? {
         return Err(format!(

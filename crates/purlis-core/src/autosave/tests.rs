@@ -29,6 +29,7 @@ fn standing(stage: Stage, changed: &[&str], pushes: bool) -> Standing {
         held: Vec::new(),
         waiting: Vec::new(),
         waits_on: Vec::new(),
+        waits_beside: false,
         resolve_offered: false,
         stopped_by: None,
         merge: None,
