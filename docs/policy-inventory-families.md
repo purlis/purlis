@@ -131,7 +131,7 @@ point asks it.
 | 37 | `<state>/app` (every spelling) | `crates/purlis-core/src/sandbox.rs:2356` | `sandbox` |
 | 38 | Theme drafts, skill-delete keeps, chat settings files, approvals (profile command, harness declaration, persona MCP) | `crates/purlis-core/src/sandbox.rs:2359`, `:2368`, `:2439`, `:2431`; `$PURLIS_HOME` copies `:2450-2470` | `sandbox` |
 | 39 | Every chat's hook spool and keys; dispatch records; dispatched chats' kept screens; closed chats' records; `arrived` state; browser timelines (another persona's chats are never read) | `crates/purlis-core/src/sandbox.rs:2373`, `:2391`, `:2398`, `:2405`, `:2412`, `:2416` | `sandbox` |
-| 40 | Handbacks (`<state>/handbacks`): never written. Also never read where the harness's hooks run outside its sandbox (Claude Code on its own sandbox) | `crates/purlis-core/src/sandbox.rs:2382`, `:1797` (`and_what_waits_for_a_chat`), `:7455` | `sandbox` |
+| 40 | Handbacks (`<state>/handbacks`): never written, read or listed, on every harness | `crates/purlis-core/src/sandbox.rs` (`kept_by_purlis`) | `sandbox` |
 | 41 | Making a state folder that is not there; the state folder entry itself (never moved or renamed); Skill studio records | `crates/purlis-core/src/sandbox.rs:2480`, `:2491`, `:2518` | `sandbox` |
 | 42 | The app state in the data home (`<data>/app-state`, plus the data home entry) | `crates/purlis-core/src/sandbox.rs:1373` (`app_state_held`), `:2721` | `sandbox` |
 | 43 | The folders chats' servers listen in (doors) | `crates/purlis-core/src/sandbox.rs:2714` | `sandbox` |

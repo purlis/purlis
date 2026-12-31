@@ -62,6 +62,35 @@ fn a_task_on_a_runner_is_handed_a_follow_up_s_full_text_once() {
     assert!(handed_on_the_runner(&held, &id, task).is_empty());
 }
 
+/// #10619: a hook inside a sandbox on a runner asks for reports as one here does, and is handed none: they
+/// stay on this computer.
+#[test]
+fn a_chat_on_a_runner_is_handed_no_reports_by_its_hook() {
+    let (_plane, _host, _planes, id, held, _steward, task) = a_task_of_a_chat_here_on_a_runner();
+    let report = purlis_core::handback::Handback {
+        from: "check staging".to_owned(),
+        from_workspace: purlis_core::active::Place::Workspace("alpha".to_owned()),
+        to: "check prod".to_owned(),
+        to_workspace: purlis_core::active::Place::Workspace("alpha".to_owned()),
+        summary: "Forty are stuck.".to_owned(),
+        task: None,
+        answered: None,
+        stopped: None,
+    };
+    let whose = purlis_core::handback::For::Chat(task);
+    purlis_core::handback::leave(held.root(), whose, &report).expect("left");
+
+    for of_its_place in [false, true] {
+        let what = What::WaitingReports { of_its_place };
+        let Answer::Task(answered) = over_the_link(&held, &id, task, what) else {
+            panic!("answered");
+        };
+        let none = purlis_core::handback::HandedOver::default();
+        assert_eq!(*answered, Answered::WaitingReports { waiting: none });
+    }
+    assert_eq!(purlis_core::handback::waiting(held.root(), whose).len(), 1);
+}
+
 #[test]
 fn a_chat_is_handed_only_its_own_messages() {
     let (_plane, _host, _planes, id, held, steward, task) = a_task_of_a_chat_here_on_a_runner();

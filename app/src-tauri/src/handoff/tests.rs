@@ -3351,6 +3351,58 @@ fn a_report_of_a_chat_not_known_counts_as_one_that_may_repeat_what_is_not_masked
     assert!(!held.chats().may_repeat_one_not_masked(steward));
 }
 
+/// #10619: a hook that reads no folder is handed the reports by the app, which takes the folder from its
+/// own record and judges the reader by them first. The words an older hook asks in are answered as ever.
+#[test]
+fn a_sandboxed_chats_hook_is_handed_the_reports_of_its_own_folder_and_its_places() {
+    use purlis_core::dispatched::Answered;
+    use purlis_core::handback::{For, HandedOver, waiting};
+
+    let (plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let place = purlis_core::active::Place::Workspace("alpha".to_owned());
+    let alpha = held.root().join("workspaces").join("alpha");
+    let handed = |chat: u32, of_its_place: bool| -> HandedOver {
+        match asks(&held, &id, chat, What::WaitingReports { of_its_place }) {
+            Answer::Task(answered) => match *answered {
+                Answered::WaitingReports { waiting } => waiting,
+                other => panic!("handed over, not {other:?}"),
+            },
+            other => panic!("handed over, not {other:?}"),
+        }
+    };
+    let second = a_task_of(&held, &id, steward, "check the rest");
+    let from_before = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+
+    held.chats().handed_one_not_masked(second, None);
+    reports(&held, &id, task);
+    let own = handed(steward, false);
+    assert_eq!((own.names.len(), own.reports.len()), (1, 1));
+    assert!(handed(from_before, false).names.is_empty(), "not its own");
+    // An older hook reads the folder itself, and asks of what it read.
+    let what = What::OwnHandbacks {
+        folder: own.folder.clone(),
+        names: own.names.clone(),
+    };
+    let Answer::Task(judged) = asks(&held, &id, steward, what) else {
+        panic!("judged");
+    };
+    assert!(matches!(*judged, Answered::Took { ref taken } if taken.own == own.names));
+    assert_eq!(waiting(held.root(), For::Chat(steward)).len(), 1);
+
+    // Kept for the place, as the chat that asked is closed.
+    held.chats().close(steward).unwrap();
+    reports(&held, &id, second);
+    let kept = waiting(held.root(), For::Place(&place)).len();
+    assert!(kept > 0);
+    assert!(handed(from_before, true).names.is_empty(), "left since");
+    assert!(!held.chats().may_repeat_one_not_masked(from_before));
+    let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let of_its_place = handed(begun, true);
+    assert_eq!(of_its_place.names.len(), kept);
+    assert!(held.chats().may_repeat_one_not_masked(begun));
+    assert_eq!(waiting(held.root(), For::Place(&place)).len(), kept);
+}
+
 /// A harness may ask for what is kept for its place before the chat is listed as open; and where the
 /// app did not answer its start in time, its later turns ask for what waited as it began.
 #[test]

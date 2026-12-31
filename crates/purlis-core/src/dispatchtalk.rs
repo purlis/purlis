@@ -2911,9 +2911,9 @@ pub fn waiting(root: &Path, chat: u32) -> Vec<(String, Message)> {
 /// How many turns in a row a chat is told again of messages its last turn ended without.
 const TOLD_AGAIN: u8 = 3;
 
-/// The most bytes of messages one answer to a chat's hook carries: inside the 64 KiB an asker
-/// reads of an answer (`hookwire::A_REPORT_IS_AT_MOST`), past which it reads none of it.
-const IN_ONE_ANSWER: usize = 60 * 1024;
+/// The most bytes of messages, or of reports, one answer to a chat's hook carries: inside the 64 KiB
+/// an asker reads of an answer (`hookwire::A_REPORT_IS_AT_MOST`), past which it reads none of it.
+pub(crate) const IN_ONE_ANSWER: usize = 60 * 1024;
 
 /// [`waiting`], as many as one answer of the app's carries (#9718), oldest first and never one
 /// past another: the rest wait for the turn after.

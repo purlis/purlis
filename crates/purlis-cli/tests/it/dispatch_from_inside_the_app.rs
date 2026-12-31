@@ -3630,6 +3630,121 @@ fn a_chat_refused_its_places_reports_for_another_reason_is_told_nothing_of_its_p
     assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
 }
 
+/// A turn of chat [`ASKING`], whose hooks run inside its sandbox, in workspace `alpha`: what it is told.
+fn a_sandboxed_turn(root: &Path, app: &App, word: &str) -> String {
+    let mut command = purlis_command(root, Some(app), ASKING, &["hook", word], None);
+    command
+        .env("CHARTER_WORKSPACE", "alpha")
+        .env(purlis_core::hookwire::HARNESS_ENV, "codex")
+        .env(purlis_core::hookwire::SANDBOXED_ENV, "1")
+        .env_remove(purlis_core::hookwire::WRAPPED_ENV);
+    let payload = r#"{"session_id":"s-1","prompt":"carry on","source":"startup"}"#;
+    let out = finished(command, payload);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    text(&out.stdout)
+}
+
+/// #10619: a hook inside its chat's sandbox reads no folder that reports and messages wait in, so the
+/// app hands it both, and takes what the turn was told.
+#[test]
+fn a_sandboxed_hook_is_handed_by_the_app_what_waits_where_it_cannot_read() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    // Where the app keeps them: nothing of it is in the project the hook reads.
+    let kept = tempfile::tempdir().expect("the app's own");
+    let at = kept.path().to_path_buf();
+    let report = the_report();
+    handback::leave(&at, For::Chat(ASKING), &report).expect("left");
+    dispatchtalk::leave(
+        &at,
+        ASKING,
+        &Message {
+            kind: Kind::Note,
+            from: "check the queue".to_owned(),
+            chat: STARTED,
+            text: "Half way there.".to_owned(),
+            instruction: None,
+        },
+    )
+    .expect("left");
+    let place = report.to_workspace.clone();
+    let mut of_its_place = report;
+    of_its_place.summary = "Kept for whoever starts here.".to_owned();
+    handback::leave(&at, For::Place(&place), &of_its_place).expect("left");
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::WaitingReports { of_its_place } => {
+            let whose = if *of_its_place {
+                For::Place(&place)
+            } else {
+                For::Chat(ASKING)
+            };
+            let (waiting, _) = handback::waiting_in_one_answer(&at, whose, |_| true);
+            Answer::Task(Box::new(Answered::WaitingReports { waiting }))
+        }
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        What::Messages => Answer::Task(Box::new(Answered::Messages {
+            waiting: dispatchtalk::waiting_in_one_answer(&at, ASKING),
+        })),
+        What::TookMessages { names } => Answer::Task(Box::new(Answered::TookMessages {
+            taken: dispatchtalk::took(&at, ASKING, names),
+        })),
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let started = a_sandboxed_turn(&root, &app, "sessionstart");
+    assert!(started.contains("Kept for whoever"), "{started}");
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(turn.contains("Forty are stuck."), "{turn}");
+    assert!(turn.contains("Half way there."), "{turn}");
+    let next = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(
+        !next.contains("Forty are stuck.") && !next.contains("Half way there."),
+        "{next}"
+    );
+    let names_files = |ask: &TaskAsked| {
+        matches!(
+            ask.what,
+            What::OwnHandbacks { .. } | What::LateHandbacks { .. }
+        )
+    };
+    assert!(
+        !the_task_asks(&asked)
+            .iter()
+            .any(|(_, ask)| names_files(ask))
+    );
+}
+
+/// #10619: an update leaves a chat that may still read the folder its reports, with an app that does not
+/// know the new word.
+#[test]
+fn a_sandboxed_hook_asks_an_older_app_in_the_words_it_knows() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    handback::leave(&root, For::Chat(ASKING), &the_report()).expect("left");
+    let at = root.clone();
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::OwnHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        _ => Answer::No {
+            why: "this app does not know that".to_owned(),
+        },
+    });
+
+    let turn = a_sandboxed_turn(&root, &app, "userpromptsubmit");
+    assert!(turn.contains("Forty are stuck."), "{turn}");
+    assert!(handback::waiting(&root, For::Chat(ASKING)).is_empty());
+}
+
 /// #8368: a cancel the app answers late is asked again, and says what happened. A cancel
 /// asked twice is one cancel.
 #[test]

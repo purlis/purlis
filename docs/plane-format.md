@@ -5369,11 +5369,8 @@ before it is stored.
   turn it is handed to. `purlis handoff report` sends nothing since #1471: it refuses, naming
   `purlis dispatch report`. A file an older purlis left here is read as before.
 - **Tier:** Clone state, transient — a report waiting to be taken by one chat's hook. **Written
-  by the app alone: no sandboxed chat writes it** (ADR 0067 class 2 as amended). **Not readable
-  either by a sandboxed chat of a harness whose hooks run outside its sandbox** (Claude Code
-  today, D-T59-19). On Codex and opencode the wrap holds the whole harness, hooks included, and
-  the hooks are what deliver, so a chat there reads it until delivery moves onto the hook
-  socket (#1457). `purlis workspace rename` run inside a chat that is
+  by the app alone: no sandboxed chat writes it, and none reads or lists it** (ADR 0067 class 2 as
+  amended 2026-12-29). `purlis workspace rename` run inside a chat that is
   denied the folder leaves `workspace-<old>/` where it is and says so; the app moves it to `workspace-<new>/` when the project is next opened, from the rename's
   journal (`wscmd::rename::kept_reports_follow`).
 - **Written by:** `purlis_core::handback::leave` (purlis#259), from the app's answer to a
@@ -5401,6 +5398,10 @@ before it is stored.
   one the app recorded as it started the chat, and none for a chat started outside the project: where
   the hook takes the chat to be at another, the reports kept there wait, and the chat is told so as it
   starts.
+  **A hook that runs inside its chat's sandbox** (Codex, opencode, a chat purlis wraps whole) reads no
+  folder: it asks the app for the reports themselves (`WaitingReports`,
+  `handback::waiting_in_one_answer`), of the chat's own folder or its place's, which the app takes from
+  its own record of the chat, and for the messages (`Messages`).
   The same `userpromptsubmit` hook reads `said-<n>/`
   (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
   `dispatchtalk::took`). Where none waits there it asks the app for them (`Messages`, #9718),
