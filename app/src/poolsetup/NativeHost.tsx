@@ -12,9 +12,6 @@ import { routeOf } from "./ConnectStep";
 import { MakingLine } from "./PoolStep";
 import { Action, APPROVE_SIGN_IN, Say, SeeWhat } from "./parts";
 
-/** Prints the host key's fingerprint on the machine itself, as Connect says for a Docker one. */
-const CHECK_THERE = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
-
 /** The install names no step of its own: its line says what it does and how long it has run. */
 const noStep = () => Promise.resolve(null);
 
@@ -115,6 +112,7 @@ export function NativeHost({
     return (
       <>
         <Heading>Check it&apos;s the right machine</Heading>
+        <p className="pool-setup-p">{now.key.says}</p>
         <CodeBlock
           label={`${host}'s key, ${now.key.algorithm}`}
           text={now.key.fingerprint}
@@ -123,7 +121,7 @@ export function NativeHost({
         <SeeWhat
           open
           note={`Run this on ${host}. If it prints the same fingerprint, it is the right machine.`}
-          text={CHECK_THERE}
+          text={`ssh-keygen -lf ${now.key.file}`}
         />
         {refused}
         {now.at === "adding" && (

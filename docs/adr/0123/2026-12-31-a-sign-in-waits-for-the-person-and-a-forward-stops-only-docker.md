@@ -22,3 +22,7 @@ Corrects §2's probe, §3's use of `known_hosts`, and the forwards' rule of the 
   is installed. A machine whose host key another pool pins, at the same address by the person's SSH
   settings, is refused before the install too. The key alone isn't enough: machines made from one
   image share it.
+- **A runner whose name is taken on the engine is made under another.** An add that was stopped
+  leaves a container and a home volume of the pool's name, and so does Forget it here (amended
+  2026-11-17), whose home may hold conversations. Neither can be told from the other there, so
+  nothing is removed, and the new runner is named as one made again is.

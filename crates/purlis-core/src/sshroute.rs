@@ -394,6 +394,16 @@ impl HostKey {
         &self.algorithm
     }
 
+    /// **The file an SSH server keeps it in**, on the machine itself: one for each type of key.
+    #[must_use]
+    pub fn file_there(&self) -> &'static str {
+        match self.algorithm.as_str() {
+            "ssh-rsa" => "/etc/ssh/ssh_host_rsa_key.pub",
+            ecdsa if ecdsa.starts_with("ecdsa-") => "/etc/ssh/ssh_host_ecdsa_key.pub",
+            _ => ED25519_KEY_THERE,
+        }
+    }
+
     /// **Its fingerprint as `ssh-keygen -lf` prints it**: `SHA256:` and the base64 of the
     /// SHA-256 of the key, without padding.
     #[must_use]
@@ -768,6 +778,9 @@ for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/po
 if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"purlis-answers:$s\"; exit 0; fi; \
 [ -z \"$f\" ] && f=\"$s\"; fi; done; \
 if [ -n \"$f\" ]; then echo \"purlis-answers:$f\"; exit 4; fi; exit 3";
+
+/// The file an SSH server keeps its ed25519 key in, the one a machine shows first.
+pub const ED25519_KEY_THERE: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 
 /// The probe's exit where no engine's socket is there.
 pub const PROBE_NONE: i32 = 3;

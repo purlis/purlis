@@ -15,6 +15,8 @@ import { NativeHost } from "./NativeHost";
 const KEY = {
   fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BgrJXVGDmcKqzc4cYbWw2p5M",
   algorithm: "ssh-ed25519",
+  file: "/etc/ssh/ssh_host_ed25519_key.pub",
+  says: "This is the key build-box shows. Check it on build-box before you trust it: run the command under See what this does there, and compare the two.",
 };
 
 const meta = {

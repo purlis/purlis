@@ -327,10 +327,11 @@ fn serves(reach: &Reach, binary: &str, landlock: Option<i32>) -> Result<(), Refu
     // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
     if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
         let host = reach.route.host();
+        let account = reach.route.user().unwrap_or("<your account>");
         return Err(Refused::Other(format!(
             "{host} stops your programs when you sign out, so your chats would end each \
              time the link dropped, and only an administrator can change that. Ask one to \
-             run `sudo loginctl enable-linger <your account>` on {host}, then try again."
+             run `sudo loginctl enable-linger {account}` on {host}, then try again."
         )));
     }
     Ok(())
@@ -493,6 +494,16 @@ impl Driver for OnSshHost {
         }
         sshhost::name_free(config, pool.name())?;
         let reach = self.reach(pool).map_err(Refused::Other)?;
+        // Where each leads by the person's SSH settings; one that can't be read is told only once
+        // the machine has answered ([`sshhost::no_pool_yet`]).
+        let leads_to = |pool: &HostPool| {
+            sshroute::connect::resolve_native(&reach.ssh, pool.route())
+                .ok()
+                .map(|at| (at.hostname, at.port))
+        };
+        sshhost::no_pool_of_its_key(config, pool, |other| {
+            leads_to(other).is_some_and(|at| Some(at) == leads_to(pool))
+        })?;
         // Before anything is sent there: a sign-in refused is said as Docker's setup says it.
         connect::signs_in(&reach)
             .map_err(|why| Refused::Other(crate::poolsetup::connect_said(&why)))?;

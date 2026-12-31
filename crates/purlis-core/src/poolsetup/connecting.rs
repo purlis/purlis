@@ -319,34 +319,7 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
     };
     machine.key = Some((&met.key).into());
     machine.known = met.known_by_this_key();
-    let finding = match machine.known {
-        _ if met.revoked => revoked_said(&host),
-        // Not a mismatch: a machine has a key of each type. Not a key its ssh knows either.
-        Some(false) if met.known_by_another_type() => format!(
-            "This is the key {host} shows. Your SSH knows {host} by a key of another type, not by \
-             this one, so it can't tell you whether this is the same machine. Check it on {host} \
-             before you trust it: run the command under See what this does there, and compare \
-             the two. It can also mean something else is answering in its place."
-        ),
-        Some(true) => format!(
-            "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
-             use this machine for the pool."
-        ),
-        Some(false) => format!(
-            "This is the key {host} shows, and your SSH knows a different one for {host}. Check \
-             it on {host} before you trust it: this happens when a machine is reinstalled, and \
-             can mean something else is answering in its place."
-        ),
-        None if met.authority => format!(
-            "This is the key {host} shows. Your SSH trusts an authority for {host}, and purlis \
-             can't check this key by it. Check it on {host} before you trust it: run the command \
-             under See what this does there, and compare the two."
-        ),
-        None => format!(
-            "This is the key {host} shows. Check it on {host} before you trust it: run the \
-             command under See what this does there, and compare the two."
-        ),
-    };
+    let finding = key_says(met, &host);
     (
         Reading::to_do(
             finding,
@@ -535,6 +508,39 @@ pub(super) fn followed(connect: &Connecting) -> Option<super::Prefill> {
         route: connect.context_now.clone()?,
         context: Some(connect.docker_context.clone()?),
     })
+}
+
+/// **What is said of the key a first contact met**, by what the person's own ssh knows of `host`:
+/// for a pool with Docker and for one without.
+pub(super) fn key_says(met: &Met, host: &str) -> String {
+    match met.known_by_this_key() {
+        _ if met.revoked => revoked_said(host),
+        // Not a mismatch: a machine has a key of each type. Not a key its ssh knows either.
+        Some(false) if met.known_by_another_type() => format!(
+            "This is the key {host} shows. Your SSH knows {host} by a key of another type, not by \
+             this one, so it can't tell you whether this is the same machine. Check it on {host} \
+             before you trust it: run the command under See what this does there, and compare \
+             the two. It can also mean something else is answering in its place."
+        ),
+        Some(true) => format!(
+            "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
+             use this machine for the pool."
+        ),
+        Some(false) => format!(
+            "This is the key {host} shows, and your SSH knows a different one for {host}. Check \
+             it on {host} before you trust it: this happens when a machine is reinstalled, and \
+             can mean something else is answering in its place."
+        ),
+        None if met.authority => format!(
+            "This is the key {host} shows. Your SSH trusts an authority for {host}, and purlis \
+             can't check this key by it. Check it on {host} before you trust it: run the command \
+             under See what this does there, and compare the two."
+        ),
+        None => format!(
+            "This is the key {host} shows. Check it on {host} before you trust it: run the \
+             command under See what this does there, and compare the two."
+        ),
+    }
 }
 
 /// What is said of a key the person's own ssh marks as revoked for `host`.
@@ -1199,6 +1205,11 @@ fn beyond_the_refused_sign_in(said: &str) -> String {
 /// the person to compare, and the engine check, by hand.
 #[must_use]
 pub fn by_hand(route: Option<&str>) -> super::See {
+    by_hand_of(route, None)
+}
+
+/// [`by_hand`], naming the file of the key the machine showed, where one was met.
+fn by_hand_of(route: Option<&str>, met: Option<&HostKey>) -> super::See {
     if let Some(tcp) = route.filter(|route| crate::tlsroute::is_tcp(route)) {
         return by_hand_tls(tcp, None);
     }
@@ -1214,8 +1225,9 @@ pub fn by_hand(route: Option<&str>) -> super::See {
              only read."
         ),
         text: format!(
-            "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n\
+            "ssh-keygen -lf {}\n\
              docker -H {} info --format '{{{{.ID}}}}'",
+            met.map_or(crate::sshroute::ED25519_KEY_THERE, HostKey::file_there),
             crate::shellseg::shell_quote(&address)
         ),
     }
@@ -1420,7 +1432,7 @@ pub fn see(connect: &Connecting) -> super::See {
         .unwrap_or_else(
             || match route.filter(|route| crate::tlsroute::is_tcp(route)) {
                 Some(tcp) => by_hand_tls(tcp, connect.tls.as_ref()),
-                None => by_hand(route),
+                None => by_hand_of(route, connect.met.as_ref().map(|met| &met.key)),
             },
         )
 }

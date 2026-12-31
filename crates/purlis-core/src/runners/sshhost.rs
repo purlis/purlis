@@ -456,6 +456,25 @@ pub fn no_pool_yet(config_root: &Path, pool: &HostPool, answered: &Pinned) -> Re
     }
 }
 
+/// **Whether the machine of `pool` is a pool here already, by what is known before anything is
+/// installed there**: another pool pins the same host key, and is the `same` machine by the
+/// person's SSH settings. The key alone doesn't say so, as machines made from one image share it.
+pub fn no_pool_of_its_key(
+    config_root: &Path,
+    pool: &HostPool,
+    same: impl Fn(&HostPool) -> bool,
+) -> Result<(), Refused> {
+    let held = load(config_root)?;
+    match held
+        .hosts
+        .iter()
+        .find(|other| other.host_key() == pool.host_key() && same(other))
+    {
+        Some(other) => Err(already(pool, other.name())),
+        None => Ok(()),
+    }
+}
+
 fn held_at(held: &Held, answered: &Pinned) -> Option<String> {
     held.pins()
         .find(|(_, pinned)| {

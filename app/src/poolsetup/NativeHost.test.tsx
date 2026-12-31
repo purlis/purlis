@@ -8,7 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetPools } from "../pools";
 import { NativeHost } from "./NativeHost";
 
-const KEY = { fingerprint: "SHA256:abc", algorithm: "ssh-ed25519" };
+const KEY = {
+  fingerprint: "SHA256:abc",
+  algorithm: "ecdsa-sha2-nistp256",
+  file: "/etc/ssh/ssh_host_ecdsa_key.pub",
+  says: "This is the key build-box shows, and your SSH already knows it for build-box.",
+};
 const ROW = { name: "box", route: "ssh://ada@build-box:2222", fingerprint: KEY.fingerprint };
 
 /** The core, answering what `more` says over a machine that shows {@link KEY} and is added. */
@@ -46,6 +51,9 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     render(<NativeHost />);
     await connect();
     await screen.findByText(KEY.fingerprint);
+    // What the person's SSH knows of it, and the check in the file of its own type.
+    expect(screen.getByText(KEY.says)).toBeVisible();
+    expect(screen.getByText(`ssh-keygen -lf ${KEY.file}`)).toBeVisible();
     // The button pressed is gone: the keyboard is on what came of it.
     expect(screen.getByRole("heading", { name: "Check it's the right machine" })).toHaveFocus();
     expect(sent("native_host_key")[0]?.args).toEqual({

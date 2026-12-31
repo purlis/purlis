@@ -26,6 +26,7 @@ impl Machine {
         let home = far.path().display();
         let ssh = format!(
             "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$*\" >> {home}/ssh.log\n\
+             case " $* " in *' -G '*) echo 'hostname 10.0.0.5'; echo 'port 22'; exit 0;; esac\n\
              unset PURLIS_CONFIG_HOME CHARTER_CONFIG_HOME XDG_CONFIG_HOME\n\
              PATH={home}/bin:$PATH HOME={home} exec /bin/sh -c \"$last\"\n"
         );
@@ -292,7 +293,7 @@ fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
         (
             purlis_linux_sandbox::MIN_ABI,
             crate::runnerhost::STOPS_AT_SIGN_OUT,
-            "enable-linger",
+            "enable-linger ada`",
             "serve --remove\n",
         ),
         // Refused before a service is placed, so none is taken back.
@@ -387,6 +388,8 @@ fn a_machine_that_is_a_pool_already_keeps_its_service_when_added_under_another_n
     let said = machine.said_to("purlis.log");
     assert_eq!(said.matches("serve --install").count(), 1, "{said}");
     assert!(!said.contains("serve --remove"), "{said}");
+    // It is told before anything is installed or paired there again.
+    assert_eq!(said.matches("bridge --pair").count(), 1, "{said}");
 }
 
 #[test]

@@ -1228,6 +1228,16 @@ fn a_key_met_is_held_against_a_known_key_of_its_own_type_before_any_other() {
     assert_eq!(known(found), None);
 }
 
+/// The check a person runs on the machine names the file of the key it showed, not always ed25519's.
+#[test]
+fn a_key_is_checked_in_the_file_of_its_own_type() {
+    assert_eq!(key().file_there(), "/etc/ssh/ssh_host_ed25519_key.pub");
+    assert_eq!(
+        HostKey::parse(ECDSA).unwrap().file_there(),
+        "/etc/ssh/ssh_host_ecdsa_key.pub"
+    );
+}
+
 /// **A key marked `@revoked` is told from one that is known**: it is no known key, and the key met
 /// is revoked only where it is that one, whatever else is listed.
 #[test]
