@@ -258,7 +258,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
               {/* Off until it was read, and there from the start: it moves nothing as it comes. */}
               {yes && waits && !ask.signIn && <AskAct ask={ask} name="yes" says={yes.says} working={yes.working} variant={weight(yes.variant)} unavailable press={() => undefined} />}
               {yes && !waits && !ask.signIn && (again
-                ? <Button data-yes="" variant={weight(yes.variant)} unavailable={all.works[ask.id] !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                ? <Button data-yes="" variant={weight(yes.variant)} unavailable={all.works[ask.id] !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Move the pointer away, then press", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                 : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id)} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {ask.go && <Button variant="ghost" onPress={ask.go.act}>{ask.go.says}</Button>}
@@ -398,7 +398,7 @@ export function Changes({ ask }: { ask: Ask }) {
                 ? <AskAct ask={ask} name="view" says="Read the new lines" working="Reading" press={() => void openView(ask, all.shows?.from ?? "asks").then(() => { show(".github/workflows/ci.yml"); scroll.current?.focus(); })} />
                 : ask.signIn ? <span className="n-by">Push waits for your sign-in that allows CI files.</span>
                 : straight || all.works[ask.id]?.act === "yes" ? <AskAct ask={ask} name="yes" data-yes="" variant={yes.variant} says={yes.says} working={yes.working} unavailable={waits || unsure(ask.id)} press={() => { if (unseen(ask).length === 0 && !unread(ask)) void answerYes(ask); }} />
-                : <Button data-yes="" variant={yes.variant} unavailable={waits || unsure(ask.id) || all.works[ask.id] !== undefined} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>}
+                : <Button data-yes="" variant={yes.variant} unavailable={waits || unsure(ask.id) || all.works[ask.id] !== undefined} onPress={() => { hold(undefined, "Not counted. Move the pointer away, then press", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>}
               {ask.no && <AskAct ask={ask} name="no" data-no="" says={ask.no.says} press={() => answerNo(ask)} />}
             </Answers>
           </>

@@ -57,4 +57,21 @@ for (const at of [0, 1]) {
   await page.keyboard.type(at ? "30" : "Seven days, then ask again before it goes"); await page.keyboard.press("Enter"); await wait(500);
   const end = await run(() => ({ ended: window.notices.q().ended.map((one) => one.says), told: document.querySelector(".n-told")?.textContent })); check(`a typed answer leaves with one Return${at ? ", a short one too" : ""}`, end.ended.includes("Answered"), end);
 }
+// The refusal: whole, in the card's own line or the list's foot, over nobody's words; in the list, by key, and in the pane.
+for (const [name, from, key] of [["in the list", "asks", false], ["by key", "asks", true], ["at the list's foot", "asks", false], ["in the pane", "pane", false]]) {
+  await page.mouse.move(700, 880); await page.reload(); await page.waitForFunction(() => window.notices && window.whole); await wait(700);
+  if (from === "pane") { await page.getByRole('button', { name: /^Asks/ }).or(page.getByRole('radio', { name: /^Asks/ })).or(page.getByRole('tab', { name: /^Asks/ })).first().click(); await wait(300); }
+  await run(([id, low, pane]) => { window.notices.put({ asks: [], ended: [], writing: {} }); for (const kind of pane ? ["permission"] : low ? ["reach", "login", "permission", "question", "question"] : ["permission", "question"]) window.notices.add(window.notices.make(kind, id)); if (pane) window.whole.set?.({}); }, [front, name.includes("foot"), from === "pane"]);
+  await wait(500);
+  const card = page.locator(from === "asks" ? '[data-view="asks"] article[data-ask]:has([data-yes])' : '.n-over article[data-ask]:has([data-yes])').last();
+  if (from === "pane") { await page.locator(".w-pane[data-front] [data-opens]").first().click(); await wait(300); }
+  if (!(await card.count())) { check(`a card ${name}`, false, await run(() => document.querySelector('[data-view="asks"]')?.innerText.slice(0, 200))); await shot("4-none"); continue; }
+  const button = card.locator("[data-yes]").first();
+  if (name.includes("foot")) await run(() => { const box = document.querySelector('[data-view="asks"] .n-asks'), all = box.querySelectorAll("[data-yes]"), last = all[all.length - 1]; box.scrollTop += last.getBoundingClientRect().bottom + 2 - box.getBoundingClientRect().bottom; });
+  if (key) { await button.focus(); await page.keyboard.press("Enter"); } else { const at = await button.boundingBox(); await page.mouse.move(at.x + 20, at.y + at.height / 2); await page.mouse.down(); await page.mouse.up(); }
+  await wait(60);
+  const told = await run(() => { const on = document.querySelector(".n-told"), text = on?.querySelector("span"); if (!text?.textContent) return null; const at = on.getBoundingClientRect(); const over = [...document.querySelectorAll(".n-below > *, [data-ask] p, [data-ask] h3, [data-ask] button, .n-row .w-first")].filter((one) => { const is = one.getBoundingClientRect(); return getComputedStyle(one).visibility !== "hidden" && !on.contains(one) && is.width > 0 && is.bottom > at.top + 2 && is.top < at.bottom - 2 && is.right > at.left && is.left < at.right; }).filter((one) => { const box = one.closest(".n-asks")?.getBoundingClientRect(); return !box || one.getBoundingClientRect().top < box.bottom - 2; }); return { says: text.textContent, whole: text.scrollWidth <= text.clientWidth + 1, over: over.map((one) => one.textContent.slice(0, 60)), foot: document.querySelector(".n-below[data-told]") !== null }; });
+  check(`the refusal ${name} is whole and over no words`, told !== null && told.whole && told.over.length === 0 && (!name.includes("foot") || told.foot), told);
+  await shot(`4-refused-${name.replace(/\W+/g, "-")}`); await wait(2600);
+}
 check("no error", errors.length === 0, errors); console.log(bad ? `FAIL ${bad}` : "PASS"); await browser.close();

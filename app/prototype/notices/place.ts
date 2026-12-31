@@ -29,9 +29,22 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
   word.toggleAttribute("data-inside", row !== undefined && card !== undefined);
   if (row && card) {
     word.removeAttribute("data-beside");
-    Object.assign(word.style, { insetInlineStart: `${row.left}px`, insetBlockStart: `${row.bottom + 4}px`, inlineSize: `${card.right - row.left - 8}px` });
+    // Where the list cuts the card off, the line stands in the list's own foot, which is silent meanwhile: never over its words (178).
+    const list = on!.closest(".n-asks"), foot = list?.parentElement?.querySelector<HTMLElement>(".n-below"), strip = foot?.getBoundingClientRect();
+    const low = list && row.bottom + 20 > list.getBoundingClientRect().bottom && strip && strip.height >= 16 ? strip : undefined;
+    for (const one of document.querySelectorAll(".n-below[data-told]")) one.removeAttribute("data-told");
+    if (low) foot!.dataset.told = "";
+    Object.assign(word.style, low
+      ? { insetInlineStart: `${low.left + 12}px`, insetBlockStart: `${low.top + (low.height - 16) / 2}px`, inlineSize: `${low.width - 24}px` }
+      : { insetInlineStart: `${row.left}px`, insetBlockStart: `${row.bottom + 4}px`, inlineSize: `${card.right - row.left - 8}px` });
+    // The reason is always whole: that it did not count is then only said to the ear.
+    if (text.scrollWidth > text.clientWidth && says.startsWith("Not counted. ")) {
+      const first = document.createElement("span");
+      first.className = "sr-only"; first.textContent = "Not counted. ";
+      text.replaceChildren(first, says.slice(13));
+    }
     clearTimeout(hush);
-    hush = window.setTimeout(() => { word!.textContent = ""; }, go ? 6000 : 2500);
+    hush = window.setTimeout(() => { word!.textContent = ""; for (const one of document.querySelectorAll(".n-below[data-told]")) one.removeAttribute("data-told"); }, go ? 6000 : 2500);
     return;
   }
   word.style.inlineSize = "";

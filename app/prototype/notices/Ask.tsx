@@ -170,7 +170,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
   /** Read in its place. The keyboard goes to what came, so a second Enter answers nothing. */
   const unfold = () => {
-    hold(undefined, "Not counted. Read it, then come back to it", STEP);
+    hold(undefined, "Not counted. Move the pointer away, then press", STEP);
     put((was) => ({ presses: was.presses + 1 }));
     wasOpened(ask.id);
     setOpen(true);
@@ -237,7 +237,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
                 : waits && face.first !== undefined ? <Button data-reads="" variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
                 : waits ? <AskAct ask={ask} name="view" data-reads="" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
                 : yes && (again
-                  ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id) || lie === "hidden"} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                  ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id) || lie === "hidden"} onPress={() => { hold(undefined, "Not counted. Move the pointer away, then press", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                   : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id) || lie === "hidden"} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}

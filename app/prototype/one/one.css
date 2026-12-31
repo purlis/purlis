@@ -939,3 +939,4 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .n-cmd-line > i { font-style: normal; color: var(--text-muted); }
 .n-command > .n-cmd { display: block; }
 .w-window .n-never { margin: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.n-below[data-told] > * { visibility: hidden; }

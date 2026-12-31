@@ -188,14 +188,14 @@ export async function act(ask: Ask, name: string, working: string, done: string 
   const from = drawnAt[ask.id] ?? since + Number(switches.after);
   if (performance.now() > from && performance.now() < from + 1000) put((was) => ({ signs: { ...was.signs, [ask.id]: { act: name, until: from + 1000 } } }));
   // Under a press that was refused or stopped stands the same act again: it takes no second press.
-  if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has, then come back to it", STEP); return put((was) => ({ works: without(was.works, ask.id) })); }
+  if (state.stops[ask.id]) { hold(at, "Not counted. Move the pointer away, then press", STEP); return put((was) => ({ works: without(was.works, ask.id) })); }
   if (why) {
     const says = why;
-    hold(at, "Not counted. Read why, then come back to it", STEP);
+    hold(at, "Not counted. Move the pointer away, then press", STEP);
     return put((was) => ({ works: without(was.works, ask.id), troubles: { ...was.troubles, [ask.id]: says }, said: `${ask.short}: ${says.replaceAll("`", "")}` }));
   }
   put((was) => ({ works: without(was.works, ask.id) }));
-  if (done === null) hold(at, "Not counted. Read it, then come back to it", STEP); else finish(ask.id, done, "answered", at);
+  if (done === null) hold(at, "Not counted. Move the pointer away, then press", STEP); else finish(ask.id, done, "answered", at);
 }
 /** Its yes: read again, then sent. A Stop reads what the forge has now, and only then is the same
  *  act offered again. */
@@ -205,7 +205,7 @@ export function yes(ask: Ask) {
   const { ms, steps, working, done } = ask.yes!;
   let stop = () => undefined as void;
   let stopped = false;
-  const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Read what the branch has, then come back to it", STEP); end(); }; });
+  const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Move the pointer away, then press", STEP); end(); }; });
   return act(ask, "yes", working, done, async () => {
     await Promise.race([wait(ms), halt]);
     if (stopped) return afterStop(ask);
