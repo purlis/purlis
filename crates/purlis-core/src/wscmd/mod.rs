@@ -651,6 +651,12 @@ fn at_risk(what: &str, said: impl std::fmt::Display) -> AtRisk {
 /// commit is named by the folder its branch is open in, `<repo>/<piece>`, else by the clone.
 pub(crate) fn clone_at_risk(root: &Path, ws: &str, repo: &crate::repos::Repo) -> Vec<AtRisk> {
     let name = repo.name.as_str();
+    // First, and of its own `.git`: where that is broken, a repository above the clone answers
+    // the plain questions below.
+    let held = match lost::with_clone(&repo.path) {
+        Ok(held) => held,
+        Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
+    };
     let mut out = Vec::new();
     match crate::repos::state_of(&repo.path) {
         Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
@@ -673,19 +679,16 @@ pub(crate) fn clone_at_risk(root: &Path, ws: &str, repo: &crate::repos::Repo) ->
     for piece in &pieces {
         out.extend(folder_at_risk(name, piece));
     }
-    match lost::with_clone(&repo.path) {
-        Err(why) => out.push(at_risk(name, format!("could not be read — {why}"))),
-        Ok(held) => out.extend(held.into_iter().map(|lost| {
-            let piece = pieces
-                .iter()
-                .find(|piece| lost.folder.as_ref() == Some(&piece.path));
-            match (piece, &lost.submodule) {
-                (Some(piece), _) => at_risk(&format!("{name}/{}", piece.piece), lost.said),
-                (None, Some(sub)) => at_risk(&format!("{name}/{sub}"), lost.said),
-                (None, None) => at_risk(name, lost.said),
-            }
-        })),
-    }
+    out.extend(held.into_iter().map(|lost| {
+        let piece = pieces
+            .iter()
+            .find(|piece| lost.folder.as_ref() == Some(&piece.path));
+        match (piece, &lost.submodule) {
+            (Some(piece), _) => at_risk(&format!("{name}/{}", piece.piece), lost.said),
+            (None, Some(sub)) => at_risk(&format!("{name}/{sub}"), lost.said),
+            (None, None) => at_risk(name, lost.said),
+        }
+    }));
     out
 }
 

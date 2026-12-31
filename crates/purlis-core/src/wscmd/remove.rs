@@ -96,7 +96,9 @@ pub enum Discard<'a> {
     /// Nothing: any work in it refuses the removal.
     Nothing,
     /// The work in this list, each by the sentence they were shown ([`wscmd::AtRisk::said`]).
-    /// Work that is not in it, made since they were asked, refuses the removal again.
+    /// A line that is not in it, for work made since they were asked, refuses the removal again.
+    /// It is the lines that are compared: more changes to a clone already said to have some, or
+    /// a commit amended, read the same.
     Shown(&'a [String]),
     /// Whatever is there (`--force`), which is then named as it goes.
     Everything,

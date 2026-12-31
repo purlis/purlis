@@ -35,6 +35,10 @@ fn repo(at: &Path) -> PathBuf {
     git(at, &["add", "-A"]);
     git(at, &["commit", "-qm", "first"]);
     // As a clone's is: its commit is on its remote, so it is not work of its own (#11201).
+    git(
+        at,
+        &["remote", "add", "origin", "https://example.com/svc.git"],
+    );
     git(at, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     at.to_path_buf()
 }

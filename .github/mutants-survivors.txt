@@ -88,8 +88,6 @@ crates/purlis-core/src/workspaces.rs: replace match guard e.kind() == io::ErrorK
 crates/purlis-core/src/workspaces.rs: replace match guard e.kind() == io::ErrorKind::NotFound with true in read_dir_sorted
 crates/purlis-core/src/wscmd/mod.rs: delete ! in git_user
 crates/purlis-core/src/wscmd/mod.rs: replace && with || in live_line
-crates/purlis-core/src/wscmd/mod.rs: replace && with || in work_at_risk
-crates/purlis-core/src/wscmd/mod.rs: replace > with >= in work_at_risk
 crates/purlis-core/src/wscmd/mod.rs: replace cannot_check_workspace -> String with "xyzzy".into()
 crates/purlis-core/src/wscmd/mod.rs: replace cannot_check_workspace -> String with String::new()
 crates/purlis-core/src/wscmd/mod.rs: replace git_user -> String with "xyzzy".into()

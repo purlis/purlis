@@ -16,7 +16,10 @@
 //! commit. That is a proof from what the clone has fetched, never a guess: what cannot be shown
 //! to be there is named.
 //!
-//! **A repository with no remote is named**, for its commits exist only here.
+//! **A repository with no remote is named**, for its commits exist only here. So is a branch
+//! that came back from a runner: purlis keeps it as `refs/remotes/<pool>/<branch>`, or under
+//! [`LEFT`] once the pool is forgotten, and neither is a remote that holds it. Only a ref of a
+//! remote the clone is set up with counts as one ([`Ours`]).
 //!
 //! **What this cannot know.** The network is not asked, so a remote-tracking ref counts as the
 //! remote holding its commits, though the branch may be gone there since. A commit only a tag
@@ -27,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::codelink::LEFT;
 use crate::counts::{counted, plural};
 use crate::worktree::{git, porcelain, standing, walk};
 
@@ -54,7 +58,8 @@ pub(crate) struct Lost {
 /// in its folders; or, where git did not answer, why. Never an empty list for that.
 pub(crate) fn with_clone(clone: &Path) -> Result<Vec<Lost>, String> {
     let git_dir = clone.join(".git");
-    let mut out = in_repository(clone, &[], &git_dir)?;
+    // Named, so a broken `.git` is not answered by a repository above it.
+    let mut out = in_repository(clone, &["--git-dir=.git"], &git_dir, true)?;
     for (name, module) in submodules(&git_dir)? {
         let unread = |why: String| format!("its submodule {name}: {why}");
         let of_it = |said: String| Lost {
@@ -67,36 +72,39 @@ pub(crate) fn with_clone(clone: &Path) -> Result<Vec<Lost>, String> {
         if uncommitted_in(&module, &here).map_err(unread)? {
             out.push(of_it("uncommitted changes".to_owned()));
         }
-        let held = in_repository(&module, &here, &module).map_err(unread)?;
+        let held = in_repository(&module, &here, &module, false).map_err(unread)?;
         out.extend(held.into_iter().map(|lost| of_it(lost.said)));
     }
     Ok(out)
 }
 
-/// A commit something in the clone names: a local branch, or a HEAD on none.
+/// A commit something in the clone names: a local branch, a branch that came back from a
+/// runner, or a HEAD on none.
 struct Tip {
     sha: String,
+    /// What it is called: a runner's is `<pool>/<branch>`.
     branch: Option<String>,
+    from_a_runner: bool,
     upstream: String,
     /// Whether the clone itself, not a folder cut from it, has it checked out.
     current: bool,
     folder: Option<PathBuf>,
 }
 
-/// What one repository alone holds. `named` is what names it to git, before the verb.
-fn in_repository(dir: &Path, named: &[&str], git_dir: &Path) -> Result<Vec<Lost>, String> {
+/// What one repository alone holds. `named` is what names it to git, before the verb, and
+/// `proves` whether a branch is looked for on the remote by what it changes: a submodule's
+/// history is read by its git directory alone, which that proof is not.
+fn in_repository(
+    dir: &Path,
+    named: &[&str],
+    git_dir: &Path,
+    proves: bool,
+) -> Result<Vec<Lost>, String> {
     let refs = Refs::read(dir, named)?;
     let tips = tips(dir, named, &refs)?;
-    let graph = Graph::never_pushed(dir, named, git_dir, &tips)?;
+    let graph = Graph::never_pushed(dir, named, git_dir, &tips, &refs)?;
     let mut out = Vec::new();
-    let began = Instant::now();
-    let mut left = Vec::new();
-    for (nth, tip) in graph.ends(&tips).into_iter().enumerate() {
-        let looked_for = nth < LOOKED_FOR && began.elapsed() < LOOKED_FOR_WITHIN;
-        if !(looked_for && refs.has_the_work_of(dir, named, tip)) {
-            left.push(tip);
-        }
-    }
+    let left = not_shown_to_be_there(dir, &graph, &tips, &refs, proves);
     let mut seen = HashSet::new();
     let mut rest = Vec::new();
     let mut plain = 0;
@@ -133,14 +141,47 @@ fn in_repository(dir: &Path, named: &[&str], git_dir: &Path) -> Result<Vec<Lost>
             said: never_pushed(seen.len() - before, &on),
         });
     }
+    let mut stashed = set_aside(git_dir)?;
     if refs.stash {
+        stashed += stashes(dir, named);
+    }
+    if stashed > 0 {
         out.push(Lost {
             folder: None,
             submodule: None,
-            said: counted(stashes(dir, named), "stash", "stashes"),
+            said: counted(stashed, "stash", "stashes"),
         });
     }
     Ok(out)
+}
+
+/// The tips to name: the ends, less each whose work is on a remote under other commits. A branch
+/// below one of those is then an end itself, and answers for itself: it can hold a version that
+/// the branch above it rewrote before that was merged.
+fn not_shown_to_be_there<'a>(
+    dir: &Path,
+    graph: &Graph,
+    tips: &'a [Tip],
+    refs: &Refs,
+    proves: bool,
+) -> Vec<&'a Tip> {
+    let began = Instant::now();
+    let mut waiting: Vec<&Tip> = tips.iter().collect();
+    let mut looked = HashSet::new();
+    loop {
+        let ends = graph.ends(&waiting);
+        let mut there = HashSet::new();
+        for tip in &ends {
+            let may = proves && looked.len() < LOOKED_FOR && began.elapsed() < LOOKED_FOR_WITHIN;
+            if may && looked.insert(tip.sha.as_str()) && refs.has_the_work_of(dir, tip) {
+                there.insert(tip.sha.as_str());
+            }
+        }
+        if there.is_empty() {
+            return ends;
+        }
+        waiting.retain(|tip| !there.contains(tip.sha.as_str()));
+    }
 }
 
 fn never_pushed(commits: usize, on: &str) -> String {
@@ -170,12 +211,52 @@ fn unanswered(code: Option<i32>, err: &str) -> String {
     }
 }
 
+/// Where the remotes this clone is set up with keep what was fetched from them: each one's own
+/// folder of refs, and wherever its fetch settings say.
+struct Ours(Vec<String>);
+
+impl Ours {
+    fn read(dir: &Path, named: &[&str]) -> Result<Self, String> {
+        let settings = ["config", "--get-regexp", r"^remote\..*\.(url|fetch)$"];
+        let argv: Vec<&str> = named.iter().chain(&settings).copied().collect();
+        let ran = walk::run(dir, &argv, git::READ).map_err(|why| why.to_string())?;
+        // 1 is that there is none.
+        if !ran.ok() && ran.code != Some(1) {
+            return Err(unanswered(ran.code, &ran.err));
+        }
+        let mut under = Vec::new();
+        for line in ran.out.lines() {
+            let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+            let Some((name, setting)) = key
+                .strip_prefix("remote.")
+                .and_then(|rest| rest.rsplit_once('.'))
+            else {
+                continue;
+            };
+            under.push(format!("refs/remotes/{name}/"));
+            if setting == "fetch"
+                && let Some((_, to)) = value.split_once(':')
+                && to.starts_with("refs/remotes/")
+            {
+                under.push(to.split('*').next().unwrap_or(to).to_owned());
+            }
+        }
+        Ok(Self(under))
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        self.0.iter().any(|under| name.starts_with(under.as_str()))
+    }
+}
+
 /// The refs that say what is here and what the remotes hold.
 struct Refs {
     /// Each local branch: its commit, its name, and its upstream's ref or nothing.
     heads: Vec<(String, String, String)>,
-    /// Every remote-tracking ref, by its whole name.
-    remotes: Vec<String>,
+    /// Every remote-tracking ref of a remote the clone has: its commit and its whole name.
+    remotes: Vec<(String, String)>,
+    /// Each branch that came back from a runner: its commit, and `<pool>/<branch>`.
+    runners: Vec<(String, String)>,
     /// The branches the remotes name their default.
     defaults: Vec<String>,
     stash: bool,
@@ -183,6 +264,7 @@ struct Refs {
 
 impl Refs {
     fn read(dir: &Path, named: &[&str]) -> Result<Self, String> {
+        let ours = Ours::read(dir, named)?;
         let ran = asked(
             dir,
             named,
@@ -192,15 +274,21 @@ impl Refs {
                 "refs/heads",
                 "refs/remotes",
                 "refs/stash",
+                LEFT,
             ],
         )?;
-        // git leaves out a ref it cannot read and still exits 0.
-        if let Some(broken) = ran.err.lines().find(|line| line.contains("broken ref")) {
+        // git leaves out a ref it cannot read, or whose name it will not take, and still exits
+        // 0. One that only says what a remote had can only make more be named, so it is let be:
+        // a remote's HEAD is left dangling whenever its default branch is renamed.
+        let of_a_remote = |line: &str| ours.0.iter().any(|under| line.contains(under.as_str()));
+        let broken = |line: &&str| line.contains("broken") && !of_a_remote(line);
+        if let Some(broken) = ran.err.lines().find(broken) {
             return Err(broken.trim().to_owned());
         }
         let mut refs = Self {
             heads: Vec::new(),
             remotes: Vec::new(),
+            runners: Vec::new(),
             defaults: Vec::new(),
             stash: false,
         };
@@ -213,8 +301,20 @@ impl Refs {
                 refs.heads.push((sha, branch.to_owned(), upstream));
             } else if name == "refs/stash" {
                 refs.stash = true;
+            } else if let Some(left) = name.strip_prefix(LEFT) {
+                // `<pool>/<forget>/<branch>`: which forget kept it says nothing to a person.
+                let mut parts = left.splitn(3, '/');
+                let (pool, _, branch) = (parts.next(), parts.next(), parts.next());
+                let shown = match (pool, branch) {
+                    (Some(pool), Some(branch)) => format!("{pool}/{branch}"),
+                    _ => left.to_owned(),
+                };
+                refs.runners.push((sha.to_owned(), shown));
+            } else if !ours.holds(name) {
+                let shown = name.strip_prefix("refs/remotes/").unwrap_or(name);
+                refs.runners.push((sha.to_owned(), shown.to_owned()));
             } else if symref.is_empty() {
-                refs.remotes.push(name.to_owned());
+                refs.remotes.push((sha.to_owned(), name.to_owned()));
             } else {
                 refs.defaults.push(symref.to_owned());
             }
@@ -224,13 +324,16 @@ impl Refs {
 
     /// Whether the change `tip` makes is on a remote under other commits: in the branch it is
     /// sent to, or in a remote's default branch.
-    fn has_the_work_of(&self, dir: &Path, named: &[&str], tip: &Tip) -> bool {
-        // A submodule's history is read by its git directory alone, which the proof is not.
-        if !named.is_empty() {
-            return false;
-        }
-        let same_name = tip.branch.as_ref().map(|branch| format!("/{branch}"));
-        let sent_to = self.remotes.iter().filter(|remote| {
+    fn has_the_work_of(&self, dir: &Path, tip: &Tip) -> bool {
+        let same_name = tip.branch.as_ref().map(|branch| {
+            let own = match branch.split_once('/') {
+                Some((_, own)) if tip.from_a_runner => own,
+                _ => branch,
+            };
+            format!("/{own}")
+        });
+        let names = self.remotes.iter().map(|(_, name)| name);
+        let sent_to = names.filter(|remote| {
             **remote == tip.upstream
                 || same_name
                     .as_ref()
@@ -244,8 +347,8 @@ impl Refs {
     }
 }
 
-/// Every commit the clone's own names are at: each local branch, and the HEAD of the clone and
-/// of each folder cut from it that is on no branch.
+/// Every commit the clone's own names are at: each local branch, each branch that came back from
+/// a runner, and the HEAD of the clone and of each folder cut from it that is on no branch.
 fn tips(dir: &Path, named: &[&str], refs: &Refs) -> Result<Vec<Tip>, String> {
     let listed = asked(dir, named, &["worktree", "list", "--porcelain"])?;
     let rows = porcelain::parse(&listed.out);
@@ -265,6 +368,7 @@ fn tips(dir: &Path, named: &[&str], refs: &Refs) -> Result<Vec<Tip>, String> {
             (None, Some(sha)) if sha.bytes().any(|b| b != b'0') => out.push(Tip {
                 sha: sha.clone(),
                 branch: None,
+                from_a_runner: false,
                 upstream: String::new(),
                 current: nth == 0,
                 folder,
@@ -277,14 +381,26 @@ fn tips(dir: &Path, named: &[&str], refs: &Refs) -> Result<Vec<Tip>, String> {
         out.push(Tip {
             sha: sha.clone(),
             branch: Some(branch.clone()),
+            from_a_runner: false,
             upstream: upstream.clone(),
             current,
             folder,
         });
     }
+    out.extend(refs.runners.iter().map(|(sha, shown)| Tip {
+        sha: sha.clone(),
+        branch: Some(shown.clone()),
+        from_a_runner: true,
+        upstream: String::new(),
+        current: false,
+        folder: None,
+    }));
     // The order they are said in, and which name a commit several are at goes by.
     out.sort_by(|a, b| {
-        let key = |tip: &Tip| (tip.branch.is_none(), !tip.current, tip.folder.is_none());
+        let key = |tip: &Tip| {
+            let named = (tip.branch.is_none(), tip.from_a_runner);
+            (named, !tip.current, tip.folder.is_none())
+        };
         key(a).cmp(&key(b)).then_with(|| a.branch.cmp(&b.branch))
     });
     Ok(out)
@@ -300,11 +416,13 @@ impl Graph {
         named: &[&str],
         git_dir: &Path,
         tips: &[Tip],
+        refs: &Refs,
     ) -> Result<Self, String> {
         if tips.is_empty() {
             return Ok(Self(HashMap::new()));
         }
         let mut from: String = tips.iter().map(|tip| format!("{}\n", tip.sha)).collect();
+        from.extend(refs.remotes.iter().map(|(sha, _)| format!("^{sha}\n")));
         // A shallow clone's oldest commits came from a remote, though a later shallow fetch may
         // have left them out of every remote-tracking ref's history.
         match std::fs::read_to_string(git_dir.join("shallow")) {
@@ -312,7 +430,7 @@ impl Graph {
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
             Err(why) => return Err(format!("its shallow file: {why}")),
         }
-        let walk = ["rev-list", "--parents", "--stdin", "--not", "--remotes"];
+        let walk = ["rev-list", "--parents", "--stdin"];
         let argv: Vec<&str> = named.iter().chain(&walk).copied().collect();
         let ran = git::run_with_input(dir, &argv, from.into_bytes(), git::READ)
             .map_err(|why| why.to_string())?;
@@ -329,11 +447,18 @@ impl Graph {
         Ok(Self(commits))
     }
 
-    /// The tips no other tip holds, one for each commit: together they reach every commit here.
-    fn ends<'a>(&self, tips: &'a [Tip]) -> Vec<&'a Tip> {
-        let inner: HashSet<&str> = self.0.values().flatten().map(String::as_str).collect();
+    /// The tips no other of `tips` holds, one for each commit: together they reach every commit
+    /// here that any of them does.
+    fn ends<'a>(&self, tips: &[&'a Tip]) -> Vec<&'a Tip> {
+        let mut reached = HashSet::new();
+        for tip in tips {
+            self.reach(&tip.sha, &mut reached);
+        }
+        let parents = reached.iter().filter_map(|sha| self.0.get(*sha));
+        let inner: HashSet<&str> = parents.flatten().map(String::as_str).collect();
         let mut taken = HashSet::new();
         tips.iter()
+            .copied()
             .filter(|tip| self.0.contains_key(&tip.sha) && !inner.contains(tip.sha.as_str()))
             .filter(|tip| taken.insert(tip.sha.as_str()))
             .collect()
@@ -356,6 +481,23 @@ impl Graph {
 fn stashes(dir: &Path, named: &[&str]) -> usize {
     let log = ["log", "--walk-reflogs", "--format=%H", "refs/stash", "--"];
     asked(dir, named, &log).map_or(1, |ran| ran.out.lines().count().max(1))
+}
+
+/// How many stashes a paused rebase or a merge set aside (`--autostash`), in the clone and in
+/// each folder cut from it: work in no branch and not in the list of stashes.
+fn set_aside(git_dir: &Path) -> Result<usize, String> {
+    const KEPT_AT: [&str; 3] = [
+        "rebase-merge/autostash",
+        "rebase-apply/autostash",
+        "MERGE_AUTOSTASH",
+    ];
+    let mut within = folders_in(&git_dir.join("worktrees"))?;
+    within.push(git_dir.to_owned());
+    let kept = |at: &PathBuf| {
+        let there = |name: &&&str| at.join(name).symlink_metadata().is_ok();
+        KEPT_AT.iter().filter(there).count()
+    };
+    Ok(within.iter().map(kept).sum())
 }
 
 /// The git directories of the submodules a clone keeps, by name: under its own git directory,

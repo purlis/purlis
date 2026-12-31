@@ -50,6 +50,10 @@ fn clone_in(root: &Path, workspace: &str, name: &str) -> PathBuf {
     git(&at, &["add", "-A"]);
     git(&at, &["commit", "-q", "-m", "one"]);
     // Its commit is on its remote, as a clone's is: one that is nowhere else is work (#11201).
+    git(
+        &at,
+        &["remote", "add", "origin", "https://example.com/svc.git"],
+    );
     git(&at, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     at
 }

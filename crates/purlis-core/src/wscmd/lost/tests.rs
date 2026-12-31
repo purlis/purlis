@@ -76,7 +76,10 @@ impl World {
     /// What the remote's `main` gains: `file`, committed in `seed` and pushed.
     fn lands(&self, file: &str) {
         let seed = self.at("seed");
-        commit(&seed, file);
+        std::fs::write(seed.join(file), format!("{file}\n")).unwrap();
+        git(&seed, &["add", "-A"]);
+        // Its own words, so it is never the very commit a branch made in the same second.
+        git(&seed, &["commit", "-qm", &format!("{file} (#1)")]);
         git(&seed, &["push", "-q", "origin", "main"]);
     }
 }
@@ -264,13 +267,28 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
 fn a_clone_git_cannot_read_is_kept_by_every_way_of_removing_it() {
     // charter#917: what could not be read is never "nothing". A repo's own removal stops as it
     // lists the branch folders, before the guard, so what the two share is asked here.
-    for way in WAYS {
-        let world = World::new();
-        std::fs::write(world.clone().join(".git/HEAD"), "not a head\n").unwrap();
-        let (done, said) = way.run(&world.root());
-        assert_ne!(done.code, 0, "{way:?}: {said:?}");
-        assert!(said[0].contains("svc"), "{way:?}: {said:?}");
-        assert!(world.clone().exists(), "{way:?}");
+    // And where the project is a repository, git does not climb to it and answer for that one.
+    for project_is_a_repository in [false, true] {
+        for way in WAYS {
+            let world = World::new();
+            if project_is_a_repository {
+                std::fs::write(world.root().join(".gitignore"), "workspaces/\n").unwrap();
+                git(&world.root(), &["init", "-q", "-b", "main"]);
+                identity(&world.root());
+                git(&world.root(), &["add", "-A"]);
+                git(&world.root(), &["commit", "-qm", "the project"]);
+                let url = "https://example.com/project.git";
+                git(&world.root(), &["remote", "add", "origin", url]);
+                let main = "refs/remotes/origin/main";
+                git(&world.root(), &["update-ref", main, "HEAD"]);
+            }
+            std::fs::write(world.clone().join(".git/HEAD"), "not a head\n").unwrap();
+            let (done, said) = way.run(&world.root());
+            let case = format!("{way:?}, {project_is_a_repository}: {said:?}");
+            assert_ne!(done.code, 0, "{case}");
+            assert!(said[0].contains("svc"), "{case}");
+            assert!(world.clone().exists(), "{case}");
+        }
     }
 }
 
@@ -411,6 +429,85 @@ fn work_that_is_harder_to_see_is_named_too() {
             &["svc/sub: uncommitted changes"],
         ),
         (
+            // purlis keeps it as a remote-tracking ref, and no remote has it.
+            "a branch that came back from a runner",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "there"]);
+                commit(&w.clone(), "a");
+                git(
+                    &w.clone(),
+                    &["update-ref", "refs/remotes/builds/fix", "HEAD"],
+                );
+                git(&w.clone(), &["switch", "-q", "main"]);
+                git(&w.clone(), &["branch", "-qD", "there"]);
+            },
+            &["svc: 1 commit on builds/fix that was never pushed"],
+        ),
+        (
+            "a branch that is here and at a runner",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "fix"]);
+                commit(&w.clone(), "a");
+                git(
+                    &w.clone(),
+                    &["update-ref", "refs/remotes/builds/fix", "HEAD"],
+                );
+            },
+            &["svc: 1 commit on fix that was never pushed"],
+        ),
+        (
+            "a branch kept from a runner pool forgotten since",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "there"]);
+                commit(&w.clone(), "a");
+                let kept = format!(
+                    "{}builds/01ARZ3NDEKTSV4RRFFQ69G5FAV/fix",
+                    crate::codelink::LEFT
+                );
+                git(&w.clone(), &["update-ref", &kept, "HEAD"]);
+                git(&w.clone(), &["switch", "-q", "main"]);
+                git(&w.clone(), &["branch", "-qD", "there"]);
+            },
+            &["svc: 1 commit on builds/fix that was never pushed"],
+        ),
+        (
+            // `new` is on the remote whole, and it rewrote what `old` below it holds.
+            "a branch under a squash-merged one that rewrote it",
+            |w| {
+                git(&w.clone(), &["switch", "-qc", "old"]);
+                std::fs::write(w.clone().join("a"), "the first way\n").unwrap();
+                git(&w.clone(), &["add", "-A"]);
+                git(&w.clone(), &["commit", "-qm", "the first way"]);
+                git(&w.clone(), &["switch", "-qc", "new"]);
+                std::fs::write(w.clone().join("a"), "a\n").unwrap();
+                git(&w.clone(), &["commit", "-qam", "another way"]);
+                git(&w.clone(), &["switch", "-q", "main"]);
+                w.lands("a");
+                git(&w.clone(), &["fetch", "-q", "origin"]);
+                git(&w.clone(), &["remote", "set-head", "origin", "main"]);
+            },
+            &["svc: 1 commit on old that was never pushed"],
+        ),
+        (
+            "changes a paused rebase set aside",
+            |w| {
+                let paused = w.clone().join(".git/rebase-merge");
+                std::fs::create_dir_all(&paused).unwrap();
+                let head = git(&w.clone(), &["rev-parse", "HEAD"]);
+                std::fs::write(paused.join("autostash"), format!("{head}\n")).unwrap();
+            },
+            &["svc: 1 stash"],
+        ),
+        (
+            "a branch whose file has a name git will not take",
+            |w| {
+                let head = git(&w.clone(), &["rev-parse", "HEAD"]);
+                let at = w.clone().join(".git/refs/heads/fix 2");
+                std::fs::write(at, format!("{head}\n")).unwrap();
+            },
+            &["svc: could not be read"],
+        ),
+        (
             "a branch git cannot read",
             |w| std::fs::write(w.clone().join(".git/refs/heads/torn"), "garbage\n").unwrap(),
             &["svc: could not be read"],
@@ -502,6 +599,30 @@ fn work_the_remote_has_under_other_commits_is_not_cried_over() {
                 );
                 let to = format!("{one}:refs/heads/fix-login");
                 git(&w.clone(), &["push", "-q", "origin", &to]);
+            },
+            &[],
+        ),
+        (
+            "a clone whose remote renamed its default branch",
+            |w| {
+                git(
+                    &w.clone(),
+                    &[
+                        "symbolic-ref",
+                        "refs/remotes/origin/HEAD",
+                        "refs/remotes/origin/gone",
+                    ],
+                );
+            },
+            &[],
+        ),
+        (
+            "a runner's branch whose commit is on the remote",
+            |w| {
+                git(
+                    &w.clone(),
+                    &["update-ref", "refs/remotes/builds/main", "HEAD"],
+                );
             },
             &[],
         ),

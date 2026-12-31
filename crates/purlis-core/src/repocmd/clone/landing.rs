@@ -495,7 +495,8 @@ fn held_is_at(held: &Lock, path: &Path) -> bool {
 
 /// Whether what is at `dest` is a clone an older purlis left unfinished: a real `.git`, no HEAD
 /// that resolves, and nothing else in it but the layer purlis wired in as it listed the folder as
-/// a clone. Asked of `.git` itself, so a broken one is not answered by a repository above it.
+/// a clone; and no commit or stash beside that HEAD that only it keeps ([`crate::wscmd::lost`]).
+/// Asked of `.git` itself, so a broken one is not answered by a repository above it.
 pub(super) fn unfinished(dest: &Path) -> bool {
     let git_dir = std::fs::symlink_metadata(dest.join(".git"));
     if !git_dir.is_ok_and(|found| found.is_dir()) {
