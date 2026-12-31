@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798692707299,
+  "lastUpdate": 1798695750036,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94206,6 +94206,48 @@ window.BENCHMARK_DATA = {
             "value": 101.379085,
             "unit": "ms",
             "extra": "median of 5 runs: 100.812, 101.159, 101.379, 101.782, 102.698 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "55b066fdc86baaae1b28f489f2a6461fc99554df",
+          "message": "A slow lock does not keep a held merge's press away (#11078) (#11124)\n\n* A slow lock does not keep a held merge's press away (#11078)\n\nGitHub's ruleset details are read four at a time, and where the last read\nleft the required checks unread the watch asks for them on their own.\nWhat did not come in time is still unread, never none required.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H7QFHDBB2WP9EF628JWHE\nPurlis-Persona: steward\n\n* The first ruleset that cannot be read says why the lock is unread (#11078)\n\nA later ruleset's failed read, made beside it, no longer hides an earlier\none purlis does not know the words of.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H7QFHDBB2WP9EF628JWHE\nPurlis-Persona: steward\n\n* Name the type of a ruleset's read (#11078)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H7QFHDBB2WP9EF628JWHE\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list (#11078)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H7QFHDBB2WP9EF628JWHE\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker (#11078)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H7QFHDBB2WP9EF628JWHE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T04:31:44Z",
+          "tree_id": "f2eda68e37354c444248cec96317337aff302cf7",
+          "url": "https://github.com/purlis/purlis/commit/55b066fdc86baaae1b28f489f2a6461fc99554df"
+        },
+        "date": 1798695731003,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7346385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.727, 0.734, 0.735, 0.743, 0.753 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.449272,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.360, 16.412, 16.449, 16.490, 16.537 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.99036600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.479, 100.823, 101.990, 102.318, 102.723 ms"
           }
         ]
       }
