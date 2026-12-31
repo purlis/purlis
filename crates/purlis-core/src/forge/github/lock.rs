@@ -166,6 +166,7 @@ fn protection(
     let mut checks_bypass_unsaid: Vec<String> = Vec::new();
     let mut rules = Some(Vec::new());
     for (id, detail) in ruleset_details(asker, caller, &repo, path)? {
+        let detail = detail?;
         let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, is_admin)
             .map_err(|why| ForgeError::new(format!("reading ruleset {id} of {path}: {why}")))?
         else {
@@ -296,25 +297,26 @@ fn with_write_keys<E>(
 
 /// **The detail of every ruleset that applies to the repo, by its id, in the order GitHub lists
 /// them** (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those
-/// are in. One that is not read fails the whole, in the words of the first such in that order, and
-/// no later ones are asked for.
+/// are in. After one that is not read, no later ones are asked for. Each says for itself how its
+/// read went, so the lock is unread for the first in that order that cannot be read, whether
+/// GitHub did not give it or purlis does not know its words.
 fn ruleset_details(
     asker: &Asker,
     caller: &Caller,
     repo: &str,
     path: &str,
-) -> Result<Vec<(u64, Value)>, ForgeError> {
+) -> Result<Vec<(u64, Result<Value, ForgeError>)>, ForgeError> {
     let detail = |id: u64| {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
-        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
-        Ok((id, detail))
+        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing);
+        (id, detail)
     };
     // What each thread starts counts where this one does (#7892).
     let counting = crate::forklock::counting::carried();
     let mut details = Vec::new();
     for together in ruleset_ids(asker, caller, repo, path)?.chunks(RULESETS_AT_ONCE) {
-        let read: Vec<Result<_, ForgeError>> = std::thread::scope(|scope| {
+        let read: Vec<_> = std::thread::scope(|scope| {
             let reading: Vec<_> = together
                 .iter()
                 .map(|id| scope.spawn(|| counting.within(|| detail(*id))))
@@ -328,8 +330,10 @@ fn ruleset_details(
                 })
                 .collect()
         });
-        for one in read {
-            details.push(one?);
+        let unread = read.iter().any(|(_, detail)| detail.is_err());
+        details.extend(read);
+        if unread {
+            break;
         }
     }
     Ok(details)
@@ -1059,21 +1063,23 @@ mod tests {
     }
 
     /// The API's answers to the lock of `acme/api`, whose rulesets are 101 and on: each requires
-    /// `ci` of `main`, but 102 and 104 are refused where `refuses`. It counts the ruleset details
+    /// `ci` of `main`, but those `refused`, and `unknown`, set at a level purlis does not know. It counts the ruleset details
     /// asked for at once: each waits a moment for as many as the reader may ask for.
     struct Together {
         rulesets: u64,
-        refuses: bool,
+        refused: &'static [u64],
+        unknown: Option<u64>,
         /// How many details are being answered now, the most there were, and every one asked for.
         seen: std::sync::Mutex<(usize, usize, Vec<u64>)>,
         came: std::sync::Condvar,
     }
 
     impl Together {
-        fn of(rulesets: u64, refuses: bool) -> Arc<Self> {
+        fn of(rulesets: u64, refused: &'static [u64], unknown: Option<u64>) -> Arc<Self> {
             Arc::new(Self {
                 rulesets,
-                refuses,
+                refused,
+                unknown,
                 seen: std::sync::Mutex::default(),
                 came: std::sync::Condvar::new(),
             })
@@ -1096,10 +1102,14 @@ mod tests {
             // Long enough for one more than the limit to come, were there no limit.
             std::thread::sleep(Duration::from_millis(100));
             self.seen.lock().unwrap().0 -= 1;
-            if self.refuses && [102, 104].contains(&id) {
+            if self.refused.contains(&id) {
                 return (403, json!({"message": format!("no to {id}")}));
             }
-            (200, checks_ruleset(id, json!("never")))
+            let mut detail = checks_ruleset(id, json!("never"));
+            if self.unknown == Some(id) {
+                detail["source_type"] = json!("Galaxy");
+            }
+            (200, detail)
         }
     }
 
@@ -1155,7 +1165,7 @@ mod tests {
     /// more than the limit at once, and what they say stays in the order GitHub lists them.
     #[test]
     fn the_rulesets_are_read_side_by_side_and_no_more_than_the_limit_at_once() {
-        let forge = Together::of(9, false);
+        let forge = Together::of(9, &[], None);
         let read = main_rules(&forge);
 
         let ids: Vec<RulesetId> = read
@@ -1178,7 +1188,7 @@ mod tests {
     #[test]
     fn a_ruleset_refused_beside_others_leaves_the_lock_unread_and_the_checks_asked_for() {
         use crate::forge::checks::Required;
-        let forge = Together::of(9, true);
+        let forge = Together::of(9, &[102, 104], None);
         let read = main_rules(&forge);
 
         let why = read.lock.read.expect_err("a ruleset was refused");
@@ -1189,6 +1199,19 @@ mod tests {
             panic!("{:?}", read.required);
         };
         assert_eq!(named.len(), 1, "{named:?}");
+    }
+
+    /// #11078: a ruleset purlis cannot read is why the lock is unread, as where each is read in
+    /// turn, though the forge did not give a later one read beside it.
+    #[test]
+    fn a_ruleset_purlis_does_not_know_is_said_before_a_later_one_the_forge_refused() {
+        let read = main_rules(&Together::of(2, &[102], Some(101)));
+
+        let why = read.lock.read.expect_err("neither was read");
+        assert!(
+            why.contains("ruleset 101") && why.contains("Galaxy"),
+            "{why}"
+        );
     }
 
     /// A ruleset that only requires checks of `main`, which GitHub says the sign-in can bypass as
