@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798672621028,
+  "lastUpdate": 1798676572144,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93954,6 +93954,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9097595,
             "unit": "ms",
             "extra": "median of 5 runs: 101.704, 101.875, 101.910, 102.016, 103.427 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0fa3d3fc24e026b33fb4086aa98b38504585c3d9",
+          "message": "C2-01: The widening key counts only from an accepted commit, inside the app (#10666) (#11114)\n\n* The key that widens a merge's reach counts only from an accepted commit, inside the app (#10666)\n\nmerge_lineage_in_force answers whether a project's [merge_lineage] reach = \"any\" is in force: committed at the plane root's HEAD, accepted on this machine, and read in the app. Every other case reads as absent, each with a test. Nothing asks it yet, and the gate stays closed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB460EM5R5A5131W7A3FVKKF\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this pull request (#10666)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB460EM5R5A5131W7A3FVKKF\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#10666)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB460EM5R5A5131W7A3FVKKF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T23:27:08Z",
+          "tree_id": "accf505606d36cec0c4a3f34494d7cad16384ef2",
+          "url": "https://github.com/purlis/purlis/commit/0fa3d3fc24e026b33fb4086aa98b38504585c3d9"
+        },
+        "date": 1798676554399,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.564395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.564, 0.564, 0.566, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.317197,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.310, 16.317, 16.329, 16.364 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.400465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.412, 101.112, 101.400, 101.437, 101.804 ms"
           }
         ]
       }
