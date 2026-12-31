@@ -4361,7 +4361,10 @@ function App() {
 
             {relaunchAsking && (
               // The safe answer, as Escape is.
-              <DialogEdge onClose={() => relaunchAsking.answer("ReopenAll")}>
+              <DialogEdge
+                closeSays="Close reopens all sessions."
+                onClose={() => relaunchAsking.answer("ReopenAll")}
+              >
                 <RelaunchAsk
                   question={relaunchAsking.question}
                   nameOf={calledOn}

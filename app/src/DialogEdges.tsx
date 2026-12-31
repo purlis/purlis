@@ -28,11 +28,14 @@ type WaysOut = { onCancel?: () => void; onClose?: () => void };
 export function DialogEdge({
   of = "dialog",
   redraws,
+  closeSays,
   onClose,
   children,
 }: {
   of?: string;
   redraws?: boolean;
+  /** What Close does here, as a sentence, where it answers something: said before it is pressed. */
+  closeSays?: string;
   onClose?: () => void;
   children: ReactNode;
 }) {
@@ -46,6 +49,7 @@ export function DialogEdge({
         closed ? null : (
           <DialogBroke
             onAgain={again}
+            closeSays={closeSays}
             onClose={() => {
               setClosed(true);
               onClose?.();
@@ -63,12 +67,22 @@ export function DialogEdge({
 
 /** What stands where a dialog could not be drawn. Closed once: what its close shows (Settings, for
  *  a draft kept) closes the dialog it was pressed in, which is this one, still up. */
-function DialogBroke({ onAgain, onClose }: { onAgain: () => void; onClose: () => void }) {
+function DialogBroke({
+  onAgain,
+  closeSays,
+  onClose,
+}: {
+  onAgain: () => void;
+  closeSays?: string;
+  onClose: () => void;
+}) {
   const closed = useRef(false);
   return (
     <Dialog
       title="This dialog hit an error"
-      description="purlis could not draw it. The rest of the window goes on."
+      description={["purlis could not draw it. The rest of the window goes on.", closeSays]
+        .filter(Boolean)
+        .join(" ")}
       onClose={() => {
         if (closed.current) return;
         closed.current = true;
