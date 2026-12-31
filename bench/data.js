@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798688056078,
+  "lastUpdate": 1798692615165,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94122,6 +94122,48 @@ window.BENCHMARK_DATA = {
             "value": 101.62669,
             "unit": "ms",
             "extra": "median of 5 runs: 101.417, 101.500, 101.627, 101.715, 101.823 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7ad5fc04a8580a3a8a922945b4f7322da3562daa",
+          "message": "A task that reported blocked and then done waits on its request, and a follow-up is checked under the lock its request's end takes (#11059) (#11130)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4H78T3TDW3KNJZ38CNHHE9\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T03:51:43Z",
+          "tree_id": "a44660400b7eeb4928806b7093d03abd86c182f2",
+          "url": "https://github.com/purlis/purlis/commit/7ad5fc04a8580a3a8a922945b4f7322da3562daa"
+        },
+        "date": 1798692593069,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6922245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.685, 0.692, 0.701, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.565409000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.497, 16.520, 16.565, 16.579, 16.697 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.20963,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.580, 101.731, 102.210, 102.413, 102.998 ms"
           }
         ]
       }
