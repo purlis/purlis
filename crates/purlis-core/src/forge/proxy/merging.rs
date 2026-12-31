@@ -228,9 +228,14 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
     }
 }
 
-/// What a chat is told of an enqueue that sets `jump` (#10668, R-049).
-pub(super) const JUMPS: &str = "Refused: a merge purlis carries without the person can't jump the \
-                                queue. Send it again without `jump`.";
+/// What a chat is told of a merge that asks, by `key`, to go ahead of the merges that wait (#10668,
+/// R-049): GitHub's `jump`, or GitLab's `skip_merge_train`.
+pub(super) fn jumps(key: &str) -> String {
+    format!(
+        "Refused: a merge purlis carries without the person can't jump the queue. Send it again \
+         without `{key}`."
+    )
+}
 
 /// What a chat is told of a merge that asks the forge to delete the head a chat `below` it pushed
 /// (#10668, R-050).

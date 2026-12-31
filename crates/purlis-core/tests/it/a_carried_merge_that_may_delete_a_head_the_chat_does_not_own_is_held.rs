@@ -804,6 +804,56 @@ fn an_enqueue_that_jumps_the_queue_is_refused_and_nobody_is_asked() {
     }
 }
 
+/// #10668 (R-049): GitLab's form of the jump. A merge that sets `skip_merge_train` goes past a merge
+/// train, so none is carried, the chat's own head included, however the flag is written.
+#[test]
+fn a_gitlab_merge_that_skips_the_merge_train_is_refused_and_nobody_is_asked() {
+    purlis_core::unsteered!();
+    let merge = |at: AtMerge, body: &str| {
+        let (s, asked) = standing_scene(Mode::Log, at, false);
+        let out = s.send(
+            "PUT",
+            "gitlab.com",
+            "/api/v4/projects/42/merge_requests/7/merge",
+            body.as_bytes(),
+        );
+        let asked = *asked.lock().unwrap();
+        (out, asked)
+    };
+    let json = |rest: &str| format!(r#"{{"sha":"{TIP}"{rest}}}"#);
+    let form = |rest: &str| format!("sha={TIP}{rest}");
+    for by in [Pushed::Itself, Pushed::RunningBelow, Pushed::EndedBelow] {
+        for body in [
+            json(r#","skip_merge_train":true"#),
+            json(r#","skip_merge_train":"true""#),
+            json(r#","skip_merge_train":1"#),
+            json(r#","Skip_Merge_Train":true"#),
+            form("&skip_merge_train=true"),
+            form("&skip_merge_train=1"),
+            form("&skip_merge_train=false&skip_merge_train=true"),
+        ] {
+            let (out, asked) = merge(vouched_head(by, None), &body);
+            assert!(
+                matches!(&out, Outcome::Held(told) if told.refusal == Refusal::Merge && told.said
+                    == "Refused: a merge purlis carries without the person can't jump the queue. \
+                        Send it again without `skip_merge_train`."),
+                "{by:?} {body}: {out:?}"
+            );
+            assert_eq!(asked, 0, "{by:?} {body}");
+        }
+        for body in [
+            json(""),
+            json(r#","skip_merge_train":false"#),
+            json(r#","skip_merge_train":null"#),
+            form(""),
+            form("&skip_merge_train=false"),
+        ] {
+            let (out, _) = merge(vouched_head(by, None), &body);
+            assert!(matches!(out, Outcome::Forward(_)), "{by:?} {body}: {out:?}");
+        }
+    }
+}
+
 /// #10668 (R-050, R-189): a merge asks GitLab to delete the source branch only where the merging
 /// chat pushed that branch. One by a chat above is refused, named, with nobody asked, the head of a
 /// task that has ended included.

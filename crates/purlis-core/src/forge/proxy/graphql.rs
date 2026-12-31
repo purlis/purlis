@@ -592,12 +592,15 @@ fn any_field(val: &Val, is: &dyn Fn(&str, &Val) -> bool) -> bool {
     }
 }
 
-/// **Whether an enqueue asks for the front of the merge queue** (#10668): its `jump`, at any depth,
-/// is anything but `false` or `null`, which is a nullable argument left out.
-fn jumps_the_queue(arguments: &Val) -> bool {
+/// **What of an enqueue asks for the front of the merge queue** (#10668): its `jump`, at any depth,
+/// where that is anything but `false` or `null`, which is a nullable argument left out. GitLab's
+/// GraphQL merge has no such argument.
+fn jumps_the_queue(arguments: &Val) -> Option<&'static str> {
+    const JUMP: &str = "jump";
     any_field(arguments, &|key, val| {
-        key == "jump" && !matches!(val, Val::Bool(false) | Val::Null)
+        key == JUMP && !matches!(val, Val::Bool(false) | Val::Null)
     })
+    .then_some(JUMP)
 }
 
 /// The first string `key` holds in `val`, at any depth.
@@ -2706,7 +2709,7 @@ mod tests {
                 serde_json::to_vec(&serde_json::json!({ "query": query, "variables": variables }))
                     .expect("json");
             match merged_head(Kind::GitHub, &repos, &body, &TypedWithHeads) {
-                MergedHead::Head { jumps, .. } => Some(jumps),
+                MergedHead::Head { jumps, .. } => Some(jumps.is_some()),
                 MergedHead::Unread => None,
                 MergedHead::Nothing => panic!("an enqueue merges: {query}"),
             }
