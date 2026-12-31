@@ -740,8 +740,7 @@ fn passed_over_said(facts: &Facts) -> Option<String> {
     Some(format!(
         "purlis uses the Docker at {}. It passed over {}, which purlis doesn't use, so your own \
          docker command may reach another Docker than this pool does. To use another one, set \
-         DOCKER_HOST to its socket and start purlis again: purlis then uses that one, or says why \
-         not.",
+         DOCKER_HOST to its socket and start purlis again. It then uses that one, or says why not.",
         used.display(),
         first.display()
     ))
