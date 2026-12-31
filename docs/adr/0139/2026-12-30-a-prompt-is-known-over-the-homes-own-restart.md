@@ -7,8 +7,13 @@ and
 both say that a chat the next host takes back is never known, for #10601.
 
 A session host that systemd starts again leaves its chats running, and the next one takes them back
-(ADR 0068 as amended). Until now their prompts were *not known* for the rest of the run, so after an
-upgrade of a server a phone's message went to none of them.
+(ADR 0068 as amended). Until now their prompts were *not known* for the rest of the run, so after
+such a restart a phone's message went to none of them.
+
+**This is so for a restart of one version, and not for an update.** Each version of a server's host
+has a systemd unit of its own, and systemd keeps a chat for that unit alone. So a new version starts
+beside the old one and is handed none of its chats
+([ADR 0068, as amended for #10464](../0068/2026-12-26-amended-for-10464-and-10465-what-a-chat-that-outlives-its-host-keeps.md)).
 
 ## What the next host is told
 
@@ -30,8 +35,9 @@ If the value can't be written, the chat takes keys again and its prompt is *not 
 written down at any other time says nothing of the prompt, so after a crash it is *not known*.
 
 **The last host says it only of a chat at rest whose line nothing else bears on.** It says nothing
-after a line whose turn has not begun or has just ended, after a Ctrl+S, after a key it could not
-follow, or while a question may be shown.
+after a line whose turn has not begun or has just ended, where the next turn may be one that no line
+began, after a Ctrl+S, after a key it could not follow, in a paste that has not ended, or while a
+question may be shown.
 
 **The next host removes the value before it uses it**, and before anyone may type. It counts only for
 the same chat, run, process and start time.
@@ -39,19 +45,30 @@ the same chat, run, process and start time.
 **What the chat does in between makes it *not known*:**
 
 - **The last host hears a line of the chat's after it wrote the value down.** It writes the chat down
-  again without the value, before it answers the hook. A hook that gets no answer keeps its line.
+  again without the value, before it answers that hook or any later one of the chat's. A hook that gets
+  no answer keeps its line.
 - **A hook of the chat's kept a line that no host heard**, whatever the line is. The next host looks
   before it uses the value, each time it is asked about the prompt or a key is typed, and as it drains
   the line. One found before the value is used leaves the prompt *not known*. One found later does so
-  until a turn of the chat's own ends in the next host's hearing.
+  until a turn of the chat's own ends, or its session starts anew, in the next host's hearing.
 - **The chat is sandboxed.** Its hooks can't keep a line, so nothing would tell of one that was lost.
-  Its prompt is *not known* until a turn of its own ends in the next host's hearing.
+  Its prompt is *not known* until a turn of its own ends, or its session starts anew, in the next
+  host's hearing.
+
+**With no window, it may stay *not known* for longer than that.** A hook keeps a copy of each line that
+no window took, though the host heard it. The next host can't yet tell such a copy from a line that no
+host heard, so in a chat with no sandbox each copy makes the prompt *not known* again. That holds a
+message back and never lets one through ([#11121](https://github.com/purlis/purlis/issues/11121)).
 
 **What the last host did not say is taken at its worst.** An Escape may have been typed before, so a
 last letter taken back leaves the prompt *not known*. Work of the chat's own may have been out, so only
 a prompt heard as it was sent takes a line.
 
 A host older than this passes over the value. One that finds none reads *not known*.
+
+## A paste
+
+**A paste that has begun counts as words until it has ended.** Then it is followed as usual.
 
 ## A home with no window
 

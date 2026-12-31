@@ -1825,19 +1825,26 @@ fn a_line_kept_after_the_next_host_looked_leaves_the_prompt_not_known() {
 /// host took leaves nothing to find.
 #[cfg(unix)]
 #[test]
-fn a_sandboxed_chats_prompt_is_not_known_until_a_turn_of_its_own_ends_here() {
+fn a_sandboxed_chats_prompt_is_not_known_until_its_turn_ends_or_its_session_starts_here() {
+    use crate::state::Event;
     use purlis_host::Channel as _;
     use session::PromptHolds;
-    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let root = std::fs::canonicalize(project.path()).unwrap();
-    let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, true);
-    assert_eq!(channel.prompt_holds(4), PromptHolds::NotKnown);
+    for (event, holds) in [
+        (Event::Notification, PromptHolds::NotKnown),
+        (Event::Stop, PromptHolds::Nothing),
+        (Event::SessionStart, PromptHolds::Nothing),
+    ] {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let channel = opened_with_a_chat_that_ran_on(logs.path(), &root, true);
+        assert_eq!(channel.prompt_holds(4), PromptHolds::NotKnown);
 
-    let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
-    // Refused, as no window is there to take it: this host has heard it all the same.
-    let _ = (hearing.each)(a_report(4, crate::state::Event::Stop));
+        let hearing = channel.relaying.hearing(Arc::clone(&channel.tokens));
+        // Refused, as no window is there to take it: this host has heard it all the same.
+        let _ = (hearing.each)(a_report(4, event));
 
-    assert_eq!(channel.prompt_holds(4), PromptHolds::Nothing);
+        assert_eq!(channel.prompt_holds(4), holds, "{event:?}");
+    }
 }
 
 /// #10601: a line this host hears once it handed a prompt on is never heard by the next, so what was

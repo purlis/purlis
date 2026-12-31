@@ -53,6 +53,8 @@ struct Store(
     Arc<AtomicBool>,
     /// What it refuses to write down anything with, where it does.
     Arc<Mutex<Option<&'static str>>>,
+    /// Whether it never says that it has taken what it was told.
+    Arc<AtomicBool>,
 );
 
 /// How what is written down of a chat says what its prompt holds.
@@ -135,6 +137,13 @@ impl Keep for Store {
 
     fn most(&self) -> usize {
         self.1.unwrap_or(usize::MAX)
+    }
+
+    fn has_taken_it(&self) -> std::io::Result<()> {
+        if self.5.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("it does not answer"));
+        }
+        Ok(())
     }
 
     /// In a file: not every sandbox a test runs in has memory files.
@@ -385,6 +394,10 @@ impl Channel for Hooks {
             holds,
             harness: "codex".into(),
         })
+    }
+
+    fn typed(&self, number: u32, _whose: Option<session::Whose>, _bytes: &[u8]) {
+        self.say(format!("{number} is typed into"));
     }
 
     fn not_typed(&self, number: u32) {
@@ -1372,6 +1385,51 @@ async fn a_key_typed_as_the_host_leaves_its_chats_is_refused_and_said_not_to_be_
     assert_eq!(typed, session::Answer::TypedIfEmpty { typed: false });
 }
 
+/// #10601: what a prompt holds is asked once the last key taken is in it, never while one goes in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_goes_in_as_the_host_leaves_its_chats_is_in_before_its_prompt_is_asked() {
+    let service = Service::new();
+    let (last, window, program) =
+        a_host_of(&service, ProgramKind::Harness, PromptHolds::Something).await;
+    let gate = purlis_host::standin::Latch::default();
+    last.runs.last().seen().keys_wait = Some(gate.clone());
+    let goes_in = || {
+        until("a key goes in", || {
+            last.hooks.said().contains(&"1 is typed into".to_owned())
+        })
+    };
+    last.restarting.store(true, Ordering::SeqCst);
+
+    let (key, leaves, ()) = tokio::join!(
+        window.write(&program, b"x"),
+        async {
+            goes_in().await;
+            let hosting = last.hosting.clone();
+            tokio::task::spawn_blocking(move || hosting.leaves_its_programs())
+                .await
+                .unwrap()
+        },
+        async {
+            goes_in().await;
+            // Long enough for the prompt to be asked too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let is_asked = last.hooks.6.lock().unwrap().is_some();
+            gate.open();
+            assert!(!is_asked, "the key is not in yet");
+        }
+    );
+
+    key.expect("typed");
+    assert!(leaves);
+    assert_eq!(last.runs.last().seen().typed, b"x");
+    assert!(last.hooks.6.lock().unwrap().is_some(), "it is asked since");
+    assert!(service.store.text().contains(ITS_PROMPT));
+    window
+        .write(&program, b"y")
+        .await
+        .expect_err("it is closed");
+}
+
 /// What waits for its terminal is lost with the host, so the prompt is not as it was followed.
 #[tokio::test]
 async fn what_a_prompt_holds_is_not_known_while_a_key_is_not_in_its_terminal() {
@@ -1410,6 +1468,21 @@ async fn what_a_prompt_held_is_not_used_where_it_is_still_written_down() {
     let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
     is_started_again(&last);
     *service.store.4.lock().unwrap() = Some("begun");
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");
+
+    assert_eq!(prompts_told(&next.hooks), [""; 0]);
+    assert!(!service.store.text().contains(ITS_PROMPT));
+}
+
+/// What was kept may say it still, as far as this host can tell.
+#[tokio::test]
+async fn what_a_prompt_held_is_not_used_where_nothing_says_that_it_was_let_go_of() {
+    let service = Service::new();
+    let (last, _window, _) = a_host_of(&service, ProgramKind::Harness, PromptHolds::Nothing).await;
+    is_started_again(&last);
+    service.store.5.store(true, Ordering::SeqCst);
 
     let next = service.host();
     assert_eq!(next.hosting.take_over_from_the_last_host(), 0, "it runs on");

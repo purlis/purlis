@@ -38,7 +38,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use purlis_host::{HandedPrompt, WhenHeard};
@@ -101,6 +101,10 @@ impl Kept {
     }
 }
 
+/// Who is told of the next thing heard of a chat, until they were. **Held while they are told**, so
+/// whatever else is heard of the chat waits for it.
+type Told = Arc<Mutex<Option<WhenHeard>>>;
+
 /// The prompts of one project's chats, by the app's number for each.
 #[derive(Default)]
 pub(super) struct Prompts {
@@ -109,7 +113,7 @@ pub(super) struct Prompts {
     about_to_start: Mutex<HashMap<u32, Starts>>,
     /// Who is told of the next thing heard of a chat whose prompt was handed on
     /// ([`Self::tells_when_heard`]).
-    handed_on: Mutex<HashMap<u32, WhenHeard>>,
+    handed_on: Mutex<HashMap<u32, Told>>,
     /// Where these chats' hooks keep the lines no host took.
     spool: Option<PathBuf>,
 }
@@ -137,19 +141,23 @@ impl Prompts {
         self.handed_on
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(number, told);
+            .insert(number, Arc::new(Mutex::new(Some(told))));
     }
 
-    /// Something was heard of chat `number`, and is taken in here. Called with nothing held: who is
-    /// told may read any of the chat.
+    /// Something was heard of chat `number`, and is taken in here. **Returns once who is told of it
+    /// has returned**, whichever line told them: until then what was handed on may stand, and no hook
+    /// of the chat's is to be answered. Called with nothing held: who is told may read any of the chat.
     pub(super) fn was_heard(&self, number: u32) {
         let told = self
             .handed_on
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&number);
-        if let Some(told) = told {
-            told();
+            .get(&number)
+            .cloned();
+        let Some(told) = told else { return };
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tell) = told.take() {
+            tell();
         }
     }
 
@@ -1071,8 +1079,34 @@ mod tests {
                 typed(prompts, board, Some(Whose::Person), key);
             }
         }
-        let rows: [(&str, Then, Option<PromptHolds>); 11] = [
+        let rows: [(&str, Then, Option<PromptHolds>); 14] = [
             ("no key", |_, _| {}, Some(PromptHolds::Nothing)),
+            (
+                "an Enter as it woke, so its next turn may be no line's",
+                |prompts, board| {
+                    typed(prompts, board, Some(Whose::PersonAsItWoke), b"\r");
+                    assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
+                },
+                None,
+            ),
+            (
+                "a paste that has begun",
+                |prompts, board| types(prompts, board, &[b"\x1b[200~", b"pasted"]),
+                None,
+            ),
+            (
+                "work of its own that is out now",
+                |prompts, board| {
+                    let Heard::Report(mut ended) = report(Event::Stop, ITS_PID, None) else {
+                        unreachable!("a report")
+                    };
+                    ended.detail.helpers_at_work = true;
+                    board.hear_at(&Heard::Report(ended), 0);
+                    assert_eq!(chat_is(board, CHAT), ChatIs::AtRestWithWorkOut);
+                    assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
+                },
+                None,
+            ),
             (
                 "words",
                 |prompts, board| types(prompts, board, &[b"go on"]),
@@ -1146,6 +1180,55 @@ mod tests {
         let (unnamed, board) = at_rest();
         let later = Instant::now() + A_LINE_IS_TAKEN_WITHIN;
         assert_eq!(handed_on(&unnamed, &board, later), None);
+    }
+
+    /// #10601: a hook is answered only once what was handed on is taken back. Else a host that ends in
+    /// between leaves the next one what a line it never hears made untrue.
+    #[test]
+    fn every_line_heard_waits_until_what_was_handed_on_is_taken_back() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        const A_WHILE: Duration = Duration::from_millis(200);
+        const PATIENCE: Duration = Duration::from_secs(20);
+
+        let prompts = Arc::new(Prompts::default());
+        let (begun, begins) = mpsc::channel();
+        let (go_on, waits) = mpsc::channel::<()>();
+        prompts.tells_when_heard(
+            CHAT,
+            Box::new(move || {
+                begun.send(()).unwrap();
+                waits.recv().unwrap();
+            }),
+        );
+        let (answered, answers) = mpsc::channel();
+        let hears = |line: &'static str, chat: u32| {
+            let (prompts, answered) = (Arc::clone(&prompts), answered.clone());
+            std::thread::spawn(move || {
+                prompts.was_heard(chat);
+                answered.send(line).unwrap();
+            });
+        };
+
+        hears("the first", CHAT);
+        begins
+            .recv_timeout(PATIENCE)
+            .expect("it is being taken back");
+        hears("the second", CHAT);
+        assert_eq!(
+            answers.recv_timeout(A_WHILE),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "neither is answered yet"
+        );
+        // Nothing else waits for it: another chat's line, or another chat that is handed on.
+        hears("another chat's", CHAT + 1);
+        assert_eq!(answers.recv_timeout(PATIENCE), Ok("another chat's"));
+        prompts.tells_when_heard(CHAT + 1, Box::new(|| {}));
+
+        go_on.send(()).unwrap();
+        let mut both = [(); 2].map(|()| answers.recv_timeout(PATIENCE).expect("answered"));
+        both.sort_unstable();
+        assert_eq!(both, ["the first", "the second"]);
     }
 
     #[test]
