@@ -278,18 +278,15 @@ export function AsksFollowed({
   useNotedWhenGone(plane, asks, touched);
   const { said, here } = useAsksArrival(asks, elsewhereCount(plane, there));
   const [answered] = useAnswered(plane);
-  const { bouncing, bounced } = useHandBounce({
+  useHandBounce({
     waiting: (asks?.length ?? 0) > 0,
     arrived: here,
     answered,
     opened,
     inFront,
+    into: into.bounce,
   });
   useLayoutEffect(() => into.said.change(() => said), [into, said]);
-  useLayoutEffect(
-    () => into.bounce.change(() => ({ view: bouncing ? "asks" : undefined, onBounced: bounced })),
-    [into, bouncing, bounced],
-  );
   return null;
 }
 

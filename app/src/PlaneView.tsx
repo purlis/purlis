@@ -9631,7 +9631,7 @@ export const PlaneView = memo(function PlaneView({
         workspace,
         shownName(tabs, chat),
         tabHolding(tabs, chat.session) !== undefined,
-        standings.get(chat.session),
+        standings[chat.session],
       );
     // By number, which is the order they were started in: the list arrives workspace by
     // workspace, and a chat's children are read in the order it asked for them.

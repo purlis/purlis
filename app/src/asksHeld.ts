@@ -67,15 +67,16 @@ const NONE: readonly Shown[] = [];
 export const onFinishRowsOf = (held: QuestionsHeld | undefined): readonly Shown[] =>
   held?.on_finish_rows ?? NONE;
 
-/** Where each task's question stands, by the task's session: what its row in the list is told. */
+/** Where each task's question stands, by the task's session: what its row in the list is told.
+ *  A plain record, since `dequal/lite` calls any two Maps equal. */
 export function standingsOf(
   held: QuestionsHeld | undefined,
-): ReadonlyMap<number, QuestionStanding> {
+): Readonly<Partial<Record<number, QuestionStanding>>> {
   const sessions = [
     ...waitingOnYou(held),
     ...(held?.with_asking_chat ?? []).map((one) => one.session),
   ];
-  return new Map(
+  return Object.fromEntries(
     sessions.flatMap((session) => {
       const standing = standingOf(held, session);
       return standing === undefined ? [] : [[session, standing] as const];
