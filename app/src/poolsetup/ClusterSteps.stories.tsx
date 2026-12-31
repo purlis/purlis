@@ -362,6 +362,7 @@ export const AnOperatorIsInstalled: Story = {
             title: "purlis's cluster operator runs",
             more: "ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a",
           },
+          // ADR 0089: only a runner can tell, and there is none here.
           network("skip", "Network policies not checked yet", "purlis checks once a runner is up."),
         ],
       }),
@@ -378,6 +379,7 @@ export const AnOperatorIsInstalled: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: /Check the cluster/ }));
     await canvas.findByText("purlis's cluster operator runs");
+    // ADR 0089: no runner has tried.
     await canvas.findByText("Network policies not checked yet");
   },
 };

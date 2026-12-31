@@ -199,7 +199,7 @@ struct Written {
 }
 
 /// Every pool's last answer: none where the file is missing or not as purlis writes it, which
-/// reads as not checked yet and is written whole by the next try.
+/// reads as no answer (ADR 0089) and is written whole by the next try.
 fn kept(config_root: &Path) -> BTreeMap<String, Kept> {
     let path = crate::machine::dir(config_root).join(FILE);
     let text = match purlis_same_user::read_private_file(&path) {
@@ -452,6 +452,7 @@ impl Said {
     pub fn not_yet() -> Said {
         Said::new(
             Answer::NotChecked,
+            // ADR 0089: only a runner can tell, so before one there is no answer.
             "Network policies not checked yet",
             "purlis checks once a runner is up.",
         )

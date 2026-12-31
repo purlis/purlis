@@ -897,7 +897,7 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
 }
 
 /// **Whether the cluster enforces network policies**, as the setup's pool's runner last found it:
-/// not checked yet where no pool is set up here. Never a stop: not enforced only warns.
+/// not checked yet where no pool is set up here (ADR 0089). Never a stop: not enforced only warns.
 #[must_use]
 pub fn network_of(facts: &Facts) -> super::Check {
     let kept = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref());
