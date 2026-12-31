@@ -13,7 +13,7 @@
 //! address is in a range upstream's default policy leaves out ([`LEFT_OUT_UPSTREAM`]). At any
 //! other address a try would tell nothing.
 
-use crate::mint::limits::{AtMostEvery, PerSource, plain};
+use crate::mint::limits::{AtMostEvery, PerSource, SourceSlot, plain};
 use crate::resources::NetworkTry;
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use std::net::IpAddr;
@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The port a runner's egress policy names.
 pub const ALLOWED_PORT: u16 = 8444;
@@ -49,7 +49,7 @@ pub const LEFT_OUT_UPSTREAM: &[(&str, u32)] = &[
 
 /// The most connections held at once over both ports, [`crate::mint::limits::MOST_FROM_ONE_SOURCE`]
 /// of them from one address; one more is dropped as it is taken.
-const CONNECTIONS: usize = 16;
+pub const CONNECTIONS: usize = 16;
 
 /// How long closing one may take.
 const CLOSED_WITHIN: Duration = Duration::from_secs(2);
@@ -59,6 +59,38 @@ const SAID_EVERY: Duration = Duration::from_secs(60);
 
 /// How long a failed accept is waited on before the next.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(500);
+
+/// **How many connections both ports hold at once**: [`CONNECTIONS`] in all, and
+/// [`crate::mint::limits::MOST_FROM_ONE_SOURCE`] from one address.
+pub struct Room {
+    open: Arc<Semaphore>,
+    per_source: Arc<PerSource>,
+}
+
+/// One connection [`Room`] let in, given back as it is dropped.
+pub struct Held {
+    _source: SourceSlot,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room {
+            open: Arc::new(Semaphore::new(CONNECTIONS)),
+            per_source: Arc::new(PerSource::default()),
+        }
+    }
+}
+
+impl Room {
+    /// Room for one more connection from `from`, or `None` where there is none.
+    pub fn admit(&self, from: IpAddr) -> Option<Held> {
+        Some(Held {
+            _source: self.per_source.admit(from)?,
+            _permit: self.open.clone().try_acquire_owned().ok()?,
+        })
+    }
+}
 
 /// Both ports, bound.
 pub struct Ports {
@@ -92,8 +124,7 @@ impl Ports {
 
     /// Takes and closes connections on both, until the process ends.
     pub async fn serve(self) {
-        let open = Arc::new(Semaphore::new(CONNECTIONS));
-        let per_source = Arc::new(PerSource::default());
+        let room = Room::default();
         let said_full = AtMostEvery::new(SAID_EVERY);
         loop {
             let taken = tokio::select! {
@@ -104,16 +135,14 @@ impl Ports {
                 tokio::time::sleep(ACCEPT_AGAIN).await;
                 continue;
             };
-            let slot = per_source.admit(plain(from.ip()));
-            let permit = open.clone().try_acquire_owned();
-            let (Some(slot), Ok(permit)) = (slot, permit) else {
+            let Some(held) = room.admit(from.ip()) else {
                 if said_full.due(Instant::now()) {
                     tracing::warn!("the network try ports are full: connections are being dropped");
                 }
                 continue;
             };
             tokio::spawn(async move {
-                let _held = (slot, permit);
+                let _held = held;
                 close(stream).await;
             });
         }

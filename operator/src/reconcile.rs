@@ -399,7 +399,7 @@ async fn runner_namespace_held(
 /// each made or brought back to what it should say. The quota as the cluster holds it, with
 /// what it counts, comes back with the namespace; what keeps the operator from acting there
 /// comes back instead when anything does.
-async fn runner_namespace_ready(
+pub async fn runner_namespace_ready(
     client: &Client,
     requester: &str,
     quota: &Quota,
@@ -469,14 +469,22 @@ async fn runner_namespace_ready(
     )
     .await?;
     // The one port of the operator's a runner tries that it may reach, for telling whether these
-    // policies are enforced: whether or not any Pool mints.
+    // policies are enforced: whether or not any Pool mints. It only informs, so one the cluster
+    // refuses holds up no Claim: a try then tells nothing.
     let wanted = crate::networktry::egress_policy(&name, client.default_namespace());
-    made_or_applied(
+    if let Err(why) = made_or_applied(
         &Api::<NetworkPolicy>::namespaced(client.clone(), &name),
         wanted.clone(),
         |held| held.spec == wanted.spec,
     )
-    .await?;
+    .await
+    {
+        tracing::warn!(
+            namespace = %name,
+            %why,
+            "the network try's policy is not in place: purlis can't say whether network policies are enforced here"
+        );
+    }
     Ok(Ok((runner, held)))
 }
 

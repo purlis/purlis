@@ -6,8 +6,9 @@
 //! them names that one alone; and a Pool says which operator pod answers, with its address only
 //! where a runner's own policies leave it out.
 
-use purlis_cluster_operator::networktry::{self, Ports};
+use purlis_cluster_operator::networktry::{self, Ports, Room};
 use serde_json::json;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -55,6 +56,39 @@ async fn an_asker_that_never_closes_does_not_hold_the_ports() {
     closed_with_nothing_said(allowed).await;
     closed_with_nothing_said(forbidden).await;
     serving.abort();
+}
+
+/// An asker's address, by its last number.
+fn asker(last: u8) -> IpAddr {
+    Ipv4Addr::new(10, 244, 0, last).into()
+}
+
+/// One address holds four connections at most, however its socket spells it, and closing one makes
+/// room.
+#[test]
+fn one_address_holds_only_so_many_connections() {
+    let room = Room::default();
+    let mut held: Vec<_> = (0..4)
+        .map(|_| room.admit(asker(7)).expect("room"))
+        .collect();
+    assert!(room.admit(asker(7)).is_none(), "a fifth from one address");
+    let in_ipv6: IpAddr = "::ffff:10.244.0.7".parse().expect("an address");
+    assert!(room.admit(in_ipv6).is_none(), "the same address in IPv6");
+    assert!(room.admit(asker(8)).is_some(), "another address");
+    held.pop();
+    assert!(room.admit(asker(7)).is_some(), "one was closed");
+}
+
+/// Sixteen at most from all addresses together, and closing one makes room.
+#[test]
+fn all_addresses_together_hold_only_so_many_connections() {
+    let room = Room::default();
+    let mut held: Vec<_> = (0..16)
+        .map(|n| room.admit(asker(n)).expect("room"))
+        .collect();
+    assert!(room.admit(asker(200)).is_none(), "a seventeenth");
+    held.pop();
+    assert!(room.admit(asker(200)).is_some(), "one was closed");
 }
 
 /// Neither port without the other: a port nothing listens on would look like one a policy forbids.
