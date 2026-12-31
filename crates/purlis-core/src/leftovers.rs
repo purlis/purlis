@@ -230,7 +230,7 @@ pub(crate) fn home_of_a_project(
     entry: &std::fs::DirEntry,
 ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     let key = entry.file_name().to_string_lossy().into_owned();
-    if !is_project_key(&key) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+    if !is_project_key(&key) || !entry.path().is_dir() {
         return None;
     }
     let home = entry.path();
@@ -259,7 +259,7 @@ pub(crate) fn is_plain_dir(path: &Path) -> bool {
 /// absolute path whose digest is `key`.
 fn project_of(home: &Path, key: &str) -> Option<std::path::PathBuf> {
     let note = home.join(HOME_NOTE);
-    let meta = std::fs::symlink_metadata(&note).ok()?;
+    let meta = std::fs::metadata(&note).ok()?;
     if !meta.is_file() || meta.len() > HOME_NOTE_MAX {
         return None;
     }
@@ -325,7 +325,7 @@ pub(crate) fn set_aside(home: &Path) -> std::io::Result<std::path::PathBuf> {
     let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
         return Err(std::io::Error::other("it has no folder"));
     };
-    let aside = parent.join(format!("{REMOVING}{}", name.to_string_lossy()));
+    let aside = parent.join(format!(".going-{}", name.to_string_lossy()));
     std::fs::rename(home, &aside)?;
     Ok(aside)
 }

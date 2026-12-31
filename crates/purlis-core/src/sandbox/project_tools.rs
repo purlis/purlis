@@ -825,6 +825,16 @@ impl ProjectTools {
                 path.display()
             )
         };
+        static WROTE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+        {
+            let mut wrote = WROTE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if wrote.contains(&self.bin) {
+                return Ok(());
+            }
+            wrote.push(self.bin.clone());
+        }
         let ours = self.bin.parent().unwrap_or(&self.bin);
         for folder in [ours, &ours.join(CONFIG), &self.bin] {
             std::fs::create_dir_all(folder).map_err(|err| failed(folder, &err))?;

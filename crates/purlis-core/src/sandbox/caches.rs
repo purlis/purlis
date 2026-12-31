@@ -260,6 +260,21 @@ impl CacheHome {
         // Kept until the note says a chat started: from then on a clearing leaves the home.
         let _no_clearing = start_lock(&self.root);
         self.unlink_links();
+        if let (Some(homes), Some(key)) = (self.root.parent(), self.root.file_name())
+            && !self.root.exists()
+        {
+            let aside = homes.join(format!(".removing-{}", key.to_string_lossy()));
+            let _ = std::fs::rename(aside, &self.root);
+        }
+        static MADE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+        let made = {
+            let mut made = MADE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = made.contains(&self.root);
+            made.push(self.root.clone());
+            before
+        };
         let linked = |when: &str| -> Result<(), String> {
             match self
                 .folders()
@@ -272,7 +287,7 @@ impl CacheHome {
             }
         };
         linked("before")?;
-        for folder in self.folders() {
+        for folder in self.folders().into_iter().filter(|_| !made) {
             std::fs::create_dir_all(&folder).map_err(|err| unwritable(&folder, &err))?;
         }
         linked("after")?;

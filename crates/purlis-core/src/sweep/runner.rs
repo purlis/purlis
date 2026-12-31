@@ -271,7 +271,13 @@ impl OnARunner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert_with(|| Steady::begun(&*self.with.time, &self.limits))
-            .agree(&*self.with.time, &self.limits);
+            .agree(
+                &*self.with.time,
+                &Limits {
+                    clocks_apart: Duration::MAX,
+                    ..self.limits.clone()
+                },
+            );
         let planes = project_copies(root);
         if planes.is_empty() {
             return Vec::new();
@@ -398,15 +404,12 @@ impl OnARunner {
         // Caches are deleted here and not by the deleting child, which takes a while: a send or a
         // start that asks for room meanwhile waits for none of it. It makes room of build outputs
         // alone (D-DISK-8).
-        drop(seen);
-        if clocks_agree && making.is_none() {
+        // The disk not low is asked here, for the break in `caches::clear` would hide this one.
+        if clocks_agree && pressure.is_on() {
             let bytes = self.clear_caches(host, (root, &planes), &coming_in, pressure, now);
             if bytes > 0 {
                 self.holders.forget();
-                self.seen
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .cleared += bytes;
+                *gone += bytes;
             }
         }
         coming_in

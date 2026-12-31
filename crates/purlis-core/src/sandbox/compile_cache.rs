@@ -326,7 +326,7 @@ pub fn limit_mb(dir: &Path) -> u64 {
         .flat_map(|level| folders(&level))
         .filter(|one| one != dir)
         .count();
-    (PROJECT_MB / u64::try_from(others + 1).unwrap_or(u64::MAX)).max(LEAST_MB)
+    PROJECT_MB / u64::try_from(others + 1).unwrap_or(u64::MAX)
 }
 
 /// What the file Claude Code reads before each of the chat's commands says for the compile
@@ -386,6 +386,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          *) purlis_sccache_inside= ;;\n\
          esac\n\
          if [ -n \"$purlis_sccache_inside\" ] && [ -x {program} ]; then\n\
+         purlis_had=$SCCACHE_CACHE_SIZE\n\
          for purlis_sccache_var in $(/usr/bin/env | /usr/bin/sed -n 's/^\\(SCCACHE_[A-Za-z0-9_]*\\)=.*/\\1/p'); do \
          unset \"$purlis_sccache_var\"; done\n\
          unset purlis_sccache_var\n\
@@ -394,6 +395,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          SCCACHE_CONF={conf}\n\
          SCCACHE_SERVER_UDS={socket}\n\
          SCCACHE_CACHE_SIZE={limit}M\n\
+         [ -z \"$purlis_had\" ] || SCCACHE_CACHE_SIZE=$purlis_had\n\
          export RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CONF SCCACHE_SERVER_UDS SCCACHE_CACHE_SIZE\n\
          # Its server, started here where none answers (#7935): sccache's own start binds a\n\
          # socket the sandbox refuses. A stopped server leaves its socket, so ask the socket.\n\
@@ -420,7 +422,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          fi\n\
          unset purlis_sccache_inside\n",
         dir = quoted(&declared.dir),
-        limit = limit_mb(&declared.dir),
+        limit = PROJECT_MB,
         socket = quoted(socket),
     )
 }
