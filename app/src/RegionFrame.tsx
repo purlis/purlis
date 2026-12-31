@@ -10,12 +10,15 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  useSyncExternalStore,
+  type ComponentProps,
 } from "react";
 import { createPortal } from "react-dom";
 import { Group, Panel, usePanelRef, type Layout } from "react-resizable-panels";
 import { Separator as ResizeHandle } from "./ui/panel/Separator";
 import { useProjectShown } from "./projectShown";
 import { X } from "lucide-react";
+import { nowStore, type NowStore } from "./nowStore";
 import { ActivityBar, VIEW_MARKS, withNew, type PanelTab, type Tabbed } from "./ActivityBar";
 import {
   CATALOGUE,
@@ -63,6 +66,20 @@ import { ActivityBarFrame } from "./ui/activity/ActivityItem";
 import { Measured } from "./slowLog";
 import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 
+/** The view whose icon bounces now, if one does, and what is told as the bounce ends. */
+export type Bounce = { view?: ViewId; onBounced?: () => void };
+
+const NO_BOUNCE: NowStore<Bounce> = nowStore<Bounce>({});
+
+/** A bar with the bounce of its icons read in it. */
+function BouncingBar({
+  from,
+  ...bar
+}: { from: NowStore<Bounce> } & Omit<ComponentProps<typeof ActivityBar>, "bounce" | "onBounced">) {
+  const { view, onBounced } = useSyncExternalStore(from.subscribe, from.held);
+  return <ActivityBar {...bar} bounce={view} onBounced={onBounced} />;
+}
+
 /**
  * **The window, drawn from the arrangement** (ADR 0038, and `regions.ts` for why the
  * arrangement is data).
@@ -89,7 +106,6 @@ export function RegionFrame({
   badges,
   fresh,
   bounce,
-  onBounced,
   keys,
   onPick,
   centre,
@@ -128,9 +144,9 @@ export function RegionFrame({
   /** **How many rows of each view are New** (#6002): a "new" pip beside its badge. */
   fresh?: Partial<Record<ViewId, number>>;
   /** **The view whose icon bounces** (#6343, ADR 0121 amended 2026-11-12): the ✋, as an ask
-   *  arrives and as its reminder comes due (`useHandBounce`). `onBounced` is told as it ends. */
-  bounce?: ViewId;
-  onBounced?: () => void;
+   *  arrives and as its reminder comes due (`useHandBounce`). Read by the bars alone, so a bounce
+   *  draws nothing else of the frame (#11108). */
+  bounce?: NowStore<Bounce>;
   /** How each view's key is spelled, for its tab's tooltip. */
   keys?: Partial<Record<ViewId, string>>;
   /** A view's tab was pressed: the window answers with the arrangement (`regions.picked`). */
@@ -216,7 +232,7 @@ export function RegionFrame({
   /** A region's bar: a column of its icons, at the frame's start on the left and its end on the
    *  right (#3144). */
   const barOf = (one: Placement, side: Side, away?: string) => (
-    <ActivityBar
+    <BouncingBar
       key={one.id}
       side={side}
       variant="bar"
@@ -228,8 +244,7 @@ export function RegionFrame({
       current={openView(one, present)}
       keys={keys}
       badges={fresh === undefined ? badges : withNew(badges ?? {}, fresh)}
-      bounce={bounce}
-      onBounced={onBounced}
+      from={bounce ?? NO_BOUNCE}
       {...ids}
       onPick={pick}
       menu={menuOf}

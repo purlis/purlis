@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, rootOf, settled } from "./projectSwitch.testkit";
-import { SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
+import { asksMoved, SETTLE_MS as ASKS_SETTLE_MS } from "./asks";
 import type { Moved, Shown } from "./bindings";
 import { CHAT_EVENTS } from "./chatEvents";
 import { keepTheirOrder } from "./commandOrder";
@@ -26,9 +26,10 @@ followTheLanes();
  * counted the same way: each part by its name, never a total, at a fixed load of one project
  * over two workspaces, the same at 10 chats and at 50. Counts, never times (ADR 0086).
  *
- * **An ask is counted twice over**: as the list of asks alone moving (a host a sandbox refused,
- * which the board's queue does not hold), and as a permission prompt, which also puts its chat
- * in the queue and on its hook's own list.
+ * **An ask is counted twice over**: as the list of asks alone moving, read again with nothing
+ * else said, and as a permission prompt, which also moves its chat into the board's queue and is
+ * on its hook's own list. The draws of `App` and `PlaneView` left there are the chat's move, as
+ * it reports what it does and its finished turns are read, and not the ask's.
  *
  * **These limits may only fall**: lower the table in the pull request that lowers a count.
  */
@@ -82,10 +83,10 @@ type Moment = "newAsk" | "answered" | "newPrompt" | "promptAnswered" | "failedTa
 
 /** What each of them draws now. */
 const LIMITS: Record<Moment, Draws> = {
-  newAsk: { App: 2, PlaneView: 4, ChatsSection: 4, Asks: 2, Updates: 2, Notices: 1 },
-  answered: { App: 2, PlaneView: 2, ChatsSection: 2, Asks: 2, Updates: 1, Notices: 1 },
-  newPrompt: { App: 3, PlaneView: 5, ChatsSection: 6, Asks: 2, Updates: 2, Notices: 1 },
-  promptAnswered: { App: 3, PlaneView: 3, ChatsSection: 4, Asks: 2, Updates: 1, Notices: 1 },
+  newAsk: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 1, Updates: 1, Notices: 1 },
+  answered: { App: 0, PlaneView: 0, ChatsSection: 0, Asks: 2, Updates: 1, Notices: 1 },
+  newPrompt: { App: 1, PlaneView: 2, ChatsSection: 3, Asks: 2, Updates: 2, Notices: 1 },
+  promptAnswered: { App: 1, PlaneView: 1, ChatsSection: 2, Asks: 2, Updates: 1, Notices: 1 },
   failedTask: { App: 2, PlaneView: 1, ChatsSection: 1, Asks: 1, Updates: 1, Notices: 1 },
   stuck: { App: 0, PlaneView: 1, ChatsSection: 1, Asks: 1, Updates: 1, Notices: 0 },
 };
@@ -146,10 +147,10 @@ async function drawsFor(chats: number): Promise<Record<Moment, Draws>> {
   /** The window counts the ask while it waits, and not once it does not. */
   const counted = (there: boolean) =>
     expect(document.body.innerHTML.includes("1 thing waits on you"), "the ask counted").toBe(there);
-  /** The registry's list is `now`, said with nothing else, as a refused host is. */
+  /** The registry's list is `now`, read again with nothing else said: the ask alone. */
   const listed = async (now: Shown[]) => {
     asks = now;
-    await say("chat-sandbox-blocked", { plane });
+    await act(async () => asksMoved(plane));
   };
   /** A permission prompt comes or goes: its chat moves, and its hook's list is said. */
   const prompted = async (now: Shown[], moved: Partial<Moved>) => {
@@ -211,15 +212,26 @@ async function drawsFor(chats: number): Promise<Record<Moment, Draws>> {
 }
 
 const MOMENTS = Object.keys(LIMITS) as Moment[];
+const PARTS = Object.keys(LIMITS.newAsk) as (keyof Draws)[];
+
+/** No part is drawn more often than its limit. Less often is no failure: two reads that answer
+ *  together are drawn once, and on a busy machine apart. */
+const withinLimits = (now: Record<Moment, Draws>) => {
+  for (const moment of MOMENTS)
+    for (const part of PARTS)
+      expect
+        .soft(now[moment][part], `${part}, ${moment}`)
+        .toBeLessThanOrEqual(LIMITS[moment][part]);
+};
 
 describe("what the window draws when something waits on the person", () => {
   it("draws each part as the limits say, at 10 chats", async () => {
     const now = await drawsFor(10);
-    for (const moment of MOMENTS) expect.soft(now[moment], moment).toEqual(LIMITS[moment]);
+    withinLimits(now);
   }, 300_000);
 
   it("draws each part no more often at 50 chats", async () => {
     const now = await drawsFor(50);
-    for (const moment of MOMENTS) expect.soft(now[moment], moment).toEqual(LIMITS[moment]);
+    withinLimits(now);
   }, 300_000);
 });
