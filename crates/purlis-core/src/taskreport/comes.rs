@@ -225,6 +225,7 @@ fn reports(
     starts: Option<u64>,
 ) -> Result<Comes, String> {
     let from = at.from;
+    let came_out_blocked = at.known.came_out_blocked;
     let taken = taken(from, said, at.stop)?;
     let summary = crate::handoff::report_summary(summary).map_err(|bad| bad.say())?;
     // **Which kind of report it is, is the holder's record of how the chat was started**, never
@@ -245,7 +246,7 @@ fn reports(
     let stopped =
         (taken.last_words && task.is_some()).then(|| stopped_reporting(from, below, at.limit));
     // A cancelled task's report says so by here, whatever its chat said.
-    let starts = starts.filter(|_| may_start_waiting(from, outcome, at.stop));
+    let starts = starts.filter(|_| may_start_waiting(from, came_out_blocked, outcome, at.stop));
     let waits = goes_on_waiting(from, at.stop.cancelling) || starts.is_some();
     let (by, way) = stopped_by(taken.last_words, at.limit.is_some());
     let says = says(from, at.asker_reads, summary.clone(), task, stopped, waits);

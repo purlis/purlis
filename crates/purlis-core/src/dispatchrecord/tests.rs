@@ -4571,3 +4571,68 @@ fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
     );
     assert!(running(&root).is_empty(), "nothing is left to settle");
 }
+
+/// A task's record that ended with a report that came out as `outcome`.
+fn a_task_that_reported(root: &Path, outcome: Outcome, by: Option<EndedBy>) -> String {
+    let task = open(
+        root,
+        Opening {
+            mode: Mode::Task,
+            ..a_handoff()
+        },
+        at("2026-12-27T11:00:00Z"),
+    )
+    .unwrap();
+    let ending = Ending {
+        report: Some(Report {
+            outcome,
+            ..done("Which form?")
+        }),
+        usage: None,
+    };
+    let now = at("2026-12-27T12:00:00Z");
+    assert!(close_as(root, &task.id, ending, by, None, now).unwrap());
+    task.id
+}
+
+/// #11059: its dispatch goes on, with the blocked report among its earlier ones.
+#[test]
+fn a_record_that_ended_blocked_is_open_again_as_its_task_starts_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+
+    assert!(starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(record.running());
+    assert_eq!(record.report, None);
+    assert_eq!(record.waits.as_ref().map(|waits| waits.request), Some(12));
+    assert_eq!(record.earlier.len(), 1);
+    assert_eq!(record.earlier[0].at, "2026-12-27T12:00:00+00:00");
+    assert_eq!(record.earlier[0].report.outcome, Outcome::Blocked);
+    assert!(sound(&record));
+
+    // Its wait over, it is not open again.
+    assert!(wait_over(&root, &id, "It merged.", None, at("2026-12-27T13:00:00Z")).unwrap());
+    assert!(!starts_waiting(&root, &id, 13).unwrap());
+    assert!(!read(&root, &id).unwrap().running());
+}
+
+#[test]
+fn a_record_that_ended_any_other_way_is_not_open_again_for_a_wait() {
+    let (_dir, root) = project();
+    for (outcome, by) in [
+        (Outcome::Done, None),
+        (Outcome::Failed, None),
+        (Outcome::LastMessage, None),
+        (Outcome::Blocked, Some(EndedBy::Person)),
+        (Outcome::Blocked, Some(EndedBy::Unreported)),
+    ] {
+        let id = a_task_that_reported(&root, outcome, by);
+        assert!(
+            !starts_waiting(&root, &id, 12).unwrap(),
+            "{outcome:?} {by:?}"
+        );
+        assert!(!read(&root, &id).unwrap().running(), "{outcome:?} {by:?}");
+    }
+}

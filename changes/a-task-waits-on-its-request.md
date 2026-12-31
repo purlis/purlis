@@ -4,7 +4,7 @@
   request is open no longer ends there. It sleeps, and `dispatch_tell` from the chat that asked, or
   from an open chat above it, wakes it as the same chat to fix the request, as often as needed. It
   ends once the request merges or closes, and the chat that asked is told. It waits through a
-  restart of purlis. At most 16 tasks started from one chat wait at once. A task on a runner, or on a
+  restart of purlis. At most 16 tasks of one lineage wait at once. A task on a runner, or on a
   harness other than Claude Code, still ends at its report, and the chat that asked is told to send a
   fix as a new task on its branch.
 - **A task that waits on its request says so.** It has Waiting's mark in the Chats list, and its card
