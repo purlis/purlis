@@ -712,9 +712,9 @@ pub fn reaching(
         .kubeconfig
         .map(std::path::Path::to_path_buf)
         .or_else(|| Some(home?.join(".kube").join("config")));
+    let pointed = pointed(kubectl, way.kubeconfig);
     let wanted = match way.context {
-        // Named even where it is kubectl's own default: what it names is found from its folder.
-        Some(context) => wanted_by(&pointed(kubectl, kubeconfig.as_deref()), context),
+        Some(context) => wanted_from(&pointed, context, kubeconfig.as_deref()),
         None => Ok(None),
     };
     let plugin = wanted.as_ref().map_err(Unread::said).map(|wanted| {
@@ -723,7 +723,6 @@ pub fn reaching(
             .map(|wanted| plugin_facts(wanted, way.plugin_dir, home))
     });
     let found = plugin.as_ref().ok().and_then(Option::as_ref);
-    let pointed = pointed(kubectl, way.kubeconfig);
     let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
         Some(folder) => pointed.with_plugin_folder(folder),
         None => pointed,
@@ -806,6 +805,16 @@ pub fn wanted_by(
     kubectl: &Kubectl,
     context: &str,
 ) -> Result<Option<super::plugin::Wanted>, Unread> {
+    wanted_from(kubectl, context, None)
+}
+
+/// [`wanted_by`], where `default` is the file `kubectl` reads if it is pointed at none: only what
+/// that file names from its own folder is found by it, and `kubectl` is pointed nowhere else.
+fn wanted_from(
+    kubectl: &Kubectl,
+    context: &str,
+    default: Option<&std::path::Path>,
+) -> Result<Option<super::plugin::Wanted>, Unread> {
     let unread = |why: &str| {
         Unread::Why(format!(
             "purlis couldn't read how context {} signs in, so it asked nothing of the cluster: {}",
@@ -843,7 +852,7 @@ pub fn wanted_by(
             ))
         };
         let at = kubectl
-            .beside_the_kubeconfig(std::path::Path::new(file))
+            .beside_the_kubeconfig(std::path::Path::new(file), default)
             .ok_or_else(|| not_read("it isn't named by its whole path"))?;
         let held = certificate_in(&at, RUN_WITHIN).map_err(|why| not_read(&why.to_string()))?;
         wanted.certificate = Some(super::plugin::sha256(&held));

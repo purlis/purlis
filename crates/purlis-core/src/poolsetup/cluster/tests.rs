@@ -1297,6 +1297,52 @@ fn a_certificate_file_whose_contents_change_is_asked_about_again() {
     assert!(why.contains("ca.pem can't be read"), "{why}");
 }
 
+/// The kubeconfig a kubectl is pointed at is the one read, where the person chose none: the default
+/// one in their home is never read in its place, and is only where a path it names is looked for.
+#[cfg(unix)]
+#[test]
+fn a_kubectl_pointed_at_a_kubeconfig_is_read_as_it_is_pointed() {
+    let config = tempfile::tempdir().unwrap();
+    let script = config.path().join("kubectl");
+    let runs = config.path().join("runs");
+    let view = serde_json::json!({
+        "clusters": [{"cluster": {"certificate-authority": "ca.pem"}}],
+        "users": [{"user": {"exec": {"command": "/bin/sh"}}}],
+    });
+    let told = runs.display();
+    runnable_at(
+        &script,
+        &format!("#!/bin/sh\necho \"$*\" >> '{told}'\nprintf '%s' '{view}'\n"),
+    );
+    let home = config.path().join("home");
+    let (own, default) = (config.path().join("own"), home.join(".kube"));
+    for (folder, holds) in [(&own, "ABC"), (&default, "ABD")] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("ca.pem"), holds).unwrap();
+    }
+    let signs_in_by = |kubectl: &Kubectl| {
+        let way = Way {
+            kubeconfig: None,
+            context: Some("team"),
+            plugin_dir: None,
+        };
+        let wanted = reaching(config.path(), kubectl, way, Some(&home)).wanted;
+        let asked = std::fs::read_to_string(&runs).unwrap();
+        std::fs::remove_file(&runs).unwrap();
+        (wanted.unwrap().certificate_file.unwrap(), asked)
+    };
+
+    let pointed = Kubectl::at(&script).with_kubeconfig(own.join("team.yaml"));
+    let (file, asked) = signs_in_by(&pointed);
+    assert_eq!(file, own.join("ca.pem").display().to_string());
+    assert!(asked.contains("team.yaml"), "{asked}");
+    assert!(!asked.contains(".kube"), "{asked}");
+
+    let (file, asked) = signs_in_by(&Kubectl::at(&script));
+    assert_eq!(file, default.join("ca.pem").display().to_string());
+    assert!(!asked.contains("--kubeconfig"), "{asked}");
+}
+
 /// Only a plain file of a certificate's size is read, and no longer than it is given.
 #[cfg(unix)]
 #[test]

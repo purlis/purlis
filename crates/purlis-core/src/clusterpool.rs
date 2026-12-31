@@ -1285,13 +1285,19 @@ impl Kubectl {
     }
 
     /// **Where a path a kubeconfig names is**, as kubectl reads it: one that isn't whole is from the
-    /// kubeconfig's own folder. `None` where that folder isn't known.
+    /// kubeconfig's own folder. `default` is the file this kubectl reads where it is pointed at
+    /// none. `None` where neither is known.
     #[must_use]
-    pub fn beside_the_kubeconfig(&self, named: &std::path::Path) -> Option<PathBuf> {
+    pub fn beside_the_kubeconfig(
+        &self,
+        named: &std::path::Path,
+        default: Option<&std::path::Path>,
+    ) -> Option<PathBuf> {
         if named.is_absolute() {
             return Some(named.to_path_buf());
         }
-        Some(self.kubeconfig.as_ref()?.parent()?.join(named))
+        let kubeconfig = self.kubeconfig.as_deref().or(default)?;
+        Some(kubeconfig.parent()?.join(named))
     }
 
     /// The words before every command: the kubeconfig and the context.
