@@ -4053,9 +4053,9 @@ impl Docker {
         self.make_for(runner, None)
     }
 
-    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
-    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
-        self.check_daemon()?;
+    /// **Why no runner can be made under `runner`'s name**: a volume of its home's name, or a
+    /// container of its own, is there. `None` where neither is.
+    pub fn name_taken(&self, runner: &Runner) -> Result<Option<String>, Refused> {
         let volume = runner.volume();
         let listed = self.read(
             &[
@@ -4068,7 +4068,7 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if listed.lines().any(|line| line.trim() == volume) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a volume named {volume} is already there, and a runner's home is a volume made \
                  for it alone; remove that volume, or name the runner otherwise"
             )));
@@ -4089,10 +4089,19 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if named.lines().any(|line| line.trim() == container) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a container named {container} is already there; remove it, or name the runner \
                  otherwise"
             )));
+        }
+        Ok(None)
+    }
+
+    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
+    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
+        self.check_daemon()?;
+        if let Some(why) = self.name_taken(runner)? {
+            return Err(refused(why));
         }
         // Docker makes the container and its volume before it starts it, so a run that fails
         // can leave both: they are removed with the refusal.
