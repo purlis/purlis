@@ -161,12 +161,13 @@ fn a_runner_whose_clock_jumped_keeps_the_caches() {
     assert!(home.exists());
 }
 
-/// A host nobody is open in, which counts how often a project of it is held, and stops the first
-/// hold as it is let go: after the rename, before anything is deleted.
+/// A host nobody is open in, which counts how often a project of it is held, and stops the second
+/// hold as it is let go: the first is let go before the caches are looked at, the second after the
+/// rename, before anything is deleted.
 struct Nobody {
     projects: PathBuf,
     holds: Arc<AtomicUsize>,
-    first: Mutex<Option<BeforeTheDelete>>,
+    second: Mutex<Option<BeforeTheDelete>>,
 }
 
 struct BeforeTheDelete {
@@ -195,9 +196,11 @@ impl ChatsHere for Nobody {
     }
 
     fn hold(&self, _: &Path) -> Option<Box<dyn Send>> {
-        self.holds.fetch_add(1, Ordering::SeqCst);
-        Some(match self.first.lock().unwrap().take() {
-            Some(first) => Box::new(first),
+        if self.holds.fetch_add(1, Ordering::SeqCst) != 1 {
+            return Some(Box::new(()));
+        }
+        Some(match self.second.lock().unwrap().take() {
+            Some(second) => Box::new(second),
             None => Box::new(()),
         })
     }
@@ -218,10 +221,10 @@ fn an_ask_for_room_waits_for_no_caches_to_be_deleted_and_a_second_look_judges_no
     let first = idle(&bench, 1, 39);
     started(&second, bench.clock.wall() - 35 * DAY);
     bench.clock.advance(31 * MINUTE);
-    let nobody = |first| Nobody {
+    let nobody = |stops| Nobody {
         projects: projects.clone(),
         holds: Arc::default(),
-        first: Mutex::new(first),
+        second: Mutex::new(stops),
     };
     let (is_here, here) = channel();
     let (go_on, goes_on) = channel();

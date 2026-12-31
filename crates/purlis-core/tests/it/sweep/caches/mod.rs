@@ -22,6 +22,7 @@ use purlis_core::sweep::order::Room;
 mod a_chat_of_a_cleared_project_starts_and_builds_as_on_a_first_run;
 mod a_crash_leaves_a_whole_cache_home_or_none;
 mod a_project_somebody_may_have_open_is_told;
+mod a_start_never_waits_for_the_look_at_a_home;
 mod an_idle_projects_caches_go_while_the_disk_is_low;
 mod caches_that_cannot_be_judged_are_kept;
 mod the_compile_caches_of_a_project_share_one_size_limit;

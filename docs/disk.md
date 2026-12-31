@@ -36,7 +36,7 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 | Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
 | Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
 | Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache, and the host of that disk | sccache drops the least recently used entries past the size limit purlis sets, 10 GiB for a project's together, or 2 GiB for each folder where there are more than five; all of it goes with the package caches below |
-| Package caches (cargo, npm and others) | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is still low once build outputs were cleared, no chat of the project started for 30 days and none is open |
+| Package caches (cargo, npm and others), and the tools mise installed for a project's chats | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is still low once build outputs were cleared, no chat of the project started for 30 days and none is open |
 | Conversations and sign-ins on a runner | the runner's home volume | the person | they are carried to the pool's current runner, or the person discards them |
 | An older runner: container and home volume | the pool's Docker engine | the desktop that made it | it has no chat, its work is fetched and its conversations are carried |
 | Runner images | the pool's Docker engine | the desktop that pulled them | no kept runner and no pool uses them |
@@ -99,6 +99,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   low, the cache home of a project goes if no chat of it started for 30 days and none is open: the
   longest idle first, until free space is a step past the threshold. A home is renamed aside in one
   step and then deleted, so a chat finds a whole one or none, and its next start makes a new one.
+  No start waits while a home is looked through: who is open is asked before that look and again
+  after it.
   The app judges its own project by who is open in it, and any other by whether an app holds it, its
   record of open chats names one, or a session host runs a program in it. What cannot be read, a
   start in the future, a write in the last hour and a cache cargo holds each keep the caches.

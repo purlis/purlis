@@ -115,3 +115,38 @@ fn a_folder_a_tool_left_read_only_goes_too() {
     assert_eq!(bench.look(), [project]);
     assert!(there(&bench).is_empty());
 }
+
+/// A name that is not UTF-8, which Linux allows and a package may bring, below where the look
+/// whether the caches are in use reads. Left behind, it would keep every later clearing of the
+/// project's caches from setting them aside.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf_8_goes_too_and_the_projects_next_caches_can_go() {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    purlis_core::unsteered!();
+    let bench = Bench::new(1);
+    let project = bench.idle("idle", 39);
+    let theirs = bench.base.join("theirs");
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::write(theirs.join("work"), "work").unwrap();
+    let deep = bench
+        .home(&project)
+        .join("cargo/registry/src/i/c/tests/data/deep");
+    let odd = |name: &'static [u8]| deep.join(std::ffi::OsStr::from_bytes(name));
+    std::fs::create_dir_all(odd(b"folder-\xff")).unwrap();
+    std::fs::write(odd(b"folder-\xff").join("in"), "in").unwrap();
+    std::fs::write(odd(b"file-\xfe"), "a").unwrap();
+    std::fs::write(odd(b"file-\xff"), "b").unwrap();
+    // A plain name like one purlis might give, and a link out of the home.
+    std::fs::write(deep.join("not-utf-8-0"), "c").unwrap();
+    std::os::unix::fs::symlink(&theirs, odd(b"link-\xff")).unwrap();
+    std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    assert_eq!(bench.look(), std::slice::from_ref(&project));
+    assert!(there(&bench).is_empty(), "all of it is deleted");
+    assert!(theirs.join("work").is_file(), "no link is followed");
+
+    bench.idle("idle", 39);
+    assert_eq!(bench.look(), [project]);
+}

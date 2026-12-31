@@ -54,8 +54,9 @@ pub struct Clears<'a> {
     pub data: &'a Path,
     pub now: Timestamp,
     pub limits: &'a Limits,
-    /// **Whether nobody is open in a project**, asked just before its caches go: what it answers is
-    /// kept until they were renamed aside. `Err` where a chat is open there, or that is not known.
+    /// **Whether nobody is open in a project.** Asked twice of each: before its caches are looked
+    /// through, an answer let go at once, and just before they go, when what it answers is kept
+    /// until they were renamed aside. `Err` where a chat is open there, or that is not known.
     pub nobody: &'a dyn Fn(&Path) -> Result<Closed, String>,
     /// Whether whoever clears is being stopped: nothing more goes.
     pub stopped: &'a dyn Fn() -> bool,
@@ -213,10 +214,13 @@ fn last_started(home: &Path, project: &Path) -> io::Result<Timestamp> {
 /// deleted. The bytes deleted, or why they stay.
 fn take(with: &Clears<'_>, one: &Idle) -> Result<u64, String> {
     let aside = {
-        // What takes a while is asked first: a start waits for the lock below, and only for a last
-        // look and the rename. One that comes between has written its note by then.
-        let _closed = (with.nobody)(&one.project)?;
+        // The look through the home takes a while, and a start may wait for what `nobody` answers,
+        // so that is let go first: it only saves the look where a chat is open.
+        drop((with.nobody)(&one.project)?);
         let _cargo = unused(&one.home, with)?;
+        // From here a start waits, and only for a last look and the rename. A chat that started
+        // meanwhile is open, or has written its note.
+        let _closed = (with.nobody)(&one.project)?;
         let _no_start = filelock::beside(&one.home, Duration::ZERO, "this project's caches")
             .map_err(|why| why.to_string())?;
         let last = last_started(&one.home, &one.project).map_err(|why| why.to_string())?;
@@ -240,7 +244,7 @@ fn unused(home: &Path, with: &Clears<'_>) -> Result<Option<std::fs::File>, Strin
     let unread = |why: io::Error| format!("they could not be read: {why}");
     let since = super::clearing::before(with.now, with.limits.unused_after);
     let top = HeldDirectory::open_below(home, Path::new("")).map_err(unread)?;
-    if written_since(&top, WRITES_WITHIN, since).map_err(unread)? {
+    if written_since(&top, WRITES_WITHIN, since, with.stopped).map_err(unread)? {
         return Err("they were used in the last hour".to_owned());
     }
     let lock = top
@@ -259,8 +263,17 @@ fn unused(home: &Path, with: &Clears<'_>) -> Result<Option<std::fs::File>, Strin
 
 /// **Whether anything in `dir`, or in the folders at most `within` below it, was written after
 /// `since`**, in nanoseconds. It stops at the first that was, each folder's own entries first, so
-/// only caches nothing used are read whole, once, before they go.
-fn written_since(dir: &HeldDirectory, within: usize, since: i128) -> io::Result<bool> {
+/// only caches nothing used are read whole, once, before they go. An error once it is `stopped`,
+/// asked before each folder: what was not looked through is not known to be unused.
+fn written_since(
+    dir: &HeldDirectory,
+    within: usize,
+    since: i128,
+    stopped: &dyn Fn() -> bool,
+) -> io::Result<bool> {
+    if stopped() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
     let mut folders = Vec::new();
     for name in dir.names()? {
         let read = dir.stat(&name)?;
@@ -272,7 +285,7 @@ fn written_since(dir: &HeldDirectory, within: usize, since: i128) -> io::Result<
         }
     }
     for name in folders {
-        if written_since(&dir.open_dir(&name)?, within - 1, since)? {
+        if written_since(&dir.open_dir(&name)?, within - 1, since, stopped)? {
             return Ok(true);
         }
     }
@@ -280,8 +293,9 @@ fn written_since(dir: &HeldDirectory, within: usize, since: i128) -> io::Result<
 }
 
 /// **What was set aside at `aside`, deleted**: by held folders, never through a link or into
-/// another disk, a folder a tool left read only (Go's module cache) made writable first. The bytes
-/// deleted; where it stopped, those until then, and why.
+/// another disk, a folder a tool left read only (Go's module cache) made writable first, and what
+/// has a name that is not UTF-8 given one that is ([`named_plainly`]). The bytes deleted; where it
+/// stopped, those until then, and why.
 pub(crate) fn deleted(aside: &Path, stopped: &dyn Fn() -> bool) -> Result<u64, (u64, io::Error)> {
     let mut bytes = 0;
     let gone = (|| {
@@ -293,9 +307,48 @@ pub(crate) fn deleted(aside: &Path, stopped: &dyn Fn() -> bool) -> Result<u64, (
             .to_str()
             .ok_or_else(|| io::Error::other("it is not a name purlis gave"))?;
         let dev = above.stat(name)?.dev;
-        delete(&above, name, dev, STOPS_WITHIN, stopped, &mut bytes)
+        let mut go = || delete(&above, name, dev, STOPS_WITHIN, stopped, &mut bytes);
+        match go() {
+            // Left as it is it would stay for good, and no later home of the project could be set
+            // aside beside it.
+            Err(why) if why.kind() == io::ErrorKind::InvalidData => {
+                let depth = Limits::default().manifest_depth;
+                named_plainly(&above.open_dir(name)?, dev, depth, stopped)?;
+                go()
+            }
+            went => went,
+        }
     })();
     gone.map(|()| bytes).map_err(|why| (bytes, why))
+}
+
+/// **Every name in `dir` and below it that is not UTF-8, which Linux allows and the deleter does not
+/// spell, replaced by one that is**, at most `within` folders deep on the disk `dev`: only of what
+/// is being deleted. A link is renamed as itself.
+fn named_plainly(
+    dir: &HeldDirectory,
+    dev: u64,
+    within: usize,
+    stopped: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    if stopped() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    let names = match dir.names() {
+        Err(why) if why.kind() == io::ErrorKind::InvalidData => {
+            dir.make_writable()?;
+            dir.rename_to_utf8()?;
+            dir.names()?
+        }
+        names => names?,
+    };
+    for name in names {
+        let read = dir.stat(&name)?;
+        if read.kind == EntryKind::Folder && read.dev == dev && within > 0 {
+            named_plainly(&dir.open_dir(&name)?, dev, within - 1, stopped)?;
+        }
+    }
+    Ok(())
 }
 
 /// The folder `name` in `above`, on the disk `dev`, deleted, its folders `within` below first.
