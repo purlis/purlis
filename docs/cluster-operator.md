@@ -781,8 +781,8 @@ Pool setup shows the answer on Check the cluster and on Pool, `purlis pool setup
 the pool's own row in Settings has it with Check again.
 
 The two ports are 8444, which the NetworkPolicy `purlis-network-try` lets a runner reach, and
-8445, which no policy of a runner names. The NetworkPolicy `purlis-cluster-operator` lets the
-namespaces the operator made for runners reach both, and nothing else. Each port closes a
+8445, which no policy of a runner names. The NetworkPolicy `purlis-cluster-operator-network-try`
+lets the namespaces the operator made for runners reach both, and nothing else. Each port closes a
 connection as soon as it takes it: it sends, reads and logs nothing of it. Both together hold 16
 connections at once, 4 from one address. A Pool's `status.networkTry` names the operator's pod and
 its address. The address is left out where it isn't in a private range (`10.0.0.0/8`,

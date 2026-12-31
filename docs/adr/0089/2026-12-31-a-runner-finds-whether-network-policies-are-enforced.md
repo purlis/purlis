@@ -6,7 +6,9 @@ port, and keeps everything else in them.
 1. **The operator's pod answers on two ports used for nothing else**, 8444 and 8445. Each closes a
    connection as it takes it: nothing is sent, read or logged of it. Only the namespaces the
    operator made for runners may reach them, 16 connections at once and 4 from one address, on a
-   task apart from the operator's own work.
+   task apart from the operator's own work. A NetworkPolicy of its own lets them in, apart from the
+   one the chart's values add rules to: a policy's ingress list is replaced whole, so the plain
+   manifests applied over such an install would otherwise take those rules away.
 2. **The operator makes a third NetworkPolicy in a runner namespace, `purlis-network-try`**: the way
    out to port 8444 of its own pod. The policy on runner namespaces holds it to that exact shape.
    No policy of a runner names 8445.

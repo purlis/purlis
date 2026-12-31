@@ -1,10 +1,10 @@
 # Copyright 2026 Purlis
 # SPDX-License-Identifier: Apache-2.0
 {{/*
-What may reach the operator's pod (#3737): the namespaces the operator made for
-runners, on the two ports that tell whether network policies are enforced; the scrapers
-.Values.metrics.allowFrom names, on its metrics port; and where the chart names a GitHub App key,
-those runner namespaces, on its mint port (#4206). Nothing else reaches it.
+What may reach the operator's pod (#3737): the scrapers .Values.metrics.allowFrom names, on its
+metrics port, and where the chart names a GitHub App key, the namespaces the operator made for
+runners, on its mint port (#4206). With neither, this policy has no ingress rule and lets nothing
+reach it. The two ports a runner tries have a policy of their own, networktry-policy.yaml.
 */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -19,17 +19,8 @@ spec:
       app.kubernetes.io/name: purlis-cluster-operator
   policyTypes:
     - Ingress
+  {{- if or .Values.metrics.allowFrom (.Values.forge).keySecretNames }}
   ingress:
-    # Both ports, whatever the values, so that a runner's own egress is all that tells them apart.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              app.kubernetes.io/managed-by: purlis-cluster-operator
-      ports:
-        - port: try-allowed
-          protocol: TCP
-        - port: try-forbidden
-          protocol: TCP
     {{- with .Values.metrics.allowFrom }}
     - from:
         {{- toYaml . | nindent 8 }}
@@ -46,3 +37,4 @@ spec:
         - port: mint
           protocol: TCP
     {{- end }}
+  {{- end }}
