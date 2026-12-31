@@ -169,12 +169,29 @@ fn each_button_says_what_it_runs_from_the_same_source_as_see_what_this_does() {
     let parts = parts(true, &installed, Some(IMAGE), on);
     let command = parts[3].next.as_ref().unwrap().command.clone().unwrap();
     assert_eq!(command, by_hand(PartId::Operator, Some(IMAGE), on));
-    assert!(
-        command.contains(&format!("sed 's|image: .*|image: {IMAGE}|'")),
-        "{command}"
-    );
     assert_eq!(OPERATOR.matches("image:").count(), 1, "sed names one image");
     assert!(all_by_hand(Some(IMAGE), on).contains(&command));
+}
+
+/// Run by hand, the operator is applied with the same image and version as the button's, so an
+/// older purlis knows it is newer.
+#[cfg(unix)]
+#[test]
+fn the_commands_by_hand_apply_what_the_button_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let deploy = dir.path().join("operator/deploy");
+    std::fs::create_dir_all(&deploy).unwrap();
+    std::fs::write(deploy.join("operator.yaml"), OPERATOR).unwrap();
+    let command = by_hand(PartId::Operator, Some(IMAGE), "");
+    let sed = &command[command.find("sed -e").unwrap()..command.find(" |\n").unwrap()];
+    let made = std::process::Command::new("sh")
+        .args(["-c", sed])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let applied = operator::with_version(&operator_from(IMAGE).unwrap()).unwrap();
+    assert_eq!(String::from_utf8(made.stdout).unwrap(), applied);
 }
 
 #[test]
@@ -469,10 +486,19 @@ fn only_set_images_hold_on_the_image_alone_is_given_up() {
     }
 }
 
-/// The runs of applying `part` on a cluster that answers `deployment` for the operator there and
-/// a ready pod for it, all that was handed over, and the answer.
+/// What no run's words hold.
 #[cfg(unix)]
-fn applying_over(part: PartId, deployment: &str) -> (Vec<String>, String, Result<(), Refused>) {
+const NOTHING: &str = "no run says this";
+
+/// The runs of applying `part` on a cluster that answers `deployment` for the operator there and
+/// a ready pod for it, all that was handed over, and the answer. A run with `failing` in its words
+/// fails.
+#[cfg(unix)]
+fn applying_over(
+    part: PartId,
+    deployment: &str,
+    failing: &str,
+) -> (Vec<String>, String, Result<(), Refused>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
@@ -483,6 +509,7 @@ fn applying_over(part: PartId, deployment: &str) -> (Vec<String>, String, Result
             r#"#!/bin/sh
 printf '%s\n' "$*" >> '{ran}'
 case "$*" in
+  *"{failing}"*) echo refused >&2; exit 1 ;;
   *" get deployment/"*) cat '{there}' ;;
   *" get pods "*) printf '%s' '{{"items":[{{"metadata":{{"name":"o"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true}}]}}}}]}}' ;;
   *"-f -"*) cat >> '{handed}' ;;
@@ -508,7 +535,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
-    let (ran, manifest, answer) = applying_over(PartId::Operator, "");
+    let (ran, manifest, answer) = applying_over(PartId::Operator, "", NOTHING);
     answer.unwrap();
     // The look before, the apply, the rollout, and two looks at its pod.
     assert_eq!(ran.len(), 5, "{ran:?}");
@@ -539,7 +566,7 @@ fn nothing_is_applied_over_an_operator_that_is_left_alone() {
         (charts, "whoever installed it updates it"),
     ] {
         for part in [PartId::Operator, PartId::Definitions] {
-            let (ran, handed, answer) = applying_over(part, &there.to_string());
+            let (ran, handed, answer) = applying_over(part, &there.to_string(), NOTHING);
             let why = answer.unwrap_err().to_string();
             assert!(why.contains("nothing was applied"), "{why}");
             assert!(why.contains(says), "{why}");
@@ -553,23 +580,49 @@ fn nothing_is_applied_over_an_operator_that_is_left_alone() {
 fn an_operator_whose_image_was_set_by_hand_is_installed_again() {
     let set = [(SET_IMAGE_MANAGER, "Update")];
     let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
-    let (ran, handed, answer) = applying_over(PartId::Operator, &there);
+    let (ran, handed, answer) = applying_over(PartId::Operator, &there, NOTHING);
     answer.unwrap();
-    // The look, the patch, the try, the policies, the definitions, the operator, then the wait.
-    assert_eq!(ran.len(), 9, "{ran:?}");
+    // The look, the try, the policies, the definitions, a new look, the hold released, the
+    // operator, then the wait.
+    assert_eq!(ran.len(), 10, "{ran:?}");
+    assert!(ran[1].contains("--dry-run=server"), "{ran:?}");
+    for at in [2, 3, 6] {
+        assert!(ran[at].ends_with("apply --server-side -f -"), "{ran:?}");
+    }
     assert!(
-        ran[1].contains("patch deployment/purlis-cluster-operator --type=json"),
+        ran[5].contains("patch deployment/purlis-cluster-operator --type=json"),
         "{ran:?}"
     );
-    assert!(ran[2].contains("--dry-run=server"), "{ran:?}");
-    for applied in &ran[3..6] {
-        assert!(applied.ends_with("apply --server-side -f -"), "{ran:?}");
-    }
+    // Tried with the image that is there, which `kubectl set image` holds.
+    let tried = handed.split(POLICY).next().unwrap();
+    assert!(tried.contains(&another_image()), "{tried}");
     assert!(handed.contains(&format!("{POLICY}{CRDS}")), "the order");
     assert!(
         ran.iter().all(|line| !line.contains("force")),
         "nobody's field is forced: {ran:?}"
     );
+}
+
+/// **An update that failed on the way is offered again, and taken**: the hold on the image is
+/// released last, and an operator whose image nobody holds is still purlis's own.
+#[cfg(unix)]
+#[test]
+fn an_update_that_stopped_on_the_way_can_be_made_again() {
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let (ran, _, answer) = applying_over(PartId::Operator, &there, "--dry-run=server");
+    assert!(answer.unwrap_err().to_string().contains("refused"));
+    // Nothing was changed: the hold is as it was.
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    applying_over(PartId::Operator, &there, NOTHING).2.unwrap();
+
+    // Stopped between the release of the hold and the apply.
+    let stopped = operator::tests::a_deployment(&another_image(), &[], None);
+    let found = operator::Found::of(&stopped).unwrap();
+    assert_eq!(found.left_alone(Some(IMAGE)), None);
+    let (ran, _, answer) = applying_over(PartId::Operator, &stopped.to_string(), NOTHING);
+    answer.unwrap();
+    assert!(ran.iter().all(|line| !line.contains("patch")), "{ran:?}");
 }
 
 #[cfg(unix)]
@@ -587,6 +640,7 @@ fn a_refused_run_is_said_by_what_it_was_for() {
     let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE), NO_KEY).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "kubectl couldn't see the operator start: timed out"
+        "the operator was applied, and it isn't running: kubectl couldn't see the operator start: \
+         timed out. Try again."
     );
 }

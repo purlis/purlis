@@ -428,6 +428,59 @@ fn a_cluster_with_no_pool_offers_to_create_one() {
     );
 }
 
+/// **Where another operator runs, Install says so and Pool leads there** (#11157), before a pool is
+/// made and after.
+#[test]
+fn an_operator_that_can_be_updated_is_said_on_install_and_led_to_from_pool() {
+    let image = |digit: &str| {
+        format!(
+            "{}@sha256:{}",
+            super::super::install::OPERATOR_REPOSITORY,
+            digit.repeat(64)
+        )
+    };
+    let with = |runs: &str, pool: Option<PoolFacts>| {
+        let mut cluster = operator_runs(&["team"]);
+        let there = super::super::install::operator::tests::a_deployment(
+            runs,
+            &[("kubectl", "Apply")],
+            None,
+        );
+        if let Some(Ok(installed)) = cluster.installed.as_mut() {
+            installed.operator = Operator::Running { image: runs.into() };
+            installed.found = super::super::install::operator::Found::of(&there);
+        }
+        cluster.doctor = None;
+        let mut choices = chose("kind-team");
+        choices.operator_image = Some(image("2"));
+        // A cluster's upstream isn't asked once an operator runs.
+        let facts = Facts {
+            pool,
+            ..on_a_cluster(cluster)
+        };
+        of(Kind::Cluster, &facts, &choices)
+    };
+    let kept = || Some(a_cluster_pool(true, true, SignIns::NotAsked));
+    for pool in [None, kept()] {
+        let setup = with(&image("1"), pool);
+        let install = setup.step(StepId::Install).unwrap();
+        assert_eq!(
+            install.line.as_deref(),
+            Some("Installed. The operator can be updated")
+        );
+        assert!(install.findings[0].contains("Update the operator"));
+        let also = setup.step(StepId::Pool).unwrap().also.as_ref().unwrap();
+        assert_eq!(also.id, ActionId::OpenInstall);
+        assert!(also.does.contains("isn't the one this purlis installs"));
+    }
+    let same = with(&image("2"), kept());
+    assert_eq!(
+        same.step(StepId::Install).unwrap().line.as_deref(),
+        Some("Installed")
+    );
+    assert_eq!(same.step(StepId::Pool).unwrap().also, None);
+}
+
 #[test]
 fn a_teammate_on_a_cluster_with_pools_is_offered_to_add_one_and_passes_install() {
     let facts = on_a_cluster(operator_runs(&["team", "gpu"]));

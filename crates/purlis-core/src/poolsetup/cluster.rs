@@ -1180,12 +1180,15 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         Some(Ok(_)) => {
             let parts = parts_of(facts, choices);
             if parts.iter().all(|part| part.done) {
-                return match an_update(&parts) {
-                    Some(says) => Reading {
-                        findings: vec![says.to_owned()],
+                return if an_update(&parts) {
+                    Reading {
+                        findings: vec![format!(
+                            "{ANOTHER_RUNS} Update the operator, below, puts this one in its place."
+                        )],
                         ..Reading::done("Installed. The operator can be updated")
-                    },
-                    None => Reading::done("Installed"),
+                    }
+                } else {
+                    Reading::done("Installed")
                 };
             }
             Reading::to_do(
@@ -1203,23 +1206,33 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
     }
 }
 
-/// What is said where the operator that runs isn't the one this purlis installs, and may be
-/// updated from Install: never by itself, and nothing waits for it.
-fn an_update(parts: &[super::install::Part]) -> Option<&'static str> {
-    parts
-        .iter()
-        .any(|part| {
-            part.done
-                && part
-                    .next
-                    .as_ref()
-                    .is_some_and(|next| next.id == ActionId::InstallOperator)
+const ANOTHER_RUNS: &str = "The operator that runs on this cluster isn't the one this purlis \
+                            installs. An older one can refuse a new runner's pod.";
+
+/// Whether another operator runs than the one this purlis installs, and may be updated: never by
+/// itself, and nothing waits for it.
+fn an_update(parts: &[super::install::Part]) -> bool {
+    parts.iter().any(|part| {
+        part.done
+            && part
+                .next
+                .as_ref()
+                .is_some_and(|next| next.id == ActionId::InstallOperator)
+    })
+}
+
+/// **The way from the Pool step to the operator's update**, where there is one: a setup whose
+/// install is done opens past Install.
+pub(super) fn to_the_update(facts: &Facts, choices: &Choices) -> Option<super::Action> {
+    an_update(&parts_of(facts, choices))
+        .then(|| {
+            action(
+                ActionId::OpenInstall,
+                "See the update",
+                format!("{ANOTHER_RUNS} Install can update it."),
+            )
         })
-        .then_some(
-            "The operator that runs on this cluster isn't the one this purlis installs. An older \
-             one can refuse a new runner's pod. Update the operator, on Install, puts this one in \
-             its place.",
-        )
+        .flatten()
 }
 
 /// The words that point a command by hand at the kubeconfig file the setup reads
@@ -1471,15 +1484,12 @@ pub(crate) fn pool_kept(
 /// **The Pool step on a cluster** (#4494): with no pool here yet, a Pool of the cluster's to
 /// claim a runner of, or one to make there first, and whether its nodes can run one; with one,
 /// what it is.
-pub(super) fn pool_reading(facts: &Facts, choices: &Choices) -> Reading {
+pub(super) fn pool_reading(facts: &Facts) -> Reading {
     let mut reading = pool_itself(facts);
     if facts.pool.is_none() {
         nodes::say(&mut reading, facts.cluster.kernels.as_ref());
     }
-    if facts.cluster.joining {
-        return reading;
-    }
-    reading.ending_with(an_update(&parts_of(facts, choices)).map(str::to_owned))
+    reading
 }
 
 fn pool_itself(facts: &Facts) -> Reading {

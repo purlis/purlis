@@ -428,7 +428,7 @@ export function InstallStep({
       {failed && (
         <Say
           tone="trouble"
-          title={`${failed.part.name} wasn't installed`}
+          title={`${failed.part.name}: this didn't finish`}
           actions={
             <>
               <Button variant="secondary" onPress={() => apply(failed.part)}>
@@ -441,7 +441,7 @@ export function InstallStep({
           {failed.why}
         </Say>
       )}
-      {(naming || step.state !== "done") && <OperatorImage open={naming} changed={changed} />}
+      {step.parts.length > 0 && <OperatorImage open={naming} changed={changed} />}
       {step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
       {step.undo && (
         <Disclosure label="Uninstalling" level={5} className="pool-setup-fold">
@@ -551,6 +551,7 @@ export function ClusterPoolStep({
   pool: kept,
   onNext,
   onOpenPools,
+  onOpenInstall,
   changed,
 }: {
   step: PoolSetupStep;
@@ -561,6 +562,8 @@ export function ClusterPoolStep({
   pool?: string | null;
   onNext: () => void;
   onOpenPools?: () => void;
+  /** Goes to Install, where another operator runs than this purlis installs. */
+  onOpenInstall?: () => void;
   changed: () => void;
 }) {
   const pools = contexts.pools;
@@ -701,6 +704,19 @@ export function ClusterPoolStep({
             {finding}
           </p>
         ))
+      )}
+      {step.also?.id === "open-install" && (
+        <Say
+          tone="news"
+          title="The cluster operator can be updated"
+          actions={
+            <Button variant="secondary" onPress={onOpenInstall}>
+              {step.also.label}
+            </Button>
+          }
+        >
+          {step.also.does}
+        </Say>
       )}
       {step.state === "done" && contexts.pinned !== null && (
         <>

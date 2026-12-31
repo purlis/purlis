@@ -401,9 +401,13 @@ pub fn by_hand(id: PartId, image: Option<&str>, on: &str) -> String {
                  # docker buildx imagetools inspect {OPERATOR_REPOSITORY}:main\n\
                  # If the cluster says {SET_IMAGE_MANAGER} holds the image, run this first:\n\
                  # kubectl{on} --namespace {SYSTEM_NAMESPACE} set image deployment/{OPERATOR_DEPLOYMENT} operator={image}\n\
-                 sed 's|image: .*|image: {image}|' operator/deploy/operator.yaml |\n  \
+                 sed -e 's|image: .*|image: {image}|' \\\n  \
+                 -e '/^kind: Deployment$/,/^spec:/s|^metadata:$|metadata:\\\n  annotations:\\\n    {annotation}: \"{version}\"|' \\\n  \
+                 operator/deploy/operator.yaml |\n  \
                  kubectl{on} apply --server-side -f -\n\
-                 kubectl{on} --namespace {SYSTEM_NAMESPACE} rollout status deployment/{OPERATOR_DEPLOYMENT} {ROLLOUT}"
+                 kubectl{on} --namespace {SYSTEM_NAMESPACE} rollout status deployment/{OPERATOR_DEPLOYMENT} {ROLLOUT}",
+                annotation = operator::VERSION_ANNOTATION,
+                version = operator::ours(),
             )
         }
     }
@@ -601,50 +605,73 @@ pub fn apply(
                      {OPERATOR_REPOSITORY}@sha256:…"
                 )));
             };
-            let manifest = operator_from(image)
-                .as_deref()
-                .and_then(operator::with_version)
-                .ok_or_else(|| {
-                    Refused::Other(
-                    "nothing was applied: this build's operator manifest has no one place for its \
-                     image"
-                        .to_owned(),
-                )
-                })?;
+            let from = |image: &str| {
+                operator_from(image)
+                    .as_deref()
+                    .and_then(operator::with_version)
+                    .ok_or_else(|| {
+                        Refused::Other(
+                            "nothing was applied: this build's operator manifest has no one place \
+                             for its image and its version"
+                                .to_owned(),
+                        )
+                    })
+            };
+            let manifest = from(image)?;
             let deployment = format!("deployment/{OPERATOR_DEPLOYMENT}");
             let there = operator::there(&run)?;
             operator::may_change(there.as_ref(), Some(image))?;
-            if let Some(patch) = there.as_ref().and_then(give_up_set_image) {
-                run(
-                    "take back the operator's image from kubectl set image",
-                    &[
-                        "--namespace",
-                        SYSTEM_NAMESPACE,
-                        "patch",
-                        &deployment,
-                        "--type=json",
-                        "--patch",
-                        &patch,
-                    ],
-                    None,
-                )?;
-            }
-            if there.is_some() {
+            let before = there.as_ref().and_then(operator::Found::of);
+            if let Some(there) = &there {
                 // Tried first, so a field somebody else holds stops it before the policies change
                 // under the operator that runs. Then those: it acts only under what it ships with.
-                run(
-                    "apply the operator",
-                    &["apply", "--server-side", "--dry-run=server", "-f", "-"],
-                    Some(&manifest),
-                )?;
+                // While `kubectl set image` holds the image, it is tried with the one that is there;
+                // where that is a tag, which no manifest here takes, there is nothing to try.
+                let held = give_up_set_image(there).is_some();
+                let tried = match &before {
+                    Some(before) if held => is_by_digest(&before.image)
+                        .then(|| from(&before.image))
+                        .transpose()?,
+                    _ => Some(manifest.clone()),
+                };
+                if let Some(tried) = tried {
+                    run(
+                        "apply the operator",
+                        &["apply", "--server-side", "--dry-run=server", "-f", "-"],
+                        Some(&tried),
+                    )?;
+                }
                 define(&run)?;
+                if held {
+                    // Last, and from a new read: a Deployment changed since refuses the patch.
+                    let now = operator::there(&run)?;
+                    operator::may_change(now.as_ref(), Some(image))?;
+                    if let Some(patch) = now.as_ref().and_then(give_up_set_image) {
+                        run(
+                            "take back the operator's image from kubectl set image",
+                            &[
+                                "--namespace",
+                                SYSTEM_NAMESPACE,
+                                "patch",
+                                &deployment,
+                                "--type=json",
+                                "--patch",
+                                &patch,
+                            ],
+                            None,
+                        )?;
+                    }
+                }
             }
             run(
                 "apply the operator",
                 &["apply", "--server-side", "-f", "-"],
                 Some(&manifest),
             )?;
-            operator::until_it_runs(&run)?;
+            let replaced = before
+                .map(|before| before.image)
+                .filter(|before| !operator::same_image(before, image));
+            operator::until_it_runs(&run, replaced.as_deref())?;
         }
     }
     Ok(())

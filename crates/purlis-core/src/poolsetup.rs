@@ -189,6 +189,8 @@ pub enum ActionId {
     InstallOperator,
     /// The operator's image, by its digest, is named under Options first.
     ChooseOperatorImage,
+    /// Another operator runs than this purlis installs: go to Install, which can update it.
+    OpenInstall,
     /// Makes a Pool in the cluster, of purlis's runner image (#4494).
     CreateClusterPool,
     /// Claims this person's runner of a Pool in the cluster and pairs it here (#4494).
@@ -1263,7 +1265,7 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             }
             (_, StepId::Check) => cluster::check_reading(facts),
             (_, StepId::Install) => cluster::install_reading(facts, choices),
-            (Kind::Cluster, StepId::Pool) => cluster::pool_reading(facts, choices),
+            (Kind::Cluster, StepId::Pool) => cluster::pool_reading(facts),
             (_, StepId::Pool) => pool_reading(facts),
             (_, StepId::Signins) => sign_ins_reading(facts),
             (_, StepId::Identity) => identity_reading(facts),
@@ -1360,7 +1362,9 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
-            also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
+            also: if id == StepId::Pool && says {
+                cluster::to_the_update(facts, choices)
+            } else if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
                 action(
@@ -2821,7 +2825,9 @@ pub fn install_part(
     let on = reaching.on(context)?.within(reaching.within());
     // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
     // in this cluster only. Kept before the key is made, and left there where making it fails: the
-    // cluster may have taken it all the same, and one it didn't take confirms nothing.
+    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
+    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
+    // its write after it.
     let keep = |key: &crate::clusterpool::OperatorKey| {
         let cluster = on.cluster_uid().map_err(|why| {
             Refused::Other(format!(
@@ -2947,13 +2953,8 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
             install::OPERATOR_REPOSITORY
         )));
     }
-    if let (Some(_), Some(own)) = (image, install::image_for(None))
-        && install::image_for(image) != image
-    {
-        return Err(Refused::Other(format!(
-            "this purlis installs its own operator, {own}. Name a mirror that holds the same \
-             digest, or leave this empty."
-        )));
+    if let Some(why) = image.and_then(install::operator::another_than_released) {
+        return Err(Refused::Other(why));
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;

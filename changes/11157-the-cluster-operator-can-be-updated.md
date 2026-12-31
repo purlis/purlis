@@ -6,9 +6,9 @@
 
 ### Changed
 
-- **A released purlis knows its own cluster operator image** (#11157). Pool setup no longer asks for
-  its digest. Under Options you can still name a mirror that holds the same one. A build that names
-  no image says so and asks, as before.
+- **Pool setup installs the cluster operator image its release names, where it names one** (#11157).
+  Under Options you can still name a mirror that holds the same digest. A build that names no image
+  says so and asks, as before.
 
 ### Fixed
 

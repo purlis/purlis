@@ -37,6 +37,14 @@ fn a_release_installs_its_own_digest_from_a_mirror_if_one_is_named() {
     assert_eq!(picked(None, None), None);
 }
 
+#[test]
+fn a_release_refuses_another_digest_under_options_and_says_its_own() {
+    let why = another_than(Some(NEW), OLD).unwrap();
+    assert!(why.contains(NEW) && why.contains("mirror"), "{why}");
+    assert_eq!(another_than(Some(NEW), MIRROR), None);
+    assert_eq!(another_than(None, OLD), None);
+}
+
 const SET: (&str, &str) = ("kubectl-set", "Update");
 const APPLIED: (&str, &str) = ("kubectl", "Apply");
 
@@ -83,6 +91,8 @@ fn only_an_operator_of_purlis_own_install_may_be_updated() {
         a_deployment(OLD, &[APPLIED], None),
         a_deployment(OLD, &[SET], None),
         a_deployment(OLD, &[APPLIED, SET], Some("0.0.1")),
+        // An update that stopped after `kubectl set image`'s hold was released: nobody's.
+        a_deployment(OLD, &[], None),
         // From a mirror, as purlis's own install applied it.
         a_deployment(ELSEWHERE, &[APPLIED], Some("0.0.1")),
     ] {
@@ -101,10 +111,10 @@ fn only_an_operator_of_purlis_own_install_may_be_updated() {
         unlabelled,
         account,
         container,
-        a_deployment(OLD, &[], None),
         a_deployment(OLD, &[("helm", "Update")], None),
         a_deployment(OLD, &[APPLIED, ("argocd-controller", "Apply")], None),
         a_deployment(ELSEWHERE, &[APPLIED], None),
+        a_deployment(ELSEWHERE, &[APPLIED], Some("not a version")),
         // Somebody's own image, set over purlis's install.
         a_deployment(ELSEWHERE, &[SET], Some("0.0.1")),
     ] {
@@ -165,9 +175,9 @@ fn a_pod_that_isnt_ready_gives_the_clusters_own_reason() {
 }
 
 /// The wait, on a cluster whose pod is listed as `looks`, one after another.
-fn waited(looks: &[Value]) -> Result<(), Refused> {
+fn waited(looks: &[Value], before: Option<&str>) -> Result<(), Refused> {
     let at = std::cell::Cell::new(0);
-    until_it_runs(&|_, args, _| {
+    let run = |_: &str, args: &[&str], _: Option<&str>| {
         Ok(if args.contains(&"pods") {
             at.set(at.get() + 1);
             looks[at.get() - 1].to_string()
@@ -176,15 +186,27 @@ fn waited(looks: &[Value]) -> Result<(), Refused> {
         } else {
             String::new()
         })
-    })
+    };
+    until_it_runs(&run, before)
 }
 
 #[test]
 fn an_operator_that_starts_and_stops_is_not_ready_and_its_own_words_say_why() {
     let up = |restarts| container(true, restarts, &json!({}));
-    waited(&[up(1), up(1)]).unwrap();
+    waited(&[up(1), up(1)], None).unwrap();
     // Up as the rollout ends, then started again.
-    let why = waited(&[up(0), up(1)]).unwrap_err().to_string();
+    let why = waited(&[up(0), up(1)], None).unwrap_err().to_string();
     assert!(why.contains("it stopped and was started again"), "{why}");
     assert!(why.contains("It said: ERROR no signing key"), "{why}");
+    assert!(!why.contains("before it"), "{why}");
+    // In the place of another, which has stopped.
+    let why = waited(&[up(0), up(1)], Some(OLD)).unwrap_err().to_string();
+    assert!(
+        why.contains("from ghcr.io/purlis/purlis-cluster-operator@sha256:1111"),
+        "{why}"
+    );
+    assert!(
+        why.contains("this cluster's pools have no operator"),
+        "{why}"
+    );
 }

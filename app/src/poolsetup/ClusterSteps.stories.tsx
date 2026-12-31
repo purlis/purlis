@@ -498,7 +498,7 @@ export const TheOperatorCanBeUpdated: Story = {
       step("install", "Install", "done", {
         line: "Installed. The operator can be updated",
         findings: [
-          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Update the operator, on Install, puts this one in its place.",
+          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Update the operator, below, puts this one in its place.",
         ],
         parts: [
           part("upstream", "agent-sandbox", true, "agent-sandbox v1.0.6, which purlis is tested on"),
@@ -525,6 +525,38 @@ export const TheOperatorCanBeUpdated: Story = {
     update.focus();
     await expect(update).toHaveFocus();
     await expectFocusInSight();
+  },
+};
+
+/** The Pool step, which a setup opens on once the install is done, leads to that update. */
+export const PoolLeadsToTheOperatorsUpdate: Story = {
+  beforeEach: faked(
+    shown("pool", [
+      DONE_WHERE,
+      DONE_CHECK,
+      step("install", "Install", "done", { line: "Installed. The operator can be updated" }),
+      step("pool", "Pool", "current", {
+        findings: [
+          "A pool is a named place your chats run. Your cluster has none yet, so this makes one, from purlis's runner image, and then claims your runner of it.",
+        ],
+        next: act(
+          "create-cluster-pool",
+          "Create the pool",
+          "Applies a Pool to the cluster with your own sign-in. Anyone your cluster lets use it can claim a runner of it.",
+        ),
+        also: act(
+          "open-install",
+          "See the update",
+          "The operator that runs on this cluster isn't the one this purlis installs. An older one can refuse a new runner's pod. Install can update it.",
+        ),
+      }),
+      ...AFTER_CHECK(3),
+    ]),
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "See the update" }));
+    await canvas.findByRole("heading", { name: "Install" });
   },
 };
 

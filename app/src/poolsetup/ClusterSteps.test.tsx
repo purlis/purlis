@@ -101,7 +101,7 @@ describe("Install (#4493)", () => {
     const sent = core("kubectl apply said: forbidden");
     render(<InstallStep step={FIRST} onNext={() => {}} changed={() => {}} />);
     await userEvent.click(screen.getByRole("button", { name: "Install purlis's definitions" }));
-    expect(await screen.findByText("purlis's definitions wasn't installed")).toBeInTheDocument();
+    expect(await screen.findByText("purlis's definitions: this didn't finish")).toBeInTheDocument();
     expect(screen.getByText("kubectl apply said: forbidden")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
@@ -125,6 +125,13 @@ describe("Install (#4493)", () => {
     await waitFor(() =>
       expect(sent).toContainEqual({ cmd: "pool_setup_operator_image", args: { image } }),
     );
+  });
+
+  it("keeps the operator's image box once everything is installed, to correct or name a mirror", () => {
+    core();
+    const step = { ...install([part("operator", "Cluster operator", true)]), state: "done" };
+    render(<InstallStep step={step} onNext={() => {}} changed={() => {}} />);
+    expect(screen.getByRole("button", { name: "Options" })).toBeInTheDocument();
   });
 
   it("never offers uninstalling as a button, only its commands and who they affect", async () => {
@@ -201,6 +208,30 @@ function cluster(madeHere = false) {
 }
 
 describe("The Pool step on a cluster (#4494)", () => {
+  it.each(["current", "done"])("leads to the operator's update on a step that is %s", async (state) => {
+    cluster();
+    const onOpenInstall = vi.fn();
+    const also = {
+      id: "open-install",
+      label: "See the update",
+      does: "Another operator runs.",
+      command: null,
+      url: null,
+    };
+    render(
+      <ClusterPoolStep
+        step={{ ...poolStep("add-cluster-pool"), state, also }}
+        contexts={CONTEXTS(["team"])}
+        image={IMAGE}
+        onNext={() => {}}
+        onOpenInstall={onOpenInstall}
+        changed={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "See the update" }));
+    expect(onOpenInstall).toHaveBeenCalled();
+  });
+
   it("makes the Pool in the cluster on its own button, of this build's runner image", async () => {
     const sent = cluster();
     const changed = vi.fn();

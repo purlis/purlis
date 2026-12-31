@@ -32,10 +32,26 @@ pub(super) type Run<'a> = dyn Fn(&str, &[&str], Option<&str>) -> Result<String, 
 /// digest typed for an earlier build never goes with this one's files.
 #[must_use]
 pub fn image_for(chosen: Option<&str>) -> Option<&str> {
-    picked(
-        named_by_the_release(option_env!("PURLIS_OPERATOR_IMAGE")),
-        chosen,
-    )
+    picked(release(), chosen)
+}
+
+/// Why `image` can't be named in this build: it is another than the release's.
+#[must_use]
+pub fn another_than_released(image: &str) -> Option<String> {
+    another_than(release(), image)
+}
+
+fn another_than(release: Option<&str>, image: &str) -> Option<String> {
+    let own = release.filter(|own| !same_image(own, image))?;
+    Some(format!(
+        "this purlis installs its own operator, {own}. Name a mirror that holds the same digest, \
+         or leave this empty."
+    ))
+}
+
+/// The image this build's release named, where it named one.
+fn release() -> Option<&'static str> {
+    named_by_the_release(option_env!("PURLIS_OPERATOR_IMAGE"))
 }
 
 /// `said`, where it is purlis's own operator by its digest. Anything else counts as none.
@@ -70,8 +86,8 @@ pub struct Found {
     pub image: String,
     /// The version of purlis that applied it, where its Deployment says.
     pub version: Option<String>,
-    /// Whether it is the Deployment purlis's manifest makes, and only the install's own commands
-    /// set its image.
+    /// Whether it is the Deployment purlis's manifest makes, and nobody but the install's own
+    /// commands holds its image. An update that stopped between two runs leaves it held by none.
     pub by_the_install: bool,
     /// Whether its image was set by `kubectl set image`.
     pub set_by_hand: bool,
@@ -113,7 +129,6 @@ impl Found {
             version: text("/metadata/annotations/runners.purlis.dev~1purlis-version")
                 .map(str::to_owned),
             by_the_install: manifest
-                && !owners.is_empty()
                 && owners
                     .iter()
                     .all(|one| *one == set || *one == ("kubectl", "Apply")),
@@ -129,11 +144,18 @@ impl Found {
             .is_some_and(|theirs| crate::runnerimage::behind(ours(), theirs))
     }
 
+    /// Whether its Deployment says a version: anything else there says nothing.
+    fn says_its_version(&self) -> bool {
+        self.version
+            .as_deref()
+            .is_some_and(|version| semver::Version::parse(version).is_ok())
+    }
+
     /// Its age, in words: from the version it says, or that it can't be told.
     #[must_use]
     pub fn age(&self) -> String {
         match &self.version {
-            Some(version) if semver::Version::parse(version).is_ok() => {
+            Some(version) if self.says_its_version() => {
                 format!("purlis {} installed it", crate::shown::short(version))
             }
             _ => "it doesn't say which purlis installed it, so its age can't be told".to_owned(),
@@ -155,7 +177,7 @@ impl Found {
         let from = repository(&self.image);
         let known = from == OPERATOR_REPOSITORY
             || image.is_some_and(|image| repository(image) == from)
-            || (self.version.is_some() && !self.set_by_hand);
+            || (self.says_its_version() && !self.set_by_hand);
         (!self.by_the_install || !known).then(|| {
             "It wasn't put there by purlis's own install, so whoever installed it updates it"
                 .to_owned()
@@ -227,10 +249,33 @@ enum Stands {
     Not { why: String, ended: Option<String> },
 }
 
-/// **Waits for the rollout, then for [`STEADY`] more** with the same pod up and not started again:
-/// the operator has no readiness probe, so its pod is ready the moment its program starts. One
-/// that isn't is refused with the cluster's reason, and its own last words where it ended.
-pub(super) fn until_it_runs(run: &Run<'_>) -> Result<(), Refused> {
+/// **Waits until the operator runs**, or says why it doesn't: the cluster's reason, its own last
+/// words where it ended, and, where it took the place of one from `before`, that the cluster has
+/// none now. The Deployment stops the old one before the new one starts.
+pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), Refused> {
+    let Err((why, ended)) = runs(run) else {
+        return Ok(());
+    };
+    let said = ended
+        .and_then(|pod| last_words(run, &pod))
+        .map_or_else(String::new, |said| format!(" It said: {said}"));
+    let stopped = before.map_or_else(String::new, |before| {
+        format!(
+            " The operator before it, from {}, has stopped, so this cluster's pools have no \
+             operator until this is mended.",
+            crate::shown::short(before)
+        )
+    });
+    Err(Refused::Other(format!(
+        "the operator was applied, and it isn't running: {}.{said}{stopped} Try again.",
+        why.trim_end_matches('.')
+    )))
+}
+
+/// Waits for the rollout, then for [`STEADY`] more with the same pod up and not started again: the
+/// operator has no readiness probe, so its pod is ready the moment its program starts. Else why
+/// not, and the pod where the operator in it ended.
+fn runs(run: &Run<'_>) -> Result<(), (String, Option<String>)> {
     let rolled = run(
         "see the operator start",
         &[
@@ -242,36 +287,22 @@ pub(super) fn until_it_runs(run: &Run<'_>) -> Result<(), Refused> {
             ROLLOUT,
         ],
         None,
-    );
-    let first = match (stands(run), &rolled) {
-        (Ok(first), _) => first,
+    )
+    .map_err(|why| (why.to_string(), None));
+    let look = || stands(run).map_err(|why| (why.to_string(), None));
+    let first = match look() {
+        Ok(Stands::Not { why, ended }) => return Err((why, ended)),
+        Ok(first) => first,
         // The rollout's own refusal says more than a second one.
-        (Err(_), Err(_)) => return rolled.map(|_| ()),
-        (Err(why), Ok(_)) => return Err(why),
+        Err(why) => return Err(rolled.err().unwrap_or(why)),
     };
-    let mut last = first.clone();
-    if rolled.is_ok() && matches!(first, Stands::Ready(..)) {
-        std::thread::sleep(STEADY);
-        last = stands(run)?;
-        if last == first {
-            return Ok(());
-        }
+    rolled?;
+    std::thread::sleep(STEADY);
+    match look()? {
+        last if last == first => Ok(()),
+        Stands::Not { why, ended } => Err((why, ended)),
+        Stands::Ready(pod, _) => Err(("it stopped and was started again".to_owned(), Some(pod))),
     }
-    let (why, ended) = match (last, rolled) {
-        (Stands::Not { why, ended }, _) => (why, ended),
-        (Stands::Ready(pod, _), Ok(_)) => {
-            ("it stopped and was started again".to_owned(), Some(pod))
-        }
-        (Stands::Ready(..), Err(why)) => (why.to_string(), None),
-    };
-    let said = ended
-        .and_then(|pod| last_words(run, &pod))
-        .map_or_else(String::new, |said| format!(" It said: {said}"));
-    Err(Refused::Other(format!(
-        "the operator is installed, and it isn't ready: {}.{said} You can try again: what is \
-         there stays.",
-        why.trim_end_matches('.')
-    )))
 }
 
 /// How the operator's pod stands, or why its Deployment has none.
@@ -382,4 +413,4 @@ fn last_words(run: &Run<'_>, pod: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(in crate::poolsetup) mod tests;

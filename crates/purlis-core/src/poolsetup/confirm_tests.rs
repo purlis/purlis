@@ -145,7 +145,8 @@ fn the_public_half_is_still_kept_where_making_the_key_fails() {
     let kubectl = a_cluster_without_a_key(dir.path());
     let script = dir.path().join("kubectl");
     let answers = std::fs::read_to_string(&script).unwrap();
-    let failing = "case \"$*\" in *\"create secret\"*) echo timed out >&2; exit 1 ;; esac\ncase \"$*\" in";
+    let failing =
+        "case \"$*\" in *\"create secret\"*) echo timed out >&2; exit 1 ;; esac\ncase \"$*\" in";
     std::fs::write(&script, answers.replacen("case \"$*\" in", failing, 1)).unwrap();
     let why = install_part(config.path(), &kubectl, install::PartId::SigningKey).unwrap_err();
     assert!(why.to_string().contains("timed out"), "{why}");
