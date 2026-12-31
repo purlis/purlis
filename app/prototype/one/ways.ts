@@ -38,7 +38,7 @@ export const IN_SETTINGS: Record<string, [row: number, name: string, says: strin
   "you.machine": [[115, "Task screens are kept", "Stop keeping…"]],
   "you.reports": [[21, "The Chats list kept a chat that had ended", "Read"], [19, "What a report holds", "See exactly what is sent"]],
   "you.theme": [[143, "harbour, a draft", "Keep…"]],
-  "project.general": [[16, "lantern is only on this Mac", "Publish…"]],
+  "project.general": [[16, "This project is only on this Mac", "Publish…"]],
   "project.extensions": [[120, "Harbour theme", "Review…"], [121, "Report shelf: Clear old reports", "Run…"]],
   "workspace.live": [[66, "checkout-flow is only on this Mac", "Publish…"]],
 };

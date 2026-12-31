@@ -20,6 +20,7 @@ import { drawnOf, pageOfRow, SheetIn, type Place, type Sheet } from "./pages";
 import { nameNew, needOf, poolOf, POOLS, poolSheets, tabsOf } from "./pools";
 import { Row } from "./rows";
 import { groupsOf, IN_SETTINGS, way } from "../../one/ways";
+import { PROJECTS } from "../../world";
 
 const media = (query: string) => {
   const seen = matchMedia(query);
@@ -151,7 +152,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
       <div className="r2-main">
         {head(listed.label, says, { menu: page !== undefined && !pools })}
         {pools ? <div className="r2-first"><div className="sf-rows"><PoolList /></div><AddPool /></div> : page ? <Sheets sheets={page.sheets(s)} /> : <Undrawn id={s.page} />}
-        {IN_SETTINGS[s.page] && <section className="sf-group" aria-label="What can be done here"><div className="sf-group-head"><h2 className="calm-heading">What can be done here</h2></div><div className="sf-rows">{IN_SETTINGS[s.page].map(([row, name, says]) => <Row key={row} id={`way:${row}`} name={name}><Button aria-label={`${says} ${name}`} onPress={() => way.go(row)}>{says}</Button></Row>)}</div></section>}
+        {IN_SETTINGS[s.page] && <section className="sf-group" aria-label="What can be done here"><div className="sf-group-head"><h2 className="calm-heading">What can be done here</h2></div><div className="sf-rows">{IN_SETTINGS[s.page].map(([row, name, says]) => <Row key={row} id={`way:${row}`} name={name}><Button aria-label={`${says} ${name}`} onPress={() => way.go(row, row === 16 ? { name: PROJECTS[0] } : undefined)}>{says}</Button></Row>)}</div></section>}
       </div>
     </div>
   );

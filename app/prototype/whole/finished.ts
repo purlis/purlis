@@ -167,6 +167,7 @@ export function send(id: string, piece: Piece) {
   const s = get(), fin = finOf(s, id), chat = s.chats[id];
   if ((!fin.comments.length && !fin.words?.trim()) || heldBack(s, chat)) return;
   if (["working", "needs"].includes(chat.state)) return putFin(id, { held: true });
+  const commits = /\bcommit\b/i.test(fin.words ?? "") && !chat.here && !chat.committed;
   const sent = fin.comments, message = messageOf(fin), files = fin.since ?? piece.files;
   if (s.result?.undo) set({ result: null });
   putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], sent, words: "", held: false, read: undefined, clash: false, since: undefined, seen: clock(), on: "changes" });
@@ -180,8 +181,8 @@ export function send(id: string, piece: Piece) {
       const mine = back.filter((two) => two.file === one.file && two.is === "changed");
       return mine.length === 0 ? [] : [{ file: one.file, hunks: one.hunks.filter((each) => mine.some((two) => two.hunk === each.id)).map((each) => ({ ...each, id: `${each.id}s`, lines: each.lines.filter((line) => line[0] !== "-").flatMap((line) => { const by = mine.find((two) => two.line === line); return by ? [`- ${line.slice(2)}`, `+ ${line.slice(2)} // ${by.says.slice(0, 48)}`] : [`  ${line.slice(2)}`]; }) })) }];
     });
-    putFin(id, { sent: back, since, all: false, says: sent.length === 0 ? "I did what you wrote. No line you see here had to change." : kept === sent.length ? "I changed the lines you commented on, and ran npm test again: it passed." : `I changed ${kept} of the ${sent.length} lines. The last one I left: changing it would break the export.` });
-    set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "ended", news: true, doing: "Finished just now" } } }));
+    putFin(id, { sent: back, since, all: false, says: commits ? `Committed ${some(files.length, "file")} on this chat's branch. Nothing is pushed.` : sent.length === 0 ? "I did what you wrote. No line you see here had to change." : kept === sent.length ? "I changed the lines you commented on, and ran npm test again: it passed." : `I changed ${kept} of the ${sent.length} lines. The last one I left: changing it would break the export.` });
+    set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "ended", news: true, doing: "Finished just now", ...(commits ? { committed: true } : {}) } } }));
     if (now.held) setTimeout(() => send(id, piece), 400);
   }, 6000);
 }

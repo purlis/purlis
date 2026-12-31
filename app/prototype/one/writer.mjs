@@ -24,6 +24,8 @@ await step("way in", async () => {
   check("Welcome says files, not code", !/your code/i.test(await all()) && /your files/i.test(await all()), await all());
   await button(/^Open a folder/).click(); await wait(300); await page.locator(".wi").getByRole("button", { name: /^notes/ }).click(); await wait(400); await shot("1-trust"); check("the trust page says what is kept", /Versions are kept on this Mac\. purlis sends them nowhere\./.test(await all()));
   await page.mouse.move(Number(w) / 2, Number(h) / 2); await page.mouse.wheel(0, 2000); await wait(1800); await button("Open project").click(); await wait(900);
+  if (await run(() => window.whole.get().way !== null)) { const says = await page.locator(".wi").innerText(); await shot("fault-open"); console.log("--  the first press of Open project did not open it:", says.replace(/\s+/g, " ").slice(-160)); await wait(2200); await button("Open project").click(); await wait(900); }
+  check("the folder is open", await run(() => window.whole.get().way === null && window.whole.get().first?.code === "folder"));
   check("the prompt says where it works, and asks nothing", /It works in this folder itself/.test(await all()) && (await page.getByRole("button", { name: /Keep versions/ }).count()) === 0);
   check("a version is there from the start", await run(() => window.whole.get().versions.length === 1)); await shot("2-prompt");
 });
