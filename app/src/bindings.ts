@@ -735,6 +735,11 @@ export const commands = {
 	 *  itself as the branch moves. The window's alone.
 	 */
 	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
+	/**
+	 *  **The person got stuck** on `screen`, in the way `stuck` says (#10805). The window says no more
+	 *  than those two words: not which control, what was typed or what was refused. The window's alone.
+	 */
+	gotStuck: (screen: UsageDataScreen, stuck: UsageDataStuck) => __TAURI_INVOKE<void>("got_stuck", { screen, stuck }),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -25259,6 +25264,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -25299,6 +25307,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,

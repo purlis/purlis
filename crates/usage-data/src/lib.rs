@@ -70,7 +70,7 @@ use uuid::Uuid;
 pub use fact::{
     About, Agent, AgentReason, Blocked, Channel, CreateProjectReason, DailySummary, Device, Event,
     Fact, Feature, GetProjectReason, GitReason, Happened, LocalProjectReason, Milestone, Os, Range,
-    SignInReason, StartChatReason, Thing, Used, Version,
+    Screen, SignInReason, StartChatReason, Stuck, Thing, Used, Version,
 };
 pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent, WATCH_FILE};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};
@@ -445,6 +445,10 @@ impl UsageData {
         let happened = match fact {
             Fact::PersonActed => return self.count(Counts::Active, now),
             Fact::Used(used) => return self.count(Counts::Used(used), now),
+            Fact::Stuck(screen, stuck) if screen.can_be(stuck) => {
+                return self.count(Counts::Stuck(screen, stuck), now);
+            }
+            Fact::Stuck(..) => return Ok(None),
             Fact::Milestone { milestone } => Happened::Milestone { milestone },
             Fact::SetupBlocked(blocked) => Happened::SetupBlocked(blocked),
         };

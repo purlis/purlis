@@ -426,6 +426,7 @@ export const commands = {
 	usageData: __WINDOW_ONLY_RESULT,
 	answerUsageData: __WINDOW_ONLY_RESULT,
 	changesLookedAt: __WINDOW_ONLY_RESULT,
+	gotStuck: __WINDOW_ONLY,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,
@@ -21224,6 +21225,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -21264,6 +21268,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,
