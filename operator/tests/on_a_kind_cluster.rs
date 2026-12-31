@@ -5306,6 +5306,9 @@ async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
         .expect("as the operator makes it, it is admitted");
     let forbidden = networktry::FORBIDDEN_PORT;
     let anywhere = serde_json::json!({ "to": [{ "ipBlock": { "cidr": "10.0.0.0/8" } }] });
+    let added = |list: &mut serde_json::Value, one: serde_json::Value| {
+        list.as_array_mut().expect("a list").push(one);
+    };
     type Change = Box<dyn Fn(&mut serde_json::Value)>;
     let changes: Vec<(&str, Change)> = vec![
         (
@@ -5315,7 +5318,10 @@ async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
         (
             "a port more",
             Box::new(move |spec| {
-                spec["egress"][0]["ports"][1] = serde_json::json!({ "port": forbidden });
+                added(
+                    &mut spec["egress"][0]["ports"],
+                    serde_json::json!({ "port": forbidden }),
+                );
             }),
         ),
         (
@@ -5357,12 +5363,12 @@ async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
             "a target more",
             Box::new({
                 let anywhere = anywhere.clone();
-                move |spec| spec["egress"][0]["to"][1] = anywhere["to"][0].clone()
+                move |spec| added(&mut spec["egress"][0]["to"], anywhere["to"][0].clone())
             }),
         ),
         (
             "a rule more",
-            Box::new(move |spec| spec["egress"][1] = anywhere.clone()),
+            Box::new(move |spec| added(&mut spec["egress"], anywhere.clone())),
         ),
     ];
     for (what, change) in changes {
