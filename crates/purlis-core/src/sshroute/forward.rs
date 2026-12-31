@@ -239,15 +239,19 @@ fn running() -> std::sync::MutexGuard<'static, Running> {
 /// ssh said, where ssh ends before its socket is made: a machine that presents another key than
 /// the pinned one is refused by ssh itself.
 pub fn open(from: &Opening<'_>) -> Result<Held, String> {
+    open_begun(from, running().ended)
+}
+
+/// [`open`], begun when every forward had been let go of `begun` times.
+fn open_begun(from: &Opening<'_>, begun: u64) -> Result<Held, String> {
     purlis_session_protocol::steps::begin_in(
         purlis_session_protocol::steps::Name::SshForwardOpen,
         from.pool,
     )
-    .ended(opened(from))
+    .ended(opened(from, begun))
 }
 
-fn opened(from: &Opening<'_>) -> Result<Held, String> {
-    let begun = running().ended;
+fn opened(from: &Opening<'_>, begun: u64) -> Result<Held, String> {
     let socket = super::socket_of(from.engine_links, from.pool)?;
     let folder = socket
         .parent()
@@ -515,6 +519,9 @@ pub fn hold(from: &Opening<'_>) -> Result<PathBuf, String> {
 
 /// [`hold`], and whether it opened the forward now (it was not held, or it had dropped).
 pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
+    // Before the slot is waited for: one that waits behind an opening every forward was let go of in
+    // starts no ssh after it.
+    let begun = running().ended;
     let slot = slot_of(from.pool);
     let mut held = locked(&slot);
     if let Some(kept) = held.as_mut() {
@@ -533,7 +540,7 @@ pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
         }
         *held = None;
     }
-    let opened = open(from)?;
+    let opened = open_begun(from, begun)?;
     let socket = opened.socket().to_path_buf();
     *held = Some(opened);
     OPENINGS

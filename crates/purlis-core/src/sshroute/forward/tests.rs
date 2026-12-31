@@ -274,6 +274,7 @@ fn quits_while_a_forward_is_being_opened() {
         engine_links: &links,
         settings_in: &settings,
     };
+    let asks = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let opens = scope.spawn(|| hold(&opening));
         let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -281,6 +282,16 @@ fn quits_while_a_forward_is_being_opened() {
             assert!(std::time::Instant::now() < until, "its ssh never started");
             std::thread::sleep(Duration::from_millis(20));
         }
+        let pid = std::fs::read_to_string(&began).unwrap();
+        // Another asks for the same pool, and waits behind the one being opened.
+        let waits = scope.spawn(|| {
+            asks.store(true, Ordering::Release);
+            hold(&opening)
+        });
+        while !asks.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(500));
         let quits = std::time::Instant::now();
         let_go_of_all();
         assert!(
@@ -288,12 +299,17 @@ fn quits_while_a_forward_is_being_opened() {
             "quitting waited {:?} for the forward",
             quits.elapsed()
         );
-        let pid = std::fs::read_to_string(&began).unwrap();
         let there =
             crate::forklock::output(std::process::Command::new("kill").args(["-0", pid.trim()]))
                 .expect("kill runs");
         assert!(!there.status.success(), "its ssh was left behind");
         assert!(opens.join().unwrap().is_err(), "it opened after all");
+        assert!(waits.join().unwrap().is_err(), "the one behind it opened");
+        assert_eq!(
+            std::fs::read_to_string(&began).unwrap(),
+            pid,
+            "the one behind it started an ssh"
+        );
         assert!(ssh_of("waits").is_none());
     });
     // One opened later opens as ever: letting go of every forward ends those there are.
