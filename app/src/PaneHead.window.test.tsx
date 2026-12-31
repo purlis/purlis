@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { StrictMode } from "react";
+import { Profiler, StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -71,7 +71,14 @@ vi.mock("./SessionPane", async () => {
   };
 });
 
-const render = (ui: React.ReactElement) => renderBare(<StrictMode>{ui}</StrictMode>);
+/** How often React has drawn anything of the window. */
+let draws = 0;
+const render = (ui: React.ReactElement) =>
+  renderBare(
+    <Profiler id="window" onRender={() => (draws += 1)}>
+      <StrictMode>{ui}</StrictMode>
+    </Profiler>,
+  );
 
 afterEach(() => {
   usage = null;
@@ -543,6 +550,26 @@ describe("a narrow pane's head", () => {
     expect(more).toBe(`More for ${NAME}`);
     expect(right).toBe("Split right");
     expect(rest).toEqual([]);
+  });
+
+  it("is drawn only where a part of it comes or goes as its edge is dragged (#11106)", async () => {
+    await aPaneOf(900);
+    /** What each pixel of a drag from one width to another costs in draws. */
+    const drawsFrom = async (from: number, to: number) => {
+      await narrowedTo(from);
+      draws = 0;
+      const by = from < to ? 1 : -1;
+      for (let at = from + by; at !== to + by; at += by) await narrowedTo(at);
+      return draws;
+    };
+
+    // Forty pixels with nothing to drop, and the same with Split down going at 299 on the way.
+    expect(controls()).toContain("Split down");
+    expect(await drawsFrom(900, 860)).toBe(0);
+    expect(await drawsFrom(320, 280)).toBe(1);
+    expect(controls()).not.toContain("Split down");
+    expect(await drawsFrom(280, 320)).toBe(1);
+    expect(controls()).toContain("Split down");
   });
 
   describe("what the chat uses now (#5614)", () => {
