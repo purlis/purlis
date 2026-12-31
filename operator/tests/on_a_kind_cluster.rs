@@ -5289,7 +5289,8 @@ async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
     let wanted = networktry::egress_policy(&runners(), "purlis-system");
     assert_eq!(made.spec, wanted.spec);
 
-    let as_operator = Api::<NetworkPolicy>::namespaced(acting_as(SERVICE_ACCOUNT).await, &runners());
+    let as_operator =
+        Api::<NetworkPolicy>::namespaced(acting_as(SERVICE_ACCOUNT).await, &runners());
     let dry = PatchParams {
         dry_run: true,
         ..PatchParams::default()

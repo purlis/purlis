@@ -981,6 +981,7 @@ fn a_pools_status_names_the_operators_key_and_cluster_and_is_written_until_it_do
             cluster: Some(CLUSTER.to_owned()),
             next_signing_key: None,
             next_signing_key_vouch: None,
+            network_try: None,
         }
     );
     // Written while the pool says anything else, with a next key no longer held taken away.

@@ -225,6 +225,22 @@ spec:
                   the key, and refuses a statement made in any other cluster (#3305).
                 nullable: true
                 type: string
+              networkTry:
+                description: |-
+                  The operator pod a desktop's runner tries, to tell whether the cluster enforces network
+                  policies. It only informs: nothing is decided by it.
+                nullable: true
+                properties:
+                  address:
+                    description: The pod's address. Left out where it is not in a range a try can tell anything of.
+                    nullable: true
+                    type: string
+                  pod:
+                    description: 'The uid of the operator''s pod: an answer is about this pod alone.'
+                    type: string
+                required:
+                - pod
+                type: object
               nextSigningKey:
                 description: |-
                   While a team admin rolls the operator's key, the key it rolls to, spelled as

@@ -155,8 +155,9 @@ pub fn egress_policy(namespace: &str, operator_namespace: &str) -> NetworkPolicy
 
 /// Whether `address` is in one of [`LEFT_OUT_UPSTREAM`].
 fn left_out_upstream(address: IpAddr) -> bool {
-    LEFT_OUT_UPSTREAM.iter().any(|(range, length)| {
-        match (range.parse::<IpAddr>(), address) {
+    LEFT_OUT_UPSTREAM
+        .iter()
+        .any(|(range, length)| match (range.parse::<IpAddr>(), address) {
             (Ok(IpAddr::V4(range)), IpAddr::V4(address)) => {
                 (u32::from(range) ^ u32::from(address)) >> (32 - length) == 0
             }
@@ -164,8 +165,7 @@ fn left_out_upstream(address: IpAddr) -> bool {
                 (u128::from(range) ^ u128::from(address)) >> (128 - length) == 0
             }
             _ => false,
-        }
-    })
+        })
 }
 
 /// **What a Pool's status says of the operator pod a try is made to**: its uid, and its address
