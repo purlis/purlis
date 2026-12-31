@@ -322,7 +322,7 @@ pub fn trusted(socket: &Path, places: &Places<'_>) -> Result<PathBuf, Refused> {
 }
 
 /// Refused where `socket` is longer than this system's sockets can be (`sun_path`, less its
-/// closing zero), which a shorter link to it hides.
+/// closing zero), which a shorter link to it hides, saying what makes it shorter.
 fn fits(socket: &Path) -> Result<(), Refused> {
     let most = if cfg!(target_os = "linux") {
         107
@@ -335,8 +335,9 @@ fn fits(socket: &Path) -> Result<(), Refused> {
     }
     Err(refused(format!(
         "the engine's socket is at {}, a path of {long} bytes, and a socket's path can have at most \
-         {most} on this system, so purlis ran no docker command; have the engine keep its socket \
-         at a shorter path",
+         {most} on this system, so purlis ran no docker command; a shorter link to it doesn't \
+         help: give a Colima or Lima machine a shorter name, or use a Docker whose socket has a \
+         shorter path, such as {SYSTEM_SOCKET}",
         socket.display()
     )))
 }

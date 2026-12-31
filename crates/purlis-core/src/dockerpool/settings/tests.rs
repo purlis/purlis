@@ -366,6 +366,9 @@ fn a_socket_at_a_path_too_long_for_one_is_refused_saying_so() {
     };
     let why = trusted(&system, &places).unwrap_err();
     assert!(why.0.contains("a socket's path can have at most"), "{why}");
+    // What to do, and that the short link there is isn't it.
+    assert!(why.0.contains("a shorter link to it doesn't help"), "{why}");
+    assert!(why.0.contains("a shorter name"), "{why}");
 }
 
 /// **A socket purlis wouldn't use gives way to the next one it would**, where an engine listens
