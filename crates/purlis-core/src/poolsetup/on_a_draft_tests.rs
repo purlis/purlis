@@ -366,6 +366,21 @@ fn a_draft_goes_once_its_pool_is_made_and_pool_setup_stays_on_the_pool() {
     assert_eq!(resumed(&here(config.path())).unwrap().setup.pool, None);
 }
 
+/// An older purlis removes a pool without a word to this file.
+#[test]
+fn pool_setup_on_a_pool_that_is_gone_is_on_none_nor_on_the_next_of_its_name() {
+    let config = config();
+    a_pool_kept(config.path(), "dev-box");
+    choose_pool(config.path(), "dev-box").unwrap();
+    std::fs::remove_file(crate::machine::dir(config.path()).join("runners.json")).unwrap();
+    assert_eq!(resumed(&here(config.path())).unwrap().setup.pool, None);
+
+    a_pool_kept(config.path(), "dev-box");
+    let found = resumed(&here(config.path())).unwrap();
+    assert_eq!(found.setup.pool, None);
+    assert_eq!(found.setup.others, ["dev-box"]);
+}
+
 #[test]
 fn a_pool_removed_is_forgotten_by_the_setup_that_made_it() {
     let config = config();

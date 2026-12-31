@@ -3122,6 +3122,10 @@ pub fn resumed_pressed(here: &Here<'_>, pressed: Option<Pressed>) -> Result<Resu
     let mut found = drafts::all(here.config);
     let choices = On::from((here.config, found.drafts.pop())).choices()?;
     let kept = kept_pools(here.config)?;
+    // A pool gone by another way counts as none, and so does the next one of its name.
+    if let Some(gone) = choices.pool.as_ref().filter(|pool| !kept.contains(pool)) {
+        setup_on::leave(here.config, gone)?;
+    }
     let on = pool_of(&choices, &kept);
     let mut setup = read_pressed(here, on, pressed)?;
     let noticed = on.is_some() && on != choices.pool.as_deref();
