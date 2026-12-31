@@ -3,11 +3,15 @@
 
 import { useCallback, useState } from "react";
 import type { Ask, FontTheme } from "./bindings";
-import { MOVED_JUST_NOW } from "./InboxAsks";
-import { NothingDone, useSettledPlace } from "./inboxRowParts";
+import { useSettledPlace } from "./inboxRowParts";
 import { useProjectShown } from "./projectShown";
 import { Dialog } from "./ui/dialog/Dialog";
+import { Reserved } from "./ui/dialog/Reserved";
 import { Tooltip } from "./ui/tooltip/Tooltip";
+
+/** What a press on the yes says before the question has stood: short, so all of it is read beside
+ *  the answers. */
+const TOO_SOON = "Too soon. Read it, then press again.";
 
 /**
  * What opening this project will put in force, and the question about it.
@@ -73,8 +77,10 @@ export function ApprovePlane({
   const shown = useProjectShown();
   const here = JSON.stringify([shown, ask, yes, fonts]);
   const { drawnAt, tooSoon } = useSettledPlace<HTMLElement>(here);
-  /** The question whose yes was last pressed too early: said on that question alone. */
-  const [early, setEarly] = useState<string>();
+  const settles = fonts === undefined;
+  /** The question whose yes was last pressed too early, and how many presses were: said on that
+   *  question alone, and anew at each, so a screen reader says it again. */
+  const [early, setEarly] = useState<{ here: string; nth: number }>();
   /** The dialog, found from a line in it: its answers are drawn in the family's footer. */
   const inDialog = useCallback(
     (line: HTMLElement | null) =>
@@ -82,7 +88,7 @@ export function ApprovePlane({
     [drawnAt],
   );
   const approve = () => {
-    if (fonts === undefined && tooSoon()) return setEarly(here);
+    if (settles && tooSoon()) return setEarly({ here, nth: (early?.nth ?? 0) + 1 });
     setEarly(undefined);
     onApprove(ask);
   };
@@ -108,13 +114,17 @@ export function ApprovePlane({
         variant: "grants",
         onPress: approve,
       }}
-      // Beside the answers, in the room they leave, so saying it moves neither of them.
+      // Its room is held from the start, so saying it moves nothing.
       summary={
-        early === here ? (
+        settles && (
           <div className="approve-plane-early">
-            <NothingDone said={MOVED_JUST_NOW} />
+            <Reserved as="div" texts={[TOO_SOON]}>
+              <div role="status">
+                {early?.here === here && <span key={early.nth}>{TOO_SOON}</span>}
+              </div>
+            </Reserved>
           </div>
-        ) : undefined
+        )
       }
     >
       {ask.changes.length > 0 && (

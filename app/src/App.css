@@ -2832,15 +2832,17 @@ body {
 .secret-ask-refused {
   white-space: pre-line;
 }
-/* The approval question's early press (`ApprovePlane.tsx`, #11035): it takes only the room its
-   answers leave in the footer, on one line, so saying it moves neither of them. */
-.approve-plane-early {
-  contain: inline-size;
+/* The approval question's early press (`ApprovePlane.tsx`, #11035): never cut, so it wraps in the
+   room its answers leave, and where that is too narrow it has a line over them. The room is held
+   while nothing is said (`Reserved`), so saying it moves nothing. */
+[data-scope="dialog"][data-part="footer"]:has(.approve-plane-early) {
+  flex-wrap: wrap;
 }
-.approve-plane-early > .inbox-refused {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+[data-scope="dialog"][data-part="summary"]:has(> .approve-plane-early) {
+  flex: 1 1 12rem;
+  overflow: visible;
+  color: var(--text-secondary);
+  white-space: normal;
 }
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */

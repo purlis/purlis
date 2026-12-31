@@ -1727,6 +1727,10 @@ answer has landed. It holds no content of its own (the first is an open prerequi
 | `cancel`, `main`, `alternative`              | the answers, as the family's, whose `onPress` may return a promise          |
 | `summary`, `size`, `className`, `afterClose` | as a dialog's                                                               |
 
+- **One question that comes by itself is not one**: a project's approval (`ApprovePlane.tsx`).
+  It follows the person's own opening of a project, so it is up at once rather than after a quiet
+  window, and only its yes waits `SETTLE_MS`, by the Inbox rows' `useSettledPlace`; Cancel
+  answers at once (#11035).
 - **Stories hold it** (`RaisedAlert.stories.tsx`): raised with no press, a press before it
   settles refused, Esc keeping the rules; and its content changing while it is up, in Chromium
   and WebKit, with axe.
