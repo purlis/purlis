@@ -15,6 +15,7 @@ use purlis_core::forge::proxy::{
 use purlis_core::secrets::keyring::Secret;
 
 use super::*;
+use crate::anystep::AnyStep;
 use crate::forgeroute::owning_by_the_record;
 
 mod into_a_base;
@@ -310,6 +311,108 @@ fn a_chat_above_merges_its_tasks_head_only_once_it_is_vouched_for() {
     );
     world.said(STEWARD, Verdict::Ready);
     assert_eq!(world.merges(STEWARD), Came::Carried);
+}
+
+/// The steward's task gave a task of its own, which pushed the head: the steward is two steps above
+/// it.
+fn two_steps_below() -> World {
+    let world = World::new(vec![
+        mine(STEWARD),
+        dispatched(TASK, STEWARD),
+        dispatched(BELOW, STEWARD),
+        mine(ANOTHER),
+    ])
+    .titled(BELOW, "the builder");
+    world.dispatches(STEWARD, TASK);
+    world.dispatches(TASK, BELOW);
+    world.pushes(BELOW);
+    world.cut()
+}
+
+/// R-248: a vouch from two steps above stays as the project takes `[merge_lineage]` out, and counts
+/// for that chat's own merge at the same head once it is back.
+#[test]
+fn a_vouch_stays_after_merge_lineage_is_taken_out_and_counts_once_it_is_back() {
+    let world = two_steps_below();
+    let any_step = AnyStep::accepted(&world.project);
+    assert!(
+        matches!(world.merges(STEWARD), Came::Refused(said) if said.contains("no ready vouch")),
+        "its reach is its own, and the vouch is what it wants"
+    );
+    world.said(STEWARD, Verdict::Ready);
+    assert_eq!(world.merges(STEWARD), Came::Carried, "with the key");
+    let vouched = world.vouches();
+    assert_eq!(vouched.len(), 1);
+
+    any_step.taken_out();
+    assert_eq!(world.vouches(), vouched, "it stays");
+    // The merge's reach is the key's; whose vouch counts never was.
+    assert_eq!(world.at_the_merge(), ready(STEWARD));
+    assert_eq!(world.merges(TASK), Came::Carried, "one step above");
+    assert_eq!(
+        world.merges(STEWARD),
+        Came::Asked(
+            "Held whatever `guards.merge` says: this chat is above `a chat`, but more than one \
+             step."
+                .to_owned()
+        ),
+        "without it"
+    );
+
+    any_step.put_back();
+    assert_eq!(world.vouches(), vouched);
+    assert_eq!(world.merges(STEWARD), Came::Carried, "it counts again");
+}
+
+/// R-241: a merge held for want of the key alone is told from one that something else holds too.
+#[test]
+fn a_merge_only_the_key_holds_is_told_from_one_that_wants_more() {
+    let alone = |world: &World| {
+        let recorded = ConfirmedRecorded::new(world.config.path().to_owned());
+        let sha = head_sha();
+        let head = HeadToMerge {
+            host: HOST,
+            repo_id: REPO_ID,
+            branch: BRANCH,
+            sha: &sha,
+            request: Some(REQUEST),
+            base_ref: Some("main"),
+        };
+        recorded.standing(&world.project, STEWARD, &head, &world.open)
+    };
+    let not_the_reach = |at: &createdbranches::AtMerge| {
+        use createdbranches::{NotOwned, Standing};
+        match &at.standing {
+            Standing::Not(Some(NotOwned::MoreThanOneStep { the_key_alone, .. })) => *the_key_alone,
+            other => panic!("{other:?}"),
+        }
+    };
+    let world = two_steps_below();
+    assert!(not_the_reach(&alone(&world)), "its branch and its lineage");
+
+    // Another chat's record holds the base: said with the reach, for the proxy to weigh.
+    let base = CreatedBranch {
+        host: HOST.to_owned(),
+        repo: REPO.to_owned(),
+        repo_id: Some(REPO_ID),
+        branch: "main".to_owned(),
+        tip: "cd".repeat(20),
+        fast_forward_only: false,
+    };
+    assert_eq!(alone(&world).base, None);
+    createdbranches::record_via(
+        world.config.path(),
+        &world.project_id(),
+        ANOTHER,
+        &[base],
+        Some(Via::Route),
+    )
+    .expect("recorded");
+    assert!(alone(&world).base.is_some());
+
+    let world = two_steps_below().denies_lineage();
+    world.pushes(BELOW);
+    assert!(!not_the_reach(&alone(&world)), "lineage is denied");
 }
 
 /// R-260: denying lineage leaves a chat its own head, and the asking chat its vouch for it.

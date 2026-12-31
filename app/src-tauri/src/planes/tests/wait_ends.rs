@@ -650,9 +650,10 @@ fn a_request_that_ends_as_the_person_closes_its_task_is_not_said_to_be_still_ope
     }
 }
 
-/// The merge rule is one step (`dispatchrecord::link_on`), whatever `[merge_lineage]` says.
+/// Who can still merge is the merge rule's to say (`dispatchrecord::link_on`): with
+/// `[merge_lineage]` a chat two steps above can, and without it only the person.
 #[test]
-fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_request() {
+fn a_chat_two_steps_above_a_waiting_task_can_merge_its_request_only_with_merge_lineage() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, held, _updates) = a_project(&host, dir.path());
@@ -660,13 +661,14 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
     let asker = a_working_task(&held, dir.path(), top);
     let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
     closes(&held, asker);
-    let _any_step = AnyStep::accepted(held.root());
-
-    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
-    assert_eq!(
-        (ending.can_merge, ending.any_can_merge),
-        (None, Some(false))
-    );
+    let any_step = AnyStep::accepted(held.root());
+    let who_can = || {
+        let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+        (ending.can_merge, ending.any_can_merge)
+    };
+    assert_eq!(who_can(), (Some(name(&held, top)), Some(true)));
+    any_step.taken_out();
+    assert_eq!(who_can(), (None, Some(false)));
 
     // Told on this thread, where the setting is in force.
     let closing = crate::waitends::Closing::of(&held, task).expect("it waits");
@@ -695,8 +697,7 @@ fn a_waiting_task_waits_on_after_the_project_takes_merge_lineage_out() {
     crate::waitends::look(&held, true);
     assert!(sleeps(&host, &held, task), "it waits with the key");
 
-    drop(any_step);
-    assert!(!purlis_core::enforcement::Settings::read(held.root()).merge_lineage);
+    any_step.taken_out();
     crate::waitends::look(&held, true);
 
     assert!(sleeps(&host, &held, task), "it waits on without it");

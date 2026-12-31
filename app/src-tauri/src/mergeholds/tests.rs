@@ -95,6 +95,8 @@ struct Fake {
     /// Whether chat 4's merges are held only because this machine has not accepted the
     /// project's policy (#9845, #7779).
     unaccepted: bool,
+    /// Whether the project's `[merge_lineage]` waits for its Accept (R-241).
+    key_unaccepted: bool,
     /// What purlis's records say of request 12, and `None` where they were not read (#10656).
     says: Mutex<Option<mergehold::Recorded>>,
     /// How each read of the records was to judge a ready vouch.
@@ -192,6 +194,7 @@ impl Fake {
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
+            key_unaccepted: false,
             says: Mutex::new(Some(mergehold::Recorded::default())),
             judged: Mutex::new(Vec::new()),
             clock: Mutex::new(None),
@@ -248,6 +251,9 @@ impl Project for Fake {
     }
     fn merges_unaccepted(&self, chat: u32) -> bool {
         self.unaccepted && chat == 4
+    }
+    fn key_unaccepted(&self, chat: u32) -> bool {
+        self.key_unaccepted && chat == 4
     }
     fn is_open(&self, chat: u32) -> bool {
         self.open && (chat == 4 || self.also_open.contains(&chat))
@@ -547,6 +553,44 @@ fn a_merges_row_stops_saying_the_policy_is_unaccepted_once_it_is_accepted() {
     project.unaccepted = false;
     assert_eq!(project.holds.every().len(), 1, "the ask still waits");
     assert!(!row(&project), "accepted: its row no longer says so");
+}
+
+/// R-241: a merge that wants only the key says on its row that its Accept waits, and stops saying it
+/// once the person accepts it. One that wants something else too, or that another rule held, says
+/// nothing of it.
+#[test]
+fn a_merge_held_only_for_the_accept_of_merge_lineage_says_so_on_its_row() {
+    use purlis_core::forge::createdbranches::NotOwned;
+    use purlis_core::forge::proxy::MergeHeldBy;
+    let beyond = |the_key_alone| MergeHeldBy::NotOwned {
+        why: Some(NotOwned::MoreThanOneStep {
+            owner: Some("the builder".to_owned()),
+            the_key_alone,
+        }),
+        request: 12,
+    };
+    let row =
+        |project: &Fake| match crate::asking::merge_hold(&super::waiting_now(project)[0]).answer {
+            crate::asking::AnswerPath::MergeHold { facts, .. } => (facts.key_only, facts.reason),
+            other => panic!("{other:?}"),
+        };
+    for (why, waits, says) in [
+        (beyond(true), true, true),
+        (beyond(false), true, false),
+        (MergeHeldBy::HeadUnread, true, false),
+        (beyond(true), false, false),
+    ] {
+        let mut project = Fake::new();
+        project.key_unaccepted = waits;
+        let within = mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN;
+        let asked = super::answer_within(&project, &project.ask(12), within, Some(&why));
+        assert!(matches!(asked, Answer::MergeHeld { .. }), "{asked:?}");
+        let (key_only, reason) = row(&project);
+        assert_eq!(key_only, says, "{why:?}, waits: {waits}");
+        assert_eq!(reason, Some(why.said()), "the rule is said first");
+        project.key_unaccepted = false;
+        assert!(!row(&project).0, "accepted");
+    }
 }
 
 #[test]

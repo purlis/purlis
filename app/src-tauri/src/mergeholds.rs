@@ -64,6 +64,7 @@ use std::sync::{Mutex, PoisonError, Weak};
 use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
+use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance};
 use purlis_core::forge::mergestands::Stands;
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::{MergeHeldBy, MergeWaits};
@@ -957,8 +958,9 @@ pub(crate) fn waits_in(
 /// **Every merge ask of `project` that waits, oldest first, as its row says it now** (#9845):
 /// an ask raised while this machine had not accepted the project's policy is asked again
 /// whether it still has not ([`Project::merges_unaccepted`]), so its row stops saying so once
-/// the person presses Accept. Each chat purlis's records name is called what the person calls it
-/// now (#10656).
+/// the person presses Accept. So is one that only the project's `[merge_lineage]` would let through
+/// (R-241, [`Project::key_unaccepted`]). Each chat purlis's records name is called what the person
+/// calls it now (#10656).
 pub(crate) fn waiting_now(project: &dyn Project) -> Vec<mergehold::Waits> {
     project
         .holds()
@@ -966,6 +968,9 @@ pub(crate) fn waiting_now(project: &dyn Project) -> Vec<mergehold::Waits> {
         .into_iter()
         .map(|mut one| {
             one.unaccepted = one.unaccepted && project.merges_unaccepted(one.session);
+            let held_by = one.recorded.reason.as_ref();
+            one.key_only = held_by.is_some_and(MergeHeldBy::is_the_key_alone)
+                && project.key_unaccepted(one.session);
             one.names = one
                 .recorded
                 .chats()
@@ -985,6 +990,12 @@ pub(crate) trait Project {
     /// project's policy** (#9845, #7779), as its forge route reads it
     /// ([`purlis_core::forge::mergestance::MergeStance::unaccepted`]): its ask's row says so.
     fn merges_unaccepted(&self, _chat: u32) -> bool {
+        false
+    }
+    /// **Whether the project's committed `[merge_lineage]` waits for the person's Accept**, as chat
+    /// `chat`'s forge route reads it
+    /// ([`purlis_core::forge::mergestance::MergeStance::key_unaccepted`]).
+    fn key_unaccepted(&self, _chat: u32) -> bool {
         false
     }
     /// Whether chat `chat` is one this app has open.
@@ -1089,23 +1100,25 @@ pub(crate) trait Project {
     }
 }
 
+/// The stance chat `chat`'s forge route reads, from the records its hook's answer is made from.
+fn stance_of(held: &Held, chat: u32) -> Option<PolicyMergeStance> {
+    let id = held.chats().id_of(chat)?;
+    let chain = held.chats().chain_floor(chat);
+    let floors = held.chats().route_floors(&id, chain.as_deref());
+    Some(PolicyMergeStance::for_chat(Held::root(held), floors))
+}
+
 impl Project for Held {
     fn root(&self) -> &Path {
         Held::root(self)
     }
 
     fn merges_unaccepted(&self, chat: u32) -> bool {
-        use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance};
-        let Some(id) = self.chats().id_of(chat) else {
-            return false;
-        };
-        // The stance the chat's route reads, from the records its hook's answer is made from.
-        let chain = self.chats().chain_floor(chat);
-        PolicyMergeStance::for_chat(
-            Held::root(self),
-            self.chats().route_floors(&id, chain.as_deref()),
-        )
-        .unaccepted()
+        stance_of(self, chat).is_some_and(|stance| stance.unaccepted())
+    }
+
+    fn key_unaccepted(&self, chat: u32) -> bool {
+        stance_of(self, chat).is_some_and(|stance| stance.key_unaccepted())
     }
 
     fn is_open(&self, chat: u32) -> bool {

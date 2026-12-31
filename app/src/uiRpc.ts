@@ -10598,6 +10598,11 @@ export type MergeShown = {
 	 */
 	unaccepted: boolean,
 	/**
+	 *  **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+	 *  nothing else holds it, and the row says the Accept is what is missing.
+	 */
+	key_only: boolean,
+	/**
 	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
 	 *  first. None where `guards.merge` alone holds it.
 	 */

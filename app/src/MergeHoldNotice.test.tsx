@@ -63,6 +63,7 @@ const FACTS: MergeShown = {
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
   pushes_unread: null,
