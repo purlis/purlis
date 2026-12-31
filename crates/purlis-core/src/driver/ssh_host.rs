@@ -493,6 +493,9 @@ impl Driver for OnSshHost {
         }
         sshhost::name_free(config, pool.name())?;
         let reach = self.reach(pool).map_err(Refused::Other)?;
+        // Before anything is sent there: a sign-in refused is said as Docker's setup says it.
+        connect::signs_in(&reach)
+            .map_err(|why| Refused::Other(crate::poolsetup::connect_said(&why)))?;
         let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         let pinned = paired(&reach, &binary, desktop)?;
         // Paired with this desktop, so no other one's add is under way there. Everything refused

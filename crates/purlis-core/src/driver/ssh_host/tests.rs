@@ -196,6 +196,33 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     );
 }
 
+/// **A sign-in the machine refuses is said with its way out, as Docker's setup says it, and nothing
+/// is installed there**: only the sign-in and the contact that follows it are run.
+#[test]
+fn a_machine_that_refuses_the_sign_in_says_what_to_do_and_is_sent_nothing() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let far = machine.far.path().display();
+    // Refuses each sign-in, and shows the pinned key to a contact that signs in with nothing.
+    let ssh = format!(
+        "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$last\" >> {far}/ssh.log\n\
+         for a; do case $a in StrictHostKeyChecking=yes) exit 255;; UserKnownHostsFile=*)\n\
+         f=$(printf %s \"$a\" | sed 's/^UserKnownHostsFile=\"//; s/\"$//');; esac; done\n\
+         echo 'purlis-first-contact {}' > \"$f\"\nexit 255\n",
+        a_host_key().spelled()
+    );
+    std::fs::write(machine.far.path().join("ssh"), ssh).unwrap();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let why = machine
+        .adding(&runner, 0)
+        .prepare(&a_desktop())
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("didn't accept your sign-in"), "{why}");
+    assert!(why.contains("ssh-add"), "{why}");
+    assert_eq!(machine.said_to("ssh.log"), "true\ntrue\n");
+}
+
 /// Ruling 10 on #7180 (#10268): a machine on an older kernel is added all the same. Its host is
 /// told the version it was accepted at, and the pool keeps it, so it can say which rules are off.
 #[test]

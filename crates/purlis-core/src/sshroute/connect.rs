@@ -680,8 +680,65 @@ pub fn probe(
     socket_found(ssh, route, pool, key, settings_in, &resolved.user, gone)
 }
 
-/// [`probe`], with `gone` saying what a machine is that let nobody in and then showed no key,
-/// from what ssh said of the sign-in.
+/// **Whether the machine `reach` names lets the person in**, held to its pinned key: what a sign-in
+/// that failed found ([`Finding::SignInRefused`], [`Finding::KeyChanged`],
+/// [`Finding::KeyNotChecked`]), as [`probe`] finds it for Docker. Nothing else is run there.
+pub fn signs_in(reach: &super::Reach) -> Result<(), Finding> {
+    let gone = |said| Finding::KeyNotChecked {
+        host: reach.route.host().to_owned(),
+        said,
+    };
+    signed_in(
+        &reach.ssh,
+        &reach.route,
+        &reach.pool,
+        &reach.key,
+        &reach.settings_in,
+        gone,
+    )
+    .map(drop)
+}
+
+/// **A sign-in under `key`**, and the pinned `known_hosts` it was made with, in its run folder, for
+/// what is run next. `gone` says what a machine is that let nobody in and then showed no key, from
+/// what ssh said of the sign-in.
+fn signed_in(
+    ssh: &Path,
+    route: &Route,
+    pool: &str,
+    key: &HostKey,
+    settings_in: &Path,
+    gone: impl FnOnce(String) -> Finding,
+) -> Result<(crate::dockerpool::settings::RunFolder, PathBuf), Finding> {
+    let host = || route.host().to_owned();
+    let folder =
+        crate::dockerpool::settings::run_folder(settings_in).map_err(|why| Finding::Here(why.0))?;
+    let known_hosts = folder
+        .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
+        .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
+    let ran = super::run(
+        ssh,
+        &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
+    )
+    .map_err(Finding::Here)?;
+    if ran.code == Some(0) {
+        return Ok((folder, known_hosts));
+    }
+    // Met again with nothing pinned: a key other than this one is said as such, and only a
+    // machine that shows this one has refused the sign-in. ssh ends the same way where a
+    // jump host or a VPN is down, which waiting mends, so that is never called a refusal.
+    Err(match first_contact(ssh, route, settings_in)? {
+        Ok(now) if now != *key => Finding::KeyChanged {
+            host: host(),
+            pinned: key.clone(),
+            now,
+        },
+        Ok(_) => Finding::SignInRefused { host: host() },
+        Err(_) => gone(ran.said),
+    })
+}
+
+/// [`probe`], with `gone` as [`signed_in`] takes it.
 fn socket_found(
     ssh: &Path,
     route: &Route,
@@ -692,30 +749,7 @@ fn socket_found(
     gone: impl FnOnce(String) -> Finding,
 ) -> Result<Route, Finding> {
     let host = || route.host().to_owned();
-    let folder =
-        crate::dockerpool::settings::run_folder(settings_in).map_err(|why| Finding::Here(why.0))?;
-    let known_hosts = folder
-        .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
-        .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let signed_in = super::run(
-        ssh,
-        &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
-    if signed_in.code != Some(0) {
-        // Met again with nothing pinned: a key other than this one is said as such, and only a
-        // machine that shows this one has refused the sign-in. ssh ends the same way where a
-        // jump host or a VPN is down, which waiting mends, so that is never called a refusal.
-        return Err(match first_contact(ssh, route, settings_in)? {
-            Ok(now) if now != *key => Finding::KeyChanged {
-                host: host(),
-                pinned: key.clone(),
-                now,
-            },
-            Ok(_) => Finding::SignInRefused { host: host() },
-            Err(_) => gone(signed_in.said),
-        });
-    }
+    let (_folder, known_hosts) = signed_in(ssh, route, pool, key, settings_in, gone)?;
     let probed = super::run(
         ssh,
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
