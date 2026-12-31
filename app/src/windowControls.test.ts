@@ -146,6 +146,9 @@ const UNLINKED: Readonly<Record<string, string>> = {
   // A merge refused for want of a press asked once more, or for a ruleset that changed, is shown
   // on the merge row and its pane, beside the Merge it names (Q269).
   "crates/purlis-core/src/mergehold.rs: Merge": BESIDE,
+  // Whether network policies are enforced, said on the line that Check again stands on
+  // (`NetworkPolicies.tsx`).
+  "crates/purlis-core/src/networktry.rs: Check": BESIDE,
   "crates/purlis-core/src/personaverbs/select.rs: Allow": CHAT,
   "crates/purlis-core/src/pieceupdate.rs: Trust these clones": TRUST_THESE,
   // Followed only by `purlis` in a terminal (`follow_while`); the window's own sign-in draws
