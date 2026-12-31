@@ -5334,6 +5334,12 @@ export const commands = {
 	 */
 	setClusterPoolContext: (name: string, kubeconfig: string | null, context: string) => typedError<null, string>(__TAURI_INVOKE("set_cluster_pool_context", { name, kubeconfig, context })),
 	/**
+	 *  **Check again: the cluster pool `name`'s own runner tries whether network policies are enforced
+	 *  now**, and what it found is kept for every place that shows it. Refused, with why, where the
+	 *  runner doesn't pass a link's own check. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	checkClusterPoolNetwork: (name: string) => typedError<null, string>(__TAURI_INVOKE("check_cluster_pool_network", { name })),
+	/**
 	 *  **The person marks the cluster pool `name` as their own, or takes the mark back** (#4071, the
 	 *  person's ruling of 2026-10-30). The window's alone (`ui::WINDOW_ONLY`): no chat, Pool or
 	 *  operator reaches it. Taken back, every login opted in on the pool is forgotten, so a later
@@ -7020,6 +7026,8 @@ export const PERSONA_SCOPE_KEY = "persona/" as const;
 export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
+
+export const POOL_NETWORK_CHECKED = "pool-network-checked" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
@@ -10189,6 +10197,8 @@ export type ClusterPoolRow = {
 	operator_key: string,
 	/**  Whether the person marked it as their own (#4071). */
 	owned: boolean,
+	/**  Whether its cluster enforces network policies, as its runner last found it. */
+	network: PoolSetupCheck,
 };
 
 /**  What a palette command does. */
@@ -17693,9 +17703,9 @@ export type PoolSetupCa = {
 	file: string,
 };
 
-/**  One line of what Try it checks (#4483): `ok`, `missing`, `todo` or `skip`. */
+/**  One line of what a step checks (#4483): `ok`, `missing`, `todo`, `skip` or `warn`. */
 export type PoolSetupCheck = {
-	/**  What it checks: `chat`, `signins` or `identity`. */
+	/**  What it checks: `cluster`, `chat`, `signins`, `identity`, `link` or `network`. */
 	about: string,
 	verdict: string,
 	title: string,

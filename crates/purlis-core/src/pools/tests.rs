@@ -3615,6 +3615,104 @@ mod cluster {
         assert!(refused.to_string().contains("no longer keeps"), "{refused}");
     }
 
+    /// The operator's pod `pod` answers a try at `address`, as the Pool's status says it.
+    fn answers_a_try(cluster: &FakeCluster, pod: &str, address: Option<&str>) {
+        let pool = std::fs::read_to_string(cluster.path("pool.json")).unwrap();
+        let mut pool: serde_json::Value = serde_json::from_str(&pool).unwrap();
+        pool["status"]["networkTry"] = serde_json::json!({"pod": pod, "address": address});
+        cluster.write("pool.json", &pool.to_string());
+    }
+
+    /// What the pool `team`'s kept answer says now.
+    fn network(config: &Path) -> crate::networktry::Said {
+        let pools = runners::cluster_pools(config).unwrap();
+        let team = pools.iter().find(|pool| pool.name() == "team").unwrap();
+        crate::networktry::said_of(config, team, runners::now())
+    }
+
+    fn tries(cluster: &FakeCluster) -> usize {
+        cluster.calls().matches("--network-try").count()
+    }
+
+    /// **At a link the pool's own runner tries the network once**, at the operator pod its Pool
+    /// names, and what it found is kept; another operator pod drops the answer and is tried.
+    #[test]
+    fn a_runner_tries_the_network_at_its_link_and_again_for_another_operator_pod() {
+        use crate::networktry::Answer;
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added(config.path(), &cluster);
+        let kubectl = cluster.kubectl();
+        let link = || crate::networktry::at_a_link(config.path(), &kubectl, "team").unwrap();
+        assert_eq!(network(config.path()), crate::networktry::Said::not_yet());
+
+        answers_a_try(&cluster, "pod-a", Some("10.244.0.7"));
+        cluster.write("tried.txt", "{\"rounds\":[[true,false,true]]}\n");
+        link();
+        assert_eq!(network(config.path()).answer, Answer::Enforced);
+        assert!(
+            cluster.calls().contains("bridge --network-try 10.244.0.7"),
+            "{}",
+            cluster.calls()
+        );
+        link();
+        assert_eq!(tries(&cluster), 1, "the answer still counts");
+
+        // Pool setup reads the Pool, and finds another pod answers there now.
+        answers_a_try(&cluster, "pod-b", Some("10.244.0.8"));
+        assert_eq!(
+            pin_now(config.path(), &kubectl, "team", runners::now()),
+            PinNow::Holds
+        );
+        assert_eq!(network(config.path()).answer, Answer::NotChecked);
+        cluster.write(
+            "tried.txt",
+            "{\"rounds\":[[true,true,true],[true,true,true]]}\n",
+        );
+        link();
+        assert_eq!(tries(&cluster), 2);
+        assert_eq!(network(config.path()).answer, Answer::NotEnforced);
+
+        runners::forget_pool(config.path(), "team").unwrap();
+        assert!(
+            !crate::machine::dir(config.path())
+                .join(crate::networktry::FILE)
+                .exists(),
+            "the answer goes with its pool"
+        );
+    }
+
+    /// An operator older than the try, or at an address it tells nothing at, runs nothing on the
+    /// runner; a runner that doesn't know the command, or prints anything else, is not checked.
+    #[test]
+    fn what_a_try_cannot_tell_is_not_checked() {
+        use crate::networktry::Answer;
+        let tried = |names: Option<Option<&str>>, printed: Option<&str>| {
+            let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+            added(config.path(), &cluster);
+            if let Some(address) = names {
+                answers_a_try(&cluster, "pod-a", address);
+            }
+            if let Some(printed) = printed {
+                cluster.write("tried.txt", printed);
+            }
+            crate::networktry::again(config.path(), &cluster.kubectl(), "team").unwrap();
+            let said = network(config.path());
+            assert_eq!(said.answer, Answer::NotChecked, "{said:?}");
+            (tries(&cluster), said.more)
+        };
+        let (ran, more) = tried(None, None);
+        assert_eq!(ran, 0);
+        assert!(more.contains("older than this check"), "{more}");
+        let (ran, more) = tried(Some(None), None);
+        assert_eq!(ran, 0);
+        assert!(more.contains("can't use"), "{more}");
+        for printed in [None, Some("{\"rounds\":[[false,false,false]]}"), Some("?")] {
+            let (ran, more) = tried(Some(Some("10.244.0.7")), printed);
+            assert_eq!(ran, 1);
+            assert!(more.contains("no clear answer"), "{more}");
+        }
+    }
+
     #[test]
     fn a_mark_taken_back_or_a_runner_changed_while_the_cluster_was_asked_sends_nothing() {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());

@@ -3709,7 +3709,8 @@ pub enum PinNow {
 
 /// **[`PinNow`] for the cluster pool `name`** at `now`, read through its own copy of its context.
 /// Only reads: a roll the pinned key vouches for is followed where a link checks it
-/// ([`before_cluster_link`]), never here.
+/// ([`before_cluster_link`]), never here. What its runner found of the network policies is
+/// dropped where the Pool names another operator pod now.
 pub fn pin_now(
     config_root: &Path,
     kubectl: &crate::clusterpool::Kubectl,
@@ -3732,6 +3733,7 @@ pub fn pin_now(
         Ok(seen) => seen,
         Err(why) => return unread(why.to_string()),
     };
+    crate::networktry::seen(config_root, name, &seen);
     if seen.cluster.as_deref() != Some(pinned.cluster.as_str()) {
         return PinNow::OtherCluster;
     }
@@ -3900,7 +3902,8 @@ pub fn telling_of_minting(tell: Box<dyn Fn() + Send + Sync>) {
     let _ = TOLD_OF_MINTING.set(tell);
 }
 
-/// **Tells the runner of the cluster pool `name` of its mint port, off the link's way** (#4330): a
+/// **Tells the runner of the cluster pool `name` of its mint port, then has it try whether its
+/// network policies are enforced where that is due, off the link's way** (#4330): a
 /// runner that went unbuilt for it at pairing comes to use the port. Nothing waits on it, and what
 /// fails is tried at the next link: until then the runner asks this desktop, with the person's Ask.
 fn tells_the_mint_port_again(
@@ -3915,6 +3918,9 @@ fn tells_the_mint_port_again(
         .spawn(move || {
             if let Err(why) = told_at_a_link(&config_root, &kubectl, &name) {
                 tracing::info!("purlis: pool {name}'s runner was not told of its mint port: {why}");
+            }
+            if let Err(why) = crate::networktry::at_a_link(&config_root, &kubectl, &name) {
+                tracing::info!("purlis: pool {name}'s network policies were not checked: {why}");
             }
         });
     if let Err(why) = spawned {

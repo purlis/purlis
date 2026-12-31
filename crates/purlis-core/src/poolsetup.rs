@@ -264,6 +264,8 @@ pub enum Verdict {
     Missing,
     Todo,
     Skip,
+    /// It holds nothing up, and the person may want to know.
+    Warn,
 }
 
 /// **One line of what Try it checks** (#4483): what, how it came out, and why where it didn't.
@@ -293,6 +295,8 @@ pub enum CheckOf {
     Identity,
     /// The link's round trip to a pool on another machine (#6272, ADR 0123 §6).
     Link,
+    /// Whether the cluster enforces network policies, as a runner found it.
+    Network,
 }
 
 /// One step as it stands.
@@ -308,7 +312,8 @@ pub struct Step {
     pub skippable: bool,
     /// See what this does, where the step has commands of its own.
     pub see: Option<See>,
-    /// What it checks, for Try it: a skipped step reads "works, except for this" (Q32).
+    /// What it checks, for Try it: a skipped step reads "works, except for this" (Q32). On a
+    /// cluster, Check the cluster and Pool have theirs.
     pub checks: Vec<Check>,
     /// **A second way on**, beside `next` (ADR 0123 §6): on Where, the other kind.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1357,6 +1362,12 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
         && check.state != StepState::Later
     {
         check.checks = cluster::checks_of(facts);
+    }
+    if kind == Kind::Cluster
+        && facts.pool.is_some()
+        && let Some(step) = steps.iter_mut().find(|step| step.id == StepId::Pool)
+    {
+        step.checks = vec![cluster::network_of(facts)];
     }
     let kept = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref());
     Setup {
@@ -2978,6 +2989,12 @@ pub fn doctored(here: &Here<'_>) -> Result<Resumed, Refused> {
                 .find(|one| one.name() == name)
         })
         .filter(runners::Pool::on_another_machine);
+    // A cluster pool's own runner tries the cluster's network policies again.
+    if let (Some(name), Ok(kubectl)) = (pool_of(&choices, &kept), here.kubectl)
+        && let Err(why) = crate::networktry::again(here.config, kubectl, name)
+    {
+        tracing::info!("purlis: pool {name}'s network policies were not checked again: {why}");
+    }
     let pressed = match (pool, here.docker) {
         (Some(pool), Some(docker)) => doctoring::check(docker, &pool).err().map(Pressed::Found),
         _ => None,

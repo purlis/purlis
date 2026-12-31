@@ -61,6 +61,14 @@ const a_cluster_pool = (name: string): ClusterPoolRow => ({
   namespace: "op",
   operator_key: OPERATOR_KEY,
   owned: false,
+  network: {
+    about: "network",
+    verdict: "ok",
+    title: "Network policies are enforced",
+    more: "Checked from a runner 5 minutes ago.",
+    took_ms: null,
+    waiting_on: null,
+  },
 });
 
 let pools: PoolRow[];

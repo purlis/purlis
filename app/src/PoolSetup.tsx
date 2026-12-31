@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Loader2 } from "lucide-react";
 import {
   commands,
+  POOL_NETWORK_CHECKED,
   type PlaneId,
   type PoolSetupAction,
   type PoolSetupContexts,
@@ -13,6 +14,7 @@ import {
   type PoolSetupShown,
   type PoolSetupStep,
 } from "./bindings";
+import { listen, untilStopped } from "./here";
 import { Notice } from "./Notice";
 import { askNewChatOnPool } from "./settings/links";
 import {
@@ -545,6 +547,17 @@ function PoolSetupGuide({
     };
   }, [reread]);
 
+  // A new runner checks the network policies by itself, once it is up.
+  useEffect(
+    () =>
+      untilStopped(
+        listen(POOL_NETWORK_CHECKED, () => {
+          if (reading.current === 0) reread();
+        }),
+      ),
+    [reread],
+  );
+
   const shown = read.state === "read" ? read.shown : undefined;
   const madeHere = shown?.pool ?? null;
   useEffect(() => onPool(madeHere), [onPool, madeHere]);
@@ -745,6 +758,7 @@ function PoolSetupGuide({
               <CheckStep
                 step={step}
                 plane={plane}
+                pool={setup.pool}
                 onNext={() => after("check")}
                 onRecheck={reread}
               />

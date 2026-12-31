@@ -4227,6 +4227,8 @@ fn commands() -> Builder<tauri::Wry> {
             "POOL_MINTS_WITHOUT_ASKING",
             clusterpools::POOL_MINTS_WITHOUT_ASKING,
         )
+        // The event a cluster pool's network policies were checked on.
+        .constant("POOL_NETWORK_CHECKED", clusterpools::POOL_NETWORK_CHECKED)
         // The event a pool's pin found changed, or holding again, raises its Notice on (#6270).
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
@@ -5165,6 +5167,13 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::pools::telling_of_minting(Box::new(move || {
                     let _ = window.emit(clusterpools::POOL_MINTS_WITHOUT_ASKING, ());
+                }));
+            }
+            // Every view of a pool says what its runner found of the network policies.
+            {
+                let window = app.handle().clone();
+                purlis_core::networktry::telling(Box::new(move || {
+                    let _ = window.emit(clusterpools::POOL_NETWORK_CHECKED, ());
                 }));
             }
             // A pool's pin found changed, or holding again, raises or puts away its Notice

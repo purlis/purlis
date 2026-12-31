@@ -2167,6 +2167,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
                 "/nonexistent-home/op/.config/purlis/sandbox-grants/pool-allows.json.lock"
             ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/network-checks.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
@@ -2199,6 +2200,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
                 "/nonexistent-home/op/.config/charter/sandbox-grants/pool-allows.json.lock"
             ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/network-checks.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),

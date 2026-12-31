@@ -258,7 +258,52 @@ fn an_installed_operator_shows_check_and_install_done_with_what_was_found() {
         "{check:#?}"
     );
     assert_eq!(check.checks[0].title, "purlis's cluster operator runs");
+    // No runner is up before there is a pool, so nothing has tried the network.
+    assert_eq!(
+        (check.checks[1].about, check.checks[1].verdict),
+        (CheckOf::Network, Verdict::Skip)
+    );
+    assert_eq!(check.checks[1].title, "Network policies not checked yet");
     assert_eq!(setup.at, Some(StepId::Pool));
+}
+
+/// **What the pool's runner found of the network policies is said on Check the cluster and on
+/// Pool alike**, and an answer of not enforced only warns: every step stands as it did.
+#[test]
+fn network_policies_not_enforced_warn_on_both_steps_and_stop_none() {
+    use crate::networktry::{Answer, Said};
+    let with = |answer| {
+        let mut facts = on_a_cluster(operator_runs(&["team"]));
+        let mut pool = a_cluster_pool(true, false, SignIns::NotAsked);
+        pool.cluster.as_mut().unwrap().network = Said {
+            answer,
+            title: "What was found".into(),
+            more: "What it means.".into(),
+        };
+        facts.pool = Some(pool);
+        of(Kind::Cluster, &facts, &chose("kind-team"))
+    };
+    let stands = states(&with(Answer::Enforced));
+    for (answer, verdict) in [
+        (Answer::Enforced, Verdict::Ok),
+        (Answer::NotEnforced, Verdict::Warn),
+        (Answer::NotChecked, Verdict::Skip),
+    ] {
+        let setup = with(answer);
+        assert_eq!(states(&setup), stands, "{answer:?}");
+        for id in [StepId::Check, StepId::Pool] {
+            let line = setup
+                .step(id)
+                .unwrap()
+                .checks
+                .iter()
+                .find(|line| line.about == CheckOf::Network)
+                .unwrap_or_else(|| panic!("{id:?} says nothing of it"));
+            assert_eq!(line.verdict, verdict);
+            assert_eq!(line.title, "What was found");
+            assert_eq!(line.more.as_deref(), Some("What it means."));
+        }
+    }
 }
 
 #[test]
@@ -403,6 +448,7 @@ fn a_cluster_pool(owned: bool, mints: bool, sign_ins: SignIns) -> PoolFacts {
             owned,
             mints,
             pinned: PINNED.into(),
+            network: crate::networktry::Said::not_yet(),
             now: crate::pools::PinNow::Holds,
         }),
     }

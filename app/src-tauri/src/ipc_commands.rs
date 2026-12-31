@@ -817,6 +817,7 @@ macro_rules! app_commands {
                 clusterpools::runner_stage,
                 clusterpools::add_cluster_pool,
                 clusterpools::set_cluster_pool_context,
+                clusterpools::check_cluster_pool_network,
                 clusterpools::set_cluster_pool_owned,
                 dockerpools::set_remote_pool_owned,
                 dockerpools::set_pool_warms_on_open,

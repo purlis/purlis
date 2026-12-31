@@ -207,6 +207,8 @@ pub mod mergehold;
 pub mod mergequeued;
 pub mod names;
 pub mod netlog;
+#[cfg(unix)]
+pub mod networktry;
 pub mod news;
 pub mod noharness;
 pub mod noterminal;

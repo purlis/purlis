@@ -846,7 +846,7 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
             purlis_core::runners::cluster_pools(config)
                 .map_err(|why| why.to_string())?
                 .iter()
-                .map(crate::clusterpools::row)
+                .map(|pool| crate::clusterpools::row(config, pool))
                 .collect(),
         ),
         native: Some(crate::nativehosts::rows(config)?),

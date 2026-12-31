@@ -140,6 +140,8 @@ pub struct KeptHere {
     /// The cluster operator key pinned here, spelled `ed25519:<64 hex>`: no secret, and what a
     /// teammate checks theirs against as they join (#4495).
     pub pinned: String,
+    /// What its runner last found of the cluster's network policies.
+    pub network: crate::networktry::Said,
     /// How that pin stands against what the Pool names now (#4495).
     pub now: crate::pools::PinNow,
 }
@@ -894,6 +896,35 @@ pub(super) fn check_reading(facts: &Facts) -> Reading {
     reading
 }
 
+/// **Whether the cluster enforces network policies**, as the setup's pool's runner last found it:
+/// not checked yet where no pool is set up here. Never a stop: not enforced only warns.
+#[must_use]
+pub fn network_of(facts: &Facts) -> super::Check {
+    let kept = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref());
+    network_check(kept.map_or_else(crate::networktry::Said::not_yet, |kept| {
+        kept.network.clone()
+    }))
+}
+
+/// `said` as a check's line, on a step here and on the pool's own row.
+#[must_use]
+pub fn network_check(said: crate::networktry::Said) -> super::Check {
+    use super::{Check, CheckOf, Verdict};
+    use crate::networktry::Answer;
+    Check {
+        about: CheckOf::Network,
+        verdict: match said.answer {
+            Answer::Enforced => Verdict::Ok,
+            Answer::NotEnforced => Verdict::Warn,
+            Answer::NotChecked => Verdict::Skip,
+        },
+        title: said.title,
+        more: Some(said.more),
+        took_ms: None,
+        waiting_on: None,
+    }
+}
+
 /// **Doctor's lines, as Check the cluster shows them** (#4492): what holds, and what the cluster
 /// lacks with its next step, in doctor's own words. What the install adds says so instead of
 /// naming a checkout's folder.
@@ -906,14 +937,20 @@ pub fn checks_of(facts: &Facts) -> Vec<super::Check> {
         ..
     })) = &cluster.installed
     {
-        return vec![Check {
-            about: CheckOf::Cluster,
-            verdict: Verdict::Ok,
-            title: "purlis's cluster operator runs".to_owned(),
-            more: Some(crate::shown::short(image)),
-            took_ms: None,
-            waiting_on: None,
-        }];
+        return vec![
+            Check {
+                about: CheckOf::Cluster,
+                verdict: Verdict::Ok,
+                title: "purlis's cluster operator runs".to_owned(),
+                more: Some(crate::shown::short(image)),
+                took_ms: None,
+                waiting_on: None,
+            },
+            network_of(facts),
+        ];
+    }
+    if cluster.joining {
+        return vec![network_of(facts)];
     }
     let Some(report) = &cluster.doctor else {
         return Vec::new();
@@ -1202,6 +1239,16 @@ pub(crate) fn pool_kept(
             }
         }
     };
+    // Read first: it drops a network answer about another operator pod.
+    let now = match here.kubectl {
+        Ok(kubectl) => crate::pools::pin_now(
+            here.config,
+            &kubectl.clone().all_within(READ_WITHIN),
+            name,
+            runners::now(),
+        ),
+        Err(why) => crate::pools::PinNow::Unread(why.to_owned()),
+    };
     Ok(Some(PoolFacts {
         name: name.to_owned(),
         runner,
@@ -1214,15 +1261,8 @@ pub(crate) fn pool_kept(
             owned: pool.owned(),
             mints: pool.mints_in_cluster(),
             pinned: pool.operator().spelled(),
-            now: match here.kubectl {
-                Ok(kubectl) => crate::pools::pin_now(
-                    here.config,
-                    &kubectl.clone().all_within(READ_WITHIN),
-                    name,
-                    runners::now(),
-                ),
-                Err(why) => crate::pools::PinNow::Unread(why.to_owned()),
-            },
+            network: crate::networktry::said_of(here.config, &pool, runners::now()),
+            now,
         }),
     }))
 }

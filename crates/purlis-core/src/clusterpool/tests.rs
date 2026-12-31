@@ -685,6 +685,7 @@ fn rolling() -> PoolSeen {
     PoolSeen {
         team_limits: None,
         capabilities_vouch: None,
+        network_try: None,
         signing_key: Some(fixture("operator-key.txt").trim().to_owned()),
         cluster: Some(cluster()),
         next_signing_key: Some(fixture("next-operator-key.txt").trim().to_owned()),
@@ -758,6 +759,7 @@ fn a_pools_pin_is_its_operators_key_and_its_cluster() {
         PoolSeen {
             team_limits: None,
             capabilities_vouch: None,
+            network_try: None,
             signing_key: Some("ed25519:00".into()),
             cluster: Some("c".into()),
             next_signing_key: Some("ed25519:11".into()),
@@ -1000,6 +1002,7 @@ impl FakeCluster {
              if [ -f \"$d/claim.$n.fails\" ]; then cat \"$d/claim.$n.fails\" >&2; exit 1; fi\n\
              if [ -f \"$d/claim.$n.json\" ]; then cat \"$d/claim.$n.json\"; else cat \"$d/claim.json\"; fi;;\n\
              *'get pods'*) cat \"$d/pod.json\";;\n\
+             *'--network-try'*) cat \"$d/tried.txt\";;\n\
              *'exec -i'*) cat \"$d/paired.txt\";;\n\
              *'delete claims'*) echo deleted;;\n\
              *'patch claims'*) echo patched;;\n\

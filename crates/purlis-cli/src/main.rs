@@ -261,6 +261,10 @@ enum Command {
         /// own forge credentials, as its desktop asks on standard input (#10267).
         #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune", "place_plugin"], hide = true)]
         forge_credential: bool,
+        /// Try whether this runner's network policies are enforced, at the cluster operator's
+        /// address, and print what answered.
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune", "place_plugin", "forge_credential"], value_name = "ADDRESS", hide = true)]
+        network_try: Option<String>,
     },
     /// Scaffold a fresh control plane here: charter.toml, baseline dirs, .gitignore.
     ///
@@ -6282,6 +6286,7 @@ fn main() -> ExitCode {
         prune,
         place_plugin,
         forge_credential,
+        network_try,
     } = &cli.command
     {
         #[cfg(not(unix))]
@@ -6299,6 +6304,7 @@ fn main() -> ExitCode {
                 prune,
                 place_plugin,
                 forge_credential,
+                network_try,
             );
             return bridge();
         }
@@ -6322,6 +6328,9 @@ fn main() -> ExitCode {
             _ if *prune => bridge::Asked::Prune,
             _ if *forge_credential => bridge::Asked::ForgeCredential,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },
+            _ if network_try.is_some() => bridge::Asked::NetworkTry {
+                address: network_try.clone().unwrap_or_default(),
+            },
             _ if mint_check.is_some() => bridge::Asked::MintCheck {
                 app: mint_check.clone().unwrap_or_default(),
             },

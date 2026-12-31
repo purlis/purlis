@@ -52,6 +52,8 @@ pub enum Asked {
     MintPort { again: bool },
     /// Ask the port for a token, say what it covers, and revoke it (#4207). Prints no token.
     MintCheck { app: String },
+    /// Try whether this runner's network policies are enforced, at the operator pod's address.
+    NetworkTry { address: String },
     /// Put this version's plugin beside it (#10416).
     PlacePlugin,
     /// Remove the drained versions installed beside this one (#6688).
@@ -64,6 +66,14 @@ pub enum Asked {
 pub fn run(asked: Asked) -> Result<u8, String> {
     if let Asked::PlacePlugin = &asked {
         purlis_core::runnerinstall::plugin::place_here()?;
+        return Ok(0);
+    }
+    if let Asked::NetworkTry { address } = &asked {
+        let said = purlis_core::networktry::try_here(address)?;
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{said}")
+            .and_then(|()| out.flush())
+            .map_err(|why| format!("what this runner found could not be written: {why}"))?;
         return Ok(0);
     }
     if let Asked::Prune = &asked {

@@ -128,9 +128,12 @@ fn said(setup: &Setup) -> String {
                 .and_then(|word| word.as_str().map(str::to_owned))
                 .unwrap_or_default();
             let _ = writeln!(out, "             {word:<8} {}", check.title);
-            // Doctor's next step, beside its line, as the window shows it (#4492).
-            if let (purlis_core::poolsetup::CheckOf::Cluster, Some(more)) =
-                (check.about, &check.more)
+            // Doctor's next step, beside its line, as the window shows it (#4492), and what the
+            // network policies' answer means.
+            if let (
+                purlis_core::poolsetup::CheckOf::Cluster | purlis_core::poolsetup::CheckOf::Network,
+                Some(more),
+            ) = (check.about, &check.more)
             {
                 let _ = writeln!(out, "                      {more}");
             }

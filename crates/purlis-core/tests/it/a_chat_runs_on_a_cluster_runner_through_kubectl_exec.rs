@@ -1067,6 +1067,63 @@ fn the_command(purlis: &str, machine: &std::path::Path, args: &[&str]) -> (bool,
     )
 }
 
+/// **The pool `team`'s runner tells a cluster that enforces network policies from one that
+/// doesn't.** kind's own network plugin enforces them, so the answer is enforced as it comes. No
+/// plugin here leaves them unenforced: a policy beside the operator's, letting the runner reach the
+/// second port too, gives the try what it would meet there, and taking it away gives it back.
+fn network_policies_are_checked_from_the_runner(
+    config: &std::path::Path,
+    kubectl: &Kubectl,
+    namespace: &str,
+) {
+    use purlis_core::networktry::{self, Answer};
+    let ours = purlis_core::pools::kubectl_here(config).expect("kubectl on this machine");
+    let checked = |what: &str, wanted: Answer| {
+        eventually(what, || {
+            networktry::again(config, &ours, "team").expect("the runner is vouched for");
+            let pools = purlis_core::runners::cluster_pools(config).unwrap();
+            let team = pools.iter().find(|pool| pool.name() == "team").unwrap();
+            let said = networktry::said_of(config, team, purlis_core::runners::now());
+            eprintln!("{what}: {said:?}");
+            (said.answer == wanted).then_some(())
+        });
+    };
+    checked("the cluster enforces network policies", Answer::Enforced);
+
+    let both = serde_json::json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": { "name": "e2e-the-second-port-too", "namespace": namespace },
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Egress"],
+            "egress": [{ "ports": [{ "protocol": "TCP", "port": networktry::FORBIDDEN_PORT }] }],
+        },
+    });
+    kubectl
+        .run(
+            &kubectl.args(&["apply", "--filename", "-"]),
+            Some(&both.to_string()),
+            64 * 1024,
+        )
+        .expect("a policy that lets the runner reach the second port");
+    checked("both ports answer the runner", Answer::NotEnforced);
+    kubectl
+        .run(
+            &kubectl.args(&[
+                "delete",
+                "networkpolicies",
+                "e2e-the-second-port-too",
+                "--namespace",
+                namespace,
+            ]),
+            None,
+            64 * 1024,
+        )
+        .expect("the policy is taken away");
+    checked("the second port is out of reach again", Answer::Enforced);
+}
+
 #[test]
 #[ignore = "needs a cluster with purlis's cluster operator: operator/e2e/kind.sh"]
 fn the_command_signs_in_on_a_cluster_pool_only_marked_and_vouched_and_a_runner_forgets() {
@@ -1204,6 +1261,12 @@ fn the_command_signs_in_on_a_cluster_pool_only_marked_and_vouched_and_a_runner_f
         "find \"$HOME\" -type d -path '*/profiles/chosen-no-longer' | wc -l",
     );
     assert_eq!(gone.trim(), "0", "its folder went with it");
+
+    network_policies_are_checked_from_the_runner(
+        &config,
+        &kubectl,
+        &paired.vouched.runner_namespace,
+    );
 
     let (made, said) = the_command(
         &purlis,
