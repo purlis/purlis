@@ -6,7 +6,6 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -306,7 +305,6 @@ impl Cluster {
     }
 
     fn kubectl(&self) -> Kubectl {
-        let script = self.at("kubectl");
         let text = format!(
             r#"#!/bin/sh
 cd '{folder}' || exit 9
@@ -325,10 +323,11 @@ case "$*" in
   *"get -f - --ignore-not-found --output json") cat > asked-named; say named ;;
   *"apply --server-side --dry-run=server --force-conflicts -f - --output json")
     cat > applied
-    of=
-    grep -q '^  name: sandboxes.agents' applied && of=upstream
-    if grep -q '^  name: purlis-forge' applied; then of=${{of:+all}}; of=${{of:-definitions}}; fi
-    if [ -z "$of" ]; then of=operator; fi
+    of=operator
+    grep -q '^  name: pools.runners' applied && of=definitions
+    if grep -q '^  name: sandboxes.agents' applied; then
+      if [ "$of" = definitions ]; then of=all; else of=upstream; fi
+    fi
     cp applied "applied-$of"
     say "tried-$of" ;;
   *"get secrets purlis-cluster-operator-signing-key --namespace purlis-system --ignore-not-found --no-headers") say secret ;;
@@ -339,8 +338,8 @@ esac
 "#,
             folder = self.folder.path().display(),
         );
-        std::fs::write(&script, text).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a child, as it is run at once (`ETXTBSY`).
+        let script = stand_in::program(self.folder.path(), "kubectl", &text);
         Kubectl::at(script).with_context("oke")
     }
 
@@ -580,7 +579,11 @@ fn a_sign_in_that_may_not_apply_is_told_so_and_not_that_a_thing_is_missing_or_fi
         "pools.runners.purlis.dev",
     );
     assert_eq!(definition.trial, Trial::Same);
-    assert!(!cluster.read("applied").contains("purlis-forge"));
+    assert!(
+        !cluster
+            .read("applied")
+            .contains("\nkind: ValidatingAdmissionPolicy")
+    );
     assert_eq!(look.in_the_way(), []);
 }
 
@@ -694,7 +697,7 @@ fn a_dry_run_that_fails_as_the_link_goes_is_no_refusal() {
         r#"*"auth whoami"*) say whoami ;;"#,
         r#"*"auth whoami"*) [ -e applied ] && { echo gone >&2; exit 1; }; say whoami ;;"#,
     );
-    std::fs::write(script.program(), text).unwrap();
+    stand_in::program(cluster.folder.path(), "kubectl", &text);
     let look = read(
         &script,
         &With {
@@ -1098,7 +1101,7 @@ fn what_is_left_when_the_time_is_up_has_no_answer_and_is_never_empty() {
     let text = std::fs::read_to_string(kubectl.program()).unwrap();
     let slow = text.replace("cat > asked-there; say there", "exec sleep 600");
     assert_ne!(slow, text);
-    std::fs::write(kubectl.program(), slow).unwrap();
+    stand_in::program(cluster.folder.path(), "kubectl", &slow);
     let with = With {
         config: config.path(),
         desktop: Some(DESKTOP),
