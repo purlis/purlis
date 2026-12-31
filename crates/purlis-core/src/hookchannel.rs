@@ -232,7 +232,9 @@ fn into_the_log<'a>(
     use crate::hookwire::spool::{Drained, Spooled};
     move |item| {
         // Before its file goes: until then a look at the spool finds it.
-        missed(item.chat());
+        if item.may_be_missed() {
+            missed(item.chat());
+        }
         let prompt = match &item {
             Drained::Line {
                 line: Spooled::Report(report),
@@ -388,7 +390,9 @@ fn drain_at_open_beside(
     }
     let durable = log.durable();
     let drained = crate::hookwire::spool::drain_at_open(&dir, &back, &mut |item| {
-        missed(item.chat());
+        if item.may_be_missed() {
+            missed(item.chat());
+        }
         let event = log.spooled(root, item)?;
         durable.through(event.seq)
     });
@@ -509,8 +513,8 @@ pub fn drain_while_running(
     drain_telling_of_each(dir, root, log, chat, &|_| {}, late);
 }
 
-/// [`drain_while_running`], where `missed` is told the chat of each thing found, whatever it is,
-/// before its file goes.
+/// [`drain_while_running`], where `missed` is told the chat of each thing found that may be of a line
+/// no host heard ([`crate::hookwire::spool::Drained::may_be_missed`]), before its file goes.
 fn drain_telling_of_each(
     dir: &Path,
     root: &Path,
@@ -1167,7 +1171,7 @@ impl HookChannels {
         // Before the drain: a line of a chat's says it did something while no host heard it, so what
         // the last host said of its prompt may not be so (#10601).
         let spool = crate::hookwire::spool::dir_for(&socket);
-        let prompts = Arc::new(prompts::Prompts::beside(spool.clone()));
+        let prompts = Arc::new(prompts::Prompts::beside(spool.clone(), listener.tokens()));
         for one in &ran_on {
             if let Some((handed, key)) = &one.prompt
                 && !crate::hookwire::spool::may_hold_lines(&spool, one.number)
@@ -1272,7 +1276,13 @@ impl HookChannels {
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
-                        prompts.heard(chat, heard, std::time::Instant::now(), &board.board());
+                        // Its files are read before the board is held.
+                        let look = prompts.looks(chat);
+                        let now = std::time::Instant::now();
+                        prompts.heard_after(look.as_ref(), chat, heard, now, &board.board());
+                        // Only now: until what the line says is taken in, a copy of it still tells of
+                        // something the prompt was not followed by, and must count as missed.
+                        crate::hookwire::this_line_is_heard();
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }

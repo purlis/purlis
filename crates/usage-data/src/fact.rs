@@ -10,7 +10,8 @@
 //!
 //! **To add a fact**, add it to [`Fact`] (or a [`Milestone`], or a reason to a step of
 //! [`Blocked`]) and to [`Fact::ALL`], name what makes it once per device in [`Fact::once`], and
-//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done.
+//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done. A milestone goes
+//! in [`Milestone::ALL`] too, or it is never told.
 //!
 //! **What is used is not an event of its own.** [`Fact::PersonActed`] and [`Fact::Used`] are counted
 //! on the device ([`crate::counted`]), and leave as one [`DailySummary`] once their day is over. To
@@ -270,6 +271,28 @@ pub enum StartChatReason {
     Other,
 }
 
+impl Milestone {
+    /// Every milestone this build knows.
+    pub const ALL: [Milestone; 5] = [
+        Milestone::FirstProjectOpened,
+        Milestone::FirstChatStarted,
+        Milestone::FirstChatAnswered,
+        Milestone::FirstTaskDispatched,
+        Milestone::PhonePaired,
+    ];
+
+    /// What it is noted as where it was told or had passed, and where it is watched.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Milestone::FirstProjectOpened => "first_project_opened",
+            Milestone::FirstChatStarted => "first_chat_started",
+            Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
+            Milestone::FirstTaskDispatched => "first_task_dispatched",
+            Milestone::PhonePaired => "phone_paired",
+        }
+    }
+}
+
 impl Fact {
     /// Every fact that is an event of its own, for whoever holds the list to the approved one.
     pub const ALL: &'static [Fact] = &[
@@ -314,13 +337,7 @@ impl Fact {
     /// these words in the file, so one that is out is never changed.
     pub(crate) fn once(self) -> Option<&'static str> {
         Some(match self {
-            Fact::Milestone { milestone } => match milestone {
-                Milestone::FirstProjectOpened => "first_project_opened",
-                Milestone::FirstChatStarted => "first_chat_started",
-                Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
-                Milestone::FirstTaskDispatched => "first_task_dispatched",
-                Milestone::PhonePaired => "phone_paired",
-            },
+            Fact::Milestone { milestone } => milestone.word(),
             Fact::SetupBlocked(blocked) => match blocked {
                 Blocked::SignIn(_) => "setup_blocked_sign_in",
                 Blocked::Git(_) => "setup_blocked_git",

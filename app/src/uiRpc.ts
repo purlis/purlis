@@ -2248,6 +2248,7 @@ export const commands = {
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
 	poolsPinChanged: __WINDOW_ONLY_RESULT,
+	poolsNoRoom: __WINDOW_ONLY_RESULT,
 	poolsSignInAgain: __WINDOW_ONLY_RESULT,
 	dockerPoolsRemoved: __WINDOW_ONLY_RESULT,
 	dockerPoolMakeAgain: __WINDOW_ONLY_RESULT,
@@ -2993,6 +2994,8 @@ export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
+export const POOL_NO_ROOM = "pool-no-room" as const;
+
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
 export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
@@ -3031,7 +3034,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait","making_room"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -10854,6 +10857,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */
@@ -13429,6 +13436,17 @@ export type PoolNamedBy = {
 	project: boolean,
 	/**  The workspaces of it that name the pool, by name. */
 	workspaces: string[],
+};
+
+/**
+ *  **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+ *  window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+ */
+export type PoolNoRoom = {
+	pool: string,
+	said: string,
+	/**  Which refusal it was: one put away is drawn again only for a later one. */
+	refusal: number,
 };
 
 /**

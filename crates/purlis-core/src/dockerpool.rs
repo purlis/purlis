@@ -3674,11 +3674,22 @@ impl Docker {
     /// machine** (#2050, [`settings::engine_on_this_machine`]): read as a run reads it, from
     /// this process's `DOCKER_HOST`, else the system's or an installer's socket.
     pub fn engine_on_this_machine() -> Result<std::path::PathBuf, String> {
+        Docker::looking_here(settings::engine_on_this_machine)
+    }
+
+    /// **The Docker socket of this machine passed over for the one at `used`**
+    /// ([`settings::passed_over`]), where one was.
+    pub fn passed_over_for(used: &std::path::Path) -> Option<std::path::PathBuf> {
+        Docker::looking_here(|window, places| settings::passed_over(window, places, used))
+    }
+
+    /// What `look` finds with this process's `DOCKER_HOST` and the places its sockets are.
+    fn looking_here<T>(look: impl FnOnce(Option<&str>, &settings::Places<'_>) -> T) -> T {
         let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
         let docker_host = crate::envvar::var("DOCKER_HOST");
         let tmp = crate::envvar::var_os("TMPDIR").map(std::path::PathBuf::from);
         let runtime = crate::envvar::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
-        settings::engine_on_this_machine(
+        look(
             docker_host.as_deref(),
             &settings::Places {
                 home: home.as_deref(),
@@ -4053,9 +4064,9 @@ impl Docker {
         self.make_for(runner, None)
     }
 
-    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
-    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
-        self.check_daemon()?;
+    /// **Why no runner can be made under `runner`'s name**: a volume of its home's name, or a
+    /// container of its own, is there. `None` where neither is.
+    pub fn name_taken(&self, runner: &Runner) -> Result<Option<String>, Refused> {
         let volume = runner.volume();
         let listed = self.read(
             &[
@@ -4068,13 +4079,11 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if listed.lines().any(|line| line.trim() == volume) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a volume named {volume} is already there, and a runner's home is a volume made \
                  for it alone; remove that volume, or name the runner otherwise"
             )));
         }
-        // Nor where a container of its name is: one a run that failed can leave is then
-        // this runner's alone, and removed with its volume.
         let container = runner.container();
         let named = self.read(
             &[
@@ -4089,11 +4098,23 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if named.lines().any(|line| line.trim() == container) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a container named {container} is already there; remove it, or name the runner \
                  otherwise"
             )));
         }
+        Ok(None)
+    }
+
+    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
+    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
+        self.check_daemon()?;
+        // What a run that fails leaves under this name is then this runner's alone, and is
+        // removed with the refusal.
+        if let Some(why) = self.name_taken(runner)? {
+            return Err(refused(why));
+        }
+        let (volume, container) = (runner.volume(), runner.container());
         // Docker makes the container and its volume before it starts it, so a run that fails
         // can leave both: they are removed with the refusal.
         // The runner's seccomp profile, in the run's own folder, read by `docker` as it runs.

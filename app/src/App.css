@@ -9549,6 +9549,10 @@ nav.piece-files-head {
   padding: var(--space-5) 0;
   font-size: var(--font-size-base);
 }
+.pool-setup-seconds {
+  flex: none;
+  white-space: nowrap;
+}
 .pool-setup-title-row {
   display: flex;
   gap: var(--space-3);

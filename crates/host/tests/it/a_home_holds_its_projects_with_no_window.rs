@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use purlis_host::standin::{Latch, Savers, StandIns};
 use purlis_host::{
-    Channel, ChatAtHome, Code, Compose, HandOn, Hear, Homes, Hosting, Left, NamedChat, Run,
-    Running, ToCompose,
+    Channel, ChatAtHome, ChatsHere, Clears, Code, Compose, HandOn, Hear, Homes, Hosting, Left,
+    NamedChat, Run, Running, Short, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
@@ -1183,6 +1183,59 @@ async fn a_home_starts_nothing_itself_where_its_start_cannot_be_noted() {
 
     assert!(why.why.contains("could not be noted"), "{why:?}");
     assert!(home.runs.ran().is_empty());
+}
+
+/// A full disk, on which a clearing finds something to clear where `clears`.
+struct FullDisk {
+    clears: bool,
+    is_full: AtomicBool,
+}
+
+impl Clears for FullDisk {
+    fn look(&self, _: &dyn ChatsHere) -> Duration {
+        Duration::from_secs(3600)
+    }
+    fn short(&self, _: &Path, _: u64) -> Option<Short> {
+        self.is_full.load(Ordering::SeqCst).then_some(Short {
+            free: 5,
+            below_floor: true,
+        })
+    }
+    fn make_room(&self, _: &dyn ChatsHere, _: u64, _: Duration) {
+        self.is_full.store(!self.clears, Ordering::SeqCst);
+    }
+}
+
+/// #10752: a start nobody linked asks for has room made for it too, or starts nothing.
+#[tokio::test]
+async fn a_home_makes_room_for_a_chat_it_starts_itself_or_starts_nothing() {
+    for clears in [true, false] {
+        let home = a_home();
+        let projects = Path::new(&home.path).parent().unwrap().to_owned();
+        let home = Home {
+            hosting: home
+                .hosting
+                .clone()
+                .keeping_projects_in(projects)
+                .clearing_with(FullDisk {
+                    clears,
+                    is_full: AtomicBool::new(true),
+                }),
+            ..home
+        }
+        .started_with_its_project();
+
+        let started = home.hosting.start_as_home(a_named_chat(), None).await;
+
+        if clears {
+            started.expect("room is made for it");
+            continue;
+        }
+        let refused = started.expect_err("there is no room to be made");
+        assert_eq!(refused.code, session::NO_ROOM, "{refused:?}");
+        assert_eq!(refused.data().free, Some(5));
+        assert!(home.runs.ran().is_empty());
+    }
 }
 
 /// A start of chat `number`, by the window's word.

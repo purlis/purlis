@@ -51,6 +51,9 @@ pub enum Finding {
     },
     /// The machine didn't let the person in: it showed its trusted key right after.
     SignInRefused { host: String },
+    /// The sign-in didn't finish in the time a person has to approve it
+    /// ([`super::SIGN_IN_WITHIN`]).
+    SignInLate { host: String },
     /// No engine's socket is there.
     NoEngine { host: String, user: String },
     /// One is, and this user may not use it.
@@ -189,6 +192,7 @@ impl Finding {
             | Finding::ImageUnreachable { .. }
             | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
+            | Finding::SignInLate { .. }
             | Finding::Here(_) => RemoteState::Unreachable,
             Finding::KeyChanged { .. }
             | Finding::EngineChanged { .. }
@@ -284,7 +288,20 @@ pub struct Resolved {
     /// A `ProxyJump` or `ProxyCommand` reaches it, so this machine resolves and connects to
     /// nothing of it itself.
     pub proxied: bool,
+    /// The `ProxyJump` and the `ProxyCommand`, as ssh prints them: none where neither is set.
+    pub through: Vec<String>,
     pub known_hosts: Vec<String>,
+}
+
+impl Resolved {
+    /// **Whether it leads where `other` does**: the same account at the same address, through the
+    /// same jump host or command. An address behind one jump host is another machine's behind
+    /// another.
+    #[must_use]
+    pub fn leads_where(&self, other: &Resolved) -> bool {
+        (&self.hostname, self.port, &self.user, &self.through)
+            == (&other.hostname, other.port, &other.user, &other.through)
+    }
 }
 
 /// **`ssh -G`'s answer read** (`<key> <value>` lines, as ssh prints its settings). `None` where it
@@ -294,7 +311,7 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
     let mut hostname = None;
     let mut port = 22;
     let mut user = String::new();
-    let mut proxied = false;
+    let mut through = Vec::new();
     let mut known_hosts = Vec::new();
     for line in printed.lines() {
         let Some((key, value)) = line.split_once(' ') else {
@@ -304,7 +321,7 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
             "hostname" => hostname = Some(value.to_owned()),
             "port" => port = value.parse().unwrap_or(22),
             "user" => value.clone_into(&mut user),
-            "proxyjump" | "proxycommand" if value != "none" => proxied = true,
+            "proxyjump" | "proxycommand" if value != "none" => through.push(line.to_owned()),
             "userknownhostsfile" => {
                 known_hosts.extend(value.split_whitespace().map(str::to_owned));
             }
@@ -315,7 +332,8 @@ pub fn resolved_from(printed: &str) -> Option<Resolved> {
         hostname: hostname?,
         port,
         user,
-        proxied,
+        proxied: !through.is_empty(),
+        through,
         known_hosts,
     })
 }
@@ -349,15 +367,21 @@ pub fn not_carried(printed: &str) -> Vec<&'static str> {
     named
 }
 
-/// **Why a route whose SSH settings add what [`not_carried`] names opens no forward**, in Pool
-/// setup's words.
+/// What of [`not_carried`] a machine reached without Docker minds nothing of: purlis opens no
+/// forward there, and each of its runs clears these ([`super::sign_in_args`]).
+const CLEARED_BY_A_SIGN_IN: [&str; 4] =
+    ["LocalForward", "RemoteForward", "DynamicForward", "Tunnel"];
+
+/// **Why a machine whose SSH settings add `settings` isn't used**, in Pool setup's words.
 #[must_use]
 pub fn carried_refused(host: &str, settings: &[&str]) -> String {
+    let it = if settings.len() == 1 { "it" } else { "them" };
     format!(
-        "Your SSH settings for {host} add {}, which purlis won't carry on its connection to \
-         Docker there. Give the machine a Host entry without {}.",
+        "Your SSH settings for {host} set {}, and purlis connects there only without {it}. In \
+         ~/.ssh/config, add another Host entry for this machine without {it}, then use that name \
+         here. Where Host * sets {it} for every name, make that line Host * !NAME, with the new \
+         name for NAME.",
         settings.join(", "),
-        if settings.len() == 1 { "it" } else { "them" },
     )
 }
 
@@ -381,6 +405,17 @@ pub fn settings_args(route: &Route) -> Vec<String> {
 /// **What the person's own SSH settings say of the route** (`ssh -G`). Refused where they add
 /// what purlis won't carry ([`not_carried`]).
 pub fn resolve(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
+    resolve_but(ssh, route, &[])
+}
+
+/// **[`resolve`] for a machine purlis reaches without Docker**: a `Host` entry's forwards are no
+/// reason to refuse it, since purlis opens none there and clears these on each of its runs.
+pub fn resolve_native(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
+    resolve_but(ssh, route, &CLEARED_BY_A_SIGN_IN)
+}
+
+/// [`resolve`], minding none of `cleared`.
+fn resolve_but(ssh: &Path, route: &Route, cleared: &[&str]) -> Result<Resolved, Finding> {
     let ran = super::run(ssh, &settings_args(route)).map_err(Finding::Here)?;
     if ran.code != Some(0) {
         return Err(Finding::Here(format!(
@@ -390,7 +425,8 @@ pub fn resolve(ssh: &Path, route: &Route) -> Result<Resolved, Finding> {
         )));
     }
     // Refused before anything meets the machine: nothing of these rides on purlis's forward.
-    let carried = not_carried(&ran.printed);
+    let mut carried = not_carried(&ran.printed);
+    carried.retain(|setting| !cleared.contains(setting));
     if !carried.is_empty() {
         return Err(Finding::Here(carried_refused(route.host(), &carried)));
     }
@@ -551,11 +587,13 @@ pub(crate) fn greets_as_ssh_within(resolved: &Resolved, within: Duration) -> boo
 }
 
 /// **What the person's own `known_hosts` says of a machine's key**: the key to hold the one met
-/// against ([`known_in`]), and whether the one met is marked revoked there ([`revoked_in`]).
+/// against ([`known_in`]), whether the one met is marked revoked there ([`revoked_in`]), and
+/// whether an authority is trusted for the machine ([`authority_in`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Known {
     pub key: Option<HostKey>,
     pub revoked: bool,
+    pub authority: bool,
 }
 
 /// **What the person's own `known_hosts` holds for the machine**: what Connect holds `met` against
@@ -596,7 +634,26 @@ pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostK
     Known {
         key: known_in(&found, met),
         revoked: revoked_in(&found, met),
+        authority: authority_in(&found),
     }
+}
+
+/// The first word of `text` and what follows the blanks after it: spaces or tabs, however many.
+fn first_word(text: &str) -> Option<(&str, &str)> {
+    let (word, rest) = text.trim_start().split_once(char::is_whitespace)?;
+    Some((word, rest.trim_start()))
+}
+
+/// **A line of a `known_hosts` file read** (sshd(8)): its mark (`@revoked`), where it has one, and
+/// its key. `None` for a comment, and where it holds no key.
+fn known_line(line: &str) -> Option<(Option<&str>, HostKey)> {
+    let (first, rest) = first_word(line).filter(|(first, _)| !first.starts_with('#'))?;
+    let (mark, key) = if first.starts_with('@') {
+        (Some(first), first_word(rest)?.1)
+    } else {
+        (None, rest)
+    };
+    HostKey::parse(key).ok().map(|key| (mark, key))
 }
 
 /// **Whether `met` is marked `@revoked`** among the lines `ssh-keygen -F` printed (sshd(8)): ssh
@@ -605,9 +662,18 @@ pub fn known_to_the_person(resolved: &Resolved, home: Option<&Path>, met: &HostK
 pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
     printed
         .lines()
-        .filter_map(|line| line.strip_prefix("@revoked")?.trim_start().split_once(' '))
-        .filter_map(|(_, key)| HostKey::parse(key).ok())
-        .any(|key| key == *met)
+        .filter_map(known_line)
+        .any(|(mark, key)| mark == Some("@revoked") && key == *met)
+}
+
+/// **Whether an authority is trusted for the machine** (`@cert-authority`), among the lines
+/// `ssh-keygen -F` printed (sshd(8)). It vouches for keys by certificates, which purlis doesn't
+/// read, so it says nothing of the key met: it is told, and is never a match.
+#[must_use]
+pub fn authority_in(printed: &str) -> bool {
+    printed
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("@cert-authority"))
 }
 
 /// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it
@@ -618,8 +684,8 @@ pub fn revoked_in(printed: &str, met: &HostKey) -> bool {
 pub fn known_in(printed: &str, met: &HostKey) -> Option<HostKey> {
     let known: Vec<HostKey> = printed
         .lines()
-        .filter(|line| !line.starts_with('#'))
-        .filter_map(|line| HostKey::parse(line.split_once(' ')?.1).ok())
+        .filter_map(known_line)
+        .filter_map(|(mark, key)| mark.is_none().then_some(key))
         .collect();
     known
         .iter()
@@ -652,8 +718,88 @@ pub fn probe(
     socket_found(ssh, route, pool, key, settings_in, &resolved.user, gone)
 }
 
-/// [`probe`], with `gone` saying what a machine is that let nobody in and then showed no key,
-/// from what ssh said of the sign-in.
+/// **Whether the machine `reach` names lets the person in**, held to its pinned key: what a sign-in
+/// that failed found ([`Finding::SignInRefused`], [`Finding::KeyChanged`],
+/// [`Finding::KeyNotChecked`]), as [`probe`] finds it for Docker. Nothing else is run there.
+pub fn signs_in(reach: &super::Reach) -> Result<(), Finding> {
+    let gone = |said| Finding::KeyNotChecked {
+        host: reach.route.host().to_owned(),
+        said,
+    };
+    signed_in(
+        &reach.ssh,
+        &reach.route,
+        &reach.pool,
+        &reach.key,
+        &reach.settings_in,
+        gone,
+    )
+    .map(drop)
+}
+
+/// **A run of ssh that signs in**, given the time a person has to approve it: one that didn't finish
+/// in it is [`Finding::SignInLate`].
+fn signing_in(ssh: &Path, route: &Route, args: &[String]) -> Result<super::Ran, Finding> {
+    signing_in_within(ssh, route, args, super::SIGN_IN_WITHIN)
+}
+
+/// [`signing_in`], given `within`.
+pub(super) fn signing_in_within(
+    ssh: &Path,
+    route: &Route,
+    args: &[String],
+    within: Duration,
+) -> Result<super::Ran, Finding> {
+    super::ran(ssh, args, None, super::MOST_SAID, within).map_err(|why| {
+        why.map_or_else(
+            || Finding::SignInLate {
+                host: route.host().to_owned(),
+            },
+            Finding::Here,
+        )
+    })
+}
+
+/// **A sign-in under `key`**, and the pinned `known_hosts` it was made with, in its run folder, for
+/// what is run next. `gone` says what a machine is that let nobody in and then showed no key, from
+/// what ssh said of the sign-in.
+fn signed_in(
+    ssh: &Path,
+    route: &Route,
+    pool: &str,
+    key: &HostKey,
+    settings_in: &Path,
+    gone: impl FnOnce(String) -> Finding,
+) -> Result<(crate::dockerpool::settings::RunFolder, PathBuf), Finding> {
+    let host = || route.host().to_owned();
+    let folder =
+        crate::dockerpool::settings::run_folder(settings_in).map_err(|why| Finding::Here(why.0))?;
+    let known_hosts = folder
+        .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
+        .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
+    let ran = signing_in(
+        ssh,
+        route,
+        &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
+    )?;
+    if ran.code == Some(0) {
+        return Ok((folder, known_hosts));
+    }
+    // Met again with nothing pinned: a key other than this one is said as such, and only a
+    // machine that shows this one has refused the sign-in. ssh ends the same way where a
+    // jump host or a VPN is down, which waiting mends, so that is never called a refusal.
+    Err(match first_contact(ssh, route, settings_in)? {
+        Ok(now) if now != *key => Finding::KeyChanged {
+            host: host(),
+            pinned: key.clone(),
+            now,
+        },
+        Ok(_) => Finding::SignInRefused { host: host() },
+        Err(_) => gone(ran.said),
+    })
+}
+
+/// [`probe`], with `gone` as [`signed_in`] takes it.
 fn socket_found(
     ssh: &Path,
     route: &Route,
@@ -664,35 +810,12 @@ fn socket_found(
     gone: impl FnOnce(String) -> Finding,
 ) -> Result<Route, Finding> {
     let host = || route.host().to_owned();
-    let folder =
-        crate::dockerpool::settings::run_folder(settings_in).map_err(|why| Finding::Here(why.0))?;
-    let known_hosts = folder
-        .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
-        .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let signed_in = super::run(
+    let (_folder, known_hosts) = signed_in(ssh, route, pool, key, settings_in, gone)?;
+    let probed = signing_in(
         ssh,
-        &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
-    if signed_in.code != Some(0) {
-        // Met again with nothing pinned: a key other than this one is said as such, and only a
-        // machine that shows this one has refused the sign-in. ssh ends the same way where a
-        // jump host or a VPN is down, which waiting mends, so that is never called a refusal.
-        return Err(match first_contact(ssh, route, settings_in)? {
-            Ok(now) if now != *key => Finding::KeyChanged {
-                host: host(),
-                pinned: key.clone(),
-                now,
-            },
-            Ok(_) => Finding::SignInRefused { host: host() },
-            Err(_) => gone(signed_in.said),
-        });
-    }
-    let probed = super::run(
-        ssh,
+        route,
         &super::probe_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
+    )?;
     let found = super::answered(&probed.printed).unwrap_or_default();
     match probed.code {
         Some(0) => route.clone().with_socket(found).map_err(Finding::Here),
@@ -734,11 +857,11 @@ pub fn key_held(
     let known_hosts = folder
         .keep("known_hosts", super::known_hosts(pool, key).as_bytes())
         .map_err(|why| Finding::Here(format!("purlis could not write the host key: {why}")))?;
-    let signed_in = super::run(
+    let signed_in = signing_in(
         ssh,
+        route,
         &super::sign_in_args(route, pool, &known_hosts).map_err(Finding::Here)?,
-    )
-    .map_err(Finding::Here)?;
+    )?;
     if signed_in.code == Some(0) {
         return Ok(());
     }
@@ -835,7 +958,7 @@ pub fn forwarding_refused(opening: &super::forward::Opening<'_>) -> bool {
         return false;
     };
     if !matches!(
-        super::run(opening.ssh, &args),
+        super::run_signing_in(opening.ssh, &args),
         Ok(super::Ran {
             code: Some(255),
             ..
@@ -844,7 +967,7 @@ pub fn forwarding_refused(opening: &super::forward::Opening<'_>) -> bool {
         return false;
     }
     super::probe_args(route, pool, &known_hosts)
-        .and_then(|args| super::run(opening.ssh, &args))
+        .and_then(|args| super::run_signing_in(opening.ssh, &args))
         .is_ok_and(|probed| probed.code == Some(0))
 }
 
