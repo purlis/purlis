@@ -1,7 +1,11 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useCallback, useState } from "react";
 import type { Ask, FontTheme } from "./bindings";
+import { MOVED_JUST_NOW } from "./InboxAsks";
+import { NothingDone, useSettledPlace } from "./inboxRowParts";
+import { useProjectShown } from "./projectShown";
 import { Dialog } from "./ui/dialog/Dialog";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
@@ -63,6 +67,25 @@ export function ApprovePlane({
     contributes.profiles.length === 0 &&
     contributes.grants.length === 0 &&
     contributes.fonts.length === 0;
+  // **It settles like an ask does** (#11035): the question comes by itself, so its yes waits from
+  // when it can be seen, and again when what it asks changes. Cancel never waits, and neither does
+  // the ask about font files, which the person's own Review and allow opens.
+  const shown = useProjectShown();
+  const here = JSON.stringify([shown, ask, yes, fonts]);
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLElement>(here);
+  /** The question whose yes was last pressed too early: said on that question alone. */
+  const [early, setEarly] = useState<string>();
+  /** The dialog, found from a line in it: its answers are drawn in the family's footer. */
+  const inDialog = useCallback(
+    (line: HTMLElement | null) =>
+      drawnAt(line?.closest<HTMLElement>('[data-scope="dialog"][data-part="root"]') ?? null),
+    [drawnAt],
+  );
+  const approve = () => {
+    if (fonts === undefined && tooSoon()) return setEarly(here);
+    setEarly(undefined);
+    onApprove(ask);
+  };
   // Cancel has the keyboard as it opens: opening a project puts what this lists in force, and
   // it is never what a stray Return key finds. A click outside answers nothing: a dialog that is
   // up is a dialog that has to be answered, and dismissing it by missing it is not an answer.
@@ -83,8 +106,16 @@ export function ApprovePlane({
         children: yes ?? (ask.first ? "Open project" : "Open it anyway"),
         // An answer that grants (ADR 0097 §6): its lock and its edge, never the primary look.
         variant: "grants",
-        onPress: () => onApprove(ask),
+        onPress: approve,
       }}
+      // Beside the answers, in the room they leave, so saying it moves neither of them.
+      summary={
+        early === here ? (
+          <div className="approve-plane-early">
+            <NothingDone said={MOVED_JUST_NOW} />
+          </div>
+        ) : undefined
+      }
     >
       {ask.changes.length > 0 && (
         <>
@@ -188,7 +219,7 @@ export function ApprovePlane({
         </section>
       )}
 
-      <p className="came-back ui-text-secondary" id="approve-plane-unjudged">
+      <p ref={inDialog} className="came-back ui-text-secondary" id="approve-plane-unjudged">
         purlis can only list what it can read. A project&rsquo;s persona charters, memory and todos
         are text a model reads and acts on. purlis makes no judgement about them.
       </p>

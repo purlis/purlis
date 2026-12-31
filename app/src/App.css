@@ -2832,6 +2832,16 @@ body {
 .secret-ask-refused {
   white-space: pre-line;
 }
+/* The approval question's early press (`ApprovePlane.tsx`, #11035): it takes only the room its
+   answers leave in the footer, on one line, so saying it moves neither of them. */
+.approve-plane-early {
+  contain: inline-size;
+}
+.approve-plane-early > .inbox-refused {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */
 .inbox-restart {
