@@ -195,7 +195,7 @@ function DispatchesIn() {
         {tasks.map((one) => (
           <TableRow key={one.id} id={one.id} textValue={one.name} data-here={here.includes(one.id) || undefined}>
             <TableCell><span className="pg-task"><Mark who={one.who} theme={theme} /><span>{one.name}</span></span></TableCell>
-            <TableCell><span className="pg-state"><Shape state={one.state} alone />{SAID[one.state]}</span></TableCell>
+            <TableCell><span className="pg-state"><Shape state={one.state} alone /><span>{SAID[one.state]}</span></span></TableCell>
             <TableCell>{s.chats[one.from!]?.name ?? "A chat that ended"}</TableCell>
           </TableRow>
         ))}

@@ -95,6 +95,8 @@ const SKILLS: Record<string, { says: string; what: string; when: string; facts: 
 const GETS = "How chats get them";
 export const Studio = () => {
   const { hidden } = useAll();
+  const [tests, setTests] = useState<Record<string, "now" | "done">>({});
+  const test = (id: string) => { setTests((was) => ({ ...was, [id]: "now" })); say(`Testing: ${id}`); setTimeout(() => { setTests((was) => ({ ...was, [id]: "done" })); say(`Tested: ${id}`); }, 2600); };
   return (
   <ListPage
     label="Skills" first="Tidy the memory"
@@ -106,9 +108,9 @@ export const Studio = () => {
         <>
           <p>{one.what}</p>
           <h3>Starts when</h3><p>{one.when}</p>
-          <h3>Its last test</h3>
+          <h3>{tests[id] === "done" ? "Its last test, just now" : "Its last test"}</h3>
           <dl className="pg-sheet">{one.facts.map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}</dl>
-          <div className="lp-acts"><Button size="sm" onPress={() => say(`Testing: ${id}`)}>Test again</Button><Button size="sm" variant="ghost" onPress={() => way.go(24)}>Improve it in a chat</Button><More label={`More for ${id}`} groups={groupsOf("skill", { name: id })} /></div>
+          <div className="lp-acts"><Button size="sm" pending={tests[id] === "now"} pendingSays="Testing" onPress={() => test(id)}>Test again</Button><Button size="sm" variant="ghost" onPress={() => way.go(24)}>Improve it in a chat</Button><More label={`More for ${id}`} groups={groupsOf("skill", { name: id })} /></div>
           <h3>Who looks after it</h3><Placed key={id} row={130} lines said="Saved. People see it here." />
         </>
       );

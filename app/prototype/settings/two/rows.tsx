@@ -95,7 +95,7 @@ export function Row({ id, name, labels, help, more, note, noteId, needs, childre
   const label = `sf-${id}`;
   const hasMenu = menu.length > 0 || (menuMore?.rows.length ?? 0) > 0;
   return (
-    <div className="sf-row" data-setting={id} data-kind={kind} data-sub={sub || undefined} data-beneath={beneath || undefined} data-needs={needs || undefined} data-aimed={s.aimed === id || undefined} data-plain={plain || undefined}>
+    <div className="sf-row" data-setting={id} data-kind={kind} data-sub={sub || undefined} data-beneath={beneath || undefined} data-needs={needs || undefined} data-aimed={s.aimed === id || undefined} data-plain={plain || undefined} data-given={whose === "From the project" || undefined}>
       <div className="sf-words">
         {name === "" ? null : labels === undefined
           ? <h3 id={label} tabIndex={-1}>{needs && <Shape state="needs" alone />}{name}</h3>

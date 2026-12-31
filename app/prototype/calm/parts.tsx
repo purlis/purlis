@@ -24,7 +24,7 @@ export function Mark({ who, state, theme, colour }: { who: string; state?: State
     <span className="calm-mark" data-state={state}>
       <span
         className="calm-who"
-        data-initials={initialsOf(who)}
+        data-initials={initialsOf(who)[0]}
         data-short={initialsOf(who)[0]}
         style={tinted(theme, colour ?? colourOf(who), ["accent.base"]) as CSSProperties}
         aria-hidden="true"

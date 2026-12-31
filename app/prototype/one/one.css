@@ -445,8 +445,9 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* ---- A yes belongs to what was seen (attack 6) --------------------------------------------------------------------- */
 /* No ground until it counts, then the ground comes (150). Its thin edge says that it is an answer too, beside a Deny that has its ground. */
-.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { --rest: var(--step-1); border-color: transparent !important; background: color-mix(in srgb, var(--rest) 50%, transparent) !important; color: var(--text-secondary) !important; }
-:is(.w-answers, .one-often, body > :not(#root)) button[data-early][data-variant="primary"]:not([data-disabled]) { --rest: var(--accent-fill) !important; color: var(--text-primary) !important; }
+/* Every yes, wherever it stands: Settings and the way in too (attack 35, 1). */
+.w-window button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { --rest: var(--step-1); border-color: transparent !important; background: color-mix(in srgb, var(--rest) 50%, transparent) !important; color: var(--text-secondary) !important; }
+:is(.w-window, .wi, body > :not(#root)) button[data-early][data-variant="primary"]:not([data-disabled]) { --rest: var(--accent-fill) !important; color: var(--text-primary) !important; }
 .w-window :is(.w-answers, .one-often) button, body > :not(#root) [data-variant] { transition: background-color var(--ms100) ease-out, border-color var(--ms100) ease-out, color var(--ms100) ease-out; }
 [role="menu"][aria-label="Other answers"] [role="menuitem"][data-early] { color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .w-window :is(.w-answers, .one-often) button { transition: none; } }
@@ -479,8 +480,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-project-panel > [data-scope] { flex: none; margin-block-end: var(--d8); }
 .w-project-panel > [role="listbox"] { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
 .w-project-panel [role="option"], .w-window .w-project-add { display: flex; align-items: center; gap: var(--d12); inline-size: 100%; box-sizing: border-box; block-size: 36px; padding-inline: var(--d8) !important; border-radius: var(--radius-control); cursor: default; text-align: start; }
-.w-window .w-project-add { flex: none; margin-block-start: var(--d4); color: var(--text-secondary); }
-.w-project-add > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); margin-inline: 4px; }
+.w-window .w-project-add { block-size: 32px; gap: var(--d8); flex: none; margin-block-start: var(--d4); color: var(--text-secondary); }
+.w-project-add > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 .w-project-panel .w-own { inline-size: 24px; block-size: 24px; border-radius: min(var(--r6), var(--radius-md)); font-size: var(--t12); }
 .w-project-panel [role="option"] > .w-own + span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-project-panel [role="option"] > b { flex: none; display: flex; align-items: center; gap: var(--d4); font-weight: var(--w6); }
@@ -713,8 +714,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* A red answer stands 24 px from the main one, and answers that do not fit stand under each other (142). */
 [data-scope="dialog"][data-part="actions"] > [data-scope="button-row"] { flex-wrap: wrap; }
-[data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:last-child) { margin-inline-end: 18px; }
-[data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:first-child, :last-child) { margin-inline-start: 18px; }
+[data-scope="dialog"][data-part="actions"] [data-variant="danger"]:not(:last-child) { margin-inline-end: 16px; }
 .wi-step > footer[data-apart] { gap: var(--d24); }
 .sh-up { display: inline-flex; align-items: center; gap: var(--d8); }
 .sh-up > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
@@ -902,7 +902,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
   .sf-settings[data-v="c"] .r2-across { grid-area: 3 / 1 / 4 / 3; }
 }
 /* Seen while the button is down, in its first frame. */
-.w-window .w-side [data-part="root"]:is([data-scope="tree"], [data-scope="list"]):active:not(:has(button:active)) { background: var(--step-3) !important; }
+/* One plate in every state (attack 35): the row under it is never painted too. */
+.w-window .w-side [data-part="root"]:is([data-scope="tree"], [data-scope="list"]):active:not(:has(button:active)) > [role="gridcell"]::before { background: var(--press) !important; }
 .w-window :is(.n-asker-name, .w-doing, .w-for-whom, .w-second button):active { color: var(--text-primary); background: var(--step-3); border-radius: var(--r4); }
 .w-window .w-ws:active::before { background: var(--step-3) !important; }
 /* A list is as wide with its scrollbar as without. */
@@ -1010,8 +1011,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .fw-chip > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); } .fw .pg-code button.fw-chip > svg { margin-block-start: 3px; } .fw .pg-code button.fw-chip > span { white-space: normal; overflow-wrap: anywhere; } .fw-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fw .fw-chip > b { inline-size: auto; flex: none; font-weight: var(--w6); }
 .fw-write { flex: 0 0 auto; margin: var(--d4) 0 var(--d8) 60px; inline-size: min(480px, calc(100% - 76px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--d8); padding: var(--d8); border-radius: var(--r8); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); font-family: var(--font-ui, inherit); cursor: auto; white-space: normal; }
 .fw-write > span { display: flex; justify-content: flex-end; gap: var(--d8); }
-.fw textarea { box-sizing: border-box; inline-size: 100%; resize: none; padding: 5px var(--d8); border: 1px solid var(--border-strong); border-radius: var(--r6); background: var(--window-background); color: var(--text-primary); font: 400 var(--t13)/var(--l20) var(--font-ui); }
-.fw-foot textarea { field-sizing: content; min-block-size: 32px; max-block-size: 120px; }
+.fw textarea { box-sizing: border-box; inline-size: 100%; resize: none; padding: 3px var(--d8); border: 1px solid var(--border-input); border-radius: var(--radius-control); background: var(--window-background); color: var(--text-primary); font: 400 var(--t13)/var(--l20) var(--font-ui); }
+.fw-foot textarea { field-sizing: content; min-block-size: 28px; max-block-size: 120px; }
 .fw textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; } .fw textarea::placeholder { color: var(--text-muted); }
 .fw-rest { margin: 0; padding: 0 var(--d16) var(--d12) 40px; list-style: none; color: var(--text-secondary); font: var(--t12)/20px var(--font-mono); }
 .fw-gen { color: var(--text-secondary); }
@@ -1027,8 +1028,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* ==== The finish (attack 27): three parts, used by everything ==================================================================
    1. A square and its words: one centre, the words 12 px after it, one letter in a square of 20 as in one of 16. ---- */
-.w-window .calm-who[data-short] { font-size: var(--t12); font-weight: var(--w6); letter-spacing: 0; }
-.w-window .calm-who[data-short]::before { content: attr(data-short); }
+.calm-who[data-short] { font-size: var(--t12); font-weight: var(--w6); letter-spacing: 0; }
+.calm-who[data-short]::before { content: attr(data-short); }
 .w-window .w-pane-head > .w-who { display: grid; place-items: center; }
 .w-window .w-pane-head > :is(.w-who, .calm-mark, .w-page-icon) + .w-pane-words { margin-inline-start: var(--d4); }
 /* Its line ends 4 px before a word where no square stands between. */
@@ -1103,3 +1104,33 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 /* A hover text never takes the pointer (200 A2). */
 [data-scope="tooltip"][data-part="root"] { pointer-events: none !important; }
 .fw-now > .fw-ahead { display: flex; align-items: center; gap: var(--d8); }
+
+/* ---- One thing, one look (attack 35): what was drawn by hand beside a shared part ----------------------------------------- */
+/* Row: words stand 8 px inside the plate in every list. */
+.w-window[data-new] :is(.lp-list, .r2-pools) [data-scope="list"][data-part="root"] { --plate-out: 8px; --row-pad: 8px; }
+/* What pops up: 32 high, the chosen one lighter, in menus as in Command K. */
+[data-scope="menu"][data-part="root"] { min-block-size: 32px; border-radius: var(--radius-control); }
+[data-scope="menu"][data-part="root"]:is([data-focused], [data-hovered], [data-open]):not([data-disabled], [data-variant="danger"]) { background: var(--step-2); }
+[data-scope="menu"][data-part="root"][data-pressed]:not([data-disabled]) { background: var(--step-3); }
+/* Field: one weight for labels, one size and one distance for help. */
+[data-scope="field"][data-part="label"], :is([data-scope="radio"], [data-scope="checkbox"], [data-scope="switch"])[data-part="root"]:has([data-part="description"]) [data-part="label"] { font-weight: var(--w6); }
+:is([data-scope="radio"], [data-scope="checkbox"], [data-scope="switch"])[data-part="description"] { font-size: var(--t12); line-height: var(--l16); }
+[data-scope="field"][data-part="help"] { margin-block-start: var(--d4); font-size: var(--t12); line-height: var(--l16); }
+/* A value the project gives is a value. */
+.sf-settings .sf-row[data-given][data-beneath] [data-scope="select"] [data-part="value"] { color: var(--text-primary); }
+/* Quiet lines end in an ellipsis. */
+.pg-state > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .pg-state > .calm-shape { flex: none; }
+/* Two answers that do not fit side by side stand one under the other: nothing leaves its column. */
+.sf-control .r2-pair { flex-wrap: wrap; }
+/* Pages of one thing: segments, here as everywhere. */
+.r2-main [data-scope="page-tabs"][data-part="list"] { display: flex; gap: 0; padding: 2px; border: 0; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text-primary) 6%, var(--ground-back)); }
+.r2-main [data-scope="page-tabs"][data-part="indicator"] { display: none; }
+.r2-main [data-scope="page-tabs"][role="tab"] { flex: 1 1 0; min-inline-size: 0; justify-content: center; block-size: 24px; min-block-size: 0; padding: 0 var(--d4); border: 0; border-radius: calc(var(--radius-control) - 2px); color: var(--text-secondary); font-size: var(--t12); font-weight: var(--w4); }
+.r2-main [data-scope="page-tabs"][role="tab"]:hover { color: var(--text-primary); } .r2-main [data-scope="page-tabs"][role="tab"]:active { background: var(--step-3); }
+.r2-main [data-scope="page-tabs"][role="tab"][aria-selected="true"] { background: var(--front); box-shadow: inset 0 0 0 var(--pick-wide, 1px) var(--pick-line, var(--calm-line)); color: var(--text-primary); }
+/* A press is seen on a file's head, a line and the headline too. */
+.w-window .pg-file > h3 > button:active { background: var(--step-3) !important; }
+.fw .pg-code > li:active:not(:has(button:active)) { background: color-mix(in srgb, var(--text-primary) 20%, transparent); }
+.fw-proof > button:active { color: var(--text-secondary); }
+/* Line numbers on a coloured ground: 4.5 at least. */
+.pg-code > li:is([data-is], [data-marked], :focus-visible) > i { color: var(--text-secondary); }

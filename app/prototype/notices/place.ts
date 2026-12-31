@@ -68,12 +68,12 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
     at = [[about.left - w - 8, level], [about.right + 8, level], [start, about.bottom + 8], [start, about.top - h - 8]].find(free) ?? [(innerWidth - w) / 2, innerHeight - h - 8];
   }
   // On a page of the way in and at a dialog's foot it stands at the button that was pressed, never across the page (177 S1).
-  const button = on?.closest(".wi-step footer button, [role=\"dialog\"] footer button, [role=\"alertdialog\"] footer button")?.getBoundingClientRect();
+  const button = on?.closest(".wi-step footer button, [role=\"dialog\"] footer button, [role=\"alertdialog\"] footer button, [data-setting] button")?.getBoundingClientRect();
   if (button) {
     word.removeAttribute("data-beside");
     const { offsetWidth: w, offsetHeight: h } = word;
-    const foot = on!.closest("footer")!.getBoundingClientRect(), start = Math.max(8, Math.min(innerWidth - w - 8, button.right - w));
-    at = button.bottom + 4 + h <= innerHeight - 4 ? [start, button.bottom + 4] : [start, foot.top - h - 4];
+    const foot = on!.closest("footer")?.getBoundingClientRect() ?? button, low = on!.closest(".r2-pair")?.getBoundingClientRect().bottom ?? button.bottom, start = Math.max(8, Math.min(innerWidth - w - 8, on!.closest("[data-setting]") ? button.left : button.right - w));
+    at = low + 4 + h <= innerHeight - 4 ? [start, low + 4] : [start, foot.top - h - 4];
   }
   word.style.insetInlineStart = `${at[0]}px`;
   word.style.insetBlockStart = `${at[1]}px`;
