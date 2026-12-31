@@ -48,12 +48,7 @@ export function NetworkPoliciesLine({
       title={check.title}
       trail={
         typeof pool === "string" && (
-          <Button
-            size="sm"
-            pending={checking}
-            pendingSays="Checking…"
-            onPress={() => again(pool)}
-          >
+          <Button size="sm" pending={checking} pendingSays="Checking…" onPress={() => again(pool)}>
             Check again
           </Button>
         )

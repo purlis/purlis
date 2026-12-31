@@ -72,7 +72,6 @@ describe("Whether network policies are enforced", () => {
     mockIPC((cmd, args) => {
       if (cmd !== "check_cluster_pool_network") return null;
       asked.push(args);
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- a command refuses with its words.
       throw "the cluster didn't answer";
     });
     const checked = vi.fn();

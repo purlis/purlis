@@ -237,7 +237,12 @@ export function CheckStep({
         <CheckList aria-label="What doctor found">
           {step.checks.map((check) =>
             check.about === "network" ? (
-              <NetworkPoliciesLine key={check.about} check={check} pool={pool} onChecked={onRecheck} />
+              <NetworkPoliciesLine
+                key={check.about}
+                check={check}
+                pool={pool}
+                onChecked={onRecheck}
+              />
             ) : (
               <CheckLine
                 key={check.title}

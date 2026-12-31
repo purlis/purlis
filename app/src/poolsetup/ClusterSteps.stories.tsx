@@ -362,11 +362,7 @@ export const AnOperatorIsInstalled: Story = {
             title: "purlis's cluster operator runs",
             more: "ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a",
           },
-          network(
-            "skip",
-            "Network policies not checked yet",
-            "purlis checks once a runner is up.",
-          ),
+          network("skip", "Network policies not checked yet", "purlis checks once a runner is up."),
         ],
       }),
       step("install", "Install", "done", { line: "Installed" }),
