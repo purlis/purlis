@@ -192,6 +192,8 @@ export function AskPersona({
       }
       className="ask-persona"
       screen="dispatch_task"
+      // The question is on its way, and closing this does not call it back.
+      done={asking}
       // A prefilled name leaves the question as the first thing to write.
       initialFocus={(dialog) => {
         const boxes = dialog.querySelectorAll<HTMLElement>(

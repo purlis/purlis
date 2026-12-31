@@ -13,17 +13,18 @@
  *   pressed on and on is told once. A double click is two presses, and a held key is one. A button
  *   that is meant to be pressed again says so (`repeats`), and one that switches or opens something
  *   is no such button. Which button it was is held in this window until the next press, and never told.
- * - **Refused**: an alert, a Notice of trouble or a field marked invalid appears after the person did
- *   something here, once for each thing they did. Its words are not read.
- * - **Left unfinished**: the person took the way out (Cancel, Back or Esc) of a screen that has
- *   something to finish.
+ * - **Refused**: an alert, a Notice of trouble or a field marked invalid appears within
+ *   {@link ANSWERED_MS} of something the person did here, once for each thing they did. Its words are
+ *   not read, so a refusal that stays as it is through a second try is told once.
+ * - **Left unfinished**: the person took the way out (Cancel, Back, Not now or Esc) of a screen that
+ *   has something to finish, before it was done.
  *
  * **It listens inside the screen's own element, never on the document.** A dialog is drawn outside
  * the page it was opened from, so it is seen only under a `screen` of its own. Vaults, the sandbox
  * and permissions are never seen: no screen of theirs is on the list, and a part about one inside a
  * listed screen is marked {@link NEVER_TOLD}.
  */
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { commands, type UsageDataScreen, type UsageDataStuck } from "../bindings";
 
 export type { UsageDataScreen };
@@ -32,13 +33,17 @@ export type { UsageDataScreen };
 export const PRESSES = 3;
 /** The few seconds they come in. */
 export const WITHIN_MS = 3000;
+/** How long after an act an alert is still its answer: one that comes later came by itself. */
+export const ANSWERED_MS = 30_000;
 
-/** Marks a part of a listed screen that is about a vault, the sandbox or a permission. */
+/** Marks a part of a listed screen that is not seen: one about a vault, the sandbox or a
+ *  permission, or an alert that stands there whatever the person did. */
 export const NEVER_TOLD = { "data-never-told": "" } as const;
 /** Marks a button that leaves the screen with nothing finished. A dialog's Cancel needs none. */
 export const WAY_OUT = { "data-way-out": "" } as const;
 
-const NEVER = '[data-never-told], [data-scope="secret-ask"]';
+/** The parts that are not seen: the marked ones, the ask for a secret, and setup's Protection row. */
+const NEVER = '[data-never-told], [data-scope="secret-ask"], [data-setting="setup-protection"]';
 const BUTTON =
   '[data-scope="button"][data-part="root"]:not([data-repeats], [aria-pressed], [aria-expanded], [aria-haspopup])';
 const OUT = '[data-way-out], [data-dialog-action="cancel"]';
@@ -57,9 +62,9 @@ function tell(screen: UsageDataScreen, stuck: UsageDataStuck) {
   void commands.gotStuck(screen, stuck).catch(() => undefined);
 }
 
-/** The person left `screen`, where it is one, by its way out. */
-export function leftUnfinished(screen: UsageDataScreen | undefined) {
-  if (screen !== undefined && FINISHED.has(screen)) tell(screen, "left_unfinished");
+/** The person left `screen`, where it is one, by its way out, with nothing `done`. */
+export function leftUnfinished(screen: UsageDataScreen | undefined, done = false) {
+  if (!done && screen !== undefined && FINISHED.has(screen)) tell(screen, "left_unfinished");
 }
 
 const elementOf = (node: EventTarget | null) =>
@@ -83,13 +88,13 @@ function refuses(change: MutationRecord): boolean {
 }
 
 /** Sees `root` as `screen` until the answer is called. */
-function watch(root: HTMLElement, screen: UsageDataScreen): () => void {
+function watch(root: HTMLElement, screen: UsageDataScreen, done: RefObject<boolean>): () => void {
   /** The button pressed last, when, and whether its presses were told. */
   let last: { button: Element; at: number[]; told: boolean } | undefined;
   /** A key held down sends its press again and again: one press. */
   let held = false;
-  /** Whether the person did something that no refusal has answered. */
-  let acted = false;
+  /** When the person last did something that no refusal has answered. */
+  let acted: number | undefined;
 
   const pressed = (button: Element | null) => {
     if (button === null) {
@@ -104,36 +109,48 @@ function watch(root: HTMLElement, screen: UsageDataScreen): () => void {
     last.told = true;
     tell(screen, "pressed_again");
   };
+  /** Something was done at `at`, unless that is a part that is not seen. */
+  const act = (at: Element | null): at is Element => {
+    if (at === null || at.closest(NEVER) !== null) return false;
+    acted = performance.now();
+    return true;
+  };
   const press = (at: Element | null) => {
-    if (at === null || at.closest(NEVER) !== null) return;
-    acted = true;
+    if (!act(at)) return;
     pressed(at.closest(BUTTON));
     const out = at.closest(OUT);
-    if (out !== null && !out.matches(':disabled, [aria-disabled="true"]')) leftUnfinished(screen);
+    if (out !== null && !out.matches(':disabled, [aria-disabled="true"]'))
+      leftUnfinished(screen, done.current);
   };
   const click = (event: MouseEvent) => {
     if (!held) press(elementOf(event.target));
   };
+  /** A key let go of outside the screen is not heard here, and a pointer's press is no key's. */
+  const point = () => {
+    held = false;
+  };
   const key = (event: KeyboardEvent) => {
     held = event.type === "keydown" && event.repeat;
     if (event.type !== "keydown" || event.repeat) return;
-    if (event.key === "Enter") acted = true;
+    if (event.key === "Enter") act(elementOf(event.target));
     // React Aria sends no click for a key that presses a button, but for one that sends its form.
     // Seen as the key goes down: as it comes up the press may have taken the screen away.
     if (event.key !== "Enter" && event.key !== " ") return;
     const button = elementOf(event.target)?.closest("button") ?? null;
     if (button !== null && button.type !== "submit") press(button);
   };
-  const change = () => {
-    acted = true;
+  const change = (event: Event) => {
+    act(elementOf(event.target));
   };
   const seen = new MutationObserver((changes) => {
-    if (!acted || !changes.some(refuses)) return;
-    acted = false;
+    if (acted === undefined || performance.now() - acted > ANSWERED_MS) return;
+    if (!changes.some(refuses)) return;
+    acted = undefined;
     tell(screen, "refused");
   });
 
   root.addEventListener("click", click, true);
+  root.addEventListener("pointerdown", point, true);
   root.addEventListener("keydown", key, true);
   root.addEventListener("keyup", key, true);
   root.addEventListener("change", change, true);
@@ -145,6 +162,7 @@ function watch(root: HTMLElement, screen: UsageDataScreen): () => void {
   });
   return () => {
     root.removeEventListener("click", click, true);
+    root.removeEventListener("pointerdown", point, true);
     root.removeEventListener("keydown", key, true);
     root.removeEventListener("keyup", key, true);
     root.removeEventListener("change", change, true);
@@ -160,14 +178,21 @@ function watch(root: HTMLElement, screen: UsageDataScreen): () => void {
 export function GettingStuck({
   screen,
   root,
+  done = false,
 }: {
   screen: UsageDataScreen | undefined;
   root: RefObject<HTMLElement | null>;
+  /** What the screen is for is done or under way, so its way out leaves nothing unfinished. */
+  done?: boolean;
 }) {
+  const isDone = useRef(done);
+  useEffect(() => {
+    isDone.current = done;
+  }, [done]);
   useEffect(() => {
     const element = root.current;
     if (screen === undefined || element === null) return;
-    return watch(element, screen);
+    return watch(element, screen, isDone);
   }, [screen, root]);
   return null;
 }

@@ -10,7 +10,7 @@ import { commands, type UsageDataScreen } from "../bindings";
 import { Button, ToggleButton } from "./button/Button";
 import { AlertDialog, Dialog } from "./dialog/Dialog";
 import { TextField } from "./field/Field";
-import { GettingStuck, NEVER_TOLD, WAY_OUT, WITHIN_MS } from "./gettingStuck";
+import { ANSWERED_MS, GettingStuck, NEVER_TOLD, WAY_OUT, WITHIN_MS } from "./gettingStuck";
 
 let told: string[] = [];
 
@@ -174,6 +174,18 @@ describe("pressed again", () => {
     expect(told).toEqual(["setup pressed_again"]);
   });
 
+  it("is a pointer's presses after a held key was let go of somewhere else", async () => {
+    render(
+      <Page screen="setup">
+        <Button>Go</Button>
+      </Page>,
+    );
+    fireEvent.keyDown(page.getByRole("button", { name: "Go" }), { key: "Tab", repeat: true });
+    fireEvent.keyUp(document.body, { key: "Tab" });
+    await press("Go", 3);
+    expect(told).toEqual(["setup pressed_again"]);
+  });
+
   it("counts a key's press once, on a button that sends its form too", async () => {
     const sent = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
     render(
@@ -268,6 +280,69 @@ describe("refused", () => {
     expect(told).toEqual([]);
   });
 
+  it("is not an alert that comes long after what the person did", async () => {
+    const wait = atTimes();
+    function Later() {
+      const [said, setSaid] = useState(0);
+      return (
+        <Page screen="pair_phone">
+          <Button>New code</Button>
+          <i
+            data-testid="timer"
+            ref={(at) => at?.addEventListener("later", () => setSaid((n) => n + 1))}
+          />
+          {said > 0 && (
+            <p key={said} role="alert">
+              No phone scanned the code
+            </p>
+          )}
+        </Page>
+      );
+    }
+    const comes = () =>
+      act(async () => {
+        page.getByTestId("timer").dispatchEvent(new Event("later"));
+        await Promise.resolve();
+      });
+    render(<Later />);
+    await press("New code", 1);
+    wait(ANSWERED_MS + 1);
+    await comes();
+    expect(told).toEqual([]);
+    await press("New code", 1);
+    wait(ANSWERED_MS - 1);
+    await comes();
+    expect(told).toEqual(["pair_phone refused"]);
+  });
+
+  it("is not an alert that comes after something done in a part that is never told", async () => {
+    function Beside() {
+      const [said, setSaid] = useState(0);
+      return (
+        <Page screen="start_chat">
+          <div {...NEVER_TOLD}>
+            <input type="checkbox" onChange={() => setSaid((n) => n + 1)} />
+            <input type="text" onKeyDown={() => setSaid((n) => n + 1)} />
+          </div>
+          <div data-setting="setup-protection">
+            <input type="radio" onChange={() => setSaid((n) => n + 1)} />
+          </div>
+          {said > 0 && (
+            <p key={said} role="alert">
+              Beside it
+            </p>
+          )}
+        </Page>
+      );
+    }
+    render(<Beside />);
+    await userEvent.click(page.getByRole("checkbox"));
+    await userEvent.type(page.getByRole("textbox"), "{Enter}");
+    await userEvent.click(page.getByRole("radio"));
+    expect(page.getByRole("alert")).toBeTruthy();
+    expect(told).toEqual([]);
+  });
+
   it("is never told of a part about a vault, the sandbox or a permission", async () => {
     render(<Refusing how={<p role="alert">The sandbox</p>} at={NEVER_TOLD} />);
     await press("Try", 2);
@@ -344,6 +419,20 @@ describe("left unfinished", () => {
     );
     await userEvent.keyboard("{Escape}");
     expect(told).toEqual([]);
+  });
+
+  it("is not the way out of a dialog whose work goes on without it", async () => {
+    const dialog = (done: boolean) => (
+      <Dialog screen="dispatch_task" title="Ask" onClose={() => undefined} done={done} />
+    );
+    const { rerender } = render(dialog(true));
+    await press("Cancel", 1);
+    await userEvent.keyboard("{Escape}");
+    expect(told).toEqual([]);
+    rerender(dialog(false));
+    await press("Cancel", 1);
+    await userEvent.keyboard("{Escape}");
+    expect(told).toEqual(["dispatch_task left_unfinished", "dispatch_task left_unfinished"]);
   });
 
   it("is a page's own way out, and not one that takes no press", async () => {

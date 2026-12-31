@@ -1120,7 +1120,7 @@ export function StartChat({
           {/* These two lines are drawn once the file's name is known (a read of a moment), so
             the alert is said once, and with the name. */}
           {options.ignore_fix && localFile !== undefined && (
-            <p className="honest mid-turn" role="alert">
+            <p className="honest mid-turn" role="alert" {...NEVER_TOLD}>
               git would carry {localFile}, so every profile it declares is refused until that is
               fixed: <code>{options.ignore_fix}</code>
             </p>

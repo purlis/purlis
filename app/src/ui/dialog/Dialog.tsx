@@ -175,6 +175,8 @@ interface Surface {
    * vault, the sandbox or a permission.
    */
   screen?: UsageDataScreen;
+  /** What it is for is under way and goes on without it, so closing it leaves nothing unfinished. */
+  done?: boolean;
   "aria-describedby"?: string;
   "data-testid"?: string;
 }
@@ -450,6 +452,7 @@ function DialogModal({
   afterClose,
   returnFocus,
   screen,
+  done,
   own = false,
   modal = true,
   busy = false,
@@ -527,7 +530,7 @@ function DialogModal({
         modal={modal}
         closing={closing}
       />
-      <GettingStuck screen={screen} root={root} />
+      <GettingStuck screen={screen} root={root} done={done} />
       <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
         {/* On no page, whichever it was opened from: the page's styles stop at the page (#10937). */}
         <OnPage.Provider value={false}>{children}</OnPage.Provider>
@@ -952,7 +955,7 @@ function surfaceOf(props: DialogProps): Omit<Surface, "aria-describedby" | "data
   const { isOpen, size, height, initialFocus, afterClose, returnFocus, className, screen } = props;
   // Esc: Cancel's own press is seen as one.
   const onClose = () => {
-    if (props.cancel !== false) leftUnfinished(screen);
+    if (props.cancel !== false) leftUnfinished(screen, props.done);
     props.onClose();
   };
   return {
@@ -965,6 +968,7 @@ function surfaceOf(props: DialogProps): Omit<Surface, "aria-describedby" | "data
     returnFocus,
     className,
     screen,
+    done: props.done,
   };
 }
 

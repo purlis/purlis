@@ -23,7 +23,14 @@ describe("the Settings pages that are told", () => {
   });
 
   it("hold no page a person has not put there, nor what a search found", () => {
-    for (const page of ["project.a-page-to-come", "project.sandbox", "project.policy", FOUND_PAGE])
+    // This machine lists the projects a person approved, each with its Revoke.
+    for (const page of [
+      "you.machine",
+      "project.a-page-to-come",
+      "project.sandbox",
+      "project.policy",
+      FOUND_PAGE,
+    ])
       expect(screenOf(page)).toBeUndefined();
     expect(screenOf("you.theme")).toBe("settings");
   });

@@ -109,13 +109,14 @@ the person got stuck there, in one of three ways, each as a range (1, 2–5 or 6
 | Change review: a branch's or a task's changes, and the question before a task's branch is merged, discarded or deleted | none | `change_review_pressed_again` | `change_review_refused` |
 | Settings | none | `settings_pressed_again` | `settings_refused` |
 
-- **Left unfinished**: a flow was opened, and closed by its way out (Cancel, Back or Esc) without being
-  finished. Change review and Settings have nothing to finish, so they have no such field.
+- **Left unfinished**: a flow was opened, and closed by its way out (Cancel, Back, Not now or Esc) without
+  being finished or under way. Change review and Settings have nothing to finish, so they have no such field.
 - **Pressed again**: one button was pressed three times or more within three seconds, once for each
   such run of presses. A double click and a held key are not it, nor is a button meant to be pressed
   again, such as Next.
-- **Refused**: after the person did something, the screen said that an input or an action was
-  refused. Once for each thing they did.
+- **Refused**: within 30 seconds of something the person did, the screen said that an input or an
+  action was refused. Once for each thing they did. What it said is not read, so a second try that
+  leaves the same refusal standing is not counted again, and a refusal that takes longer is missed.
 - **A field is there only where it happened.** A screen with none is not named.
 - **The screens and the ways are closed types** in the one crate that makes the events. A word that is
   on neither list is dropped, and a new screen tells nothing until it is on the list and in this record.
@@ -136,7 +137,7 @@ the person got stuck there, in one of three ways, each as a range (1, 2–5 or 6
   that were refused. It is told once per device for each of those, until the first chat is answered.
   **What is still missed** on a day that is not active: a setup that was left unfinished, a button
   pressed again in it, a refusal that is none of those steps or comes a second time, and all of the
-  other five screens.
+  other five screens (#11183).
 
 ## How §9's no-account rule still holds
 

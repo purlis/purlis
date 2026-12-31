@@ -21,7 +21,6 @@ export const TOLD_PAGES: ReadonlySet<string> = new Set([
   "you.chats",
   "you.notifications",
   "you.diagnostics",
-  "you.machine",
   "you.machine.browsers",
   "you.previews",
   "project.saving",

@@ -14,7 +14,10 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AskPersona } from "./AskPersona";
 import type { StartOptions, TaskChanges } from "./bindings";
+import { DoorPage } from "./DoorPage";
 import { ForgeSignIn } from "./ForgeSignIn";
+import { GitMissing } from "./GitMissing";
+import type { GitGate } from "./gitPresence";
 import { MakeItAProject } from "./MakeItAProject";
 import { Notice } from "./Notice";
 import { pieceDiffView } from "./pieceViews";
@@ -111,6 +114,43 @@ describe("each screen on the list", () => {
     );
     await press("Cancel");
     expect(told).toEqual(["dispatch_task left_unfinished"]);
+  });
+
+  it("dispatching a task: not once the question is on its way", async () => {
+    render(
+      <AskPersona
+        persona="devops"
+        chat="steward 3"
+        asking
+        readPlaces={() => new Promise(none)}
+        onAsk={none}
+        onCancel={none}
+      />,
+    );
+    await press("Cancel");
+    expect(told).toEqual([]);
+  });
+
+  it("setup: the git step, by its Not now as by its Back", async () => {
+    const gate: GitGate = {
+      open: true,
+      install: { kind: "developer-tools" },
+      checking: false,
+      installing: false,
+      trouble: null,
+      withGit: () => Promise.resolve(),
+      checkAgain: () => Promise.resolve(),
+      startInstall: () => Promise.resolve(),
+      cancel: none,
+    };
+    render(
+      <DoorPage title="Install git" className="git-step" screen="setup" onBack={none}>
+        <GitMissing gate={gate} />
+      </DoorPage>,
+    );
+    await press("Not now");
+    await press("Back");
+    expect(told).toEqual(["setup left_unfinished", "setup left_unfinished"]);
   });
 
   it("pairing a phone", async () => {

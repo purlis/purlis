@@ -1681,6 +1681,7 @@ Every other dialog stays modal, and a click outside one answers nothing.
 | `size`, `height`                | the width's size, and a height of its own                                                                                                                                                                                                                                                     |
 | `className`                     | a hook for what is inside it and for the tests, never its size or place                                                                                                                                                                                                                       |
 | `screen`                        | its place on Usage data's fixed list of screens (#10805, `ui/gettingStuck.ts`), so that getting stuck in it is counted under a yes; none tells nothing, and a dialog about a vault, the sandbox or a permission never has one                                                                 |
+| `done`                          | what the dialog is for is under way and goes on without it (a question already sent), so closing it is not counted as leaving it unfinished                                                                                                                                                   |
 
 - **Answers a part of the body owns** (a guided sign-in's Test and Create, `VaultSignIn`) are
   drawn by it with `DialogAnswers`, in the footer, in their places, instead of the dialog's own.
