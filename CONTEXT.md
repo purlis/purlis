@@ -803,7 +803,7 @@ setting of it), runner provider (that is the code)
 
 **Pool draft**:
 A **pool** being set up: the answers the person gave so far, kept on their machine until the pool is
-made or the draft is discarded. No chat runs on it. Discarding it clears all it owns, and never a
+made, when the pool's own row takes over, or the draft is discarded. No chat runs on it. Discarding it clears all it owns, and never a
 pool already made. A part of **Pool** (ADR 0144).
 _Avoid_: unfinished pool, pending pool, setup (for the draft)
 
