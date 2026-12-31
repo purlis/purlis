@@ -79,7 +79,7 @@ export function NativeHost({
   const connect = () => {
     setTrouble(undefined);
     setNow({ at: "meeting" });
-    void readNativeHostKey(route).then((said) => {
+    void readNativeHostKey(name.trim(), route).then((said) => {
       if ("trouble" in said) {
         setTrouble(said.trouble);
         setNow({ at: "typing" });

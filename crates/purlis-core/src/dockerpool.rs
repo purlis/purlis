@@ -1793,11 +1793,12 @@ pub fn stopped(inspected: &serde_json::Value) -> Option<Stopped> {
 /// in the app's log.
 const MOST_OF_A_LINE: usize = 300;
 
-/// **`text`'s last line with something on it**, without what a terminal reads as a control,
-/// and cut to [`MOST_OF_A_LINE`] characters.
+/// **`text`'s last line with something on it**, without what a terminal reads as a control or an
+/// address's user and password, and then cut to [`MOST_OF_A_LINE`] characters.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     let plain: String = line.chars().filter(|c| !c.is_control()).collect();
+    let plain = crate::shown::without_userinfo(&plain);
     Some(match plain.char_indices().nth(MOST_OF_A_LINE) {
         Some((at, _)) => format!("{}…", &plain[..at]),
         None => plain,
@@ -3031,7 +3032,7 @@ pub fn engine_id_in(printed: &str) -> Result<String, Refused> {
             errors
                 .iter()
                 .filter_map(serde_json::Value::as_str)
-                .map(crate::shown::short)
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said)))
                 .collect()
         })
         .unwrap_or_default();
@@ -3317,6 +3318,16 @@ pub mod settings;
 enum Failed {
     Late(Refused),
     Refused(Refused),
+}
+
+/// **Why this `docker` doesn't answer** ([`Docker::answers_or_why`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswering {
+    /// purlis ran no `docker`: what a run is given couldn't be made, as where the engine's socket
+    /// isn't one purlis uses ([`settings::trusted`]).
+    NotRun(Refused),
+    /// It ran, and failed or did not answer in its time.
+    Ran(Refused),
 }
 
 /// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
@@ -5021,7 +5032,16 @@ impl Docker {
     /// **Whether an engine answers this `docker` at all** (#4478): a listing Docker and Podman
     /// both answer, and fail where nothing is behind them. It changes nothing.
     pub fn answers(&self) -> Result<(), Refused> {
-        self.read(
+        self.answers_or_why().map_err(|why| match why {
+            Unanswering::NotRun(why) | Unanswering::Ran(why) => why,
+        })
+    }
+
+    /// [`Docker::answers`], saying apart a `docker` purlis did not run.
+    pub fn answers_or_why(&self) -> Result<(), Unanswering> {
+        let prepared = self.prepared().map_err(Unanswering::NotRun)?;
+        self.ran_prepared(
+            &prepared,
             &[
                 "container".into(),
                 "ls".into(),
@@ -5030,9 +5050,12 @@ impl Docker {
                 "--filter".into(),
                 "id=0".into(),
             ],
+            None,
             MOST_INSPECTED,
+            Some(&self.reads_within),
         )
         .map(|_| ())
+        .map_err(|why| Unanswering::Ran(why.into()))
     }
 
     /// **Which engine this `docker` reaches** (#4166), by the id `docker info` prints for it.

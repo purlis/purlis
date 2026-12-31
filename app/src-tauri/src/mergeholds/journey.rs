@@ -541,17 +541,17 @@ impl Project for Journey {
             lock,
         )?;
         let mut fails = self.lock_fails.lock().unwrap();
-        if lock == TheLock::Read && *fails > 0 {
+        if lock != TheLock::Skipped && *fails > 0 {
             *fails -= 1;
             read.facts.ruleset = mergehold::Ruleset::NotYet("the forge did not answer".to_owned());
             read.facts.gaps = String::new();
         }
         let mut fails = self.required_fails.lock().unwrap();
-        if lock == TheLock::Read && *fails > 0 {
+        if lock != TheLock::Skipped && *fails > 0 {
             *fails -= 1;
             read.facts.required = purlis_core::forge::checks::Required::Unread;
         }
-        if lock == TheLock::Read {
+        if lock != TheLock::Skipped {
             *self.rules_read.lock().unwrap() += 1;
             if let Some(why) = self.required_refused.lock().unwrap().clone() {
                 read.facts.required = purlis_core::forge::checks::Required::Refused(why);
