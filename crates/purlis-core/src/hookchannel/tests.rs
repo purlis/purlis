@@ -1795,7 +1795,7 @@ fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
 fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_date() {
     use crate::decider::word::Said;
     use crate::decider::{ChatFacts, Decides, HomeHolds, Telling};
-    use crate::hookwire::relay::Replied;
+    use crate::hookwire::relay::{Heard, Replied};
     use crate::hookwire::{Answer, Ask, Asking, ChatToken, VaultValueReadAsk};
     use crate::secrets::seen::given::Masks;
     use purlis_host::{Channel, Decide as _, Decider, Hear as _};
@@ -1815,14 +1815,28 @@ fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_d
     let home = Decides::as_the_app(|| {})
         .open("project", &root)
         .expect("a home");
-    // The window takes no value, and notes whether the home relied on its masks as each came.
+    // The window takes no value, and notes each line, and whether the home relied on its masks as it
+    // came.
     let opened: Arc<OnceLock<Arc<dyn Channel>>> = Arc::default();
-    let as_it_came: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let as_it_came: Arc<Mutex<Vec<(&str, bool)>>> = Arc::default();
     let hand_on: purlis_host::HandOn = {
         let (home, opened) = (Arc::clone(&home), Arc::clone(&opened));
         let as_it_came = Arc::clone(&as_it_came);
-        Arc::new(move |id, _| {
-            as_it_came.lock().unwrap().push(relied_on(&*home));
+        Arc::new(move |id, heard| {
+            let heard: Heard = serde_json::from_value(heard).unwrap();
+            let line = match &heard {
+                Heard::Ask {
+                    ask: Ask::VaultValueRead(_),
+                    ..
+                } => "read",
+                Heard::ValueUntaken(untaken) if untaken.chat == CHAT => "its chat named",
+                other => panic!("{other:?}"),
+            };
+            as_it_came.lock().unwrap().push((line, relied_on(&*home)));
+            // Only a question is answered.
+            if line != "read" {
+                return true;
+            }
             let channel = Arc::clone(opened.get().expect("it is open"));
             std::thread::spawn(move || {
                 let why = "no room".to_owned();
@@ -1889,7 +1903,8 @@ fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_d
         .and_then(|mut asking| asking.ask(&read, std::time::Duration::from_secs(10)))
         .expect("it is answered");
     assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
-    assert_eq!(*as_it_came.lock().unwrap(), [false]);
+    let came = [("read", false), ("its chat named", false)];
+    assert_eq!(*as_it_came.lock().unwrap(), came);
     assert_eq!(tells(Telling::default()).untaken, [(CHAT, None)]);
 }
 

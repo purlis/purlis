@@ -753,16 +753,31 @@ pub fn sign_in_args(route: &Route, pool: &str, known_hosts: &Path) -> Result<Vec
     Ok(args)
 }
 
-/// **What finds the engine's socket on the other machine** (ADR 0123 §2), run there by the
-/// person's login shell, which must take POSIX `sh`: the system's Docker, rootless Docker's,
-/// then Podman's rootful and rootless sockets. It prints the first that is there and this user
-/// may use, and exits [`PROBE_NONE`] where none is there or [`PROBE_NOT_ALLOWED`] where one is
-/// and this user may not use it, printing that one.
+/// **What comes before what a command of purlis's prints on the other machine**: a login shell's
+/// start file may print lines of its own first, so the answer is looked for behind this
+/// ([`answered`]).
+pub const ANSWERS: &str = "purlis-answers:";
+
+/// **What a command printed behind [`ANSWERS`]**: the rest of the last line that holds it.
+#[must_use]
+pub fn answered(printed: &str) -> Option<&str> {
+    printed
+        .lines()
+        .rev()
+        .find_map(|line| Some(line.split_once(ANSWERS)?.1.trim()))
+}
+
+/// **What finds the engine's socket on the other machine** (ADR 0123 §2), run there by POSIX
+/// `sh` whatever the person's login shell is ([`crate::runnerinstall::for_login_shell`]): the
+/// system's Docker, rootless Docker's, then Podman's rootful and rootless sockets. It prints the
+/// first that is there and this user may use, behind [`ANSWERS`], and exits [`PROBE_NONE`] where
+/// none is there or [`PROBE_NOT_ALLOWED`] where one is and this user may not use it, printing that
+/// one.
 pub const PROBE: &str = "r=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; f=; \
 for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/podman/podman.sock\"; do \
-if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"$s\"; exit 0; fi; \
+if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"purlis-answers:$s\"; exit 0; fi; \
 [ -z \"$f\" ] && f=\"$s\"; fi; done; \
-if [ -n \"$f\" ]; then echo \"$f\"; exit 4; fi; exit 3";
+if [ -n \"$f\" ]; then echo \"purlis-answers:$f\"; exit 4; fi; exit 3";
 
 /// The probe's exit where no engine's socket is there.
 pub const PROBE_NONE: i32 = 3;
@@ -775,14 +790,15 @@ pub const PROBE_NOT_ALLOWED: i32 = 4;
 pub fn probe_args(route: &Route, pool: &str, known_hosts: &Path) -> Result<Vec<String>, String> {
     let mut args = sign_in_args(route, pool, known_hosts)?;
     args.pop();
-    args.push(match route.socket() {
+    let script = match route.socket() {
         // Checked only: the path is one [`a_socket_path`] lets through, so it is a plain word.
         Some(socket) => format!(
-            "s={socket}; if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \
-             \"$s\"; exit 0; fi; echo \"$s\"; exit {PROBE_NOT_ALLOWED}; fi; exit {PROBE_NONE}"
+            "s={socket}; if [ -S \"$s\" ]; then echo \"{ANSWERS}$s\"; if [ -r \"$s\" ] && \
+             [ -w \"$s\" ]; then exit 0; fi; exit {PROBE_NOT_ALLOWED}; fi; exit {PROBE_NONE}"
         ),
         None => PROBE.to_owned(),
-    });
+    };
+    args.push(crate::runnerinstall::for_login_shell(&script));
     Ok(args)
 }
 
@@ -890,10 +906,10 @@ pub fn keep_args(
     let mut args = sign_in_args(route, pool, known_hosts)?;
     args.pop();
     // Checked only: both are plain words, as checked above.
-    args.push(format!(
+    args.push(crate::runnerinstall::for_login_shell(&format!(
         "umask 077 && d=$(mktemp -d -p {beside} {KEPT}XXXXXXXX) && cat > \"$d/{name}\" && \
-         printf '%s\\n' \"$d/{name}\""
-    ));
+         echo \"{ANSWERS}$d/{name}\""
+    )));
     Ok(args)
 }
 
@@ -1010,7 +1026,10 @@ pub fn run_giving_bytes(
     Ok(Ran {
         code: ran.status.code(),
         printed: String::from_utf8_lossy(&ran.printed).into_owned(),
-        said: crate::shown::short(String::from_utf8_lossy(&ran.said).trim()),
+        // Before the cut: an address cut short no longer shows where its password ends.
+        said: crate::shown::short(&crate::shown::without_userinfo(
+            String::from_utf8_lossy(&ran.said).trim(),
+        )),
     })
 }
 
@@ -1144,7 +1163,8 @@ impl Reach {
             Some(contents),
             MOST_SAID,
         )?;
-        let kept = PathBuf::from(ran.printed.trim_end_matches('\n'));
+        let printed = answered(&ran.printed).unwrap_or_default();
+        let kept = PathBuf::from(printed);
         let in_its_folder = kept.parent().is_some_and(|folder| {
             folder.parent() == Some(Path::new(&beside))
                 && folder
@@ -1153,7 +1173,7 @@ impl Reach {
                     .is_some_and(|it| it.starts_with(KEPT))
         });
         if ran.code != Some(0)
-            || !a_socket_path(ran.printed.trim_end_matches('\n'))
+            || !a_socket_path(printed)
             || !in_its_folder
             || kept.file_name().and_then(std::ffi::OsStr::to_str) != Some(name)
         {

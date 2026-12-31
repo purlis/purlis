@@ -383,6 +383,9 @@ pub struct Hooks {
     /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
     /// comes: a slot filled after the fact, as `committed` is.
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each chat its host names for a value this window did not take
+    /// ([`Hooks::when_a_value_is_untaken`]).
+    value_untaken: Arc<Mutex<Option<ValuesUntaken>>>,
     /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
     prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
@@ -470,6 +473,9 @@ pub struct Relayed {
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each chat this host names for a value this window did not take
+    /// ([`Hooks::when_a_value_is_untaken`]).
+    value_untaken: Arc<Mutex<Option<ValuesUntaken>>>,
     /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
     prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
     /// The permission asks this project's chats hold open on their hooks, and what is told each
@@ -527,6 +533,9 @@ fn tell_a_tool_began(
 /// Told of a process of a chat's ended for want of memory on its runner (#10429), as
 /// [`Undeclareds`] is of a refused run.
 pub type MemoryEndeds = Arc<dyn Fn(purlis_core::hookwire::MemoryEnded) + Send + Sync + 'static>;
+
+/// Told of a chat that read a value this window did not take (#10619), as its host says so.
+pub type ValuesUntaken = Arc<dyn Fn(purlis_core::hookwire::ValueUntaken) + Send + Sync + 'static>;
 
 /// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
 /// been found to come from the host its chat runs on. **Called on the link's own thread**, as
@@ -670,6 +679,18 @@ impl Relayed {
                 .clone();
             if let Some(undeclared) = undeclared {
                 undeclared(asked);
+            }
+            return;
+        }
+        // As it comes too: the chat goes on once this is taken (#10619).
+        if let purlis_core::hookwire::relay::Heard::ValueUntaken(untaken) = heard {
+            let told = self
+                .value_untaken
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(told) = told {
+                told(untaken);
             }
             return;
         }
@@ -817,6 +838,7 @@ impl Relayed {
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
+            value_untaken: Arc::clone(&self.value_untaken),
             prompt_unheard: Arc::clone(&self.prompt_unheard),
             asks: Arc::clone(&self.asks),
             asks_told: Arc::clone(&self.asks_told),
@@ -836,10 +858,18 @@ impl Relayed {
     /// **Its chats ask in their home from now** (#10619), so no ask of theirs that timed out
     /// here is answered here any more, and no answer kept for one is used: a chat that asks the
     /// same again asks the person. A runner's chat has its asks in a window alone, and keeps them.
+    ///
+    /// **And what their home knows of them is waited for from now**, not from when the project is next
+    /// held there: they go on with no window.
     pub fn unlinked(&self, link: u64) {
-        self.heeding.unlinked(link);
+        // Read first, so a home that holds the project before this is done is not waited for again.
+        let home = self.home.number();
+        let is_its = self.heeding.unlinked(link);
         if self.pool.is_some() {
             return;
+        }
+        if is_its {
+            self.home.is_gone(home);
         }
         let routes = self
             .routes
@@ -2679,6 +2709,7 @@ impl Hooks {
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            value_untaken: Arc::new(Mutex::new(None)),
             prompt_unheard: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
@@ -2753,6 +2784,7 @@ impl Hooks {
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
+            value_untaken: Arc::clone(&hooks.value_untaken),
             prompt_unheard: Arc::clone(&hooks.prompt_unheard),
             asks: Arc::clone(&hooks.asks),
             asks_told: Arc::clone(&hooks.asks_told),
@@ -3269,6 +3301,7 @@ impl Hooks {
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            value_untaken: Arc::new(Mutex::new(None)),
             prompt_unheard,
             doings,
             skill_runs,
@@ -4039,6 +4072,14 @@ impl Hooks {
             .undeclared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
+    }
+
+    /// Who is told of each chat its host names for a value this window did not take (#10619).
+    pub fn when_a_value_is_untaken(&self, told: ValuesUntaken) {
+        *self
+            .value_untaken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told of each process of a chat's its runner ended for want of memory (#10429).

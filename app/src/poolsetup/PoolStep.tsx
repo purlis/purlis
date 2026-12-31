@@ -579,19 +579,20 @@ export function PoolStep({
 export function MakingLine({
   pool,
   readStep,
+  says = "Making the pool and its runner. The first time, this downloads the runner.",
 }: {
   /** The pool being made, by the name it is given. */
   pool: string;
   readStep: () => Promise<StartStep | null>;
+  /** What the make does as a whole, said while no step of it is named. */
+  says?: string;
 }) {
   const { step, seconds } = useStepUnderWay(true, readStep, false);
   return (
     <p className="pool-setup-busy">
       <Loader2 aria-hidden size={18} className="spinning" />
       <span role="status">
-        {step?.name === "image_pull"
-          ? `${stepSaid(step.name, pool)}…`
-          : "Making the pool and its runner. The first time, this downloads the runner."}
+        {step?.name === "image_pull" ? `${stepSaid(step.name, pool)}…` : says}
       </span>{" "}
       <span>{seconds ?? 0} s</span>
     </p>

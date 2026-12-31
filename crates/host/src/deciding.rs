@@ -129,9 +129,14 @@ pub trait Decider: Send + Sync + 'static {
     fn a_value_may_go(&self, _only_waits: bool) -> Option<Box<dyn ValueLine>> {
         None
     }
-    /// No window took the value chat `number` said that it read (#10619): none was there, or the
-    /// one that was did not say that it keeps it.
-    fn no_window_took_the_value(&self, _number: u32) {}
+    /// No window took `value`, which chat `number` said that it read (#10619): none was there, or the
+    /// one that was did not say that it keeps it. Told before the line is answered.
+    fn no_window_took_the_value(&self, _number: u32, _value: &str) {}
+    /// **Part `at` of the list `list` of what this home alone masks** (#10619), for the window on
+    /// `link`, as the core says it, or why it is given none. Never logged.
+    fn gives_masks(&self, _link: u64, _list: &str, _at: usize) -> Result<String, String> {
+        Err("this host has no masks to give".to_owned())
+    }
     /// Chat `number`'s program starts, before a line of it is read.
     fn starts(&self, _number: u32) {}
     /// The channel admitted `line` of chat `number`.

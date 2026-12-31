@@ -567,6 +567,31 @@ describe("PoolSetup", () => {
     expect(await screen.findByRole("button", { name: "Continue with Docker" })).toBeTruthy();
   });
 
+  it("opens Docker's page for another machine too, and says why it is needed", async () => {
+    mock.openUrl.mockClear();
+    const calls = core(() => ({
+      ...setup("where", [
+        step("where", "Where chats run", "attention", {
+          findings: ["purlis reaches Docker on another machine with Docker's own command."],
+          next: action("get-docker", "Open Docker's install page", "https://docs.docker.com/"),
+          other: action("use-docker", "Use this machine's Docker"),
+        }),
+        step("pool", "Pool", "later"),
+      ]),
+      kind: "remote-docker",
+    }));
+    render(<PoolSetup plane="p" />);
+    const open = await screen.findByRole("button", { name: "Open Docker's install page" });
+    expect(
+      screen.getByText("purlis reaches Docker on another machine with Docker's own command."),
+    ).toBeTruthy();
+    await userEvent.click(open);
+    expect(mock.openUrl).toHaveBeenCalledWith("https://docs.docker.com/");
+    expect(calls.filter((call) => call.cmd !== "pool_setup").map((call) => call.cmd)).not.toContain(
+      "pool_setup_choose_remote_docker",
+    );
+  });
+
   it("goes back to a step reached", async () => {
     core(() => CHOSEN);
     render(<PoolSetup plane="p" />);

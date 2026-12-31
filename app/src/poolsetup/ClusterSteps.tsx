@@ -749,9 +749,9 @@ export function ClusterPoolStep({
             value={vouch}
             onChange={setVouch}
             inputMode="numeric"
-            placeholder="5"
+            placeholder="20"
             error={vouchMinutes === null && vouch.trim() !== "" ? VOUCH_WRONG : undefined}
-            help="In minutes, as this pool's own limit. If the cluster's operator hasn't vouched for your runner by then, purlis says why it stopped waiting. Recommended: 5."
+            help="In minutes, as this pool's own limit. Time the cluster spends adding a machine or downloading the runner image isn't counted, up to an hour in all. After that, purlis says why it stopped waiting. Recommended: 20."
           />
         </Options>
       )}

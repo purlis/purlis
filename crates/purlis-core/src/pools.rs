@@ -3095,6 +3095,41 @@ pub fn fresh_claim_name(device: &str, pool: &str, chat: &str) -> String {
     format!("{}-{}", claim_name(device, pool), &chat[..8])
 }
 
+/// **Held while a chat's fresh claim is made and waited on**, so [`sweep_orphan_fresh_claims`] takes
+/// none being made now for a crash's: its age says nothing where this machine slept on the way.
+/// Let go of by the kernel where the process dies.
+struct MakingAClaim {
+    config_root: std::path::PathBuf,
+    claim: String,
+    _lock: crate::machine::Lock,
+}
+
+impl MakingAClaim {
+    /// None where another holds it.
+    fn of(config_root: &Path, claim: &str) -> Option<MakingAClaim> {
+        let lock = crate::machine::Lock::named_within(
+            config_root,
+            &Self::file(claim),
+            std::time::Duration::ZERO,
+        )?;
+        Some(MakingAClaim {
+            config_root: config_root.to_path_buf(),
+            claim: claim.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    fn file(claim: &str) -> String {
+        format!("cluster-claim-{claim}.lock")
+    }
+}
+
+impl Drop for MakingAClaim {
+    fn drop(&mut self) {
+        crate::machine::Lock::remove(&self.config_root, &Self::file(&self.claim));
+    }
+}
+
 /// **A runner of the cluster pool `name` for the chat `chat` alone** (#3709), kept only while that
 /// chat runs: a fresh claim is made, waited on for at most `within` until the operator vouches for
 /// it under the pool's pin, paired with no question and kept, with `of`, where its work goes back
@@ -3127,6 +3162,8 @@ pub fn claim_fresh(
     let kubectl = pool.kubectl(kubectl);
     let pin = pool.pin()?;
     let claim = fresh_claim_name(&desktop.device, pool.name(), chat);
+    // Another start of the same chat may hold it: this one goes on as it would have.
+    let _making = MakingAClaim::of(config_root, &claim);
     let label = crate::clusterpool::desktop_label(&desktop.device);
     let paired = crate::clusterpool::claim_and_pair(
         &kubectl,
@@ -3169,7 +3206,7 @@ pub fn claim_fresh(
 /// How old a fresh Claim of this desktop with no record must be before it is taken for one a
 /// crash left (#4569): far past any start's wait for its runner, so no start still making one is
 /// ever taken for gone.
-pub const ORPHAN_AFTER: u64 = 3600;
+pub const ORPHAN_AFTER: u64 = 2 * 3600;
 
 /// How far a cluster's clock may be from this desktop's for [`sweep_orphan_fresh_claims`] to
 /// tell a claim made since a pool was added from one made before: a claim made less than this
@@ -3181,8 +3218,8 @@ pub const SKEW: u64 = 600;
 /// before any chat starts there, so such a claim never ran a task and holds no work. Only a
 /// Claim marked as this desktop's, not kept, named as this desktop names a chat's fresh claim of
 /// that pool, made more than [`ORPHAN_AFTER`] ago by the cluster's word, and made since that pool
-/// was added here: a claim an earlier pool of that name left as it was removed is never one. A pool whose
-/// cluster can't be asked is passed over, and tried at the next sweep.
+/// was added here: a claim an earlier pool of that name left as it was removed is never one. Nor is
+/// one a start on this machine is making now, however old. A pool whose cluster can't be asked is passed over, and tried at the next sweep.
 pub fn sweep_orphan_fresh_claims(
     config_root: &Path,
     kubectl: &crate::clusterpool::Kubectl,
@@ -3224,6 +3261,16 @@ pub fn sweep_orphan_fresh_claims(
                 made.saturating_add(ORPHAN_AFTER) < now && made > added.saturating_add(SKEW)
             });
             if !ours || !named || !old || recorded.contains(&claim.name) {
+                continue;
+            }
+            let Some(_not_being_made) = MakingAClaim::of(config_root, &claim.name) else {
+                continue;
+            };
+            // One whose start ended since the records were read is recorded by now.
+            if runners::fresh_runners(config_root)?
+                .iter()
+                .any(|kept| kept.claimed.name == claim.name)
+            {
                 continue;
             }
             match kubectl.delete_claim(pool.namespace(), &claim.name) {
@@ -3300,15 +3347,19 @@ pub fn fresh_runner_lost(
     }))
 }
 
-/// **The lock an add of the cluster pool `name` holds from start to end** (#3292): a removal of
-/// that pool takes it first, so it waits for the add to finish rather than meet a pool half
-/// made.
+/// **The lock an add of the cluster pool `name` holds from start to end** (#3292), and a removal
+/// of it, so neither meets a pool half made.
 fn adding(config_root: &Path, name: &str) -> crate::machine::Lock {
-    crate::machine::Lock::named(config_root, &format!("cluster-add-{name}.lock"))
+    crate::machine::Lock::named(config_root, &adding_lock(name))
 }
 
-/// How long adding a cluster pool waits for the cluster operator to vouch for its runner.
-pub const VOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+fn adding_lock(name: &str) -> String {
+    format!("cluster-add-{name}.lock")
+}
+
+/// How long adding a cluster pool waits for the cluster operator to vouch for its runner, not
+/// counting the time the runner waits for a node or its image.
+pub const VOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// How often it asks.
 pub const ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -3793,6 +3844,23 @@ pub fn run_cluster_runner_again(
     }
 }
 
+/// **The person wakes the cluster pool `name`'s sleeping runner**, on Pool setup's own button: the
+/// word a chat's start there writes ([`run_cluster_runner_again`]), with why it could not be
+/// written said rather than logged. A runner awake is left as it is.
+pub fn wake_cluster_runner(
+    config_root: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+) -> Result<(), Refused> {
+    let (pool, kept) = runners::cluster_runner_for(config_root, name)?.ok_or_else(|| {
+        Refused::Other(format!("no cluster pool named {name} is on this machine"))
+    })?;
+    pool.kubectl(kubectl)
+        .run_again_if_idle(&kept.claimed.namespace, &kept.claimed.name)
+        .map(drop)
+        .map_err(|why| Refused::Other(why.to_string()))
+}
+
 /// [`before_cluster_link`], for a link built for the runner `reached` names
 /// ([`runners::ClusterKept::reached`]): refused unless that is the runner kept under `name` now.
 pub fn before_cluster_link_to(
@@ -4267,9 +4335,9 @@ pub type UnpairCluster<'a> =
 
 /// **Removes the cluster pool `name`** (#3292), on the desktop whose device id is `device`:
 ///
-/// 1. once an add of it still under way has finished, this desktop out of its runner's peers
-///    with `unpair`, where given, before the store is locked, since a link's own check may keep
-///    the pool's pin;
+/// 1. refused at once while an add of it is still under way, which may wait an hour for its
+///    runner; then this desktop out of its runner's peers with `unpair`, where given, before the
+///    store is locked, since a link's own check may keep the pool's pin;
 /// 2. its claim deleted through `kubectl` (none where this machine has none), and with it its
 ///    runner, only where the claim is the one this desktop keeps (its uid) or, where no runner
 ///    was kept, one marked as this desktop's and asked for by who this kubeconfig is;
@@ -4285,9 +4353,18 @@ pub fn remove_cluster(
     device: Option<&str>,
     unpair: Option<&UnpairCluster<'_>>,
 ) -> Result<Option<String>, Refused> {
-    // An add of it still under way finishes first.
     runners::usable_pool_name(name).map_err(Refused::Other)?;
-    let _adding = adding(config_root, name);
+    let _adding = crate::machine::Lock::named_within(
+        config_root,
+        &adding_lock(name),
+        std::time::Duration::ZERO,
+    )
+    .ok_or_else(|| {
+        Refused::Other(format!(
+            "pool {name} is still being added or removed on this machine, so nothing was \
+             changed; try again once that has finished"
+        ))
+    })?;
     let pool = runners::cluster_pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)

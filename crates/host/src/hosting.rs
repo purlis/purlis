@@ -6374,6 +6374,20 @@ impl session::Host for Hosting {
                 }
                 None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
             },
+            Command::HomeMasks { project, list, at } => {
+                let given = match self.held_channel(&project, peer)? {
+                    Some(channel) => channel.home_gives_masks(link_of(peer), &list, at),
+                    None => Err("this host has no masks to give".to_owned()),
+                };
+                match given {
+                    Ok(part) => Ok(Answer::HomeMasks(session::GivenMasks::new(part))),
+                    Err(why) => Err(Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why,
+                        data: None,
+                    }),
+                }
+            }
             Command::OpenAtHome { path, approving } => self.open_at_home(path, approving).await,
             Command::LeaveHome { path } => self.leave_home(path).await,
             Command::HomeProjects => self.home_projects().await,

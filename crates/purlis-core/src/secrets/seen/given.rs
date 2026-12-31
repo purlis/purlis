@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -26,13 +26,20 @@ use zeroize::{Zeroize as _, Zeroizing};
 use super::{A_TOLD_PART, Digest, OfAChat, PIECE, SHORTEST, Seen};
 
 /// How many digests one part has at most: a part is well inside a frame of the session protocol.
-const A_PART: usize = 8 * 1024;
+pub(crate) const A_PART: usize = 8 * 1024;
 
 /// The most digests one [`Given`] looks for: more than an app keeps of what it read and was told.
 const DIGESTS_AT_MOST: usize = 1024 * 1024;
 
-/// The most keys one list is made under: a process's own, and that of what it kept.
-const KEYS_AT_MOST: usize = 2;
+/// The most keys one list is made under: a process's own, its home's ([`learns_under`]), that of what it
+/// kept, and those of the homes it took a list from ([`KEYS_TAKEN_AT_MOST`]).
+const KEYS_AT_MOST: usize = 8;
+
+/// The most keys what homes gave this process is made under: past it no more is taken.
+const KEYS_TAKEN_AT_MOST: usize = 5;
+
+/// The most digests of what chats told kept under a home's key ([`learns_under`]).
+const TOLD_UNDER_AT_MOST: usize = 256 * 1024;
 
 /// The bytes one digest is sent as: its key's place, what it is of, the length, and itself.
 const A_RECORD: usize = 1 + 1 + 4 + 32;
@@ -74,6 +81,8 @@ pub(super) type RawKey = Arc<Zeroizing<Vec<u8>>>;
 #[derive(Clone)]
 struct Set {
     key: RawKey,
+    /// Whether it is the key of what the app keeps across a restart, so the app can keep these too.
+    is_the_files: bool,
     records: BTreeSet<Record>,
 }
 
@@ -104,7 +113,31 @@ impl Set {
                 .iter()
                 .for_each(|one| take(Kind::ToldRun, A_TOLD_PART, one));
         }
-        Self { key, records }
+        Self {
+            key,
+            is_the_files: false,
+            records,
+        }
+    }
+
+    /// What is looked for of `value`, which a chat told, under `key`.
+    fn of_a_told(value: &str, key: RawKey, is_the_files: bool) -> Option<Self> {
+        let keyed = Hmac::new_from_slice(&key).ok()?;
+        let telling = super::Telling::of(&keyed, value);
+        let long = u32::try_from(A_TOLD_PART).ok()?;
+        let mut records: BTreeSet<Record> = telling
+            .runs
+            .iter()
+            .map(|run| (Kind::ToldRun, long, *run))
+            .collect();
+        if let Some((length, digest)) = telling.short {
+            records.insert((Kind::ToldShort, u32::try_from(length).ok()?, digest));
+        }
+        Some(Self {
+            key,
+            is_the_files,
+            records,
+        })
     }
 
     /// It, as [`super`] searches a text by it.
@@ -158,6 +191,9 @@ pub struct Part {
     at: usize,
     of: usize,
     keys: Vec<String>,
+    /// Which of the keys is that of what the app keeps across a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    the_files: Option<usize>,
     records: String,
 }
 
@@ -183,20 +219,81 @@ pub struct List {
 }
 
 impl Masks {
+    /// **This process's own key, and nothing made under it**: what a home gives a window that gave it its
+    /// masks, for [`learns_under`]. None where there is no key.
+    pub(crate) fn of_the_key() -> Option<Self> {
+        let set = Set {
+            key: super::raw_key()?,
+            is_the_files: false,
+            records: BTreeSet::new(),
+        };
+        Some(Self { sets: vec![set] })
+    }
+
     /// **What this process's masks look for now**: none once a value could not be remembered, as no
     /// list then says what they know.
     pub fn now() -> Option<Self> {
-        let own = super::raw_key().map(|key| (super::seen(), key));
+        // Both at once: what is learned between the two would be in neither.
+        let (own, under) = {
+            let under = under();
+            match &*under {
+                Some(under) => (Arc::clone(&under.before), Some(under.set())),
+                None => (super::seen(), None),
+            }
+        };
+        if super::seen().blind {
+            return None;
+        }
+        let own = super::raw_key().map(|key| (own, key));
         let Some(own) = own else {
             // No key was ever made: nothing is known, unless something could not be kept for it.
-            return (!super::seen().blind).then(Self::default);
+            return (!super::seen().blind).then(|| TAKEN.masks().unwrap_or_default());
         };
         let kept = super::kept::searched_with_its_raw_key();
-        Self::of(
+        let mut masks = Self::of(
             std::iter::once(&own)
                 .chain(&kept)
                 .map(|(seen, key)| (&**seen, Arc::clone(key))),
-        )
+        )?;
+        if let Some((_, key)) = &kept {
+            for set in &mut masks.sets {
+                set.is_the_files = set.key == *key;
+            }
+        }
+        // Under its own key there may be nothing, and that is then no key of the list's.
+        masks
+            .sets
+            .retain(|set| set.is_the_files || !set.records.is_empty());
+        if let Some(under) = under {
+            masks = masks.with(Self { sets: vec![under] });
+        }
+        // A home that comes after the one that gave it does not know it.
+        Some(match TAKEN.masks() {
+            Some(taken) => masks.with(taken),
+            None => masks,
+        })
+    }
+
+    /// **What is looked for of `value`, which a chat told a process that no window took it from**:
+    /// under `files`, the key of what the app keeps ([`Given::the_files_key`]), or, where that is not
+    /// known, under this process's own. None where there is no key.
+    pub(crate) fn of_a_told(value: &str, files: Option<RawKey>) -> Option<Self> {
+        let is_the_files = files.is_some();
+        let key = files.or_else(super::raw_key)?;
+        let set = Set::of_a_told(value, key, is_the_files)?;
+        Some(Self { sets: vec![set] })
+    }
+
+    /// Whether it is of values chats told alone, as all is that a home learns with no window.
+    fn is_of_told_alone(&self) -> bool {
+        let every = self.sets.iter().flat_map(|set| &set.records);
+        let mut kinds = every.map(|(kind, _, _)| kind);
+        kinds.all(|kind| matches!(kind, Kind::ToldShort | Kind::ToldRun))
+    }
+
+    /// Whether `other` has all of it.
+    fn is_all_in(&self, other: &Self) -> bool {
+        self.without(other).is_empty()
     }
 
     fn of<'a>(sets: impl IntoIterator<Item = (&'a Seen, RawKey)>) -> Option<Self> {
@@ -214,6 +311,7 @@ impl Masks {
             let same = told.sets.iter().find(|one| one.key == set.key);
             Set {
                 key: Arc::clone(&set.key),
+                is_the_files: set.is_the_files,
                 records: same.map_or_else(
                     || set.records.clone(),
                     |same| set.records.difference(&same.records).copied().collect(),
@@ -223,15 +321,6 @@ impl Masks {
         Self {
             sets: sets.filter(|set| !set.records.is_empty()).collect(),
         }
-    }
-
-    /// What it has and `next` does not, made under a key of `next`'s: what is made under another is
-    /// another process's, and is judged by when its chats began.
-    fn left_out_of(&self, next: &Self) -> Self {
-        let mut more = self.without(next);
-        more.sets
-            .retain(|set| next.sets.iter().any(|one| one.key == set.key));
-        more
     }
 
     /// Whether it looks for nothing.
@@ -267,6 +356,7 @@ impl Masks {
                 onto: onto.clone(),
                 at,
                 of,
+                the_files: self.sets.iter().position(|set| set.is_the_files),
                 keys: keys.iter().map(|key| (**key).clone()).collect(),
                 records: BASE64.encode(&*bytes),
             }
@@ -277,15 +367,19 @@ impl Masks {
         }
     }
 
-    fn digests(&self) -> usize {
+    pub(crate) fn digests(&self) -> usize {
         self.sets.iter().map(|set| set.records.len()).sum()
     }
 
     /// This, and all of `more`.
-    fn with(mut self, more: Self) -> Self {
+    #[must_use]
+    pub(crate) fn with(mut self, more: Self) -> Self {
         for set in more.sets {
             match self.sets.iter_mut().find(|one| one.key == set.key) {
-                Some(same) => same.records.extend(set.records),
+                Some(same) => {
+                    same.is_the_files |= set.is_the_files;
+                    same.records.extend(set.records);
+                }
                 None => self.sets.push(set),
             }
         }
@@ -294,10 +388,25 @@ impl Masks {
 }
 
 impl Part {
+    /// Whether it is of the list `name`.
+    pub(crate) fn is_of(&self, name: &str) -> bool {
+        self.list == name
+    }
+
     /// How many digests it has.
     #[cfg(test)]
     pub(crate) fn digests(&self) -> usize {
         self.read().map_or(0, |masks| masks.digests())
+    }
+
+    /// The masks `parts` are a list of, each in its place: none where one is missing or cannot be read.
+    pub fn whole(parts: &[Self]) -> Option<Masks> {
+        let mut state = State::default();
+        let mut whole = None;
+        for part in parts {
+            whole = state.takes(0, part, DIGESTS_AT_MOST).ok()?;
+        }
+        whole
     }
 
     /// What it holds, or none where it cannot be read.
@@ -306,8 +415,9 @@ impl Part {
             return None;
         }
         let mut sets = Vec::with_capacity(self.keys.len());
-        for key in &self.keys {
+        for (at, key) in self.keys.iter().enumerate() {
             sets.push(Set {
+                is_the_files: self.the_files == Some(at),
                 key: Arc::new(Zeroizing::new(BASE64.decode(key).ok()?)),
                 records: BTreeSet::new(),
             });
@@ -333,10 +443,9 @@ pub enum Taken {
     /// More of its list is to come: nothing of it is looked for yet.
     MoreToCome,
     /// It was the last, and its list is looked for from now on, with what the list before it had
-    /// that its giver let go of since.
+    /// that this one has not: what its giver let go of since, or another giver knew.
     Whole,
-    /// As [`Self::Whole`], but there was no room for what its giver let go of: that is looked for no
-    /// more.
+    /// As [`Self::Whole`], but there was no room for that: it is looked for no more.
     WholeWithLess,
 }
 
@@ -420,23 +529,60 @@ impl Given {
             let Some(mut whole) = state.takes(link, part, self.most)? else {
                 return Ok(Taken::MoreToCome);
             };
-            // A chat may repeat what the window has let go of since.
+            // A chat may repeat what the window has let go of since, or what the one before it knew.
             if let Some((_, before)) = &state.now {
-                let left_out = before.left_out_of(&whole);
-                if whole.digests() + left_out.digests() <= self.most {
-                    whole = whole.with(left_out);
+                let both = whole.clone().with(before.without(&whole));
+                // However many keys: a home outlives many windows, and each may bring one of its own for
+                // what it learned before it had its home's.
+                if both.digests() <= self.most {
+                    whole = both;
                 } else {
                     taken = Taken::WholeWithLess;
                 }
             }
-            let searched: Option<_> = whole.sets.iter().map(Set::searched).collect();
-            let searched = searched.ok_or(NotTaken::NotRead)?;
-            state.now = Some((part.list.clone(), whole));
-            all().insert(self.number, Arc::new(searched));
-            GENERATION.fetch_add(1, Ordering::SeqCst);
+            self.looks_for(&mut state, part.list.clone(), whole)
+                .ok_or(NotTaken::NotRead)?;
         }
         super::told_remembered();
         Ok(taken)
+    }
+
+    /// `whole`, the list `name`, is looked for from now on: none, with nothing changed, where it cannot
+    /// be.
+    fn looks_for(&self, state: &mut State, name: String, whole: Masks) -> Option<()> {
+        let searched: Option<_> = whole.sets.iter().map(Set::searched).collect();
+        let searched = searched?;
+        state.now = Some((name, whole));
+        all().insert(self.number, Arc::new(searched));
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        Some(())
+    }
+
+    /// `more` is looked for too: false, with nothing changed, where there is no room for it.
+    fn adds(&self, more: Masks) -> bool {
+        let mut state = self.state();
+        let now = state.now.as_ref().map(|(_, masks)| masks.clone());
+        let now = now.unwrap_or_default();
+        if more.is_all_in(&now) {
+            return true;
+        }
+        let both = now.with(more);
+        both.digests() <= self.most
+            && both.sets.len() <= KEYS_TAKEN_AT_MOST
+            && self.looks_for(&mut state, String::new(), both).is_some()
+    }
+
+    /// The key of what the giver keeps across a restart, where it gave what is made under it.
+    pub(crate) fn the_files_key(&self) -> Option<RawKey> {
+        let state = self.state();
+        let (_, masks) = state.now.as_ref()?;
+        let set = masks.sets.iter().find(|set| set.is_the_files)?;
+        Some(Arc::clone(&set.key))
+    }
+
+    /// All that is looked for now.
+    fn masks(&self) -> Option<Masks> {
+        self.state().now.as_ref().map(|(_, masks)| masks.clone())
     }
 
     /// The name of the list looked for now.
@@ -513,6 +659,99 @@ impl State {
         });
         Ok(None)
     }
+}
+
+/// **What this process learned under the key of a home** ([`learns_under`]), to be given: what is searched
+/// here is under its own, as ever.
+struct Under {
+    key: RawKey,
+    keyed: Hmac<Sha256>,
+    /// What it had learned by then, which is given under its own.
+    before: Arc<Seen>,
+    /// What it read since.
+    read: Seen,
+    /// What is looked for of what its chats told since. What a chat that closed told stays.
+    told: BTreeSet<Record>,
+}
+
+impl Under {
+    fn set(&self) -> Set {
+        let mut set = Set::of(&self.read, Arc::clone(&self.key));
+        set.records.extend(&self.told);
+        set
+    }
+}
+
+static UNDER: Mutex<Option<Under>> = Mutex::new(None);
+
+fn under() -> MutexGuard<'static, Option<Under>> {
+    UNDER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **What this window learns from now on is given under the key of its home**, which `masks` has and
+/// nothing else ([`Masks::of_the_key`]). So the windows a home sees come and go give it their values under
+/// one key, and the same value of two of them is one. Whether it is: the first home's stays.
+pub fn learns_under(masks: &Masks) -> bool {
+    let [set] = masks.sets.as_slice() else {
+        return false;
+    };
+    let mut under = under();
+    if !set.records.is_empty() || under.is_some() {
+        return false;
+    }
+    let Ok(keyed) = Hmac::new_from_slice(&set.key) else {
+        return false;
+    };
+    *under = Some(Under {
+        key: Arc::clone(&set.key),
+        keyed,
+        before: super::seen(),
+        read: Seen::default(),
+        told: BTreeSet::new(),
+    });
+    true
+}
+
+/// Has this process remember `value` by `remember`, which says whether it is new, and keeps it to be given
+/// where it is ([`learns_under`]).
+pub(super) fn read_too(value: &str, remember: impl FnOnce() -> bool) -> bool {
+    let mut under = under();
+    let is_new = remember();
+    if let Some(under) = under.as_mut().filter(|_| is_new) {
+        under.read.remember(Some(&under.keyed), value);
+    }
+    is_new
+}
+
+/// [`read_too`], of what a chat told, which `remember` keeps.
+pub(super) fn told_too(value: &str, remember: impl FnOnce()) {
+    let mut held = under();
+    remember();
+    let Some(under) = held.as_mut() else {
+        return;
+    };
+    if let Some(set) = Set::of_a_told(value, Arc::clone(&under.key), false) {
+        under.told.extend(set.records);
+    }
+    if under.told.len() > TOLD_UNDER_AT_MOST {
+        // All it still looks for is given under its own key then.
+        *held = None;
+    }
+}
+
+/// What homes gave this process, looked for until it ends. In no file, and none of it makes room for more.
+static TAKEN: LazyLock<Given> = LazyLock::new(Given::default);
+
+/// **This process, a window, knows `masks` until it ends**, which a home alone knew: what values a chat
+/// told it with no window there are looked for by. False where it cannot take it, and then it knows none
+/// of it. The next process of this app does not know it, so **its chats are marked for that one**
+/// ([`super::marked_from_the_next_start_unwritten`]), which is the caller's.
+pub fn take_from_a_home(masks: &Masks) -> bool {
+    let is_taken = masks.is_of_told_alone() && TAKEN.adds(masks.clone());
+    if is_taken {
+        super::told_remembered();
+    }
+    is_taken
 }
 
 /// What one [`Given`] looks for, by each key.

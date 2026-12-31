@@ -4503,6 +4503,8 @@ pub fn package_root(file: &Path) -> PathBuf {
 /// neutral answer every compiler reads, and the only one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compiled {
+    /// The project's root, as its chat's start names it.
+    pub project: PathBuf,
     /// How much it holds ([`Level`]): every compiler reads it.
     pub level: Level,
     /// At the floor, the folders a chat may not write that no denial class names: the person's
@@ -4954,6 +4956,7 @@ impl Compiled {
             }
         }
         Self {
+            project: root.to_path_buf(),
             level: Level::Floor,
             // And every project's cache home, which a chat at the floor is given none of. On Linux a
             // chat at the full sandbox may write a later-code name where cargo and npm unpack
@@ -5178,6 +5181,7 @@ impl Compiled {
             }
         }
         Self {
+            project: root.to_path_buf(),
             level: Level::Full,
             held: Vec::new(),
             widened,
@@ -7586,6 +7590,7 @@ fn never_with(compile: Option<Compiler>, held_back: Option<u32>, os: Os) -> Opti
         return Some("purlis cannot keep its chats inside the sandbox yet".to_owned());
     }
     let nothing = Compiled {
+        project: PathBuf::new(),
         level: Level::Full,
         held: Vec::new(),
         denied: Denied::default(),

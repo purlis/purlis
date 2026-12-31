@@ -648,9 +648,13 @@ function Shown({
           <p className="ui-setting-help ui-text-secondary">
             {met.known === true
               ? "Your own SSH knows this key for that machine."
-              : met.known === false
-                ? "Your own SSH knows another key for that machine. Trust this one only if you know why it changed."
-                : "Your own SSH hasn't met that machine. Compare the key with one read on the machine itself."}
+              : met.revoked
+                ? "Your own SSH marks this key as revoked for that machine. Don't trust it unless you know why it was revoked: something else may be answering in its place."
+                : met.known_by_another_type
+                  ? "Your own SSH knows that machine by a key of another type, not by this one. Compare the key with one read on the machine itself before you trust it. It can also mean something else is answering in its place."
+                  : met.known === false
+                    ? "Your own SSH knows another key for that machine. Trust this one only if you know why it changed."
+                    : "Your own SSH hasn't met that machine. Compare the key with one read on the machine itself."}
           </p>
           <CodeBlock
             label={`The key at ${address}, ${met.algorithm}`}

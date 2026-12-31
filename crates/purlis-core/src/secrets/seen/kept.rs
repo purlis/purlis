@@ -866,12 +866,24 @@ fn mark_unwritten(dir: &Path) {
     }
 }
 
-/// Makes the mark, and syncs it, its folder, and the folder that one is new in. One that is there was
-/// synced as it was made, so this waits on the disk once for each write of the file at most.
+/// Makes the mark. One that is there was synced as it was made, so this waits on the disk once for each
+/// write of the file at most.
 fn make_the_mark(dir: &Path) -> io::Result<()> {
+    make_a_mark(dir, UNWRITTEN)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// What this test's thread does as a mark is made on the disk.
+    pub(crate) static AS_A_MARK_IS_MADE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the empty file `name` in `dir`, and syncs it, its folder, and the folder that one is new in.
+pub(crate) fn make_a_mark(dir: &Path, name: &str) -> io::Result<()> {
     let is_new = !dir.is_dir();
     crate::rewrite::create_dir_all(dir)?;
-    let path = dir.join(UNWRITTEN);
+    let path = dir.join(name);
     let made = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -882,7 +894,14 @@ fn make_the_mark(dir: &Path) -> io::Result<()> {
     };
     mark.sync_all()?;
     #[cfg(test)]
-    tests::synced(&path);
+    {
+        tests::synced(&path);
+        AS_A_MARK_IS_MADE.with_borrow(|does| {
+            if let Some(does) = does {
+                does();
+            }
+        });
+    }
     sync_folder(dir)?;
     match dir.parent() {
         Some(parent) if is_new => sync_folder(parent),
@@ -978,14 +997,19 @@ fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// The folder of this machine's app, where its data home may be written to.
+pub(crate) fn folder() -> Option<PathBuf> {
+    let data = crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none());
+    data.map(|data| data.join(DIR))
+}
+
 /// **Keeps what this process remembers across a restart**, from now on: called once, by the app,
 /// as it starts, and before it opens a project. In a fenced build it does nothing.
 pub fn keep_across_restarts() {
     if crate::fence::FENCED {
         return;
     }
-    let data = crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none());
-    let dir = data.map(|data| data.join(DIR));
+    let dir = folder();
     // On every platform: it holds no value, and no digest of one.
     super::marked::starts(dir.clone());
     let Some((dir, started)) = begins(OWNERS_MATTER, dir) else {
