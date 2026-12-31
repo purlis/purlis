@@ -1,6 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. What the second round adds: one card for a chat,
 // Stop's own shape, the front pane's bell, the icons a narrow window folds panes into, and what
 // the hand says when it is pointed at.
+import { turnOf, usedSays } from "./moves";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bell, X } from "lucide-react";
@@ -186,13 +187,14 @@ export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; a
   }, [on]);
   if (chat === undefined) return null;
   const from = chat.from === undefined ? undefined : s.chats[chat.from];
-  const gauge = gaugeOf(chat), place = worksOn(chat);
+  const gauge = gaugeOf(chat), place = worksOn(chat), turn = turnOf(chat);
   const groups: [string, [string, string][]][] = [
     ["Context", gauge ? [
       ["Full", `${gauge.full}%, ${100 - gauge.full}% left`],
       ["Cache", isCold(gauge) ? `Cold for ${gauge.cold} turns: ${gauge.cache}% of the last turn came from it` : `${gauge.cache}% of the last turn came from it`],
       ["Rebuilt", gauge.rebuilds ? `${gauge.rebuilds === 1 ? "Once" : `${gauge.rebuilds} times`}, ${gauge.again} tokens read again` : "Never"],
     ] : [["Full", "Not known yet"]]],
+    ...(turn ? [["This turn", [["Runs for", `${turn.min} min`], ["Used", usedSays(turn)], ...(chat.again ? [["Same step", `${chat.again} times. It may go in a circle`]] : [])]] as [string, [string, string][]]] : []),
     ["Runs on", [["Harness", chat.harness ?? "Claude Code"], ["Model", /codex/i.test(chat.harness ?? "") ? "GPT-5" : "Opus"], ["Persona", chat.who], ["Sandbox", chat.open ? "None. It can reach the whole Mac" : "On"], ["Machine", "This Mac"]]],
     ["Works in", [["Workspace", chat.ws], ...(place ? [["Repo", place[0]], ["Branch", place[1]]] as [string, string][] : []), ["Started", `${startedAt(chat)}, by ${from ? from.name : "you"}`]]],
   ];

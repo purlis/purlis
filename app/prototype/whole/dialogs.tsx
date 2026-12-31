@@ -1,6 +1,10 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
+import { ChevronDown } from "lucide-react";
+import { HandTo } from "./moves";
+import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
+import type { StartsAt } from "./data";
 import { useRef, useState, type ReactNode } from "react";
 import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
 import { Button } from "../../src/ui/button/Button";
@@ -16,7 +20,7 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, stopsToo, wouldStop, wsOf } from "./store";
+import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q } from "../notices/queue";
@@ -25,7 +29,7 @@ import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 
-export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -72,74 +76,73 @@ const Choose = ({ label, children }: { label: string; children: ReactNode }) => 
 const all = (list: readonly string[]) => list.map((one) => ({ value: one, label: one }));
 
 const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"], "A shell": [] };
-/** What the last chat was started with: the form begins with it, and a line typed in an empty tab starts with it at once. */
-const last = { who: "steward", harness: "Claude Code", model: MODELS["Claude Code"][0], where: "mac", branch: true };
+/** What the last chat was started with: the form begins with it, and a line typed in an empty tab starts with it at once.
+ *  "Without the sandbox" is never kept, and neither is a runner that does not answer. */
+const last = { who: "steward", harness: "Claude Code", model: MODELS["Claude Code"][0], where: "mac" };
+const RUNNERS: { id: string; says: string; dead?: boolean }[] = [{ id: "runner-1", says: "4 of 8 chats run there" }, { id: "runner-2", says: "No answer since 11:20, so it can't be chosen.", dead: true }];
 export const lastSays = () => `${last.who}, ${last.harness}, ${last.where === "mac" ? "on this Mac" : `on ${last.where}`}`;
 /** Starts a chat with the last choices, and sends it these words. */
-export function startWith(says: string, name = "") {
-  startChat(last.who);
+export function startWith(says: string, name = "", at: StartsAt = placeInHand(), who = last.who) {
+  startChat(who);
   const id = tabOf(get())?.focus;
   if (!id) return id;
+  if (!get().first) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
   if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
   if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
   return id;
 }
-function Start({ program = last.harness }: { program?: string }) {
+function Start({ program = last.harness, at: asked }: { program?: string; at?: StartsAt }) {
   const [who, setWho] = useState(last.who);
   const [harness, setHarness] = useState(program);
   const [model, setModel] = useState(program === last.harness ? last.model : MODELS[program][0] ?? "");
   const [where, setWhere] = useState(last.where);
-  const [name, setName] = useState(""), [footer, setFooter] = useState(false);
+  const [name, setName] = useState("");
   const words = useDraft("first-words");
-  const [branch, setBranch] = useState(last.branch);
-  const [place, setPlace] = useState(false);
-  const { first: opened } = get();
-  const repo = opened ? (opened.code === "repo" || opened.code === "added" ? opened.repo! : null) : "storefront";
+  const [at, setAt] = useState<StartsAt>(() => asked ?? placeInHand(came));
+  const [more, setMore] = useState(false);
   const first = words.value;
-  const [steps, setSteps] = useState(false);
   const models = MODELS[harness];
   const [open, setOpen] = useState(false), [reason, setReason] = useState("");
   // A program nobody has approved yet, and a start without the sandbox, are grants: pressed, never found by a key.
   const fresh = harness === "Codex", grants = fresh || open;
   const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
-  const why = where === "runner-2" ? "runner-2 does not answer. Choose this Mac or runner-1." : steps && !first.trim() ? "Steps need first words to start from." : undefined;
+  // What is not the usual, in words, so that nothing hides in the folded line.
+  const differs = [name.trim() && `named "${name.trim()}"`, models.length > 0 && model !== models[0] && model, where !== "mac" && `on ${where}`, open && "without the sandbox"].filter(Boolean);
   const start = () => {
     close();
     words.done();
-    Object.assign(last, { who, harness, model, where, branch });
-    const id = startWith(first, name);
+    Object.assign(last, { who, harness, model, where });
+    keepPlace(at);
+    const id = startWith(first, name, at);
     if (id && open) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], open: true } } }));
   };
   return (
     <Dialog title="Start a chat" subtitle={`In ${wsOf(get())}`} onClose={close} initialFocus="field" returnFocus={() => get().dialog !== null}
-      summary={why ? <span className="dg-why" id="dg-why" role="status">{why}</span> : undefined}
-      main={{ children: yes, unavailable: why !== undefined, "aria-describedby": why && "dg-why", ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true, reserveGrant: true }), onPress: () => { if (!why) start(); } }}>
+      main={{ children: grants ? yes : <>{yes}<kbd aria-hidden="true">⌘↩</kbd></>, ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true, reserveGrant: true }), onPress: start }}>
       <div className="dg-form">
-        <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What is to be done? Leave it empty to write in the chat." />
-        {/* Where it works, in one line; what can be changed of it comes when it is pressed. */}
-        <div className="dg-place">
-          {repo === null ? <span>No repo yet, so it can't change code.</span> : <Button inline variant="ghost" aria-expanded={place} onPress={() => setPlace(!place)}>{branch ? `New branch from main, in ${repo}` : `On main, in ${repo}`}</Button>}
-          {repo !== null && place && <Checkbox isSelected={branch} onChange={setBranch} description={branch ? "Cut from what the repo has checked out, in a folder of its own. Its changes stay apart from other chats'." : `It works on the branch ${repo} has checked out, shared with every chat there.`}>{`Start on a new branch in ${repo}`}</Checkbox>}
-        </div>
+        <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What should it do? Leave it empty to write in the chat." />
         <div className="dg-two">
           <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(PERSONAS)} onValueChange={setWho} /></Choose>
           <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
         </div>
-        {/* It keeps its place where it is off, and says why. */}
-        <div className="dg-two">
-          <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
-          <TextField label="Name" value={name} onChange={setName} spellCheck={false} help="Empty: from your first words." />
+        <StartsAtChoice value={at} onChange={setAt} />
+        <div className="dg-place">
+          <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}><span className="dg-place-says">{differs.length > 0 ? `More: ${differs.join(", ")}` : "More: model, name, where it runs, sandbox"}</span><ChevronDown aria-hidden="true" /></Button>
         </div>
-        <RadioGroup aria-label="Where it runs" value={where} onChange={setWhere} className="dg-radios">
-          <span className="dg-label" aria-hidden="true">Where it runs</span>
-          <Radio value="mac">This Mac</Radio>
-          <Radio value="runner-1" description="4 of 8 chats run there">runner-1</Radio>
-          <Radio value="runner-2" description="No answer since 11:20">runner-2</Radio>
-        </RadioGroup>
-        <Checkbox isSelected={steps} onChange={setSteps} description="It writes a plan first and waits for your yes.">Start with steps</Checkbox>
-        <Checkbox isSelected={footer} onChange={setFooter} description="It names the chat's workspace, which the window names only for the chat in front.">Draw purlis's footer in this chat</Checkbox>
-        <Checkbox isSelected={open} onChange={setOpen} description="This project runs every chat sandboxed: it reaches only the hosts the project allows, and never your vaults. Ticked, this one chat runs without it, its tab says so, and purlis records that you turned it off. Nothing inherits it: a relaunch or a resume asks the sandbox again.">Start without the sandbox</Checkbox>
-        {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this machine with the record that this chat ran without the sandbox." />}
+        {more && <>
+          {/* It keeps its place where it is off, and says why. */}
+          <div className="dg-two">
+            <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
+            <TextField label="Name" value={name} onChange={setName} spellCheck={false} help="Empty: from your first words." />
+          </div>
+          <RadioGroup aria-label="Where it runs" value={where} onChange={setWhere} className="dg-radios">
+            <span className="dg-label" aria-hidden="true">Where it runs</span>
+            <Radio value="mac">This Mac</Radio>
+            {RUNNERS.map((one) => <Radio key={one.id} value={one.id} isDisabled={one.dead} description={one.says}>{one.id}</Radio>)}
+          </RadioGroup>
+          <Checkbox isSelected={open} onChange={setOpen} description="It could reach every host and your vaults. This one chat only: its tab says so, and purlis records it.">Start without the sandbox</Checkbox>
+          {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this machine with the record that this chat ran without the sandbox." />}
+        </>}
         {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
       </div>
     </Dialog>
@@ -199,9 +202,10 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
 function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const s = useAll();
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
+  const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
     <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }}>
-      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{stopsToo(s, ids).length > 0 && `${stopsToo(s, ids).length === 1 ? "One more that waits on them stops" : `${stopsToo(s, ids).length} more that wait on them stop`} too. `}Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={ids} whom /></div>
+      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
 }
@@ -340,7 +344,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "start" ? <Start program={dialog.harness} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

@@ -210,7 +210,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
           { rows: placeRows(id) },
           { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "m28", says: "Rename", act: () => groupsOf("tab", { id })[0].rows[0].act() }] },
           { rows: [
-            { id: "give", says: "Give it", act: () => undefined, under: groupsOf("give", { chat: id, name: chat.name }) },
+            { id: "give", says: "Give it", act: () => undefined, under: [{ rows: [{ id: "hand", says: "Hand to…", act: () => { setTimeout(() => askFor({ is: "hand", id }), 60); } }] }, ...groupsOf("give", { chat: id, name: chat.name })] },
             ...(chat.from !== undefined ? [{ id: "task", says: "Its task", act: () => undefined, under: groupsOf("task", { chat: id, name: chat.name }) }] : []),
             { id: "stops", says: "Stop", act: () => undefined, under: groupsOf("stop", { chat: id, name: chat.name }) },
           ] },

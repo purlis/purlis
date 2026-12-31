@@ -5,7 +5,7 @@ import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
-import { branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
+import { type StartsAt, branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -68,7 +68,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
@@ -412,7 +412,11 @@ export function stopTree(id: string, only?: string[]) {
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));
 /** The chats a press would stop: this project's, or every one. */
 export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
-export const wouldStop = (s: S, here: boolean | "ws") => running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
+/** All that a press stops: those at work, and those that wait on them. The foot, the question, its button and ⌘K say this one number (173). */
+export const wouldStop = (s: S, here: boolean | "ws") => {
+  const ids = running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
+  return [...ids, ...stopsToo(s, ids)];
+};
 let waited: Record<string, Partial<Chat>> = {};
 /** Those that wait on a chat, where every chat they wait on is stopped. */
 export const stopsToo = (s: S, ids: readonly string[]) => {
@@ -429,10 +433,10 @@ export function stopAll(here: boolean | "ws" = false) {
   const ids = wouldStop(state, here);
   const chats = { ...state.chats };
   // One that waits on another is stopped too: no ring and no "Waiting" stays behind (170).
-  const waits = stopsToo(state, ids);
+  const waits = ids.filter((id) => chats[id].state === "waiting");
   waited = Object.fromEntries(waits.map((id) => [id, { state: chats[id].state, doing: chats[id].doing }]));
-  for (const id of [...ids, ...waits]) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
-  set({ chats, stopped: [...ids, ...waits], stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
+  for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
+  set({ chats, stopped: ids, stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
 }
 /** For a moment after an answer nothing is answered: the next ask stands where the last one did,
  *  so the second press of two would answer a question nobody has read. */

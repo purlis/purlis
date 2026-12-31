@@ -6,7 +6,12 @@ import type { Size } from "../world";
 import type { State } from "../calm/Shape";
 import { SAID } from "../calm/Shape";
 
+/** Where a chat starts: a branch of its own cut from another, or on that one itself. */
+export type StartsAt = { repo: string; from: string; own: boolean };
 export type Chat = {
+  at?: StartsAt;
+  /** How often it did the same step again: busy, and in a circle. */
+  again?: number;
   id: string; project: number; name: string; who: string; ws: string; from?: string;
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
   /** A new chat's changed file, and whether it is committed. */
@@ -38,12 +43,13 @@ export function chatsIn(project: number, size: Size): Chat[] {
     const told = states.get(s)!;
     const state: State = told.asking ? "needs" : told.needs_you ? "failed" : stuck.has(s) ? "stuck"
       : told.state === "running" ? "working" : REST[(s / 3) % REST.length | 0];
+    const again = state === "working" && project === 0 && /legacy table|before and after pictures$/.test(chat.name) ? 6 : undefined;
     const ago = `${2 + (s * 7) % 50} min ago`;
     return {
       id: idOf(project, s), project, name: chat.name, who: chat.persona ?? "steward", ws: workspace,
       from: chat.from?.chat == null ? undefined : idOf(project, chat.from.chat),
       state, news: state === "ended" && chat.from?.chat == null,
-      doing: state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Finished ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
+      again, doing: again ? `Same step again, ${again} times` : state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Finished ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
       open: s % 9 === 0, context: 20 + (s * 13) % 62, harness: chat.harness ?? undefined,
       held: [
         ...(noticed.get(s)?.mode ? ["It runs in Accept edits, though Ask first is set"] : []),
@@ -101,7 +107,7 @@ export const BRANCHES: Record<string, Branch[]> = {
 const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
 export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
 /** The branch a chat the person started works on. */
-export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.edited ? { name: (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch", changed: 1 } : (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
+export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.edited && chat.at && !chat.at.own ? { name: chat.at.from, changed: 1 } : chat?.edited ? { name: (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch", changed: 1 } : (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
 export type File = { name: string; under?: File[]; changed?: boolean };
 export const FILES: File[] = [
   { name: "src", under: [
@@ -158,4 +164,4 @@ export const fullTone = (full: number) => (full < 50 ? undefined : full < 80 ? "
 export const isCold = (gauge: Gauge) => gauge.cache < 50;
 export const startedAt = (chat: Chat) => { const n = Number(chat.id.split(":")[1]); return Number.isFinite(n) ? `Today, ${String(8 + n % 6).padStart(2, "0")}:${String((n * 17) % 60).padStart(2, "0")}` : "Just now"; };
 /** The repo and the branch a chat works on, where it has one. */
-export const worksOn = (chat: Chat): [string, string] | undefined => { const branch = branchOf(chat); return branch && [Object.keys(BRANCHES).find((repo) => BRANCHES[repo].includes(branch)) ?? chat.ws, branch.name]; };
+export const worksOn = (chat: Chat): [string, string] | undefined => { const branch = branchOf(chat); return branch && [Object.keys(BRANCHES).find((repo) => BRANCHES[repo].includes(branch)) ?? chat.at?.repo ?? chat.ws, branch.name]; };

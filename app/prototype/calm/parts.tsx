@@ -2,7 +2,7 @@
 // Buttons, fields, selects, switches and menus have no part here: use the app's own from `src/ui`
 // under `[data-calm]`, and `calm.css` draws them.
 import { useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Repeat } from "lucide-react";
 import { Button, IconButton } from "../../src/ui/button/Button";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
@@ -45,7 +45,7 @@ export type Node = {
   /** One fact, as plain words. */
   fact?: string;
   /** A second line, only while there is something to say. */
-  second?: { says: string; act?: string; grave?: boolean; go?: () => void };
+  second?: { says: string; act?: string; grave?: boolean; again?: boolean; go?: () => void };
   /** It is open in another pane: a small picture of where. Only the last round draws it. */
   beside?: ReactNode;
   /** It works in another workspace than the list's: that one's colour (null: none) and words. `says` alone is drawn. */
@@ -149,7 +149,7 @@ export function CalmTree({
     const key = JSON.stringify([line, open.has(node.id), chosen === node.id, node.name, node.who, node.state, node.news, node.fact, node.full, node.place, node.head, node.second, waiting, wrong, asked?.says, below, said, listed, parent, folded, count(node)]);
     const was = drawnRows.current.get(node.id);
     if (was && was.key === key && was.theme === theme && was.beside === node.beside && was.icon === node.icon && was.iconOpen === node.iconOpen && was.under.length === under.length && was.under.every((one, at) => one === under[at])) return was.el;
-    const ends = (folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined);
+    const ends = (parent && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined);
     // It lies over the name's end, before what the row says at its own end: under the pointer nothing moves (158, 159).
     const menu = acts !== undefined && (
               <span className="calm-more">
@@ -179,6 +179,8 @@ export function CalmTree({
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
         data-below={below}
+        data-bare={(parent && !folded && !files && node.fact === undefined && node.beside === undefined && !node.full && !(stateAt === "end" && node.state !== undefined)) || undefined}
+        data-counts={(folded && !files && !asked) || undefined}
         data-waits={hand ? waiting + Number(node.state === "needs") : undefined}
         data-state-end={(stateAt === "end" && node.state !== undefined) || undefined}
         content={
@@ -198,7 +200,7 @@ export function CalmTree({
             ) : node.second ? (
               <>
                 <span className="calm-line-1" dir="auto">{node.name}</span>
-                <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
+                <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.again && <Repeat aria-hidden="true" />}{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
               </>
             ) : deep ? (
               <>
@@ -212,10 +214,10 @@ export function CalmTree({
               {folded && !files ? asked ? (
                 <Button size="sm" variant="ghost" className="calm-asked" excludeFromTabOrder aria-label={`Waits for you${asked.says && `, ${asked.says}`}. Go to the ask`} onPress={() => latest.current.waitsFor?.(asking(node))?.go()}><Shape state="needs" alone /><span className="calm-since">{asked.says}</span></Button>
               ) : (
-                <>
+                <span className="calm-count">
                   {below && <Shape state={below} alone />}
                   <span>{waiting || wrong || count(node)}<span className="sr-only"> under it</span></span>
-                </>
+                </span>
               ) : (
                 node.fact !== undefined && <span className="calm-fact">{node.fact}</span>
               )}

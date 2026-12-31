@@ -20,7 +20,7 @@ import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, yes as answerYes, type Ask } from "./queue";
+import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -46,8 +46,11 @@ function Asker({ ask }: { ask: Ask }) {
   }, [chat?.name]);
   const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}`} aria-description="Opens the chat" onClick={() => openChat(chat.id)} dir="auto">{plain(chat.name) || "No name"}</button>;
   const by = chat && askerOf(s, chat);
+  // Asked before in the same words: a circle shows here first.
+  const nth = ask.command === undefined ? 1 : 1 + q().ended.filter((one) => one.how === "answered" && one.ask.chat === ask.chat && one.ask.command === ask.command).length;
   return (
     <>
+    {nth > 1 && <p className="n-nth" data-heard="">{nth === 2 ? "2nd" : nth === 3 ? "3rd" : `${nth}th`} time in this chat</p>}
     <p className="n-asker" data-heard="">
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{holds(ask) > 0 && <span className="n-holds"><span className="sr-only">Holds {holds(ask)} {holds(ask) === 1 ? "chat" : "chats"}, </span><span aria-hidden="true">holds {holds(ask)}, </span></span>}{waited(ask.since)}</span>}

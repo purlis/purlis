@@ -125,12 +125,26 @@ function place(id: string, before: string | null) {
   set({ tabs: [...rest.slice(0, at), one, ...rest.slice(at)] });
 }
 
-/** Kept for the pane's buttons and one act. One number for a room, whatever is in front and in a split too, so that a press moves no tab (159, M1). */
-const actRoom = (room: number) => (room < SLIM ? 196 : room < 900 ? 244 : 284);
-/** A tab's least width: its mark, 96 px of its name and its cross. */
-const LEAST = 156, MOST = 264;
-/** Below this the ring stands alone, without its figure. */
-const SLIM = 760;
+/** Kept for the pane's buttons, whatever is in front and in a split too, so that a press moves no tab (159, M1). Full; without the two
+ *  Split buttons, which stand in ⋯ too; without the ring's figure. It gives way step by step, for all the tabs of a workspace at once. */
+const ACTS = [312, 256, 228] as const;
+/** And where only one tab would fit: Interrupt and the count of files share one place. */
+const FEWEST = 200;
+/** The +, and the gaps between the strip's parts. */
+const REST = 52;
+/** A tab is as wide as its name, at most this, and at least 120 px of the name, or 96 where only one would fit. */
+const MOST = 280, SPLIT = 41;
+const pen = document.createElement("canvas").getContext("2d")!;
+/** The widths of these tabs in this room: each its own, the widest cut first; or none, where they do not fit. */
+function share(own: number[], least: number[], room: number) {
+  const free = room - 2 * (own.length - 1);
+  if (own.reduce((sum, one) => sum + one, 0) <= free) return own;
+  if (least.reduce((sum, one, at) => sum + Math.min(one, own[at]), 0) > free) return undefined;
+  let low = 0, high = MOST;
+  const at = (cap: number) => own.map((one, n) => Math.min(one, Math.max(cap, least[n])));
+  for (let n = 0; n < 12; n += 1) { const cap = (low + high) / 2; if (at(cap).reduce((sum, one) => sum + one, 0) <= free) low = cap; else high = cap; }
+  return at(low).map(Math.floor);
+}
 /** A tab that is one pane is its head: the fact, or what was just done; "No sandbox" never gives way. */
 function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   const s = useAll();
@@ -159,13 +173,13 @@ export function Joined({ actions }: { actions?: ReactNode }) {
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
-  // As many as fit: the open one gives down to its name's 160 px and the others to 96 before another goes. The room of the
-  // pane's buttons is kept only where they stand here; a split's stand in its panes.
   const split = front !== undefined && front !== null && panesOf(front.tree).length > 1;
-  const free = room - 48 - actRoom(room);
-  const holds = (more: number) => Math.max(1, Math.floor((free - more + 2) / (LEAST + 2)));
-  const fits = holds(0) >= all.length ? all.length : holds(100);
-  const each = Math.floor(Math.min(MOST, Math.max(120, (free - (fits < all.length ? 100 : 0) + 2) / fits - 2)));
+  // Measured as the front one is drawn, so that being in front changes no width.
+  const [, fonts] = useState(false);
+  useLayoutEffect(() => { void document.fonts.ready.then(() => fonts(true)); }, []);
+  const family = box.current ? getComputedStyle(box.current).fontFamily : "sans-serif";
+  const ownOf = (one: Tab) => { pen.font = `600 13px ${family}`; return Math.min(MOST, Math.max(120, Math.ceil(pen.measureText(called(s.chats[one.focus], s.wrote)).width) + (one.pinned ? 70 : 58) + (panesOf(one.tree).length > 1 ? SPLIT : 0))); };
+  const leastOf = (one: Tab, name: number) => name + (one.pinned ? 68 : 56) + (panesOf(one.tree).length > 1 ? SPLIT : 0);
   useJoin();
   // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
@@ -175,8 +189,26 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   const was = useRef<Record<string, string[]>>({});
   const stays = (one: Tab) => was.current[where]?.includes(one.id);
   const rank = (one: Tab) => (one.id === front?.id ? 0 : stays(one) ? (hand(one) || one.pinned ? 1 : 2) : hand(one) ? 3 : 4);
-  const out = new Set([...all].sort((one, two) => rank(one) - rank(two) || all.indexOf(one) - all.indexOf(two)).slice(0, fits).map((one) => one.id));
-  const shown = all.filter((one) => out.has(one.id));
+  const ranked = [...all].sort((one, two) => rank(one) - rank(two) || all.indexOf(one) - all.indexOf(two));
+  // All of them with every button; else fewer buttons; then "3 more", and at last only its number.
+  const fitting = (some: Tab[], free: number, name: number) => share(some.map(ownOf), some.map((one) => leastOf(one, name)), free);
+  let acts: number = ACTS[2], short = false, out: Tab[] = [], widths: number[] = [];
+  const whole = ACTS.find((one) => fitting(all, room - REST - one, 144));
+  const spare = room - REST - ACTS[2];
+  const seek = (free: number, name: number) => { for (let n = all.length - 1; n > 0; n -= 1) { const some = ranked.slice(0, n).sort((a, b) => all.indexOf(a) - all.indexOf(b)), got = fitting(some, free, name); if (got) return { some, got }; } return undefined; };
+  if (whole !== undefined) { acts = whole; out = all; widths = fitting(all, room - REST - whole, 144)!; }
+  else {
+    const wide = seek(spare - 92, 120), tight = (wide?.some.length ?? 0) < 2 ? seek(spare + ACTS[2] - FEWEST - 60, 90) : undefined;
+    short = tight !== undefined && tight.some.length > (wide?.some.length ?? 0);
+    const now = (short ? tight : wide) ?? { some: ranked.slice(0, 1), got: [Math.max(120, spare + ACTS[2] - FEWEST - 60)] };
+    if (short || wide === undefined) acts = FEWEST;
+    // The tabs fill what they have, so that "3 more" and + stand where they stood when another comes out of the menu.
+    const has = (short || wide === undefined ? spare + ACTS[2] - FEWEST - 60 : spare - 92) - 2 * (now.some.length - 1);
+    const left = Math.max(0, has - now.got.reduce((sum, one) => sum + one, 0));
+    out = now.some; widths = now.got.map((one, n) => one + Math.floor(left / now.got.length) + (n < left % now.got.length ? 1 : 0));
+  }
+  const wideOf = new Map(out.map((one, n) => [one.id, widths[n]]));
+  const shown = all.filter((one) => wideOf.has(one.id));
   useLayoutEffect(() => { was.current[where] = shown.map((one) => one.id); movedJustNow(box.current!.querySelector<HTMLElement>('[aria-label="New tab"]')); });
   const rest = all.filter((one) => !shown.includes(one));
   const waits = rest.some((one) => panesOf(one.tree).some((id) => ["needs", "stuck", "failed"].includes(s.chats[id].state)));
@@ -194,8 +226,8 @@ export function Joined({ actions }: { actions?: ReactNode }) {
     requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
   return (
-    <div className="w-strip" ref={box} data-slim={room < SLIM || undefined} data-mid={room < 900 || undefined}>
-      <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk} style={{ "--each": `${each}px` } as CSSProperties}>
+    <div className="w-strip" ref={box} data-slim={acts <= ACTS[2] || undefined} data-tight={acts < ACTS[0] || undefined} data-short={short || undefined}>
+      <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk}>
         {shown.map((tab) => {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
@@ -206,7 +238,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
             <span
               className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-unsaved={panes.some((id) => s.unsaved.includes(id)) || undefined} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
               data-dragged={drag?.id === tab.id || undefined} data-before={(drag !== null && drag.before === tab.id) || undefined} data-after={(drag !== null && drag.before === null && tab === shown.filter((one) => one.id !== drag.id).at(-1)) || undefined}
-              style={drag?.id === tab.id ? ({ "--by": `${drag.by}px` } as CSSProperties) : undefined} onPointerDown={(event) => take(event, tab.id)}
+              style={{ "--each": `${wideOf.get(tab.id)}px`, ...(drag?.id === tab.id ? { "--by": `${drag.by}px` } : {}) } as CSSProperties} onPointerDown={(event) => take(event, tab.id)}
             >
               <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={(event) => (on && (event.target as Element).closest(".w-in-place") ? takeHome(chat.id) : showTab(tab.id))} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${said}${panes.some((id) => s.unsaved.includes(id)) ? ", not saved" : ""}${tab.pinned ? ", pinned" : ""}`}>
                 {panes.length > 1
@@ -221,7 +253,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       </div>
       {rest.length > 0 && (() => {
         const label = `${rest.length} more tabs${waits ? ", one needs you" : ""}`;
-        const icon = <>{waits && <Shape state="needs" alone />}<span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>;
+        const icon = <><i className="w-rest-hand" aria-hidden="true">{waits && <Shape state="needs" alone />}</i><span>{rest.length}{!short && " more"}</span><ChevronDown aria-hidden="true" /></>;
         // From 12 on a list needs a field: ⌘K has one, and shows the tabs alone.
         if (rest.length >= 12) return <span className="w-rest-tabs"><Icon aria-label={label} aria-haspopup="dialog" icon={icon} onPress={() => set({ palette: true, among: "tabs" })} /></span>;
         const loud = (one: Tab) => (hand(one) ? 0 : 1);
@@ -230,7 +262,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       <Icon aria-label="New tab" tooltip="New tab, ⌘T" icon={<Plus aria-hidden="true" />} onPress={() => { if (!movedJustNow(box.current!.querySelector<HTMLElement>('[aria-label="New tab"]'))) emptyTab(); }} />
       {/* The head of a tab with one pane: its asker stands here whole, or not at all. */}
       <Head id={two && !split && front ? front.focus : undefined} />
-      {two && <span className="w-tab-acts" style={{ inlineSize: `${actRoom(room)}px` }}>{!split && actions}</span>}
+      {two && <span className="w-tab-acts" style={{ inlineSize: `${acts}px` }}>{!split && actions}</span>}
     </div>
   );
 }

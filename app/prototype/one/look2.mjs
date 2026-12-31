@@ -8,7 +8,7 @@ for (const [theme, width, height] of [["dark", 1440, 900], ["light", 1440, 900],
   await wait(1200); await shot("1-window");
   if (width > 720) {
     await page.locator(".w-tab:not([data-on]) [role=tab]").first().click(); await wait(500); await shot("2-another-tab");
-    await page.getByRole("button", { name: /^Stop \d+ running/ }).click(); await wait(500); await shot("3-stop-asks"); await page.keyboard.press("Escape"); await wait(300);
+    await page.getByRole("button", { name: /^Stop \d+ chats? in/ }).click(); await wait(500); await shot("3-stop-asks"); await page.keyboard.press("Escape"); await wait(300);
     await page.getByRole("button", { name: "Try", exact: true }).click(); await wait(300); await shot("4-try"); await page.getByRole("button", { name: "Try", exact: true }).click();
   } else { await page.keyboard.press("Meta+Shift+c"); await wait(400); await shot("2-chats"); await page.keyboard.press("Meta+Shift+i"); await wait(400); await shot("3-asks"); }
   if (errors.length) { bad += 1; console.log("BAD", theme, width, errors); }

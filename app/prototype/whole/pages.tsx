@@ -12,6 +12,7 @@ import { branchNamed, branchOf, type Chat } from "./data";
 import { closeTab, frontOf, inPlace, get, openChat, say, set, split, startChat, tabOf, panesOf, toTerminal, wsOf } from "./store";
 import { SaveNow, Saving, Studio, Versions } from "./listpage";
 import { askFor, lastSays, startWith } from "./dialogs";
+import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import { useDraft } from "./drafts";
 import { TextField } from "../../src/ui/field/Field";
 import { terms } from "../notices/Term";
@@ -87,13 +88,14 @@ const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines)
 
 /** What an empty tab offers: it starts nothing before it is pressed. */
 function EmptyIn() {
-  const words = useDraft("first-words");
-  const go = () => { const says = words.value; if (!says.trim()) return; words.done(); startWith(says); };
+  const words = useDraft("first-words"), [at, setAt] = useState(() => placeInHand());
+  const go = () => { const says = words.value; if (!says.trim()) return; words.done(); keepPlace(at); startWith(says, "", at); };
   return (
     <div className="pg-new" role="group" aria-label="What goes in this tab">
       <form onSubmit={(event) => { event.preventDefault(); go(); }}>
-        <TextField label="What is to be done?" value={words.value} onChange={words.set} spellCheck={false} help={`Return starts a chat with your last choices: ${lastSays()}.`} />
+        <TextField label="What should it do?" value={words.value} onChange={words.set} spellCheck={false} help={`Return starts a chat with your last choices: ${lastSays()}.`} />
       </form>
+      <StartsAtChoice value={at} onChange={(to) => { keepPlace(to); setAt(to); }} />
       <div className="pg-new-acts">
         <Button variant="secondary" onPress={() => askFor({ is: "start" })}>More choices…</Button>
         <Button variant="ghost" onPress={() => openPage("shell", "zsh")}>New shell</Button>

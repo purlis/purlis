@@ -8,7 +8,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S, onFoot } from "./store";
+import { asksOf, ends, pressView, running, wouldStop, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S, onFoot } from "./store";
 import { Result } from "../notices/Panes";
 import { pressStop } from "./dialogs";
 import { Palette } from "./Palette";
@@ -274,12 +274,10 @@ function StatusBar() {
   if (two) {
     const stopSays = s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped";
     // Its words say what it does: no tooltip, and a reader is told the rest.
-    const every = running(s, false);
     const all = running(s, true).length;
-    const many = new Set(every.map((one) => one.project)).size;
-    // What it would stop is said before the press, and the first row is what the words beside it name.
+    const n = wouldStop(s, inWs > 0 ? "ws" : true).length;
     const stop = s.stopped === null ? (
-      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${inWs || all} running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {inWs || all}</button>
+      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {n}</button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped · Start again</button>
     );
@@ -288,13 +286,7 @@ function StatusBar() {
         {/* No question (ADR 0071): nothing is lost, and one press starts them again. */}
         {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
         <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
-        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is working in ${PROJECTS[s.project]}` : `running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}</span>
-        {s.stopped === null && every.length > (inWs || all) && (
-          <More label={`${inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}. Stop more`} className="w-rest-tabs w-stop-some" icon={<span>{inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}</span>} groups={[{ rows: [
-            ...(inWs > 0 && all > inWs ? [{ id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} chats`, act: () => pressStop(true) }] : []),
-            ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => pressStop() }] : []),
-          ] }]} />
-        )}
+        {s.stopped === null && all === 0 && <span>No chat is working in {PROJECTS[s.project]}</span>}
         {/* A tab of one pane has no room for both, so what can be undone stands here with its Undo, side by side (143). */}
         {onFoot(s, s.result) && <Result />}
         <span className="w-space" />

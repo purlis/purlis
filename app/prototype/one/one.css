@@ -891,3 +891,43 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-pane-head > .n-bell { margin-inline: auto calc(-1 * var(--d4)); }
 .w-window .w-pane-head > .n-bell + .w-pane-buttons { margin-inline-start: 0; }
 .w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: none !important; }
+/* Folded or not, what stands at a row's end keeps its place: the number lies before it, and ⋯ over the number. */
+.w-window [data-part="trail"]:has(> .calm-count) { position: relative; }
+.calm-count { position: absolute; inset: 0 100% 0 auto; margin-inline-end: var(--d8); display: flex; align-items: center; gap: var(--d4); }
+.w-window [data-counts] > [data-part="label"], .w-window [data-counts] [data-part="label"] { padding-inline-end: 28px; }
+.w-window [data-counts][data-below] [data-part="label"] { padding-inline-end: 44px; }
+.w-window [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-count { opacity: 0; }
+/* The folded ask's hand lies on the kept place of Interrupt, so the buttons' own box is the same. */
+.w-window .w-pane-head > .n-bell:has(+ .w-pane-buttons > .w-no-stop) { position: relative; z-index: 1; flex-direction: row-reverse; margin-inline: auto -32px; }
+.w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: block !important; }
+.w-strip[data-tight] .w-tab-acts .w-splits, .w-window .w-strip[data-tight] .w-tab-acts .w-pane-buttons > [aria-label^="Split"] { display: none; }
+.w-strip[data-short] .w-no-stop { display: none !important; }
+.w-strip[data-short] .w-tab-acts:has([aria-label="Interrupt"]) .w-new-files { display: none; }
+/* An open row's arrow is seen only under the pointer: until then the name has its room. */
+.w-window .w-side [data-bare] > [data-part="label"], .w-window .w-side [data-bare] > * > [data-part="label"] { margin-inline-end: -24px; }
+.w-window[data-tabs="head"] .w-strip .w-rest-tabs { inline-size: 84px; }
+.w-window[data-tabs="head"] .w-strip[data-short] .w-rest-tabs { inline-size: 52px; }
+/* What is only said stands nowhere, so it moves nowhere. */
+.w-window .w-strip .sr-only[role="status"] { position: fixed; inset: 0 auto auto 0; }
+/* A long name never pushes a list past the edge of its dialog; and more of a stop is in sight. */
+.dg-form { grid-template-columns: minmax(0, 1fr); }
+.dg-list { grid-template-columns: minmax(0, 1fr); }
+.dg-form > .dg-place-group > .dg-list { margin-block-start: 0; max-block-size: min(288px, 44vh); }
+/* ---- Look 3: Start a chat, short ---- */
+.dg-field > span, .dg-label { font-weight: var(--w6); }
+.dg-place > .dg-two { inline-size: 100%; }
+.dg-place > small { font-size: var(--t12); line-height: var(--l16); color: var(--text-secondary); }
+.dg-place-says { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-place svg { inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); margin-inline-start: var(--d4); vertical-align: -1px; transition: none; }
+.dg-place [aria-expanded="true"] svg { rotate: 180deg; }
+.w-window .dg-form > .dg-place { margin-block-start: 0; }
+.dg-form { gap: var(--d16); }
+.ds-button kbd { margin-inline-start: var(--d8); font: inherit; opacity: 0.75; }
+.pg-new > .dg-place { margin-block-start: 0; }
+.w-rest-hand { flex: none; inline-size: 12px; block-size: 12px; display: grid; place-items: center; }
+.w-window .w-strip[data-short] .w-rest-tabs > [data-scope="button"] { padding-inline: 2px !important; }
+.calm-line-2 > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); margin-inline-end: var(--d4); vertical-align: -2px; }
+.w-window .n-nth { margin: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.dg-place svg { vertical-align: -2px; }
+.dg-place > button { align-items: center; }
+.pg-new .dg-two { max-inline-size: 420px; }

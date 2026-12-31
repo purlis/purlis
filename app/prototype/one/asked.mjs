@@ -16,7 +16,7 @@ for (const kind of ["small", "owners", "ci2", "ci6", "merge", "tag", "release", 
   check(`${kind} (${has.short}, ${has.n} files)`, (got.on !== "n-view" && has.n === 1 && await page.locator('[data-view="asks"] [data-ask]').first().evaluate((one) => /[−+]\d|minutes|@acme/.test(one.innerText))) || got.on === "n-view" && (has.n === 0 || got.files === has.n || got.says.includes(`${has.n} files`)), JSON.stringify(got));
 }
 await run(() => window.notices.put({ asks: [], shows: null })); await wait(500);
-await page.getByRole("button", { name: /^Stop \d+ running/ }).click(); await wait(1000);
+await page.getByRole("button", { name: /^Stop \d+ chats? in/ }).click(); await wait(1000);
 check("Stop asks", await page.getByRole("dialog").count() === 1, "it stopped at once");
 if (await page.getByRole("dialog").count()) { await wait(1200); await page.getByRole("dialog").getByRole("button", { name: /^Stop \d+ chats/ }).click(); await wait(1500); }
 const left = await run(() => { const s = window.whole.get(), ws = s.chats["0:1"].ws; return Object.values(s.chats).filter((one) => one.project === 0 && one.ws === ws && ["working", "waiting"].includes(one.state)).map((one) => `${one.name}: ${one.state}, ${one.doing}`); });

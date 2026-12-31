@@ -16,6 +16,7 @@ import { q, waited } from "../notices/queue";
 import { detailsOfRow } from "./quiet";
 import { openPage } from "./pages";
 import { way } from "../one/ways";
+import { turnOf, turnSays } from "./moves";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
 type Only = "needs" | "working" | "news" | "wrong" | null;
@@ -33,6 +34,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   const [asked, setAsked] = useState("");
   const [only, setOnly] = useState<Only>(null);
   const [all, setAll] = useState(false);
+  // Longest first, by choice: the order is taken once, so no row jumps while they work.
+  const [longest, setLongest] = useState<string[] | null>(null);
   const [finding, setFinding] = useState(false);
   // A line of "While you were away": just these, until "Show all chats".
   const [these, setThese] = useState<{ ids: string[]; says: string } | null>(null);
@@ -57,7 +60,11 @@ export function Chats({ groups }: { groups: Group[] }) {
       // Found rows stand flat, in the tree's order.
       return mine
         .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "news" ? one.news : only === "wrong" ? one.state === "failed" || one.state === "stuck" : one.state === only)))
-        .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: placed(one) }));
+        .sort((a, b) => (only === "working" && longest ? longest.indexOf(a.id) - longest.indexOf(b.id) : 0))
+        .map((one): Node => ({
+          id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: only === "working" ? undefined : placed(one),
+          second: only !== "working" ? undefined : one.again ? { says: one.doing, again: true } : { says: turnSays(one) ?? one.doing },
+        }));
     }
     const here = new Set(mine.map((one) => one.id));
     const under = new Map<string | undefined, Chat[]>();
@@ -80,7 +87,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id],
       fact: one.open ? "No sandbox" : undefined, under: below(one),
       place: placed(one, all ? home(one) : ws),
-      second: s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
+      second: one.again && one.state === "working" ? { says: one.doing, again: true } : s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
     });
     const loose = under.get(undefined) ?? [];
     // What was asked for from outside stands below the list's own, under one heading for each chat that asked.
@@ -98,7 +105,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, order, project, size, ws, asked, only, these, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside]);
+  }, [chats, order, project, size, ws, asked, only, these, all, longest, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -142,6 +149,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (what === "Details") return detailsOfRow(id);
     if (what === "Rename") return way.go(28, { chat: id });
     if (what === "Ask a persona…") return way.go(25, { chat: id });
+    if (what === "Hand to…") return askFor({ is: "hand", id });
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
     if (what === "Stop with everything under it") return stopAsks(id);
@@ -312,6 +320,9 @@ export function Chats({ groups }: { groups: Group[] }) {
       </header>
       {choices.head === "title" && <div className="w-line">{field}</div>}
       {two && (near || chosen !== "") && picks}
+      {only === "working" && nodes.length > 1 && (
+        <div className="w-line w-only-these" role="group" aria-label="Their order"><span>{nodes.length} at work</span><Button size="sm" variant="ghost" aria-pressed={longest !== null} onPress={() => setLongest(longest ? null : nodes.map((one) => one.id).sort((a, b) => (turnOf(chats[b])?.min ?? 0) - (turnOf(chats[a])?.min ?? 0)))}>Longest first</Button></div>
+      )}
       {these && asked === "" && only === null && (
         <div className="w-line w-only-these" role="group" aria-label="Shown now"><span role="status">{these.says}</span><Button size="sm" variant="ghost" onPress={() => { setThese(null); toTerminal(); }}>Show all chats</Button></div>
       )}
@@ -333,8 +344,8 @@ export function Chats({ groups }: { groups: Group[] }) {
               const first = q().asks.filter((one) => one.chat !== null && ids.includes(one.chat)).sort((a, b) => a.since - b.since)[0];
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
-            acts={[...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
+            acts={[...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Rename", "Ask a persona…", "Hand to…", "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
           />
         )}
       </div>

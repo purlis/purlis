@@ -14,7 +14,9 @@ import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
 import { modalOf } from "../one/shapes";
-import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
+import { menuAct, menuFor } from "./moves";
+import { madeIn } from "./startat";
+import { branchOf, BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
@@ -24,7 +26,7 @@ import { Chats } from "./Chats";
 import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
 import { changedIn, openPage } from "./pages";
 import { Nothing } from "./rests";
-import { byWords, EVENTS, leftBy, way, wordsOf } from "../one/ways";
+import { EVENTS, leftBy, way } from "../one/ways";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -465,8 +467,8 @@ function Explorer({ groups }: Props) {
       <div className="w-scroll">
         <CalmTree
           files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={shown ?? chosen}
-          acts={wordsOf("file")} actsFor={(id) => (id === "src/basket/keep.ts" ? wordsOf("busyFile") : id.includes(".") ? undefined : ["New file"])}
-          onAct={(says, id) => { byWords(id === "src/basket/keep.ts" ? "busyFile" : "file", says, { id, name: id.split("/").at(-1) }); }}
+          acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
+          onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes(".")) return setOpen(turned(open, id));
             setChosen(id);
@@ -479,21 +481,21 @@ function Explorer({ groups }: Props) {
 }
 function Repos({ groups, low }: Props) {
   const { theme, choices } = useLook();
-  const { branch, discarded, first, hidden } = useAll();
+  const { branch, discarded, first, hidden, chats } = useAll();
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo)).map(([repo, branches]): Node => ({
+  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: branchOf(first.chat ? chats[first.chat] : undefined)?.name ?? "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo)).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
-    under: branches.filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
-  })), [discarded, first, hidden]);
+    under: [...madeIn(repo, chats), ...branches].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
+  })), [discarded, first, hidden, chats]);
   return (
     <>
       <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
       <div className="w-scroll">
         <CalmTree
           files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
-          acts={wordsOf("repo")} actsFor={(id) => (id.includes("/") ? wordsOf("branch") : undefined)}
-          onAct={(says, id) => { byWords(id.includes("/") ? "branch" : "repo", says, { id, name: id.split("/").at(-1) }); }}
+          acts={menuFor("repo", "")} actsFor={(id) => (id.includes("/") ? menuFor("branch", id) : undefined)}
+          onAct={(says, id) => { menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes("/")) return setOpen(turned(open, id));
             return set((s) => ({ branch: id.split("/")[1], left: low ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));

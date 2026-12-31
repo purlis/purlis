@@ -141,7 +141,7 @@ const chosen = (name) => ({ name, at: (p) => p.getByRole("button", { name, exact
 const tab = (start) => ({ name: `tab ${start}`, at: (p) => p.getByRole("tab", { name: new RegExp(`^${start}`) }).first() });
 const PRESSES = [
   chosen("Project"), chosen("In view"), chosen("Workspace"),
-  tab("First-run screens"), tab("Move the search index"), tab("Make the basket"),
+  tab("Move the search index"), tab("Make the basket"),
   b("Explorer"), b("Search"), b("Chats"),
   b("More for Chats"), key("Escape", "Escape, menu"),
   b("More for Asks"), key("Escape", "Escape, menu 2"),
@@ -153,6 +153,7 @@ const PRESSES = [
   b("Settings"), key("Escape", "Escape, Settings"),
   { name: "fold a chat's children", at: (p) => p.getByRole("row", { name: /^Write the failing test/ }).first().getByRole("button", { name: "Collapse" }) },
   { name: "unfold them", at: (p) => p.getByRole("row", { name: /^Write the failing test/ }).first().getByRole("button", { name: "Expand" }) },
+  { name: "more tabs", at: (p) => p.getByRole("button", { name: /^\d+ more tabs/ }).first() }, { name: "First-run screens, from the menu", at: (p) => p.getByRole("menuitem", { name: /First-run screens/ }).first() },
 ];
 
 const cache = `${homedir()}/Library/Caches/ms-playwright`;

@@ -1,10 +1,12 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { menuAct, menuFor } from "./moves";
+import { worksOn } from "./data";
 import { goTo } from "../settings/state";
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
+import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -18,6 +20,13 @@ import { choicesOf, newFile, renameChat, second, SECOND } from "../one/homes";
 
 /** Its field, else its list, else what it can do. */
 const toView = (id: string) => keyTo(...[`input`, `:is([role="treegrid"], [role="grid"], [role="tree"]) [tabindex="0"]`, `:is([role="treegrid"], [role="grid"], [role="tree"])`, `.w-scroll :is(button, a, [tabindex="0"])`, `button`].map((css) => `[data-view="${id}"] ${css}`));
+/** What the branch of the chat in front lets you do, in the words of its menu. */
+const branchLines = (front: string): [string, string, () => void][] => {
+  const place = worksOn(get().chats[front]);
+  if (!place) return [];
+  const id = place.join("/");
+  return menuFor("branch", id).filter((one) => !one.startsWith("Go to")).map((one) => [`${one.replace("…", "")}: ${place[1]}${one.endsWith("…") ? "…" : ""}`, "", () => { menuAct("branch", one, id, { id, name: place[1] }); }]);
+};
 export function Palette() {
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState(0);
@@ -40,7 +49,7 @@ export function Palette() {
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
     ["Use skill…", "", () => second(31)], ["Open vault…", "", () => second(90)], ["New file", "", () => { showEnd("left", "explorer"); setTimeout(newFile, 300); }],
     ["Updates", "", () => openPage("modal", "5")], ["About purlis", "", () => openPage("modal", "7")], ["Doctor", "", () => openPage("modal", "8")], ["Extensions", "", () => goTo("project.extensions")],
-    ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
+    ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Hand this chat to…", "", () => askFor({ is: "hand", id: front })], ...branchLines(front), ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
@@ -61,7 +70,7 @@ export function Palette() {
     ]),
     ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
-    [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${running(s, true).length} chats` : "Start again what was stopped", "", () => pressStop(true)], ...(s.stopped === null ? [[`Stop everything: ${running(s, false).length} chats, in every project`, "", () => pressStop()] as [string, string, () => void]] : []),
+    [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${wouldStop(s, true).length} chats` : "Start again what was stopped", "", () => pressStop(true)], ...(s.stopped === null ? [[`Stop everything: ${wouldStop(s, false).length} chats, in every project`, "", () => pressStop()] as [string, string, () => void]] : []),
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => { set({ ws: { ...s.ws, [s.project]: one } }); toTerminal(); }]),
     ...PROJECTS.slice(0, s.size.projects).flatMap((one, at): [string, string, () => void][] => (at === s.project ? [] : [[`Go to ${one}`, "Project", () => { set({ project: at }); toTerminal(); }]])),
     // This workspace's, this project's, then every other project's.
