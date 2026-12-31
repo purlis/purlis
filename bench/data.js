@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798698710280,
+  "lastUpdate": 1798703152203,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -94290,6 +94290,48 @@ window.BENCHMARK_DATA = {
             "value": 100.69526300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.517, 100.050, 100.695, 100.949, 101.230 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "446cb927127a2095540328e71698ef5a43790f1b",
+          "message": "C2-02: A merge reaches further below with the key, behind the closed gate (#10500) (#11134)\n\n* C2-02: a merge reaches further below with the key, behind the closed gate (core)\n\nWith [merge_lineage] in force a chat merges a vouched head any step below it, on a branch purlis cut for the task, with lineage allowed and every dispatch record between them read. The shipped gate stays closed, so which merges are held is unchanged; a held one now says which of these held it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4QW1HNNQZAHZWJ5CXNP7KW\nPurlis-Persona: steward\n\n* C2-02: the app follows the merge reach, and a held merge's row says when only the Accept is missing\n\nThe closed gate is tested through the records and policy a route reads. AnyStep now varies only the key, so the two tests of taking it out are no longer vacuous. MergeShown gains key_only.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4QW1HNNQZAHZWJ5CXNP7KW\nPurlis-Persona: steward\n\n* C2-02: a sibling and an uncle are held, the shipped gate is tested on the route, and the new story's pictures\n\nThe pictures are the ones the pull request's stories run drew, in Chromium and WebKit. World::under in reach_tests.rs no longer shares a name with the lock acceptance store, which a guard reads for.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4QW1HNNQZAHZWJ5CXNP7KW\nPurlis-Persona: steward\n\n* Marker: the guard oracle's whole list, for one run\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4QW1HNNQZAHZWJ5CXNP7KW\nPurlis-Persona: steward\n\n* Remove the marker: the guard oracle's whole list was drawn\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB4QW1HNNQZAHZWJ5CXNP7KW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T06:54:07Z",
+          "tree_id": "6bfb6eda32da2e46f3909fb96b8ccf829b57ee8a",
+          "url": "https://github.com/purlis/purlis/commit/446cb927127a2095540328e71698ef5a43790f1b"
+        },
+        "date": 1798703133622,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.32461950000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.313, 0.315, 0.325, 0.327, 0.327 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.147858,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.036, 16.101, 16.148, 16.200, 16.759 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.251954,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.390, 101.036, 101.252, 102.137, 102.402 ms"
           }
         ]
       }
