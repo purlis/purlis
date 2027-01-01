@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798792829640,
+  "lastUpdate": 1798797315534,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95844,6 +95844,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6781005,
             "unit": "ms",
             "extra": "median of 5 runs: 100.618, 101.427, 101.678, 101.869, 102.153 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a3ac50105de6a9461619be2a85e97eff64dd181d",
+          "message": "An answer by the pointer does not scroll the list of asks (#11224) (#11227)\n\n* A story holds where Asks stands after an answer (#11224)\n\nFails on main: an answer by the pointer scrolls the list to its top.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7V2HY1GSV2C7FFGT6EZDYX\nPurlis-Persona: steward\n\n* An answer by the pointer does not scroll the list of asks (#11224)\n\nThe keyboard goes to the first row as before; after a pointer press in the list it goes there\nwithout scrolling, and after a key the row is brought into sight.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7V2HY1GSV2C7FFGT6EZDYX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T08:02:58Z",
+          "tree_id": "b68f617e0b620259709fe8bf9fff8a43028aa726",
+          "url": "https://github.com/purlis/purlis/commit/a3ac50105de6a9461619be2a85e97eff64dd181d"
+        },
+        "date": 1798797286825,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3345405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.310, 0.332, 0.335, 0.339, 0.344 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.0677465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.047, 16.061, 16.068, 16.252, 16.766 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.19806750000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.058, 101.079, 101.198, 101.206, 102.230 ms"
           }
         ]
       }
