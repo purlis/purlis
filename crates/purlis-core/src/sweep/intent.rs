@@ -162,7 +162,7 @@ pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::Se
 
 /// Where a mark of these lines was set aside and why, where that is how it stands: its last step
 /// is `set_aside`, or `delete_asked` after it.
-fn stands_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
+pub(super) fn stands_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
     if !matches!(
         last_step(lines)?.step.kind(),
         StepKind::SetAside | StepKind::DeleteAsked
@@ -281,6 +281,8 @@ pub struct StateRecords {
     told: Option<crate::marksmoved::Told>,
     volume: Arc<dyn Volume>,
     reserve: u64,
+    /// Whether a `set_aside` line was written through these records ([`Self::set_one_aside`]).
+    aside: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for StateRecords {
@@ -308,7 +310,14 @@ impl StateRecords {
             told: None,
             volume,
             reserve,
+            aside: Arc::default(),
         }
+    }
+
+    /// Whether these records, or a copy of them, wrote a `set_aside` line: there is then a folder
+    /// to walk for Delete it…'s question (D24.10).
+    pub(super) fn set_one_aside(&self) -> bool {
+        self.aside.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The same records, with the project's own state folder `project`, which a set-aside
@@ -1208,6 +1217,13 @@ impl Records for StateRecords {
         if first {
             self.ready()?;
         }
+        if kind == StepKind::SetAside {
+            self.aside.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        // The walk kept of it is of before this line: the next one is made after it (D24.10).
+        if matches!(kind, StepKind::SetAside | StepKind::DeleteAsked) {
+            self.forget_walk(mark)?;
+        }
         let line = IntentLine {
             v: STORE_V,
             mark: mark.id,
@@ -1418,6 +1434,22 @@ impl Records for StateRecords {
 
     fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>> {
         super::trash::kept_manifest(&self.state, mark.id, tree)
+    }
+
+    fn unnamed_manifest(&self, mark: &Mark) -> io::Result<Vec<u8>> {
+        super::trash::unnamed_manifest(&self.state, mark.id)
+    }
+
+    fn keep_walk(&self, mark: &Mark, walk: &super::KeptWalk) -> io::Result<()> {
+        super::trash::keep_walk(&self.state, mark.id, walk)
+    }
+
+    fn kept_walk(&self, mark: &Mark) -> io::Result<Option<super::KeptWalk>> {
+        super::trash::kept_walk(&self.state, mark.id)
+    }
+
+    fn forget_walk(&self, mark: &Mark) -> io::Result<()> {
+        super::trash::forget_walk(&self.state, mark.id)
     }
 }
 

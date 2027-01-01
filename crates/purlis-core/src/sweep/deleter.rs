@@ -255,30 +255,32 @@ impl<'a> HeldWalk<'a> {
             hook();
         }
     }
+}
 
-    /// The folder the entry is in, held, and the entry's name in it (see the type, 1).
-    fn above(entry: &Entry<'_>) -> io::Result<(HeldDirectory, String)> {
-        let root = entry.place.root_in(entry.places);
-        if entry.place.at == PlaceRoot::Plane {
-            return entry.place.open_held_parent(root);
-        }
-        // `<root>/trash/<mark>/<piece>`: the trash folder is purlis's own, this user's alone,
-        // and the walk goes on through the descriptor that was checked.
-        let refused = || {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is not a plain path in the trash", entry.place.path),
-            )
-        };
-        let below = entry
-            .place
-            .path
-            .strip_prefix(super::trash::DIR)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .ok_or_else(refused)?;
-        let (folder, name) = below.rsplit_once('/').ok_or_else(refused)?;
-        Ok((super::trash::held_in(root, folder)?, name.to_owned()))
+/// **The folder `place` is in, held, and its name there** (see [`HeldWalk`], 1).
+pub(super) fn held_parent(
+    place: &Place,
+    places: &Places<'_>,
+) -> io::Result<(HeldDirectory, String)> {
+    let root = place.root_in(places);
+    if place.at == PlaceRoot::Plane {
+        return place.open_held_parent(root);
     }
+    // `<root>/trash/<mark>/<piece>`: the trash folder is purlis's own, this user's alone, and the
+    // walk goes on through the descriptor that was checked.
+    let refused = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a plain path in the trash", place.path),
+        )
+    };
+    let below = place
+        .path
+        .strip_prefix(super::trash::DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .ok_or_else(refused)?;
+    let (folder, name) = below.rsplit_once('/').ok_or_else(refused)?;
+    Ok((super::trash::held_in(root, folder)?, name.to_owned()))
 }
 
 impl Default for HeldWalk<'_> {
@@ -295,7 +297,7 @@ impl Deleter for HeldWalk<'_> {
     ) -> Result<u64, NotDeleted> {
         let named = || entry.place.path.clone();
         let changed = |why: String| NotDeleted::Changed(why);
-        let (above, name) = Self::above(entry).map_err(|why| {
+        let (above, name) = held_parent(entry.place, entry.places).map_err(|why| {
             changed(format!(
                 "{} could not be reached by a held walk: {why}",
                 named()
@@ -326,7 +328,7 @@ impl Deleter for HeldWalk<'_> {
             }
         }
         let again = || {
-            Self::above(entry).map_err(|why| {
+            held_parent(entry.place, entry.places).map_err(|why| {
                 changed(format!(
                     "{} could not be reached by a held walk: {why}",
                     named()

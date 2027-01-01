@@ -23,7 +23,7 @@ use purlis_core::sweep::Folder;
 
 /// Every store the effort adds that grows, by its path under its home.
 #[cfg(unix)]
-const STORES: [&str; 12] = [
+const STORES: [&str; 13] = [
     "folder-sizes/",
     "folder-readings/",
     "removing/<mark>.restore.jsonl",
@@ -31,6 +31,7 @@ const STORES: [&str; 12] = [
     "removing/<mark>.jsonl",
     "removing/<mark>.lock",
     "trash/<mark>.manifest",
+    "trash/<mark>.walk",
     "removing/open/",
     "reserve",
     "clock.json",
@@ -44,7 +45,7 @@ const STORES: [&str; 12] = [
 type Case = fn() -> &'static str;
 
 #[cfg(unix)]
-const ROWS: [(&str, Case); 12] = [
+const ROWS: [(&str, Case); 13] = [
     ("folder-sizes/", folder_sizes),
     ("folder-readings/", folder_readings),
     ("removing/<mark>.restore.jsonl", restore_records),
@@ -52,6 +53,7 @@ const ROWS: [(&str, Case); 12] = [
     ("removing/<mark>.jsonl", ended_marks),
     ("removing/<mark>.lock", locks_with_no_mark),
     ("trash/<mark>.manifest", set_aside_manifests),
+    ("trash/<mark>.walk", set_aside_walks),
     ("removing/open/", open_markers),
     ("reserve", reserve),
     ("clock.json", clock),
@@ -441,7 +443,33 @@ fn locks_with_no_mark() -> &'static str {
 /// any age, and go once it is gone.
 #[cfg(unix)]
 fn set_aside_manifests() -> &'static str {
-    use purlis_core::sweep::{Place, PlaceRoot, SetAsideWhy, Step, trash};
+    use purlis_core::sweep::trash;
+    goes_with_its_entry("manifest", |state, id| {
+        trash::keep_manifest(state, id, b"a manifest").unwrap();
+    });
+    "trash/<mark>.manifest"
+}
+
+/// `trash/<mark>.walk` (M4): what a set-aside folder was walked as, kept as long as its manifest.
+#[cfg(unix)]
+fn set_aside_walks() -> &'static str {
+    use purlis_core::sweep::{KeptWalk, trash};
+    goes_with_its_entry("walk", |state, id| {
+        let walk = KeptWalk {
+            bytes: Some(1),
+            lines: b"a walk\n".to_vec(),
+        };
+        trash::keep_walk(state, id, &walk).unwrap();
+        assert_eq!(trash::kept_walk(state, id).unwrap(), Some(walk));
+    });
+    "trash/<mark>.walk"
+}
+
+/// The file `trash/<mark>.<ending>` that `keep` keeps of a mark set aside 90 days ago: there while
+/// the entry is, and gone with the mark once it is not.
+#[cfg(unix)]
+fn goes_with_its_entry(ending: &str, keep: impl FnOnce(&std::path::Path, ulid::Ulid)) {
+    use purlis_core::sweep::{Place, PlaceRoot, SetAsideWhy, Step};
     let kept = Kept::new();
     let born = NOW - 90 * DAY;
     let id = ulid::Ulid::from_parts(born, 1);
@@ -459,20 +487,19 @@ fn set_aside_manifests() -> &'static str {
             why: SetAsideWhy::ChangedAfterRemoval,
         }],
     );
-    trash::keep_manifest(&kept.state, id, b"a manifest").unwrap();
+    keep(&kept.state, id);
     let entry = kept.state.join(place);
     purlis_same_user::PrivateDirectory::open(&entry).unwrap();
-    let manifest = kept.state.join("trash").join(format!("{id}.manifest"));
+    let file = kept.state.join("trash").join(format!("{id}.{ending}"));
 
     kept.pass_at(NOW);
-    assert!(manifest.is_file(), "kept while the entry is there");
+    assert!(file.is_file(), "kept while the entry is there");
     assert!(kept.files_of(aside.id).contains(".jsonl"), "and its mark");
 
     std::fs::remove_dir_all(entry).unwrap();
     kept.pass_at(NOW);
-    assert!(!manifest.exists(), "gone once the entry is");
+    assert!(!file.exists(), "gone once the entry is");
     assert_eq!(kept.files_of(aside.id), names([]), "and its mark");
-    "trash/<mark>.manifest"
 }
 
 /// `removing/open/`: rebuilt from the marks. One of a mark that is open is made again, and one whose

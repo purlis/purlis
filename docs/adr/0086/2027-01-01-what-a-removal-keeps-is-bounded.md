@@ -10,6 +10,7 @@
 | `removing/<mark>.jsonl`, its lock | 30 days after the mark ended; while it is under way or cannot be read, kept |
 | `removing/<mark>.restore.jsonl`, its lock | with its mark |
 | `trash/<mark>.manifest` of a mark set aside | with its mark, which stays while its folder is there, or cannot be told to be gone |
+| `trash/<mark>.walk` of a mark set aside (#8170) | with its manifest; each new one replaces the one before |
 | `removing/<mark>.lock` with no mark | 30 days by its id |
 | `removing/open/` | one marker for each open mark, made again from the marks |
 | `folders-seen.json` | one entry for each folder git lists |

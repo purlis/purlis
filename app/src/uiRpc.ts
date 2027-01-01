@@ -244,6 +244,9 @@ export const commands = {
 	 */
 	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: __WINDOW_ONLY_RESULT,
+	folderPutBack: __WINDOW_ONLY_RESULT,
+	setAsideDeleteQuestion: __WINDOW_ONLY_RESULT,
+	setAsideDelete: __WINDOW_ONLY_RESULT,
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**
@@ -17668,6 +17671,20 @@ export type SessionRecordView = {
 	dispatches: DispatchMade[],
 	/**  The number of the chat that wrote it, where that chat is open here (R-226). */
 	session: number | null,
+};
+
+/**  **What Delete it… asks about** (M4, R-125, R-318), as the folder was last read. */
+export type SetAsideDelete = {
+	/**  The first files that changed since purlis judged the folder, in order. */
+	changed: string[],
+	/**  How many more changed. */
+	more: number,
+	/**  What the folder holds; none where not all of it could be read. */
+	bytes: number | null,
+	/**  What this showed: handed back with the yes, which deletes nothing else. */
+	seen: string,
+	/**  Said in place of the list where purlis cannot tell what changed (R-111). */
+	said: string | null,
 };
 
 /**  Where a set-aside entry is, and why (design §3.4). */

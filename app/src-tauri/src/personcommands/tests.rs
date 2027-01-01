@@ -40,10 +40,14 @@ const THE_PERSON_S_COMMANDS: [&str; 19] = [
 
 /// **The trash's readers** (B-7; design §3.5, §7.3): A3b.1's kept-manifest reader (and
 /// `Records::kept_manifest`, which reads it), A4.1's `trash::leftovers`, A4.2b's `trash::left`
-/// (doctor's), and the walk of a set-aside entry again (`manifest::again`). A name not yet in the tree is looked for all the
-/// same, so the ticket that adds it is held by this test in its own pull request.
-const TRASH_READERS: [Sought; 4] = [
+/// (doctor's), the walk of a set-aside entry again (`manifest::again`), and M4's readers of what
+/// Delete it… asks about: the kept walk, and a manifest no line names the digest of. A name not
+/// yet in the tree is looked for all the same, so the ticket that adds it is held by this test in
+/// its own pull request.
+const TRASH_READERS: [Sought; 6] = [
     ("", "kept_manifest"),
+    ("", "kept_walk"),
+    ("", "unnamed_manifest"),
     ("trash", "leftovers"),
     ("trash", "left"),
     ("manifest", "again"),
@@ -70,6 +74,101 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "crates/purlis-core/src/sweep/intent.rs",
         "reveal_set_aside",
         "reveal_set_aside",
+    ),
+    // The definitions of M4's three core entries (#8170).
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "delete_question",
+        "delete_question",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/asides.rs",
+        "put_aside_back",
+        "put_aside_back",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/asides.rs",
+        "delete_the_aside",
+        "delete_the_aside",
+    ),
+    // What they read of the trash: the walk the question answers from and the delete compares,
+    // where none is kept yet, and the manifest both are compared with.
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "delete_question",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "delete",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "back_already",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "keep_where_none",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "keep_walks",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "manifest_of",
+        "kept_manifest",
+    ),
+    (
+        "crates/purlis-core/src/sweep/setaside.rs",
+        "manifest_of",
+        "unnamed_manifest",
+    ),
+    // Those two readers' definitions, and the records that carry them.
+    (
+        "crates/purlis-core/src/sweep/trash.rs",
+        "kept_walk",
+        "kept_walk",
+    ),
+    ("crates/purlis-core/src/sweep.rs", "kept_walk", "kept_walk"),
+    (
+        "crates/purlis-core/src/sweep/memory.rs",
+        "kept_walk",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/intent.rs",
+        "kept_walk",
+        "kept_walk",
+    ),
+    (
+        "crates/purlis-core/src/sweep/trash.rs",
+        "unnamed_manifest",
+        "unnamed_manifest",
+    ),
+    (
+        "crates/purlis-core/src/sweep/trash.rs",
+        "kept_manifest",
+        "unnamed_manifest",
+    ),
+    (
+        "crates/purlis-core/src/sweep.rs",
+        "unnamed_manifest",
+        "unnamed_manifest",
+    ),
+    (
+        "crates/purlis-core/src/sweep/memory.rs",
+        "unnamed_manifest",
+        "unnamed_manifest",
+    ),
+    (
+        "crates/purlis-core/src/sweep/intent.rs",
+        "unnamed_manifest",
+        "unnamed_manifest",
     ),
     // `folders_apply`'s core entry's definition (F2.2, #8164).
     (

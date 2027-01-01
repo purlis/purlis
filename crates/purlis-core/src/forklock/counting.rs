@@ -89,6 +89,8 @@ pub struct Tally {
     /// Scans of the open removal marks made while this thread held a workspace's claims lock
     /// (R-113): a mark's telling makes none.
     pub mark_scans_under_claims: usize,
+    /// Walks of a folder for its manifest ([`note_a_manifest_walk`]).
+    pub manifest_walks: usize,
     /// What each program started was asked to run, its program and arguments, in the order the
     /// starts were noted: for a test to print what a count is made of.
     pub programs: Vec<String>,
@@ -125,6 +127,7 @@ impl Tally {
             mark_scans_under_claims: self
                 .mark_scans_under_claims
                 .saturating_sub(before.mark_scans_under_claims),
+            manifest_walks: self.manifest_walks.saturating_sub(before.manifest_walks),
             programs: self
                 .programs
                 .get(before.programs.len()..)
@@ -155,6 +158,7 @@ struct Counts {
     claims_wait_most_us: AtomicUsize,
     mark_scans: AtomicUsize,
     mark_scans_under_claims: AtomicUsize,
+    manifest_walks: AtomicUsize,
     programs: std::sync::Mutex<Vec<String>>,
 }
 
@@ -182,6 +186,7 @@ impl Counts {
             claims_wait_most_us: self.claims_wait_most_us.load(Ordering::Relaxed),
             mark_scans: self.mark_scans.load(Ordering::Relaxed),
             mark_scans_under_claims: self.mark_scans_under_claims.load(Ordering::Relaxed),
+            manifest_walks: self.manifest_walks.load(Ordering::Relaxed),
             programs: self
                 .programs
                 .lock()
@@ -378,6 +383,13 @@ pub fn note_a_mark_scan() {
             }
         }
     });
+}
+
+/// **A folder is being walked for its manifest** (M4, #8170): what **Delete it…**'s question never
+/// does.
+pub fn note_a_manifest_walk() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.manifest_walks);
 }
 
 /// The app's state cache is being asked for its folders' states.

@@ -28,10 +28,11 @@ use crate::repocmd::Say;
 use crate::worktree;
 
 use super::super::clearing;
+use super::super::setaside;
 use super::super::trash::{self, PutBack};
 use super::super::{
     Asked, Asker, BranchOutcome, BranchPolicy, FailWhy, Mark, Marked, Mode, Place, PlaceRoot,
-    Recovered, Recovering, Scope, SetAsideWhy, Step, StepKind, TrashPath, Trigger,
+    Recovered, Recovering, RemovedWhy, Scope, SetAsideWhy, Step, StepKind, TrashPath, Trigger,
 };
 use super::moving::{self, set_aside_in};
 use super::{finish, last_branch, purlis_s_own, release, settle_owned_where};
@@ -284,7 +285,14 @@ fn one(
         return Ok(Some(Came::Nothing));
     };
     let in_trash = with.trash.and_then(|trash| entry_in_trash(trash, mark));
-    let came = match row.kind() {
+    // A Delete it… that stopped part way is at its own row, whatever it wrote after
+    // `delete_asked`.
+    let row = if moving::delete_asked_now(&steps) {
+        StepKind::DeleteAsked
+    } else {
+        row.kind()
+    };
+    let came = match row {
         StepKind::Marked => marked_row(plane, with, mark, marked, in_trash, now)?,
         StepKind::Released => match (in_trash, with.trash) {
             (Some(place), Some(trash)) => {
@@ -303,7 +311,17 @@ fn one(
         },
         StepKind::SetAside | StepKind::DeleteAsked => {
             if at_neither_place(plane, with.trash, marked, &steps) {
-                gone(plane, with, mark, marked, &steps, now)?
+                let gone = Gone {
+                    plane,
+                    records,
+                    isolation: with.isolation,
+                    who: &purlis_s_own(&crate::pieces::Who::here(None, None, None)),
+                    now,
+                };
+                gone.ended(mark, marked, &steps, 0)?;
+                Came::Settled
+            } else if let Some(trash) = with.trash {
+                still_aside(plane, with, trash, (mark, &steps), now)?
             } else {
                 Came::Nothing
             }
@@ -455,7 +473,9 @@ fn unlock(plane: &Path, with: &Recovering<'_>, marked: &Marked, mark: &Mark) {
 /// below the plane, and gone for certain from the one its `set_aside` line names
 /// ([`Place::surely_gone`]), since `deleted` is written for it and what purlis keeps of it then
 /// expires (R-166, R-169). Where either cannot be told, as where a root is not there, it stays.
-fn at_neither_place(
+/// Once `removed` is written, what is at its own place is a newer folder of the same name, and only
+/// where it was set aside is asked.
+pub(in crate::sweep) fn at_neither_place(
     plane: &Path,
     trash: Option<&TrashPath<'_>>,
     marked: &Marked,
@@ -465,7 +485,8 @@ fn at_neither_place(
     let Ok(own) = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece) else {
         return false;
     };
-    if !absent(&own) {
+    let removed = steps.iter().any(|step| step.kind() == StepKind::Removed);
+    if !removed && !absent(&own) {
         return false;
     }
     let aside = steps.iter().rev().find_map(|step| match step {
@@ -473,7 +494,7 @@ fn at_neither_place(
         _ => None,
     });
     match aside {
-        None => true,
+        None => absent(&own),
         Some(place) => {
             let root = match (place.at, trash) {
                 (PlaceRoot::Plane, _) => Some(plane.to_path_buf()),
@@ -486,55 +507,108 @@ fn at_neither_place(
     }
 }
 
-/// **A set-aside or `delete_asked` mark whose folder is at neither place** (R-629, design
-/// §3.5's `delete_asked` row): its registration still standing cleared, its `branch` line the
-/// outcome it holds or `kept`, steps 14 and 15, then `deleted` with nothing freed.
-fn gone(
+/// **A set-aside or `delete_asked` mark whose folder is there** (M4, R-576, D24.10): nothing of it
+/// is finished or deleted. One the person's Put it back renamed to its place and did not end is
+/// ended `released`; any other is walked for Delete it…'s question, where no walk of it is kept.
+fn still_aside(
     plane: &Path,
     with: &Recovering<'_>,
-    mark: &Mark,
-    marked: &Marked,
-    steps: &[Step],
+    trash: &TrashPath<'_>,
+    (mark, steps): (&Mark, &[Step]),
     now: jiff::Timestamp,
 ) -> io::Result<Came> {
-    let records = with.records;
-    if last_branch(steps).is_none() {
-        records.step(
+    let back = setaside::put_back_ended(
+        with.records,
+        plane,
+        &trash.places,
+        (mark, steps),
+        |marked| unlock(plane, with, marked, mark),
+        now,
+    )?;
+    if back {
+        return Ok(Came::Settled);
+    }
+    setaside::keep_walk_of(with.records, &trash.places, mark, steps, with.limits);
+    Ok(Came::Nothing)
+}
+
+/// **The end of a set-aside or `delete_asked` mark whose folder is gone** (R-629, R-576, design
+/// §3.5's `delete_asked` row), by the person's Delete it… or by recovery.
+pub(in crate::sweep) struct Gone<'a> {
+    pub(in crate::sweep) plane: &'a Path,
+    pub(in crate::sweep) records: &'a dyn super::super::Records,
+    pub(in crate::sweep) isolation: &'a worktree::git::Isolated,
+    /// Who the piece log says removed it.
+    pub(in crate::sweep) who: &'a crate::pieces::Who,
+    pub(in crate::sweep) now: jiff::Timestamp,
+}
+
+impl Gone<'_> {
+    /// Before `removed`: `mark`'s registration still standing cleared, its `branch` line the
+    /// outcome it holds or `kept`, steps 14 and 15, its Removed line saying the person removed it
+    /// where they asked for the delete. Then `deleted`, with the `bytes` freed (0: not known).
+    pub(in crate::sweep) fn ended(
+        &self,
+        mark: &Mark,
+        marked: &Marked,
+        steps: &[Step],
+        bytes: u64,
+    ) -> io::Result<()> {
+        if !steps.iter().any(|step| step.kind() == StepKind::Removed) {
+            self.removed(mark, marked, steps)?;
+        }
+        self.records.step(
             mark,
-            Step::Branch {
-                fate: BranchOutcome::Kept,
-                why: None,
+            Step::Deleted {
+                ts: self.now.to_string(),
+                bytes,
             },
         )?;
+        if bytes > 0
+            && let Err(why) = self.records.freed(mark, bytes, self.now)
+        {
+            tracing::warn!("purlis: what a deleted folder freed was not recorded: {why}");
+        }
+        Ok(())
     }
-    let who = purlis_s_own(&crate::pieces::Who::here(None, None, None));
-    let finished = crate::gitbroker::in_a_checked_clone(
-        plane,
-        &marked.ws,
-        &marked.repo,
-        with.isolation,
-        || {
-            let mut wait = || false;
-            finish(
-                plane,
-                records,
+
+    /// Steps 12 to 15 of a folder that is gone.
+    fn removed(&self, mark: &Mark, marked: &Marked, steps: &[Step]) -> io::Result<()> {
+        if last_branch(steps).is_none() {
+            self.records.step(
                 mark,
-                marked,
-                &who,
-                now,
-                &mut wait,
-                &mut |_: Say| {},
-            )
-        },
-    )
-    .map_err(io::Error::other)?;
-    finished.map_err(|stopped| io::Error::other(stopped.said))?;
-    records.step(
-        mark,
-        Step::Deleted {
-            ts: now.to_string(),
-            bytes: 0,
-        },
-    )?;
-    Ok(Came::Settled)
+                Step::Branch {
+                    fate: BranchOutcome::Kept,
+                    why: None,
+                },
+            )?;
+        }
+        let mut marked = marked.clone();
+        if moving::delete_asked_now(steps) {
+            marked.why = RemovedWhy::YouRemoved;
+            marked.trigger = Trigger::You;
+        }
+        let finished = crate::gitbroker::in_a_checked_clone(
+            self.plane,
+            &marked.ws,
+            &marked.repo,
+            self.isolation,
+            || {
+                let mut wait = || false;
+                finish(
+                    self.plane,
+                    self.records,
+                    mark,
+                    &marked,
+                    self.who,
+                    self.now,
+                    &mut wait,
+                    &mut |_: Say| {},
+                )
+            },
+        )
+        .map_err(io::Error::other)?;
+        finished.map_err(|stopped| io::Error::other(stopped.said))?;
+        Ok(())
+    }
 }

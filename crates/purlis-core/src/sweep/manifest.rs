@@ -144,10 +144,112 @@ pub fn tree_held(
     kept: &[u8],
     depth: usize,
 ) -> io::Result<String> {
+    Ok(digest(&walked(above, name, kept, depth)?))
+}
+
+/// **[`tree_held`]'s walk itself**: its lines, as a manifest keeps them. With nothing in `kept`
+/// every folder is walked whole.
+pub(super) fn walked(
+    above: HeldDirectory,
+    name: &str,
+    kept: &[u8],
+    depth: usize,
+) -> io::Result<Vec<u8>> {
     let outputs = outputs_of(&above.path().join(name), kept)?;
     let mut tree = Walk::new(&outputs, &[], depth);
     tree.root_in(above, name)?;
-    Ok(digest(&tree.lines))
+    Ok(tree.lines)
+}
+
+/// **The digest of git's record of `piece` now**, `<git_dir>/worktrees/<piece>`, as [`take`]'s
+/// `record` is made, and reached through no link.
+pub(super) fn record_of(git_dir: &Path, piece: &str, depth: usize) -> io::Result<String> {
+    let above = HeldDirectory::open_below(git_dir, Path::new("worktrees"))?;
+    let mut git = Walk::new(&[], &NOT_IN_THE_RECORD, depth);
+    git.root_in(above, piece)?;
+    Ok(digest(&git.lines))
+}
+
+/// The folder a walk's lines are of, by its device and inode: its first line.
+pub(super) fn root_of(lines: &[u8]) -> Option<(u64, u64)> {
+    let first = lines.split(|b| *b == b'\n').next()?;
+    let read: serde_json::Value = serde_json::from_slice(first).ok()?;
+    let root = read.get("root")?;
+    Some((root.get("dev")?.as_u64()?, root.get("ino")?.as_u64()?))
+}
+
+/// **What differs between the manifest `kept` and the walk `now`** (M4, R-125), by path, in order:
+/// each entry added, changed or, unless `begun` (a delete of it began, and took what is missing),
+/// gone. A folder is named only where nothing below it is. A file with several names is judged
+/// without its change time, as [`remainder_held`] judges one.
+pub(super) fn differences(kept: &[u8], now: &[u8], begun: bool) -> io::Result<Vec<String>> {
+    let (was, is) = (kept_lines(kept)?, kept_lines(now)?);
+    let linked = linked_in(&was);
+    let mut differ: std::collections::BTreeSet<&str> = is
+        .iter()
+        .filter(|(path, line)| !was.get(*path).is_some_and(|was| same(was, line, &linked)))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    if !begun {
+        differ.extend(
+            was.keys()
+                .filter(|path| !is.contains_key(*path))
+                .map(String::as_str),
+        );
+    }
+    let above: std::collections::HashSet<&str> = differ
+        .iter()
+        .flat_map(|path| path.match_indices('/').map(|(at, _)| &path[..at]))
+        .collect();
+    Ok(differ
+        .iter()
+        .filter(|path| !above.contains(*path))
+        .map(|path| (*path).to_owned())
+        .collect())
+}
+
+/// Whether an entry is as it was: a folder by its kind and inode, since what is in it moves its
+/// times and is judged by itself.
+fn same(was: &KeptLine, is: &KeptLine, linked: &std::collections::HashSet<u64>) -> bool {
+    match (was, is) {
+        (
+            KeptLine::Entry {
+                kind,
+                size,
+                ino,
+                ctime,
+                mtime,
+            },
+            KeptLine::Entry {
+                kind: kind_now,
+                size: size_now,
+                ino: ino_now,
+                ctime: ctime_now,
+                mtime: mtime_now,
+            },
+        ) => {
+            (kind, ino) == (kind_now, ino_now)
+                && (kind == "d"
+                    || ((size, mtime) == (size_now, mtime_now)
+                        && (ctime == ctime_now || linked.contains(ino))))
+        }
+        _ => was == is,
+    }
+}
+
+/// The inodes of the files `lines` name more than once.
+fn linked_in(
+    lines: &std::collections::HashMap<String, KeptLine>,
+) -> std::collections::HashSet<u64> {
+    let mut seen = std::collections::HashSet::new();
+    lines
+        .values()
+        .filter_map(|line| match line {
+            KeptLine::Entry { kind, ino, .. } if kind == "f" => Some(*ino),
+            _ => None,
+        })
+        .filter(|ino| !seen.insert(*ino))
+        .collect()
 }
 
 /// The build outputs a kept manifest's `out` lines name, each only while it is one now.
@@ -249,6 +351,7 @@ impl<'a> Walk<'a> {
     /// Walks the folder `name` in the held folder `above`: its own identity, then everything
     /// below it, every part reached through `above`'s descriptor and never by a path.
     fn root_in(&mut self, above: HeldDirectory, name: &str) -> io::Result<()> {
+        crate::forklock::counting::note_a_manifest_walk();
         let read = above.stat(name)?;
         if read.kind != EntryKind::Folder {
             return Err(io::Error::other(format!(
@@ -423,15 +526,7 @@ pub fn remainder_held(
     let lines = kept_lines(kept)?;
     // A file judged under more than one name: an unlink of another moves its change time, and
     // it may have one name left by now.
-    let mut seen = std::collections::HashSet::new();
-    let linked: std::collections::HashSet<u64> = lines
-        .values()
-        .filter_map(|line| match line {
-            KeptLine::Entry { kind, ino, .. } if kind == "f" => Some(*ino),
-            _ => None,
-        })
-        .filter(|ino| !seen.insert(*ino))
-        .collect();
+    let linked = linked_in(&lines);
     let read = above.stat(name)?;
     if read.kind != EntryKind::Folder {
         return Err(io::Error::other(format!(
@@ -545,15 +640,7 @@ impl KeptIndex {
     /// The index of the kept manifest `kept`.
     pub(crate) fn read(kept: &[u8]) -> io::Result<Self> {
         let lines = kept_lines(kept)?;
-        let mut seen = std::collections::HashSet::new();
-        let linked = lines
-            .values()
-            .filter_map(|line| match line {
-                KeptLine::Entry { kind, ino, .. } if kind == "f" => Some(*ino),
-                _ => None,
-            })
-            .filter(|ino| !seen.insert(*ino))
-            .collect();
+        let linked = linked_in(&lines);
         Ok(Self { lines, linked })
     }
 

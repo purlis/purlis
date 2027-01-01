@@ -46,7 +46,11 @@ use crate::reposmodel::{Found, Pressure, Stays, Went};
 use crate::worktree::git;
 
 mod applying;
+#[cfg(unix)]
+mod asides;
 pub use applying::{Applying, WorksIn};
+#[cfg(unix)]
+pub use asides::{AsideAct, TellAside};
 
 use super::clocks::Steady;
 use super::{
@@ -653,6 +657,22 @@ pub trait Steps: Send + Sync {
         Swept::default()
     }
 
+    /// **Does what the person asked of a set-aside folder** (M4), and answers which folder it was.
+    /// Steps that touch none answer that there is no such one.
+    #[cfg(unix)]
+    fn of_set_aside(&self, act: &AsideAct) -> Result<Folder, super::setaside::Stop> {
+        let (AsideAct::PutBack { ws, mark } | AsideAct::Delete { ws, mark, .. }) = act;
+        Err(super::setaside::Stop::NotSetAside {
+            ws: ws.clone(),
+            mark: mark.clone(),
+        })
+    }
+
+    /// **Walks each set-aside folder no walk is kept of** (M4, D24.10), for Delete it…'s question.
+    /// None by default.
+    #[cfg(unix)]
+    fn walk_set_asides(&self) {}
+
     /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
     /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
     fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
@@ -787,6 +807,16 @@ impl Steps for Real {
         }
         #[cfg(unix)]
         self.recover_marks();
+    }
+
+    #[cfg(unix)]
+    fn of_set_aside(&self, act: &AsideAct) -> Result<Folder, super::setaside::Stop> {
+        self.carried_out(act)
+    }
+
+    #[cfg(unix)]
+    fn walk_set_asides(&self) {
+        self.walks_kept();
     }
 
     fn sweep(
@@ -1150,9 +1180,15 @@ impl Real {
         if !self.arrival_followed.load(Ordering::SeqCst) {
             return go(&run, None);
         }
-        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
-            go(&run, trash)
-        })
+        let swept =
+            super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+                go(&run, trash)
+            });
+        #[cfg(unix)]
+        if records.set_one_aside() {
+            self.walks_kept();
+        }
+        swept
     }
 
     /// Its records: on unix with the project's own state and the plane, so a mark that went
@@ -1225,6 +1261,9 @@ impl Real {
             });
         if recovered != super::Recovered::default() {
             tracing::info!(?recovered, "purlis: recovery settled what a run left");
+        }
+        if records.set_one_aside() {
+            self.walks_kept();
         }
     }
 }
@@ -1583,6 +1622,17 @@ fn scan_marks(state: &Path, plane: &Path, wss: &[String]) -> io::Result<Scanned>
     }
 }
 
+/// Whether a set-aside folder waits for the thread: an act of the person's, or its walk.
+fn of_set_asides(shared: &Shared) -> bool {
+    #[cfg(unix)]
+    return asides::waiting(shared);
+    #[cfg(not(unix))]
+    {
+        let _ = shared;
+        false
+    }
+}
+
 /// The wall time `time` reads now.
 fn wall(time: &dyn Time) -> jiff::Timestamp {
     i64::try_from(time.wall())
@@ -1601,6 +1651,12 @@ struct Shared {
     handed: Mutex<Vec<(Trigger, Scope)>>,
     /// The lists a person said yes to that no turn of the thread has taken yet.
     applying: Mutex<Vec<Applying>>,
+    /// What the person asked of set-aside folders that no turn of the thread has taken yet.
+    #[cfg(unix)]
+    asides: Mutex<Vec<asides::Asked>>,
+    /// Set by [`Sweeper::walk_set_asides`], until a turn of the thread walks them.
+    #[cfg(unix)]
+    walks: AtomicBool,
     /// The branch folders of the chats that ended since the thread last looked: `None` for one
     /// that stood in none.
     left: Mutex<Vec<Option<Folder>>>,
@@ -1681,6 +1737,10 @@ impl Sweeper {
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             applying: Mutex::default(),
+            #[cfg(unix)]
+            asides: Mutex::default(),
+            #[cfg(unix)]
+            walks: AtomicBool::new(false),
             left: Mutex::default(),
             waiting: Mutex::default(),
             seen: Mutex::default(),
@@ -1796,8 +1856,10 @@ impl Sweeper {
 
     /// **Reads every workspace's marks again**, on its marks' thread (R-628): what the app asks
     /// when a deleting child ended, since the child's own lines (a `set_aside` where the entry
-    /// changed after `removed`, a `deleted`) tell no one.
+    /// changed after `removed`, a `deleted`) tell no one. What the child set aside is walked too.
     pub fn read_every_mark(&self) {
+        #[cfg(unix)]
+        self.walk_set_asides();
         for ws in lock(&self.shared.seen).workspaces.clone() {
             let _ = self.marks.send(Some(ws));
         }
@@ -2323,6 +2385,31 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             continue;
         }
+        // What the person asked of a set-aside folder is their act too, and the folder is read
+        // once it is done.
+        #[cfg(unix)]
+        for asides::Asked { act, tell } in asides::taken(shared) {
+            let came_to = if held.standing() == Standing::Sweeps {
+                let steps =
+                    steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
+                counts.enter(|| steps.of_set_aside(&act))
+            } else {
+                Err(super::setaside::Stop::AnotherWindow)
+            };
+            read_marks(shared, time, &[act.ws().to_owned()]);
+            if let Ok(folder) = &came_to {
+                schedule.told(Trigger::You, Scope::Folders(vec![folder.clone()]), now);
+            }
+            tell(came_to.map(|_| ()));
+        }
+        // Only the app that sweeps walks; before its first run, that run's recovery does.
+        #[cfg(unix)]
+        if shared.walks.swap(false, Ordering::SeqCst)
+            && held.standing() == Standing::Sweeps
+            && let Some(steps) = &steps
+        {
+            counts.enter(|| steps.walk_set_asides());
+        }
         // The Repos view's StateCache asks (R-281): only while a window holds it open, on
         // this thread, in its count scope.
         asking.viewed(shared);
@@ -2451,6 +2538,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             !lock(&shared.handed).is_empty()
                 || !lock(&shared.applying).is_empty()
                 || !lock(&shared.left).is_empty()
+                || of_set_asides(shared)
         };
         // The pressure is read as a number, under no lock: the clock asks this under its own.
         let woken =

@@ -87,6 +87,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
     // A read that returns trash content: the changed files of a set-aside entry (D17.8).
     Entry {
         person_only: true,
+        core: Some("delete_question"),
         ..read("set_aside_delete_question")
     },
     // F2.2's (#8164): the list is carried out by the project's sweeper.
@@ -110,8 +111,15 @@ pub(crate) const REGISTRY: &[Entry] = &[
     },
     act("sweep_first_answer"),
     act("sweep_setting_set"),
-    act("folder_put_back"),
-    act("set_aside_delete"),
+    // M4's (#8170): the project's sweeper puts the folder back, or deletes it after the question.
+    Entry {
+        core: Some("put_aside_back"),
+        ..act("folder_put_back")
+    },
+    Entry {
+        core: Some("delete_the_aside"),
+        ..act("set_aside_delete")
+    },
     // A4.3's (R-124): the core opens the mark's place by its held walk (#9115).
     Entry {
         core: Some("reveal_set_aside"),

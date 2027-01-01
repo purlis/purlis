@@ -104,3 +104,146 @@ fn folder_reveal_shows_the_place_the_mark_names_and_nothing_else() {
         Err("no file manager".to_owned())
     );
 }
+
+/// `mark` set aside at `place`, whose folder is made.
+fn set_aside(records: &StateRecords, one: &Mark, place: Place, folder: &std::path::Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    records.step(one, marked(one)).unwrap();
+    let aside = Step::SetAside {
+        ts: TS.to_owned(),
+        at: place,
+        why: SetAsideWhy::ChangedAfterRemoval,
+    };
+    records.step(one, aside).unwrap();
+}
+
+#[test]
+fn reveal_opens_the_set_aside_entry_s_own_path() {
+    // R-124: an entry in the trash, and a folder set aside where it stands. The mark's id is the
+    // notice's own.
+    let project = crate::reposmodel::tests::a_project_of(&[]);
+    let state = purlis_core::appstate::made(&project.root).expect("its app state");
+    let records = StateRecords::reading(&state, &project.root);
+    let (trashed, standing) = (mark("one", 1), mark("two", 2));
+    let entry = format!("trash/{}/one", trashed.id);
+    let below = "workspaces/alpha/.worktrees/api/two";
+    let places = [
+        (
+            &trashed,
+            PlaceRoot::State,
+            entry.as_str(),
+            state.join(&entry),
+        ),
+        (&standing, PlaceRoot::Plane, below, project.root.join(below)),
+    ];
+    for (one, at, path, folder) in &places {
+        let place = Place {
+            at: *at,
+            path: (*path).to_owned(),
+        };
+        set_aside(&records, one, place, folder);
+    }
+
+    let notices = records.set_aside_notices_of(&["alpha"]).unwrap();
+    let marks: Vec<&str> = notices.iter().map(|one| one.mark.as_str()).collect();
+    assert_eq!(marks, [trashed.id.to_string(), standing.id.to_string()]);
+    for (notice, (.., folder)) in notices.iter().zip(&places) {
+        let mut shown = Vec::new();
+        super::revealed(&project.root, &notice.ws, &notice.mark, |path| {
+            shown.push(path.to_path_buf());
+            Ok(())
+        })
+        .expect("shown");
+        assert_eq!(shown, [std::fs::canonicalize(folder).unwrap()]);
+    }
+}
+
+#[test]
+fn the_set_aside_commands_take_only_a_mark_of_their_workspace() {
+    use tauri::async_runtime::block_on;
+
+    use crate::planes::Planes;
+
+    let project = crate::reposmodel::tests::a_project_of(&[]);
+    let state = purlis_core::appstate::made(&project.root).expect("its app state");
+    let records = StateRecords::reading(&state, &project.root);
+    let aside = mark("one", 1);
+    let entry = format!("trash/{}/one", aside.id);
+    let place = Place {
+        at: PlaceRoot::State,
+        path: entry.clone(),
+    };
+    set_aside(&records, &aside, place, &state.join(&entry));
+    let removing = mark("two", 2);
+    records.step(&removing, marked(&removing)).unwrap();
+
+    let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None);
+    let plane = planes.open(&project.root);
+    let each = |ws: &str, mark: &str| -> [(&str, Result<(), String>); 4] {
+        let named = || (ws.to_owned(), mark.to_owned());
+        let act = |act| {
+            let hand = super::handed(&planes, crate::windows::MAIN, &plane, named(), act)?;
+            block_on(crate::answer("folder_put_back", "a test", hand)).map(|_| ())
+        };
+        let asked = || {
+            let (ws, mark) = named();
+            let asked = super::asked(&planes, &plane, ws, mark)?;
+            block_on(crate::answer("set_aside_delete_question", "a test", asked)).map(|_| ())
+        };
+        let seen = "sha256:0".to_owned();
+        [
+            ("folder_put_back", act(super::Act::PutBack)),
+            ("set_aside_delete", act(super::Act::Delete { seen })),
+            ("set_aside_delete_question", asked()),
+            (
+                "folder_reveal",
+                super::revealed(&project.root, ws, mark, |_| Ok(())),
+            ),
+        ]
+    };
+
+    let (there, other) = (aside.id.to_string(), removing.id.to_string());
+    let path = state.join(&entry).display().to_string();
+    for (ws, mark) in [
+        ("alpha", "not-a-ulid"),
+        ("alpha", path.as_str()),
+        ("beta", there.as_str()),
+        ("alpha", other.as_str()),
+    ] {
+        for (command, said) in each(ws, mark) {
+            let said = said.expect_err(command);
+            if command != "folder_reveal" {
+                let none = format!("purlis has no folder set aside as {mark} in {ws}.");
+                assert_eq!(said, none, "{command}");
+            }
+        }
+    }
+    // The control: a standing mark of its workspace is taken, and stopped only by what this
+    // project lacks here, a sweeper and a walk.
+    let [back, deleted, asked, revealed] = each("alpha", &there);
+    assert_eq!(back.1, Err(crate::foldersapply::NO_SWEEPER.to_owned()));
+    assert_eq!(deleted.1, Err(crate::foldersapply::NO_SWEEPER.to_owned()));
+    let not_read = "purlis has not read all of this folder yet. Try again in a moment.";
+    assert_eq!(asked.1, Err(not_read.to_owned()));
+    assert_eq!(revealed.1, Ok(()));
+    assert!(state.join(&entry).is_dir(), "nothing was touched");
+
+    // None of them takes a path: these are all the arguments each has.
+    let source = include_str!("../setaside.rs");
+    for command in [
+        "folder_put_back",
+        "set_aside_delete",
+        "set_aside_delete_question",
+        "folder_reveal",
+    ] {
+        let (_, after) = source
+            .split_once(&format!("pub async fn {command}("))
+            .expect("the command");
+        let (taken, _) = after.split_once("\n) ->").expect("its arguments");
+        for argument in taken.lines().filter(|line| !line.trim().is_empty()) {
+            let (name, _) = argument.trim().split_once(':').expect("an argument");
+            let known = ["app", "planes", "window", "plane", "ws", "mark", "seen"];
+            assert!(known.contains(&name), "{command} takes {name}");
+        }
+    }
+}

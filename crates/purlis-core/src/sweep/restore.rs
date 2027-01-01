@@ -462,7 +462,7 @@ fn line_of(
 /// lets nothing run.
 fn mark_allows(records: &StateRecords, state: &Path, line: &Line) -> Result<(), RestoreStop> {
     use super::intent::MarkFile;
-    use super::{SetAsideWhy, Step, StepKind};
+    use super::{SetAsideWhy, StepKind};
 
     let lines = match records.read(line.id).map_err(unreadable)? {
         Some(MarkFile::Lines(lines)) => lines,
@@ -479,11 +479,7 @@ fn mark_allows(records: &StateRecords, state: &Path, line: &Line) -> Result<(), 
             )));
         }
     };
-    let last = lines
-        .iter()
-        .rev()
-        .find(|l| l.step.kind() != StepKind::ForwardFailed);
-    if let Some(Step::SetAside { why, .. }) = last.map(|l| &l.step) {
+    if let Some((_, why)) = super::intent::stands_aside(&lines) {
         return Err(match why {
             SetAsideWhy::CouldNotFinish(_) => RestoreStop::FinishRemovingFirst,
             _ => RestoreStop::DeleteFirst,

@@ -58,6 +58,8 @@ mod removal;
 mod removed;
 #[cfg(unix)]
 mod runner;
+#[cfg(unix)]
+mod setaside;
 mod sweeper;
 mod the_follow_up_names_the_trigger_due_first;
 mod the_open_read_starts_at_most_k_processes_per_folder;

@@ -1715,6 +1715,35 @@ pub trait Records: Sync {
     /// walked. `Err` where it is missing, cannot be read, or fails its digest: nothing is then
     /// deleted by it.
     fn kept_manifest(&self, mark: &Mark, tree: &str) -> io::Result<Vec<u8>>;
+    /// **`mark`'s kept tree manifest, checked against nothing** (M4): of a mark whose folder could
+    /// not be put back, which has no `moved` line to name its digest. It only says what changed;
+    /// nothing is deleted by it.
+    fn unnamed_manifest(&self, _mark: &Mark) -> io::Result<Vec<u8>> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+    /// **Keeps what `mark`'s set-aside folder was walked as** (M4, D24.10), in place of the walk
+    /// before it. Each later `set_aside` or `delete_asked` line lets it go, and it goes with the
+    /// mark's manifest.
+    fn keep_walk(&self, _mark: &Mark, _walk: &KeptWalk) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// `mark`'s kept walk; `None` where there is none that reads whole.
+    fn kept_walk(&self, _mark: &Mark) -> io::Result<Option<KeptWalk>> {
+        Ok(None)
+    }
+    /// Lets `mark`'s kept walk go: none kept is nothing to do.
+    fn forget_walk(&self, _mark: &Mark) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// **What a set-aside folder was walked as** (M4, D24.10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptWalk {
+    /// The bytes of its files, build outputs too; `None` where not all of it could be read.
+    pub bytes: Option<u64>,
+    /// The walk's lines, as a manifest's: their digest is what **Delete it…** showed.
+    pub lines: Vec<u8>,
 }
 
 /// A mark whose intent record cannot be read (R-102), with the folder it names where its first
@@ -2538,6 +2567,9 @@ pub struct Limits {
     /// The most paths a kept reason names in the window; the rest are counted, "and N more"
     /// (F2.1, R-297).
     pub reason_names_at_most: usize,
+    /// The most changed files the question of **Delete it…** lists; the rest are counted (M4,
+    /// R-125).
+    pub changed_names_at_most: usize,
     /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
     pub deleters: usize,
     /// How many run at once where the entries' disk is under its [`DiskLimits::floor`] (R-142).
@@ -2687,6 +2719,7 @@ impl Default for Limits {
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
             reason_names_at_most: 5,
+            changed_names_at_most: 20,
             deleters: 1,
             deleters_at_floor: 2,
             deleter_lock_retry: Duration::from_secs(30),
@@ -2741,6 +2774,8 @@ pub mod restore;
 #[cfg(unix)]
 pub mod runner;
 mod schedule;
+#[cfg(unix)]
+pub mod setaside;
 #[cfg(unix)]
 pub mod small;
 pub mod sweeper;

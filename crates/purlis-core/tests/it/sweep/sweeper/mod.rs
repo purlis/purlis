@@ -30,6 +30,8 @@ mod a_view_open_as_it_starts_asks_only_after_the_open_sweep_has_read;
 mod a_workspace_whose_heads_could_not_be_read_keeps_its_last;
 mod only_a_due_the_timer_alone_caused_is_passed_over;
 mod the_folder_an_ended_chat_left_is_read_an_hour_later;
+#[cfg(unix)]
+mod the_sweepers_thread_does_what_was_asked_of_a_set_aside_folder;
 mod the_sweepers_thread_runs_recover_then_the_sweep_then_the_measure_pass_on_one_limiter;
 
 /// Set in the child [`holder`] starts: the app state whose lock it holds.

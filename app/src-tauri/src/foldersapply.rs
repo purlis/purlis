@@ -26,8 +26,14 @@ pub struct Accepted {
 /// What [`folders_apply`]'s door says it is doing.
 pub(crate) const HANDING: &str = "handing over the list of folders";
 
-/// What the window is told where nothing can carry the list out.
-const NO_SWEEPER: &str =
+/// A new act's id: unique in this process, which is as far as an act's result goes.
+pub(crate) fn next_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("folders-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// What the window is told where nothing can carry the act out.
+pub(crate) const NO_SWEEPER: &str =
     "purlis does not read this project's folders now, so it changed none. Open the project again.";
 
 /// **Carries out `list`, as it was shown** (F2.2, R-191): answered at once. Every folder is
@@ -59,9 +65,7 @@ pub(crate) fn handed(
     let held = planes.held(plane)?;
     let window = window.to_owned();
     Ok(move || {
-        // Unique in this process, which is as far as an act's result goes.
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = format!("folders-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let id = next_id();
         let (reads, tells) = (Arc::downgrade(&held), Arc::downgrade(&held));
         let works = Arc::downgrade(&held);
         let act = id.clone();

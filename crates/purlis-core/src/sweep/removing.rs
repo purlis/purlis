@@ -1309,6 +1309,11 @@ fn settle_owned_where(
         if !only(&mark, marked, &steps) {
             continue;
         }
+        // The person's Delete it… is theirs, and recovery's once its folder is gone (R-576).
+        #[cfg(unix)]
+        if moving::delete_asked_now(&steps) {
+            continue;
+        }
         // A mark that went through the trash rolls forward there (A3b.2), counted, and only
         // where this run has the trash path; a set-aside one is never touched.
         #[cfg(unix)]

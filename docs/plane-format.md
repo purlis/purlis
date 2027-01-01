@@ -449,6 +449,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
   - [`<data>/app-state/<clone key>/trash/` and `<project>/<state folder>/trash/`](#dataapp-stateclone-keytrash-and-projectstate-foldertrash)
   - [`<data>/app-state/<clone key>/trash/<mark>.manifest`](#dataapp-stateclone-keytrashmarkmanifest)
+  - [`<data>/app-state/<clone key>/trash/<mark>.walk`](#dataapp-stateclone-keytrashmarkwalk)
   - [Environment variables that move or key this state](#environment-variables-that-move-or-key-this-state)
   - [What the tmux frame and the status line read that a **hook** wrote](#what-the-tmux-frame-and-the-status-line-read-that-a-hook-wrote)
 - [Appendix: what this survey found in the code](#appendix-what-this-survey-found-in-the-code)
@@ -11561,6 +11562,25 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   moved; otherwise it expires with its mark (R1.2's expiry, by `sweep::intent::mark_expires`'s
   rule), and is kept with a set-aside mark while its entry exists. The deleting child reads it
   and never removes it.
+- **Git:** outside every project, in the data home.
+
+### `<data>/app-state/<clone key>/trash/<mark>.walk`
+- **Format:** what the folder of a set-aside mark was last walked as (map #7990, design §3.4, M4
+  #8170), named by its mark's ULID. The first line is
+  `{"v":1,"bytes":<bytes of its files, or null>,"tree":"sha256:<hex>"}`; the lines after it are a
+  walk in `<mark>.manifest`'s own format, and `tree` is their digest. One that does not match its
+  digest, or has another `v`, reads as none, and is made again.
+- **Private:** replaced whole by a rename in the app state's trash folder, `0600`, with that
+  folder's checks. Unix only.
+- **Sandbox:** under the app state's trash read and write denial, as the manifest is.
+- **Status:** **internal**. The question of **Delete it…** answers from it, and walks nothing. Its
+  digest is what the yes hands back: the delete walks the folder again and deletes it only where
+  both are the same.
+- **Tier:** Machine, device-bound, rebuildable — one that is not there is made from the folder
+  the next time the project's sweeper looks.
+- **Written by:** `sweep::setaside::keep_walks`, and recovery, on the sweeper's thread.
+- **Removed by:** the next `set_aside` or `delete_asked` line of its mark, which it is older than,
+  and `sweep::trash::forget_manifest`, with the manifest.
 - **Git:** outside every project, in the data home.
 
 ### `<socket folder>/fp-<random>.sock` and the chat's forge-proxy authority certificate

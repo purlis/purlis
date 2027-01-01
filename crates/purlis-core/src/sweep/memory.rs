@@ -53,6 +53,8 @@ struct Kept {
     manifests: Vec<(ulid::Ulid, Vec<u8>)>,
     /// Whether keeping a manifest fails, as an unwritable trash does.
     manifest_unwritable: bool,
+    /// Each kept walk of a set-aside folder, by its mark.
+    walks: BTreeMap<ulid::Ulid, super::KeptWalk>,
     /// Whether reading a kept manifest back fails, as one damaged on the disk does.
     manifest_unreadable: bool,
     /// The error every Removed line is refused with, where one is set: a roll-forward that
@@ -274,6 +276,9 @@ impl Records for Memory {
             )));
         }
         self.write(&mut kept)?;
+        if matches!(step.kind(), StepKind::SetAside | StepKind::DeleteAsked) {
+            kept.walks.remove(&mark.id);
+        }
         kept.steps.push((mark.clone(), step));
         self.settle(&mut kept, mark)?;
         if self.kept_then_fails == Some(kept.step_calls) {
@@ -417,7 +422,33 @@ impl Records for Memory {
     }
 
     fn forget_manifest(&self, mark: &Mark) -> io::Result<()> {
-        self.kept().manifests.retain(|(id, _)| *id != mark.id);
+        let mut kept = self.kept();
+        kept.manifests.retain(|(id, _)| *id != mark.id);
+        kept.walks.remove(&mark.id);
+        Ok(())
+    }
+
+    fn unnamed_manifest(&self, mark: &Mark) -> io::Result<Vec<u8>> {
+        self.read()?
+            .manifests
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == mark.id)
+            .map(|(_, lines)| lines.clone())
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    fn keep_walk(&self, mark: &Mark, walk: &super::KeptWalk) -> io::Result<()> {
+        self.kept().walks.insert(mark.id, walk.clone());
+        Ok(())
+    }
+
+    fn kept_walk(&self, mark: &Mark) -> io::Result<Option<super::KeptWalk>> {
+        Ok(self.read()?.walks.get(&mark.id).cloned())
+    }
+
+    fn forget_walk(&self, mark: &Mark) -> io::Result<()> {
+        self.kept().walks.remove(&mark.id);
         Ok(())
     }
 

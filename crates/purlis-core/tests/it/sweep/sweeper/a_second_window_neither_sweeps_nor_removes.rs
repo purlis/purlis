@@ -5,8 +5,8 @@
 //! `sweeper.lock` held by a child process, this app runs nothing and its proposals carry
 //! `AnotherWindowSweeps`; it reads the other's records again when the child appends to Removed,
 //! and only then; and at the first timer tick after the child exits it takes the lock and runs
-//! its own open sweep. Its Restore is refused and says why (R-545's later part, R2.1); the
-//! other refused presses are M4's.
+//! its own open sweep. Its Restore is refused and says why (R-545's later part, R2.1), and so are
+//! Put it back and Delete it… of a set-aside folder, whose entry is left as it is (M4).
 
 use std::sync::Arc;
 
@@ -43,6 +43,8 @@ fn a_second_window_neither_sweeps_nor_removes() {
     // Its Restore is refused, says why, and cuts nothing.
     #[cfg(unix)]
     restore_is_refused(plane.path(), &standing);
+    #[cfg(unix)]
+    acts_on_a_set_aside_folder_are_refused(&standing);
 
     // A tick with nothing changed reads nothing again.
     clock.advance(timer());
@@ -70,6 +72,38 @@ fn a_second_window_neither_sweeps_nor_removes() {
         *asked.lock().unwrap(),
         ["recover 8", "sweep ProjectOpened 8", "measure 8"]
     );
+}
+
+/// Put it back and Delete it… in a window that does not hold `sweeper.lock` (R-545's later part,
+/// M4): refused with why, the entry untouched and nothing written.
+#[cfg(unix)]
+fn acts_on_a_set_aside_folder_are_refused(standing: &Standing) {
+    use super::super::setaside::{acting, aside};
+    use purlis_core::sweep::SetAsideWhy;
+    use purlis_core::sweep::deleter::HeldWalk;
+    use purlis_core::sweep::setaside::{Stop, delete, put_back};
+
+    let at = aside(SetAsideWhy::ChangedAfterRemoval);
+    let seen = at.asked().seen;
+    let before = at.kinds();
+    let (ws, mark) = (at.f.ws.as_str(), at.mark.id.to_string());
+    let deleter = HeldWalk::new();
+    let back = acting(&at.bench, &at.records, &deleter, standing, |with| {
+        put_back(with, ws, &mark)
+    });
+    let deleted = acting(&at.bench, &at.records, &deleter, standing, |with| {
+        delete(with, ws, &mark, &seen)
+    });
+    for refused in [back, deleted] {
+        assert_eq!(refused, Err(Stop::AnotherWindow));
+    }
+    assert_eq!(
+        Stop::AnotherWindow.in_window(),
+        "Another purlis window removes finished folders for this project."
+    );
+    assert!(at.entry().join("README.md").is_file(), "untouched");
+    assert!(!at.done.exists());
+    assert_eq!(at.kinds(), before);
 }
 
 /// Restore in a window that does not hold `sweeper.lock` (R-545's later part, R2.1): refused
