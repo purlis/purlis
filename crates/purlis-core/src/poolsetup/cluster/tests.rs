@@ -1357,7 +1357,7 @@ fn a_certificate_file_is_read_within_a_limit() {
     assert!(refused(&file, long).contains("too large"));
     assert!(refused(folder.path(), long).contains("isn't a file"));
     let pipe = folder.path().join("pipe");
-    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    let made = crate::forklock::status(std::process::Command::new("mkfifo").arg(&pipe));
     assert!(made.unwrap().success());
     assert!(refused(&pipe, long).contains("isn't a file"));
     assert!(refused(&file, std::time::Duration::ZERO).contains("too long"));
