@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798763817751,
+  "lastUpdate": 1798768252826,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95340,6 +95340,48 @@ window.BENCHMARK_DATA = {
             "value": 100.93603250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.490, 100.717, 100.936, 101.405, 101.470 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "756c47d43ef791a11a0dc749e59206fbe1ef11bd",
+          "message": "A new ask draws only what shows it (#11108) (#11170)\n\n* Count what the window draws for an ask, a failed task and a Stuck? (#11108)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB60BDCJ8XH2NH00H84DD3FD\nPurlis-Persona: steward\n\n* Hold what every place that shows an ask must keep (#11108)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB60BDCJ8XH2NH00H84DD3FD\nPurlis-Persona: steward\n\n* A new ask draws what shows it, and not the window (#11108)\n\nThe asks are held outside React and each reader takes its share, so an ask that\ncomes draws the count, the list and its pane, and neither App nor PlaneView.\nThe draw limits are lowered to what is true now.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB60BDCJ8XH2NH00H84DD3FD\nPurlis-Persona: steward\n\n* A task's question reaches its row, and a reminder draws the bars alone (#11108)\n\ndequal/lite calls any two Maps equal, so a task's question never reached its\nrow's menu: the standings are a plain record now. The hand's schedule is no\nReact state, so a reminder stays one commit. The guards name the moved line and\nthe strip's reader, and the finish-row test waits for the turn it presses on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB60BDCJ8XH2NH00H84DD3FD\nPurlis-Persona: steward\n\n* Asks hold a project behind still, and a prompt draws no PlaneView (#11108)\n\nA store's reader goes past AsLastShown, so an ask drew the lists of every project\nkept drawn: read inside a project's view, a store holds still until it is back.\nTwo draws of PlaneView on a prompt were no ask's: the drafts were counted again\nin state on every ask, and a chat's first end set an empty list of finishes.\nThe draw counts are exact, with 20 asks waiting and a queue move beside them.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB60BDCJ8XH2NH00H84DD3FD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T00:35:32Z",
+          "tree_id": "2a3424068a963dcca9e3cc9472ee4415dae74fb9",
+          "url": "https://github.com/purlis/purlis/commit/756c47d43ef791a11a0dc749e59206fbe1ef11bd"
+        },
+        "date": 1798768229899,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4989495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.489, 0.493, 0.499, 0.504, 0.514 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.313552,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.161, 16.259, 16.314, 16.387, 16.607 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.7755635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.466, 101.396, 102.776, 103.345, 103.619 ms"
           }
         ]
       }
