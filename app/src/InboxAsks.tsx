@@ -1582,9 +1582,11 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: s
       />
       {/* A refusal, as the core says it, with what was typed still in the box: said as the
           reply strip says one. */}
+      {/* A kept box says its refused send or that it is closed, never how reading the task's
+          question went since. */}
       {(refused !== undefined || kept) && (
         <p className="inbox-refused" role="status">
-          {refused ?? CLOSED_QUESTION}
+          {kept ? (refusal ?? CLOSED_QUESTION) : refused}
         </p>
       )}
       {kept && <KeptWords text={text} onDiscard={() => drafts.write(ask, "")} />}

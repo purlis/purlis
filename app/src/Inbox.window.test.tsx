@@ -2913,6 +2913,35 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(chats()).toEqual(["steward 6", "steward 7"]);
   });
 
+  /** Half an answer written, the view gone, and the question closed by the time it is back. */
+  const keptAnswer = async (later: Record<string, unknown>) => {
+    core({ task_question: { number: 4, question: "Which host?" } });
+    const first = draw([TASKS_QUESTION]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod, but");
+    first.unmount();
+    const calls = core(later);
+    draw([]);
+    await act(async () => {});
+    return calls;
+  };
+
+  it("says its question is closed, whatever reading the task's question answers", async () => {
+    await keptAnswer({ task_question: new Error("No task asks that now.") });
+
+    expect(screen.getByText(CLOSED_QUESTION)).toBeTruthy();
+    expect(screen.queryByText("No task asks that now.")).toBeNull();
+  });
+
+  it("takes no focus and sends nothing on Enter, as an answer to a closed question", async () => {
+    const calls = await keptAnswer({ task_question: { number: 5, question: "Which port?" } });
+    const box = screen.getByRole("textbox");
+    expect(box).not.toHaveFocus();
+
+    await userEvent.type(box, "{Enter}");
+
+    expect(calls.filter((one) => one.cmd === "answer_task_question")).toEqual([]);
+  });
+
   it("keeps what was typed while a reply was being sent", async () => {
     let arrive = () => {};
     const calls = core({
