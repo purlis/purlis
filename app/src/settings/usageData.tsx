@@ -18,6 +18,7 @@ import {
   UsageDataWaits,
 } from "./UsageDataRows";
 import { useUsageDataHere } from "./usageDataHere";
+import { weeklyCount } from "./weeklyCount";
 
 /**
  * **You › Usage data** (#10708, spec #10702, the prototype's variant A): the person's answer, a
@@ -26,14 +27,16 @@ import { useUsageDataHere } from "./usageDataHere";
  *
  * Turning it off is one press: it stops and is deleted at once, and only then is the person
  * offered the deleted IDs, which are the one way to have what was already sent deleted.
+ *
+ * The weekly count's switch stands last (#10709): no part of Usage data, and decided beside it.
  */
 export function usageDataGroup(): SettingsGroup {
   return {
     id: "you.usage",
     label: "Usage data",
-    help: "Which main features you use and where you got stuck, if you say so. Nothing is sent before you choose.",
+    help: "Which main features you use and where you got stuck, if you say so. No usage data is sent before you choose.",
     also: USAGE_DATA_ALSO,
-    settings: [answer, whatIsSent, privacyNotice, waiting, sentList, deleteMyData],
+    settings: [answer, whatIsSent, privacyNotice, waiting, sentList, deleteMyData, weeklyCount],
   };
 }
 

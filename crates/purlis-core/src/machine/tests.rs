@@ -179,6 +179,45 @@ fn a_week_charter_did_not_write_reads_as_not_counted() {
     }
 }
 
+#[test]
+fn a_weekly_count_turned_off_survives_a_write_and_a_read_and_is_absent_while_it_is_on() {
+    let machine = machine();
+    let mut store = one_plane();
+    write(machine.path(), &store).unwrap();
+    let text = std::fs::read_to_string(file(machine.path())).unwrap();
+    assert!(!text.contains("weeklyOff"), "nobody turned it off: {text}");
+    assert!(!read(machine.path()).store.weekly_off);
+
+    store.weekly_off = true;
+    write(machine.path(), &store).unwrap();
+
+    let text = std::fs::read_to_string(file(machine.path())).unwrap();
+    assert!(text.contains(r#""weeklyOff": true"#), "{text}");
+    assert!(read(machine.path()).store.weekly_off);
+}
+
+#[test]
+fn a_weekly_switch_purlis_did_not_write_reads_as_off() {
+    let machine = machine();
+    write(machine.path(), &one_plane()).unwrap();
+    for (said, off) in [
+        (r#""yes""#, true),
+        ("1", true),
+        ("{}", true),
+        ("false", false),
+        ("null", false),
+    ] {
+        std::fs::write(
+            file(machine.path()),
+            format!(
+                r#"{{"version":{VERSION},"at":0,"recents":[],"windows":[],"weeklyOff":{said}}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(read(machine.path()).store.weekly_off, off, "{said}");
+    }
+}
+
 // The version a system notification last told of (#10935).
 
 #[test]
@@ -3461,6 +3500,7 @@ fn nothing_this_build_writes_reads_back_as_a_field_it_does_not_know() {
             rest: Default::default(),
         }),
         weekly: crate::updates::IsoWeek::named("2026-W41"),
+        weekly_off: true,
         update_told: Some("0.6.2".to_owned()),
         browsers: BrowserLimits {
             per_project: Some(1),
