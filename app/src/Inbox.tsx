@@ -67,7 +67,7 @@ import {
   useAnswered,
   useAnsweredWhenGone,
 } from "./inboxRules";
-import { createDrafts, DraftsContext, withDrafts } from "./askDrafts";
+import { draftsOf, DraftsContext, withDrafts } from "./askDrafts";
 import { listedFrom, type UpdateFrom } from "./inboxUpdates";
 import { useAllowedLately } from "./allowedLately";
 import { NoticeWayGuard, useNoticeSettle } from "./noticeSettle";
@@ -417,7 +417,7 @@ export const Inbox = memo(function Inbox({
   const drawsUpdates = part === undefined || part === "updates";
   const drawsNotices = part === undefined || part === "notices";
   /** **What is half written in this list's reply boxes** (#11265), held outside their rows. */
-  const [drafts] = useState(createDrafts);
+  const drafts = draftsOf(plane);
   const held = useSyncExternalStore(drafts.subscribe, drafts.held);
   /** The asks read, and beside them the ones gone from them whose boxes hold words. */
   const parted =

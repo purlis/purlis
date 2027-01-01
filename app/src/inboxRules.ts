@@ -284,11 +284,16 @@ export function useNotedWhenGone(
   });
 }
 
+const alsoForgotten: (() => void)[] = [];
+/** Has `forget` run with {@link forgetInbox}: what another module keeps for a project's Inbox. */
+export const onForgetInbox = (forget: () => void) => void alsoForgotten.push(forget);
+
 /** Forgets every project's order and answers: for a test, which starts with none. */
 export function forgetInbox(): void {
   seen.clear();
   answered.clear();
   seq = 0;
+  for (const forget of alsoForgotten) forget();
   for (const changed of readers) changed();
 }
 

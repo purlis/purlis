@@ -2878,6 +2878,29 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(screen.getByRole("textbox")).toHaveValue("prod");
   });
 
+  it("is still there after the project's view went and came back", async () => {
+    core();
+    const first = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    first.unmount();
+
+    draw([QUESTION]);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+  });
+
+  it("is kept where its ask went while the view was gone", async () => {
+    core();
+    const first = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    first.unmount();
+
+    draw([]);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+    expect(screen.getByText(GONE_REPLY)).toBeTruthy();
+  });
+
   it("keeps what was typed while a reply was being sent", async () => {
     let arrive = () => {};
     const calls = core({

@@ -5,11 +5,11 @@
  * **What is half written in a reply box of Asks, held outside its row** (#11265), so that it
  * outlives the ask. A row is keyed by its ask, and an ask goes when its chat moves on or it is
  * answered elsewhere: the words stay here, and Asks draws their row as one that can no longer be
- * sent, until the person throws them away. Kept for as long as the Inbox is.
+ * sent, until the person throws them away. Kept for as long as the project is open in this window.
  */
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { Shown } from "./bindings";
-import { askKey, type Listed } from "./inboxRules";
+import { askKey, onForgetInbox, type Listed } from "./inboxRules";
 
 /** An ask whose box holds words, as it was when the first of them was typed. */
 export type Held = { ask: Listed; gone: boolean };
@@ -111,6 +111,24 @@ export function createDrafts() {
 }
 
 export type Drafts = ReturnType<typeof createDrafts>;
+
+/**
+ * **Each project's drafts**, held outside its view, which the window stops drawing once enough
+ * other projects were visited. In memory, until the project is closed (`forgetDrafts`).
+ */
+const stores = new Map<string, Drafts>();
+onForgetInbox(() => stores.clear());
+
+export function draftsOf(plane: string): Drafts {
+  const has = stores.get(plane);
+  if (has !== undefined) return has;
+  const made = createDrafts();
+  stores.set(plane, made);
+  return made;
+}
+
+/** `plane` was closed here: what was half written in it goes. */
+export const forgetDrafts = (plane: string) => void stores.delete(plane);
 
 /**
  * **A project's asks, with the ones gone from it whose boxes hold words**: `live`, each stamped
