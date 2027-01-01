@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798815000173,
+  "lastUpdate": 1798816295606,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96474,6 +96474,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6918895,
             "unit": "ms",
             "extra": "median of 5 runs: 101.622, 101.690, 101.692, 102.113, 102.744 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4595927d221ff48140f169437888dfeec4d11663",
+          "message": "A push and an enqueue at one head never both go on, though their project closes (#11229) (#11232)\n\n* What purlis can't read holds a merge, and the person hears of a pressed request said not ready (#11212)\n\nA dispatch record cut short before it says which chat worked it is a doubt about every chat.\nA chat's change of a request's base waits while the list of queued requests does not read.\nA request the person's press queued, said not ready since, is told to the person.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n* No enqueue is listed at a head while a push from it is at the forge (#11212)\n\nA chat's push, update-branch or rebase says its head is on its way before it asks the list of\nqueued requests, until the forge has answered it. An enqueue at that head is held for the person\nmeanwhile, so of two that race at most one goes on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n* A merge is held by a record that does not say whose it is, and what a request moves is kept boxed (#11212)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n* Tests: a push and an enqueue at one head, as their project closes or opens again (#11229)\n\nRed first: an enqueue still reaches a project that left the registry, where a push finds none.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7YS3VJ20GM6WMJXDNGYSBC\nPurlis-Persona: steward\n\n* The heads a push moves are kept for the whole app, so a close or an opening again forgets none (#11229)\n\nThey are kept by project root and outlive any one opening. An enqueue holds them until its request\nis on the disk, where a push to a project that is not open reads the list. Only a project's latest\nopening lists an enqueue or writes the list.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB7YS3VJ20GM6WMJXDNGYSBC\nPurlis-Persona: steward\n\n* An enqueue from an earlier opening of a project says so, and a change it can't keep is logged (#11229)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB7YS3VJ20GM6WMJXDNGYSBC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T13:53:33Z",
+          "tree_id": "f4c040feefdaff21ffd3ffc91ff64db9f26c57ba",
+          "url": "https://github.com/purlis/purlis/commit/4595927d221ff48140f169437888dfeec4d11663"
+        },
+        "date": 1798816272417,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5545395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.541, 0.549, 0.555, 0.556, 0.562 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2799275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.171, 16.207, 16.280, 16.284, 16.418 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.2805365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.981, 100.243, 100.281, 100.545, 100.847 ms"
           }
         ]
       }
