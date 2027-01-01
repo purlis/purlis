@@ -356,7 +356,6 @@ fn a_head_purlis_did_not_cut_for_the_task_is_held_beyond_one_step() {
 #[test]
 fn a_head_its_pusher_was_given_is_carried_beyond_one_step_though_it_was_there_before() {
     const OLD_OWNER: &str = "01K6R00T00000000000000000D";
-    let _lifted = enforcement::lift_merge_lineage_gate();
     let world = World::under(&format!("{LOG}{KEY}"));
     world.changes(LOW, |tree| tree.there_before = true);
     assert!(!world.merges(TOP, true).is_carried(), "not given");
