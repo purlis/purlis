@@ -19,7 +19,7 @@ impl Default for Client {
             // A refusal is an answer: the caller reads it.
             .http_status_as_error(false)
             .max_redirects(0)
-            // A crash report is sent from a panicking process on its way out.
+            // Short, for a caller that cannot wait: a crash report is sent from a panicking process.
             .timeout_global(Some(Duration::from_secs(5)))
             .user_agent(concat!("purlis/", env!("CARGO_PKG_VERSION")))
             .tls_config(crate::tlsroute::ureq_tls())

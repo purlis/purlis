@@ -20,7 +20,11 @@ pub fn refused(key: &str, notice: &str, rows: &str) -> Option<String> {
     if key.is_empty() {
         return None;
     }
-    let is_a_gap = |text: &str| text.to_lowercase().contains(GAP);
+    // Its words with one space between them: the notice's lines are wrapped, and a gap may be too.
+    let is_a_gap = |text: &str| {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        words.join(" ").to_lowercase().contains(GAP)
+    };
     let address = rows
         .split_once(ADDRESS)
         .and_then(|(_, after)| after.split_once(';'))

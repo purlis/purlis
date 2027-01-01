@@ -23,9 +23,10 @@
 //! - **What is used** (#10711) is told by the app where it happens, by [`used`] and [`agent`], and
 //!   counted by [`purlis_usage_data`] on the day it happened.
 //!
-//! **Only a build a release workflow made, and was given a key, has a recipient** ([`this_build`],
-//! #10712). In any other no yes can be given, and nothing is kept or sent. Who receives it is built
-//! in: no setting, file, argument or variable read at run time names another.
+//! **Only a build in a release's profile that was given a key as it was made has a recipient**
+//! ([`this_build`], #10712), and the release workflow alone holds one. In any other no yes can be
+//! given, and nothing is kept or sent. Who receives it is built in: no setting, file, argument or
+//! variable read at run time names another.
 //!
 //! **A device of the purlis team's own** is marked by a file a maintainer makes ([`INTERNAL_FILE`]).
 //!
@@ -87,8 +88,8 @@ const KEY: Option<&str> = option_env!("PURLIS_USAGE_DATA_KEY");
 /// either feature (`no_release_build_turns_on_the_test_fence`).
 const IS_A_TESTS: bool = cfg!(any(test, feature = "fenced", feature = "test-support"));
 
-/// **What this build sends to and by**: nothing, unless a release workflow made it, stable or dev,
-/// and gave it a key.
+/// **What this build sends to and by**: nothing, unless it was made in a release's profile, stable or
+/// dev, and given a key.
 pub fn this_build() -> Option<Sending> {
     made_with(KEY, about(), IS_A_TESTS)
 }
@@ -126,8 +127,8 @@ impl Carrier for Https {
     }
 }
 
-/// What each event says of this purlis, or none for a build no release workflow made, which never
-/// sends.
+/// What each event says of this purlis, or none for a build in neither of a release's profiles, which
+/// never sends.
 pub fn about() -> Option<About> {
     let channel = match crate::adopt::build_profile() {
         "release" => Channel::Stable,

@@ -35,7 +35,12 @@ fn a_build_with_the_key_and_a_finished_notice_is_made() {
 #[test]
 fn a_gap_left_in_the_notice_stops_it() {
     purlis_core::unsteered!();
-    for gap in ["To be completed: how long.", "to be completed"] {
+    for gap in [
+        "To be completed: how long.",
+        "to be completed",
+        "How long is To be\ncompleted.",
+        "- To\n  be completed",
+    ] {
         let why = refused(KEY, &format!("{NOTICE}{gap}"), ROWS).expect("refused");
         assert!(why.contains("PRIVACY.md"), "{why}");
         assert!(!why.contains(KEY), "a build's log is public");
