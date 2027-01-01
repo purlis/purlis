@@ -68,7 +68,13 @@ test("the operator image is published by operator.yml's run of a push to main, a
   assert.ok(publish, "operator.yml has no image job");
   assert.ok(publish.includes("    uses: ./.github/workflows/operator-image.yml"));
   assert.ok(publish.includes("    needs: [checks, kind]"));
-  assert.ok(publish.includes("    if: github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  // `scope` is skipped on a push. Without a status function GitHub skips this job with it, in a
+  // run that is green all the same, and no image is published.
+  assert.ok(operator.get("scope").includes("    if: github.event_name == 'merge_group'"));
+  assert.equal(
+    publish.find((line) => line.startsWith("    if: ")),
+    "    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.kind.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+  );
   // The most the called workflow's jobs ask for; each of them holds only its own.
   const at = publish.indexOf("    permissions:");
   const granted = publish.slice(at + 1).filter((line, i, all) => all.slice(0, i + 1).every((l) => /^ {6}\S/.test(l)));
