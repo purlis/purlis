@@ -393,7 +393,9 @@ mod tests {
             };
             let (records, id) = set_aside(&top.join("state"), &top.join("plane"), place);
             let entry = top.join(root).join(path);
-            // Private, as purlis makes its own: it uses no state folder others may reach.
+            // Private, as purlis makes its own, and each folder made by itself: it uses no state
+            // folder others may reach.
+            drop(purlis_same_user::PrivateDirectory::open(&top.join("state/trash")).unwrap());
             drop(purlis_same_user::PrivateDirectory::open(&entry).unwrap());
             let ref_goes = || records.while_its_ref_may_go(id, || ()).unwrap().is_some();
             let mark_goes = || records.expire_mark(id, now, keep_for).unwrap();
