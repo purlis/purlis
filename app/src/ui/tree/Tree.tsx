@@ -599,9 +599,7 @@ function laidOf(element: HTMLElement): Laid {
   // A group's name is a row to a reader, and not one of these.
   const least = (part: "root" | "header") => {
     const drawn =
-      "inView" in element.dataset
-        ? element.querySelector(`[data-scope="tree"][data-part="${part}"]`)
-        : null;
+      "inView" in element.dataset ? element.querySelector(`.ds-tree[data-part="${part}"]`) : null;
     return (drawn === null ? 0 : px(getComputedStyle(drawn).minHeight)) || ROW_GUESS;
   };
   return {
@@ -671,9 +669,8 @@ function InItsView({
   const before = useCallback(
     (at: HTMLSpanElement | null) => {
       const tree =
-        at?.parentElement?.querySelector<HTMLElement>(
-          ':scope > [data-scope="tree"][data-part="body"]',
-        ) ?? null;
+        at?.parentElement?.querySelector<HTMLElement>(':scope > .ds-tree[data-part="body"]') ??
+        null;
       layout.standIn(tree, () => measure(tree));
       measure(tree);
     },

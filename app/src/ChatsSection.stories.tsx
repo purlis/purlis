@@ -26,7 +26,6 @@ import {
   untilSettled,
 } from "./stories.testkit";
 import { Button } from "./ui/button/Button";
-import { Tree, TreeRow } from "./ui/tree/Tree";
 import { panelRoot } from "./ui/panel/Panel";
 
 /** A chat as the core lists it, open in a tab. */
@@ -1206,7 +1205,6 @@ export const OverAHundredAndBack: Story = {
     const report = () => within(view).queryByText("check a long name to the end 50: all good.");
     await waitFor(() => expect(report()).not.toBeNull());
     await drawn();
-    const at = view.scrollTop;
     const top = () => (task() as HTMLElement).getBoundingClientRect().top;
     const stood = top();
 
@@ -1220,41 +1218,10 @@ export const OverAHundredAndBack: Story = {
         else expect(rows().length).toBeLessThan(60);
       });
       touch();
-      await expect(view.scrollTop).toBe(at);
+      // The row, not the scroll: rows over it that come into the page may be higher than they were
+      // taken to be, and then the scroll gives way so that the row does not.
       await expect(Math.abs(top() - stood)).toBeLessThanOrEqual(1);
       await expect(report()).not.toBeNull();
     }
-  },
-};
-
-export const TemporaryWholeListShownAgain: Story = {
-  render: () => (
-    <div
-      {...panelRoot("side")}
-      style={{ display: "flex", flexDirection: "column", blockSize: 400 }}
-    >
-      <section data-testid="whole" style={{ overflow: "auto", flex: 1, minBlockSize: 0 }}>
-        <Tree aria-label="Whole" size="sm">
-          {Array.from({ length: 500 }, (_, at) => (
-            <TreeRow key={at} id={at} textValue={`row ${at}`} content={`row ${at}`} />
-          ))}
-        </Tree>
-      </section>
-    </div>
-  ),
-  parameters: { screenshot: false },
-  play: async ({ canvasElement }) => {
-    const view = within(canvasElement).getByTestId("whole");
-    view.scrollTop = 6000;
-    await drawn();
-    const was = view.scrollTop;
-    const panel = view.parentElement as HTMLElement;
-    panel.style.display = "none";
-    await drawn();
-    panel.style.display = "flex";
-    const atOnce = view.scrollTop;
-    const first = await inTheNextPicture(() => view.scrollTop);
-    await drawn();
-    throw new Error(`WHOLE was ${was}, at once ${atOnce}, first ${first}, later ${view.scrollTop}`);
   },
 };
