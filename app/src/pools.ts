@@ -422,6 +422,9 @@ function startedSetup(left?: SetupLeft) {
 /** A new pool being made by its setup, and what the last Create said where it made none. */
 export type SetupMake = { making: boolean; refused?: string; breaks?: readonly string[] };
 
+/** `was` while it is a make that still runs, and else nothing: what the last one said is over. */
+export const onlyAMake = (was: SetupMake): SetupMake => (was.making ? was : { making: false });
+
 /**
  * **What the setup that runs here is making**, as `useState` for its guide. Leaving Settings takes
  * the guide away while the make goes on, so the guide that comes back says the pool is being made
