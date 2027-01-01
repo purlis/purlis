@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798761590203,
+  "lastUpdate": 1798763817751,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95298,6 +95298,48 @@ window.BENCHMARK_DATA = {
             "value": 101.565087,
             "unit": "ms",
             "extra": "median of 5 runs: 100.460, 100.949, 101.565, 101.693, 102.249 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fd8ef58528f83e363538c9cee52bb20b127f03ef",
+          "message": "A persona's Allow and the choice of a socket or service wait until they stand still (#11115) (#11195)\n\n* Tests: answers drawn under a notice's line do not wait to settle (#11115)\n\nThey fail: each Allow of a persona's hosts and tool lines, and the choice of a socket or a service, takes a press right after it appears or moves. Refuse and Revoke answering at once pass.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6NRRVS0VS76GWZTGKF63XA\nPurlis-Persona: steward\n\n* A persona's Allow and the choice of a socket or service settle before a press counts (#11115)\n\nBoth ask useSettledPlace on their own box, as the rows in Asks do, and say a press that came too soon in the same words, again at each such press. Refuse and Revoke never wait. The debt list of grantsSettle.guard.test.ts is empty, so it goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6NRRVS0VS76GWZTGKF63XA\nPurlis-Persona: steward\n\n* Name the count of early presses for what it is (#11115)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6NRRVS0VS76GWZTGKF63XA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T22:00:53Z",
+          "tree_id": "bbfa958f3a84b89452bc0cd9bf565768bc493d9a",
+          "url": "https://github.com/purlis/purlis/commit/fd8ef58528f83e363538c9cee52bb20b127f03ef"
+        },
+        "date": 1798763791839,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5769085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.564, 0.577, 0.580, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.324132499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.226, 16.290, 16.324, 16.330, 16.339 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.93603250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.490, 100.717, 100.936, 101.405, 101.470 ms"
           }
         ]
       }
