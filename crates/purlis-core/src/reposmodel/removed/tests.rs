@@ -153,10 +153,7 @@ fn removed_words_compose_the_branch_clause_and_the_gb_once() {
             ClearedBecause::ReachedBase,
             "Build outputs cleared · its commits are on main · 28 GB",
         ),
-        (
-            ClearedBecause::You,
-            "You cleared its build outputs · 28 GB",
-        ),
+        (ClearedBecause::You, "You cleared its build outputs · 28 GB"),
     ] {
         assert_eq!(freed(cleared(because), BranchFate::Kept, 28 * gb), said);
     }

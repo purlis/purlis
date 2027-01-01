@@ -33,6 +33,7 @@ pub mod confirm;
 pub mod needs;
 pub mod proposing;
 pub mod reasons;
+#[cfg(unix)]
 pub mod removed;
 pub mod words;
 
