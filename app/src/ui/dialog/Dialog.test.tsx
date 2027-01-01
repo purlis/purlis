@@ -23,9 +23,10 @@ import { Select } from "../select/Select";
 import { selectNamed } from "../select/select.testkit";
 import { Radio, RadioGroup } from "../choice/Radio";
 import { said } from "../../a11y.testkit";
-import { pressTab } from "./dialog.testkit";
+import { isTheBody, layOut, pressTab } from "./dialog.testkit";
 
 afterEach(cleanup);
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * **React Aria's dialog's half-second wait, and every frame, held** (#3603): the dialog puts the
@@ -1051,5 +1052,50 @@ describe("a dialog closed as its window goes", () => {
     await Promise.resolve();
     vi.unstubAllGlobals();
     expect(closed).toHaveBeenCalledOnce();
+  });
+});
+
+/** What Tab stops at on its way once round the dialog, from what has the keyboard. */
+function walk(): string[] {
+  const from = document.activeElement;
+  const stops: string[] = [];
+  do {
+    pressTab();
+    stops.push(said(document.activeElement as Element));
+  } while (document.activeElement !== from && stops.length < 12);
+  return stops;
+}
+
+describe.each([
+  ["a dialog", Dialog],
+  ["an alert dialog", AlertDialog],
+] as const)("%s whose body scrolls (#11105)", (_, Kind) => {
+  const asked = (more = {}) => (
+    <Kind
+      onClose={() => {}}
+      title="Delete workspace writing?"
+      description="Every chat in it ends."
+      main={{ children: "Delete" }}
+      {...more}
+    />
+  );
+  const cancel = () => screen.getByRole("button", { name: "Cancel" });
+
+  it("has its body as a stop before the answers, named by its title, and opens as one that fits", async () => {
+    layOut(isTheBody);
+    render(asked());
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    expect(walk()).toEqual([
+      'button "Delete"',
+      'group "Delete workspace writing?"',
+      'button "Cancel"',
+    ]);
+  });
+
+  it("has no such stop while its body fits", async () => {
+    layOut(() => false);
+    render(asked());
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    expect(walk()).toEqual(['button "Delete"', 'button "Cancel"']);
   });
 });
