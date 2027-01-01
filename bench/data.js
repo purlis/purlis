@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798820965689,
+  "lastUpdate": 1798821757847,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96600,6 +96600,48 @@ window.BENCHMARK_DATA = {
             "value": 102.230633,
             "unit": "ms",
             "extra": "median of 5 runs: 101.199, 101.759, 102.231, 102.828, 103.557 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8b61560ab6f2ae6609aefa7f95baaca75a890845",
+          "message": "Main publishes the operator image again: its job asks for checks and kind by name (#11225)\n\nscope is skipped on a push, and a job whose if calls no status function is\nskipped with it, in a run that is green all the same.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T15:29:24Z",
+          "tree_id": "fa11b5790d791a21354c20fc591f23f63e9e47fd",
+          "url": "https://github.com/purlis/purlis/commit/8b61560ab6f2ae6609aefa7f95baaca75a890845"
+        },
+        "date": 1798821733530,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3792065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.370, 0.379, 0.379, 0.394, 0.397 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4523195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.372, 16.399, 16.452, 16.462, 16.503 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.7661785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.192, 100.600, 100.766, 101.637, 102.068 ms"
           }
         ]
       }
